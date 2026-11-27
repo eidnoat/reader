@@ -150,6 +150,7 @@ jobs:
           EXPECTED_CERT_SHA256: ${{ vars.READER_SIGNING_CERT_SHA256 }}
         run: |
           set -euo pipefail
+          free -m && nproc
           TAG="${GITHUB_REF_NAME#v}"
           VERSION_CODE="$(git rev-list --count HEAD)"
           KS_FILE="${RUNNER_TEMP:-/tmp}/reader.keystore"
