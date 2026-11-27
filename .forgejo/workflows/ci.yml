@@ -8,6 +8,11 @@ on:
       - "fix/**"
   pull_request:
   workflow_dispatch:
+    inputs:
+      abis:
+        description: "Space-separated Android ABIs to build"
+        required: false
+        default: "arm64-v8a"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -37,9 +42,9 @@ jobs:
           fi
           export PATH="$HOME/.cargo/bin:$PATH"
           if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
           fi
-          rustup toolchain install stable --component rustfmt clippy
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
           rustc --version
           cargo --version
@@ -52,9 +57,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          key: rust-${{ runner.machine }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
           restore-keys: |
-            rust-${{ runner.os }}-
+            rust-${{ runner.machine }}-
 
       - name: Check formatting
         run: |
@@ -75,9 +80,28 @@ jobs:
     name: Android Rust + Compose Build
     runs-on: ubuntu-latest
     needs: [rust-check]
+    env:
+      ANDROID_ABIS: ${{ github.event.inputs.abis || 'arm64-v8a' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Cache Cargo, NDK, SDK, Gradle & PDFium binaries
+        uses: actions/cache@v3
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-ndk
+            ~/.android-sdk
+            ~/.gradle-dist
+            ~/.gradle/caches
+            target
+            android/app/src/main/jniLibs
+          key: android-${{ runner.machine }}-${{ hashFiles('Cargo.lock', 'android/gradle/libs.versions.toml', 'scripts/fetch-pdfium-android.sh') }}
+          restore-keys: |
+            android-${{ runner.machine }}-
 
       - name: Install JDK 17, system tools, Rust Android targets & cargo-ndk
         run: |
@@ -93,19 +117,28 @@ jobs:
 
           export PATH="$HOME/.cargo/bin:$PATH"
           if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
           fi
-          rustup toolchain install stable
-          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          for abi in $ANDROID_ABIS; do
+            case "$abi" in
+              arm64-v8a) rustup target add aarch64-linux-android ;;
+              armeabi-v7a) rustup target add armv7-linux-androideabi ;;
+              x86_64) rustup target add x86_64-linux-android ;;
+            esac
+          done
           if ! command -v cargo-ndk >/dev/null 2>&1; then
             cargo install cargo-ndk --locked
           fi
           java -version
           cargo ndk --version
 
-      - name: Setup Android SDK, NDK r27 & Gradle 8.13
+      - name: Setup Android SDK, NDK r27d & Gradle 8.13 (x86_64 or native aarch64)
         run: |
           set -euo pipefail
+          HOST_ARCH="$(uname -m)"
+          echo "Runner host arch: $HOST_ARCH"
+
           JAVA_17_JAVAC="$(find /usr/lib/jvm -maxdepth 3 -path '*17*/bin/javac' 2>/dev/null | head -n 1 || true)"
           if [ -n "$JAVA_17_JAVAC" ]; then
             JAVA_HOME_DIR="$(dirname "$(dirname "$JAVA_17_JAVAC")")"
@@ -114,6 +147,7 @@ jobs:
           fi
           export JAVA_HOME="$JAVA_HOME_DIR"
           export PATH="$JAVA_HOME/bin:$PATH"
+
           SDK_ROOT="${ANDROID_HOME:-$HOME/.android-sdk}"
           if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
             mkdir -p "$SDK_ROOT/cmdline-tools"
@@ -126,11 +160,42 @@ jobs:
           export ANDROID_HOME="$SDK_ROOT"
           export ANDROID_SDK_ROOT="$SDK_ROOT"
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
-          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;27.2.12479018"
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+
+          NDK_DIR="$SDK_ROOT/ndk/27.2.12479018"
+          GRADLE_EXTRA_ARGS=""
+
+          if [ "$HOST_ARCH" = "aarch64" ]; then
+            # Replace x86_64 native binaries inside build-tools/35.0.0 with static aarch64 binaries
+            if ! "$SDK_ROOT/build-tools/35.0.0/aapt2" version >/dev/null 2>&1; then
+              TMP_BT="$(mktemp -d /tmp/sdk-tools-arm64-XXXX)"
+              curl -fsSL "https://github.com/lzhiyong/android-sdk-tools/releases/download/35.0.2/android-sdk-tools-static-aarch64.zip" -o "$TMP_BT/tools.zip"
+              unzip -q "$TMP_BT/tools.zip" -d "$TMP_BT/unpacked"
+              AAPT2_SRC="$(find "$TMP_BT/unpacked" -type f -name aapt2 | head -n 1)"
+              BT_SRC_DIR="$(dirname "$AAPT2_SRC")"
+              cp -f "$BT_SRC_DIR"/* "$SDK_ROOT/build-tools/35.0.0/"
+              chmod +x "$SDK_ROOT/build-tools/35.0.0/"* || true
+              rm -rf "$TMP_BT"
+            fi
+            "$SDK_ROOT/build-tools/35.0.0/aapt2" version
+            GRADLE_EXTRA_ARGS="-Pandroid.aapt2FromMavenOverride=$SDK_ROOT/build-tools/35.0.0/aapt2"
+
+            if [ ! -d "$NDK_DIR/toolchains/llvm/prebuilt" ]; then
+              mkdir -p "$NDK_DIR"
+              TMP_NDK="$(mktemp /tmp/ndk-arm64-XXXX.tar.xz)"
+              curl -fsSL "https://github.com/HomuHomu833/android-ndk-custom/releases/download/r27/android-ndk-r27d-aarch64-linux-gnu.tar.xz" -o "$TMP_NDK"
+              tar -xJf "$TMP_NDK" -C "$NDK_DIR" --strip-components=1
+              rm -f "$TMP_NDK"
+            fi
+            PREBUILT_DIR="$NDK_DIR/toolchains/llvm/prebuilt"
+            if [ ! -e "$PREBUILT_DIR/linux-x86_64" ]; then
+              ACTUAL_HOST="$(ls "$PREBUILT_DIR" | head -n 1)"
+              ln -s "$ACTUAL_HOST" "$PREBUILT_DIR/linux-x86_64"
+            fi
+            "$PREBUILT_DIR/linux-x86_64/bin/clang" --version
+          else
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "ndk;27.2.12479018"
+          fi
 
           GRADLE_DIR="$HOME/.gradle-dist/gradle-8.13"
           if [ ! -x "$GRADLE_DIR/bin/gradle" ]; then
@@ -144,36 +209,20 @@ jobs:
           {
             echo "ANDROID_HOME=$SDK_ROOT"
             echo "ANDROID_SDK_ROOT=$SDK_ROOT"
-            echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018"
+            echo "ANDROID_NDK_HOME=$NDK_DIR"
             echo "JAVA_HOME=$JAVA_HOME_DIR"
+            echo "GRADLE_EXTRA_ARGS=$GRADLE_EXTRA_ARGS"
           } >> "$GITHUB_ENV"
           echo "$JAVA_HOME_DIR/bin" >> "$GITHUB_PATH"
           echo "$GRADLE_DIR/bin" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - name: Cache Cargo, Gradle & PDFium binaries
-        uses: actions/cache@v3
-        continue-on-error: true
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.gradle/caches
-            target
-            android/app/src/main/jniLibs
-          key: android-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'android/gradle/libs.versions.toml', 'scripts/fetch-pdfium-android.sh') }}
-          restore-keys: |
-            android-${{ runner.os }}-
-
       - name: Fetch PDFium Android shared libraries
-        env:
-          ANDROID_ABIS: ${{ github.event_name == 'pull_request' && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}
         run: ./scripts/fetch-pdfium-android.sh
 
       - name: Build Rust FFI libraries and generate UniFFI Kotlin bindings
         env:
-          ANDROID_ABIS: ${{ github.event_name == 'pull_request' && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}
           CARGO_PROFILE: release
         run: ./scripts/build-android-rust.sh
 
@@ -187,13 +236,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts_out
+          EXTRA_ARGS=()
+          if [ -n "${GRADLE_EXTRA_ARGS:-}" ]; then
+            read -r -a EXTRA_ARGS <<< "$GRADLE_EXTRA_ARGS"
+          fi
+
           if [ -n "${READER_KEYSTORE_BASE64:-}" ]; then
             KS_FILE="${RUNNER_TEMP:-/tmp}/reader.keystore"
             printf '%s' "$READER_KEYSTORE_BASE64" | base64 -d > "$KS_FILE"
             chmod 600 "$KS_FILE"
             export READER_KEYSTORE_PATH="$KS_FILE"
 
-            gradle --no-daemon -p android testDebugUnitTest lintDebug assembleDebug assembleRelease
+            gradle --no-daemon -p android "${EXTRA_ARGS[@]}" testDebugUnitTest lintDebug assembleDebug assembleRelease
 
             DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
             RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
@@ -214,7 +268,7 @@ jobs:
             cp "$RELEASE_APK" artifacts_out/reader-release.apk
           else
             echo "::warning::Fixed signing secrets (READER_KEYSTORE_BASE64, READER_KEYSTORE_PASSWORD, READER_KEY_ALIAS, READER_KEY_PASSWORD) are not yet configured in Forgejo Settings -> Actions -> Secrets; building ephemeral debug APK only. Run ./scripts/init-keystore.sh --print-ci-env locally to configure fixed signing."
-            gradle --no-daemon -p android -PallowEphemeralDebugKey=true testDebugUnitTest lintDebug assembleDebug
+            gradle --no-daemon -p android "${EXTRA_ARGS[@]}" -PallowEphemeralDebugKey=true testDebugUnitTest lintDebug assembleDebug
             cp android/app/build/outputs/apk/debug/app-debug.apk artifacts_out/reader-debug.apk
           fi
 
