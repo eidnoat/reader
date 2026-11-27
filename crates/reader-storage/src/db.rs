@@ -713,6 +713,124 @@ impl Storage {
         .map_err(|e| ReaderError::Storage(e.to_string()))?;
         Ok(())
     }
+
+    pub fn get_txt_meta(&self, book_id: &str) -> ReaderResult<Option<(String, Option<String>)>> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT encoding, custom_regex FROM txt_meta WHERE book_id = ?1",
+            params![book_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| ReaderError::Storage(e.to_string()))
+    }
+
+    pub fn list_groups(&self) -> ReaderResult<Vec<String>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT DISTINCT group_name FROM books WHERE deleted_at IS NULL AND group_name IS NOT NULL AND TRIM(group_name) != '' ORDER BY group_name COLLATE NOCASE ASC",
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    pub fn update_book_metadata(
+        &self,
+        book_id: &str,
+        title: &str,
+        author: &str,
+        group_name: Option<&str>,
+        reading_status: ReadingStatus,
+        now_ms: i64,
+    ) -> ReaderResult<Book> {
+        let normalized_group = group_name.map(str::trim).filter(|s| !s.is_empty());
+        let rows_affected = {
+            let conn = self.lock()?;
+            conn.execute(
+                r#"
+                UPDATE books
+                SET title = ?2,
+                    author = ?3,
+                    group_name = ?4,
+                    reading_status = ?5,
+                    meta_updated_at = ?6,
+                    status_updated_at = ?6,
+                    updated_at = ?6
+                WHERE book_id = ?1 AND deleted_at IS NULL
+                "#,
+                params![
+                    book_id,
+                    title.trim(),
+                    author.trim(),
+                    normalized_group,
+                    reading_status.as_str(),
+                    now_ms,
+                ],
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?
+        };
+        if rows_affected == 0 {
+            return Err(ReaderError::NotFound(format!("book not found: {book_id}")));
+        }
+        self.get_book(book_id)?
+            .ok_or_else(|| ReaderError::NotFound(format!("book not found: {book_id}")))
+    }
+
+    pub fn soft_delete_book(&self, book_id: &str, now_ms: i64) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE books SET deleted_at = ?2, updated_at = ?2, local_path = NULL WHERE book_id = ?1",
+            params![book_id, now_ms],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn clear_book_fts(&self, book_id: &str) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM book_fts WHERE book_id = ?1", params![book_id])
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn replace_book_fts_sections(
+        &self,
+        book_id: &str,
+        sections: &[(u32, String)],
+    ) -> ReaderResult<()> {
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute("DELETE FROM book_fts WHERE book_id = ?1", params![book_id])
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO book_fts(book_id, section_index, content) VALUES (?1, ?2, ?3)",
+                )
+                .map_err(|e| ReaderError::Storage(e.to_string()))?;
+            for (idx, content) in sections {
+                let trimmed = content.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                stmt.execute(params![book_id, idx, trimmed])
+                    .map_err(|e| ReaderError::Storage(e.to_string()))?;
+            }
+        }
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
 }
 
 fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {

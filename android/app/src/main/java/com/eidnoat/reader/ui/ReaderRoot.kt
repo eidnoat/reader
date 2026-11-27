@@ -1,17 +1,15 @@
 package com.eidnoat.reader.ui
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CloudSync
@@ -42,8 +40,8 @@ import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
-import com.eidnoat.reader.ui.adaptive.libraryGridMinCellDp
 import com.eidnoat.reader.ui.adaptive.rememberDeviceLayoutClass
+import com.eidnoat.reader.ui.library.LibraryScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.CoreHealthDto
@@ -59,17 +57,29 @@ enum class RootTab(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReaderRoot() {
+fun ReaderRoot(
+    incomingUri: Uri? = null,
+    onIncomingUriConsumed: () -> Unit = {},
+) {
     var selectedTab by rememberSaveable { mutableStateOf(RootTab.Library) }
     var coreHealth by remember { mutableStateOf<CoreHealthDto?>(null) }
     var coreError by remember { mutableStateOf<String?>(null) }
     val layoutClass = rememberDeviceLayoutClass()
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(selectedTab) {
         withContext(Dispatchers.IO) {
             runCatching { ReaderCoreHolder.healthCheck() }
-                .onSuccess { coreHealth = it }
+                .onSuccess {
+                    coreHealth = it
+                    coreError = null
+                }
                 .onFailure { coreError = it.message ?: "Rust core init failed" }
+        }
+    }
+
+    LaunchedEffect(incomingUri) {
+        if (incomingUri != null) {
+            selectedTab = RootTab.Library
         }
     }
 
@@ -93,7 +103,10 @@ fun ReaderRoot() {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(stringResource(selectedTab.labelRes), fontWeight = FontWeight.SemiBold)
+                            Text(
+                                stringResource(selectedTab.labelRes),
+                                fontWeight = FontWeight.SemiBold,
+                            )
                             Text(
                                 text = if (layoutClass.isTabletLike()) "平板模式" else "手机模式",
                                 style = MaterialTheme.typography.labelMedium,
@@ -105,21 +118,22 @@ fun ReaderRoot() {
             },
         ) { innerPadding ->
             when (selectedTab) {
-                RootTab.Library -> LibraryPlaceholderScreen(
+                RootTab.Library -> LibraryScreen(
                     modifier = Modifier.padding(innerPadding),
                     layoutClass = layoutClass,
-                    health = coreHealth,
-                    error = coreError,
+                    incomingUri = incomingUri,
+                    onIncomingUriConsumed = onIncomingUriConsumed,
                 )
                 RootTab.WebDav -> PlaceholderTabScreen(
                     modifier = Modifier.padding(innerPadding),
                     title = "WebDAV 跨设备同步",
                     subtitle = "将在 M4 接入独立 WebDAV 双向增量同步与远程目录浏览器",
                 )
-                RootTab.Settings -> PlaceholderTabScreen(
+                RootTab.Settings -> SettingsStatusScreen(
                     modifier = Modifier.padding(innerPadding),
-                    title = "Reader ${BuildConfig.VERSION_NAME}",
-                    subtitle = "Rust Core v${coreHealth?.version ?: "..."} · Schema v${coreHealth?.schemaVersion ?: 0}",
+                    layoutClass = layoutClass,
+                    health = coreHealth,
+                    error = coreError,
                 )
             }
         }
@@ -127,7 +141,7 @@ fun ReaderRoot() {
 }
 
 @Composable
-private fun LibraryPlaceholderScreen(
+private fun SettingsStatusScreen(
     modifier: Modifier = Modifier,
     layoutClass: DeviceLayoutClass,
     health: CoreHealthDto?,
@@ -137,43 +151,27 @@ private fun LibraryPlaceholderScreen(
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = if (layoutClass.isTabletLike()) 24.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = if (error != null) "Rust 内核异常: $error" else "Rust 内核已就绪",
+                    text = "Reader ${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = if (health != null) {
-                        "版本 ${health.version} · 数据库 Schema v${health.schemaVersion} · 在库书籍 ${health.activeBooks} 本"
+                    text = if (error != null) {
+                        "Rust 内核异常: $error"
+                    } else if (health != null) {
+                        "Rust Core v${health.version} · Schema v${health.schemaVersion} · 在库书籍 ${health.activeBooks} 本"
                     } else {
-                        "正在初始化 SQLite 与核心工作区..."
+                        "正在初始化核心工作区..."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                Card(modifier = Modifier.fillMaxWidth().height(160.dp)) {
-                    Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "空书架\n将在 M2 支持导入 TXT / EPUB / PDF",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
             }
         }
     }
@@ -186,13 +184,19 @@ private fun PlaceholderTabScreen(
     subtitle: String,
 ) {
     Box(
-        modifier = modifier.fillMaxSize().padding(24.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text(text = title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

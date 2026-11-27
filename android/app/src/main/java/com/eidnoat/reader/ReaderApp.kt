@@ -9,6 +9,7 @@ class ReaderApp : Application() {
         ReaderCoreHolder.initialize(
             dataDir = filesDir.resolve("reader_data").absolutePath,
             cacheDir = cacheDir.resolve("reader_cache").absolutePath,
+            nativeLibDir = applicationInfo.nativeLibraryDir,
         )
     }
 }

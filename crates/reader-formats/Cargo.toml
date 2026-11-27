@@ -12,4 +12,5 @@ percent-encoding.workspace = true
 quick-xml.workspace = true
 reader-model = { path = "../reader-model" }
 regex.workspace = true
+serde.workspace = true
 zip.workspace = true

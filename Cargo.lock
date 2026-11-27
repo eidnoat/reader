@@ -1407,6 +1407,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "zip",
 ]
 
 [[package]]
@@ -1433,6 +1434,7 @@ dependencies = [
  "quick-xml",
  "reader-model",
  "regex",
+ "serde",
  "zip",
 ]
 

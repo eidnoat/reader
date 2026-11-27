@@ -10,14 +10,18 @@ object ReaderCoreHolder {
     @Volatile
     private var cacheDirPath: String = ""
 
+    @Volatile
+    private var nativeLibDirPath: String? = null
+
     private val lock = Any()
 
     @Volatile
     private var engineInstance: ReaderEngine? = null
 
-    fun initialize(dataDir: String, cacheDir: String) {
+    fun initialize(dataDir: String, cacheDir: String, nativeLibDir: String? = null) {
         dataDirPath = dataDir
         cacheDirPath = cacheDir
+        nativeLibDirPath = nativeLibDir
     }
 
     fun engine(): ReaderEngine {
@@ -27,7 +31,8 @@ object ReaderCoreHolder {
             check(dataDirPath.isNotEmpty() && cacheDirPath.isNotEmpty()) {
                 "ReaderCoreHolder.initialize() must be called before engine()"
             }
-            return ReaderEngine.open(dataDirPath, cacheDirPath).also { engineInstance = it }
+            return ReaderEngine.open(dataDirPath, cacheDirPath, nativeLibDirPath)
+                .also { engineInstance = it }
         }
     }
 
