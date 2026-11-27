@@ -7,15 +7,21 @@ uniffi::setup_scaffolding!();
 
 #[derive(Debug, Error, uniffi::Error)]
 pub enum FfiError {
-    #[error("{message}")]
-    Message { message: String },
+    #[error("{reason}")]
+    Message { reason: String },
+}
+
+impl FfiError {
+    fn msg(err: impl std::fmt::Display) -> Self {
+        Self::Message {
+            reason: err.to_string(),
+        }
+    }
 }
 
 impl From<ReaderError> for FfiError {
     fn from(err: ReaderError) -> Self {
-        Self::Message {
-            message: err.to_string(),
-        }
+        Self::msg(err)
     }
 }
 
@@ -69,9 +75,7 @@ impl ReaderEngine {
         let core = Arc::clone(&self.core);
         let books = tokio::task::spawn_blocking(move || core.list_books(query))
             .await
-            .map_err(|e| FfiError::Message {
-                message: e.to_string(),
-            })??;
+            .map_err(FfiError::msg)??;
         Ok(books
             .into_iter()
             .map(|b| BookSummaryDto {
@@ -99,16 +103,11 @@ impl ReaderEngine {
         let settings = self
             .core
             .get_effective_view_settings(form, book_id.as_deref())?;
-        serde_json::to_string(&settings).map_err(|e| FfiError::Message {
-            message: e.to_string(),
-        })
+        serde_json::to_string(&settings).map_err(FfiError::msg)
     }
 
     pub fn save_view_settings_json(&self, scope: String, json: String) -> Result<(), FfiError> {
-        let settings: ViewSettings =
-            serde_json::from_str(&json).map_err(|e| FfiError::Message {
-                message: e.to_string(),
-            })?;
+        let settings: ViewSettings = serde_json::from_str(&json).map_err(FfiError::msg)?;
         self.core.save_view_settings(&scope, &settings)?;
         Ok(())
     }
