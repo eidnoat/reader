@@ -121,14 +121,16 @@ fun ReaderRoot(
     ) {
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            stringResource(selectedTab.labelRes),
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    },
-                )
+                if (selectedTab != RootTab.Library) {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                stringResource(selectedTab.labelRes),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        },
+                    )
+                }
             },
         ) { innerPadding ->
             when (selectedTab) {

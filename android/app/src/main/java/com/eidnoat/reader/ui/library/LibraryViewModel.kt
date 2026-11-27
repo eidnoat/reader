@@ -26,7 +26,6 @@ data class LibraryUiState(
     val books: List<BookSummaryDto> = emptyList(),
     val groups: List<String> = emptyList(),
     val searchQuery: String = "",
-    val formatFilter: String? = null,
     val statusFilter: String? = null,
     val groupFilter: String? = null,
     val sortMode: String = "updated_desc",
@@ -62,7 +61,7 @@ class LibraryViewModel : ViewModel() {
                     val engine = ReaderCoreHolder.engine()
                     val filter = LibraryFilterDto(
                         search = state.searchQuery.trim().ifEmpty { null },
-                        format = state.formatFilter,
+                        format = null,
                         status = state.statusFilter,
                         groupName = state.groupFilter,
                         sort = state.sortMode,
@@ -93,11 +92,6 @@ class LibraryViewModel : ViewModel() {
 
     fun onSearchQueryChanged(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
-        refreshLibrary()
-    }
-
-    fun onFormatFilterSelected(format: String?) {
-        _uiState.update { it.copy(formatFilter = format) }
         refreshLibrary()
     }
 

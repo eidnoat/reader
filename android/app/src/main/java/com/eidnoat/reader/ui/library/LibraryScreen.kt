@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Add
@@ -46,7 +46,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -77,8 +76,8 @@ private val SORT_OPTIONS = listOf(
 )
 
 private val STATUS_FILTER_OPTIONS = listOf(
-    "unread" to "未读",
     "reading" to "在读",
+    "unread" to "未读",
     "finished" to "已读",
 )
 
@@ -101,7 +100,6 @@ fun LibraryScreen(
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-    var sortMenuExpanded by remember { mutableStateOf(false) }
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -131,25 +129,15 @@ fun LibraryScreen(
     }
 
     val splitPreviewBook = if (layoutClass == DeviceLayoutClass.TabletExpanded) state.previewBook else null
+    val horizontalPad = if (layoutClass.isTabletLike()) 24.dp else 14.dp
+    val topPad = if (layoutClass.isTabletLike()) 12.dp else 8.dp
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = { importLauncher.launch(IMPORT_MIME_TYPES) },
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = "导入书籍")
-            }
-        },
-    ) { innerPadding ->
-        val horizontalPad = if (layoutClass.isTabletLike()) 24.dp else 14.dp
+    Box(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = horizontalPad),
+                .padding(horizontal = horizontalPad)
+                .padding(top = topPad),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(
@@ -162,64 +150,58 @@ fun LibraryScreen(
                     Spacer(Modifier.height(6.dp))
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    OutlinedTextField(
-                        value = state.searchQuery,
-                        onValueChange = viewModel::onSearchQueryChanged,
-                        placeholder = { Text("搜索书名或作者") },
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = "搜索") },
-                        trailingIcon = {
-                            if (state.searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { viewModel.onSearchQueryChanged("") }) {
-                                    Icon(Icons.Outlined.Close, contentDescription = "清空搜索")
-                                }
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-
-                    IconButton(
-                        enabled = !state.isSyncing,
-                        onClick = { viewModel.syncWebDav(context) },
+                if (layoutClass.isTabletLike()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Outlined.Sync, contentDescription = "WebDAV 快速同步")
-                    }
-
-                    Box {
-                        IconButton(onClick = { sortMenuExpanded = true }) {
-                            Icon(Icons.Outlined.SwapVert, contentDescription = "排序方式")
-                        }
-                        DropdownMenu(
-                            expanded = sortMenuExpanded,
-                            onDismissRequest = { sortMenuExpanded = false },
-                        ) {
-                            SORT_OPTIONS.forEach { (key, label) ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = if (state.sortMode == key) "✓ $label" else label,
-                                        )
-                                    },
-                                    onClick = {
-                                        sortMenuExpanded = false
-                                        viewModel.onSortModeChanged(key)
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    IconButton(onClick = viewModel::toggleViewMode) {
-                        Icon(
-                            imageVector = if (state.isGridView) Icons.Outlined.ViewAgenda else Icons.Outlined.GridView,
-                            contentDescription = if (state.isGridView) "切换到列表视图" else "切换到网格视图",
+                        Text(
+                            text = "书架",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        LibrarySearchField(
+                            query = state.searchQuery,
+                            onQueryChange = viewModel::onSearchQueryChanged,
+                            modifier = Modifier.weight(1f),
+                        )
+                        LibraryToolbarActions(
+                            isSyncing = state.isSyncing,
+                            isGridView = state.isGridView,
+                            sortMode = state.sortMode,
+                            onSync = { viewModel.syncWebDav(context) },
+                            onSortSelected = viewModel::onSortModeChanged,
+                            onToggleViewMode = viewModel::toggleViewMode,
                         )
                     }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "书架",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        LibraryToolbarActions(
+                            isSyncing = state.isSyncing,
+                            isGridView = state.isGridView,
+                            sortMode = state.sortMode,
+                            onSync = { viewModel.syncWebDav(context) },
+                            onSortSelected = viewModel::onSortModeChanged,
+                            onToggleViewMode = viewModel::toggleViewMode,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    LibrarySearchField(
+                        query = state.searchQuery,
+                        onQueryChange = viewModel::onSearchQueryChanged,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -230,11 +212,8 @@ fun LibraryScreen(
                 ) {
                     item {
                         FilterChip(
-                            selected = state.formatFilter == null &&
-                                state.statusFilter == null &&
-                                state.groupFilter == null,
+                            selected = state.statusFilter == null && state.groupFilter == null,
                             onClick = {
-                                viewModel.onFormatFilterSelected(null)
                                 viewModel.onStatusFilterSelected(null)
                                 viewModel.onGroupFilterSelected(null)
                             },
@@ -250,17 +229,6 @@ fun LibraryScreen(
                                 )
                             },
                             label = { Text(label) },
-                        )
-                    }
-                    items(listOf("TXT", "EPUB", "PDF")) { fmt ->
-                        FilterChip(
-                            selected = state.formatFilter == fmt,
-                            onClick = {
-                                viewModel.onFormatFilterSelected(
-                                    if (state.formatFilter == fmt) null else fmt,
-                                )
-                            },
-                            label = { Text(fmt) },
                         )
                     }
                     items(state.groups) { grp ->
@@ -281,7 +249,6 @@ fun LibraryScreen(
                 if (state.books.isEmpty() && !state.isLoading) {
                     EmptyLibraryState(
                         hasActiveFilter = state.searchQuery.isNotBlank() ||
-                            state.formatFilter != null ||
                             state.statusFilter != null ||
                             state.groupFilter != null,
                         onImportClick = { importLauncher.launch(IMPORT_MIME_TYPES) },
@@ -337,6 +304,22 @@ fun LibraryScreen(
                 )
             }
         }
+
+        FloatingActionButton(
+            onClick = { importLauncher.launch(IMPORT_MIME_TYPES) },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp),
+        ) {
+            Icon(Icons.Outlined.Add, contentDescription = "导入书籍")
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        )
     }
 
     state.editingBook?.let { book ->
@@ -370,6 +353,90 @@ fun LibraryScreen(
                 error = state.previewError,
                 onOpen = { onOpenBook(book) },
                 onDismiss = viewModel::dismissPreview,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibrarySearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        placeholder = {
+            Text(
+                text = "搜索书名或作者",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(24.dp),
+        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = "搜索") },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(Icons.Outlined.Close, contentDescription = "清空搜索")
+                }
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun LibraryToolbarActions(
+    isSyncing: Boolean,
+    isGridView: Boolean,
+    sortMode: String,
+    onSync: () -> Unit,
+    onSortSelected: (String) -> Unit,
+    onToggleViewMode: () -> Unit,
+) {
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        IconButton(
+            enabled = !isSyncing,
+            onClick = onSync,
+        ) {
+            Icon(Icons.Outlined.Sync, contentDescription = "WebDAV 快速同步")
+        }
+
+        Box {
+            IconButton(onClick = { sortMenuExpanded = true }) {
+                Icon(Icons.Outlined.SwapVert, contentDescription = "排序方式")
+            }
+            DropdownMenu(
+                expanded = sortMenuExpanded,
+                onDismissRequest = { sortMenuExpanded = false },
+            ) {
+                SORT_OPTIONS.forEach { (key, label) ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (sortMode == key) "✓ $label" else label,
+                            )
+                        },
+                        onClick = {
+                            sortMenuExpanded = false
+                            onSortSelected(key)
+                        },
+                    )
+                }
+            }
+        }
+
+        IconButton(onClick = onToggleViewMode) {
+            Icon(
+                imageVector = if (isGridView) Icons.Outlined.ViewAgenda else Icons.Outlined.GridView,
+                contentDescription = if (isGridView) "切换到列表视图" else "切换到网格视图",
             )
         }
     }
