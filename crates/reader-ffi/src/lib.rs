@@ -1,6 +1,8 @@
 use reader_core::{AppCore, LibraryQuery, LibrarySort};
 use reader_model::{
-    Book, BookFormat, DeviceFormFactor, ReaderError, ReaderResult, ReadingStatus, ViewSettings,
+    AssetKind, Book, BookFormat, BookNote, BookProgress, ChineseConversionMode, CustomAsset,
+    DeviceFormFactor, HighlightStyle, NoteType, ReaderError, ReaderResult, ReadingStatus,
+    ViewSettings,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,6 +27,14 @@ impl FfiError {
 impl From<ReaderError> for FfiError {
     fn from(err: ReaderError) -> Self {
         Self::msg(err)
+    }
+}
+
+fn parse_chinese_mode(mode: &str) -> ChineseConversionMode {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "s2t" => ChineseConversionMode::S2T,
+        "t2s" => ChineseConversionMode::T2S,
+        _ => ChineseConversionMode::None,
     }
 }
 
@@ -114,6 +124,108 @@ pub struct PdfPageBitmapDto {
     pub width: u32,
     pub height: u32,
     pub rgba_bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfTextSegmentDto {
+    pub text: String,
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfPageTextDto {
+    pub full_text: String,
+    pub segments: Vec<PdfTextSegmentDto>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BookProgressDto {
+    pub book_id: String,
+    pub section_index: u32,
+    pub locator: String,
+    pub fraction: f64,
+    pub page_current: u32,
+    pub page_total: u32,
+    pub updated_at: i64,
+}
+
+impl From<BookProgress> for BookProgressDto {
+    fn from(p: BookProgress) -> Self {
+        Self {
+            book_id: p.book_id,
+            section_index: p.section_index,
+            locator: p.locator,
+            fraction: p.fraction,
+            page_current: p.page_current,
+            page_total: p.page_total,
+            updated_at: p.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BookNoteDto {
+    pub note_id: String,
+    pub book_id: String,
+    pub note_type: String,
+    pub section_index: u32,
+    pub locator: String,
+    pub quote_text: Option<String>,
+    pub note_text: Option<String>,
+    pub color: String,
+    pub style: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl From<BookNote> for BookNoteDto {
+    fn from(n: BookNote) -> Self {
+        Self {
+            note_id: n.note_id,
+            book_id: n.book_id,
+            note_type: n.note_type.as_str().to_string(),
+            section_index: n.section_index,
+            locator: n.locator,
+            quote_text: n.quote_text,
+            note_text: n.note_text,
+            color: n.color,
+            style: n.style.as_str().to_string(),
+            created_at: n.created_at,
+            updated_at: n.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct CustomAssetDto {
+    pub asset_id: String,
+    pub kind: String,
+    pub name: String,
+    pub family: Option<String>,
+    pub file_path: String,
+    pub created_at: i64,
+}
+
+impl From<CustomAsset> for CustomAssetDto {
+    fn from(a: CustomAsset) -> Self {
+        Self {
+            asset_id: a.asset_id,
+            kind: a.kind.as_str().to_string(),
+            name: a.name,
+            family: a.family,
+            file_path: a.file_path,
+            created_at: a.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TxtMetaDto {
+    pub encoding: String,
+    pub custom_regex: Option<String>,
 }
 
 #[derive(uniffi::Object)]
@@ -262,6 +374,49 @@ impl ReaderEngine {
             .await
     }
 
+    pub async fn get_txt_chapter_xhtml_with_conv(
+        &self,
+        book_id: String,
+        chapter_index: u32,
+        chinese_mode: String,
+    ) -> Result<String, FfiError> {
+        let mode = parse_chinese_mode(&chinese_mode);
+        self.blocking(move |core| {
+            core.get_txt_chapter_xhtml_converted(&book_id, chapter_index, mode)
+        })
+        .await
+    }
+
+    pub async fn get_txt_meta(&self, book_id: String) -> Result<Option<TxtMetaDto>, FfiError> {
+        let meta = self
+            .blocking(move |core| core.get_txt_meta(&book_id))
+            .await?;
+        Ok(meta.map(|(encoding, custom_regex)| TxtMetaDto {
+            encoding,
+            custom_regex,
+        }))
+    }
+
+    pub async fn set_txt_encoding(
+        &self,
+        book_id: String,
+        encoding_name: String,
+    ) -> Result<Vec<TocItemDto>, FfiError> {
+        let items = self
+            .blocking(move |core| core.set_txt_encoding(&book_id, &encoding_name))
+            .await?;
+        Ok(items
+            .into_iter()
+            .map(|t| TocItemDto {
+                index: t.index,
+                title: t.title,
+                href: t.href,
+                level: t.level,
+                page: t.page,
+            })
+            .collect())
+    }
+
     pub async fn reindex_txt_chapters(
         &self,
         book_id: String,
@@ -298,6 +453,19 @@ impl ReaderEngine {
         Ok(ResourceBytesDto { bytes, mime_type })
     }
 
+    pub async fn read_epub_resource_with_conv(
+        &self,
+        book_id: String,
+        href: String,
+        chinese_mode: String,
+    ) -> Result<ResourceBytesDto, FfiError> {
+        let mode = parse_chinese_mode(&chinese_mode);
+        let (bytes, mime_type) = self
+            .blocking(move |core| core.read_epub_resource_converted(&book_id, &href, mode))
+            .await?;
+        Ok(ResourceBytesDto { bytes, mime_type })
+    }
+
     pub async fn render_pdf_page(
         &self,
         book_id: String,
@@ -311,6 +479,30 @@ impl ReaderEngine {
             width: rendered.width,
             height: rendered.height,
             rgba_bytes: rendered.rgba,
+        })
+    }
+
+    pub async fn extract_pdf_page_text(
+        &self,
+        book_id: String,
+        page_index: u32,
+    ) -> Result<PdfPageTextDto, FfiError> {
+        let data = self
+            .blocking(move |core| core.extract_pdf_page_text(&book_id, page_index))
+            .await?;
+        Ok(PdfPageTextDto {
+            full_text: data.full_text,
+            segments: data
+                .segments
+                .into_iter()
+                .map(|s| PdfTextSegmentDto {
+                    text: s.text,
+                    left: s.left,
+                    top: s.top,
+                    right: s.right,
+                    bottom: s.bottom,
+                })
+                .collect(),
         })
     }
 
@@ -330,6 +522,70 @@ impl ReaderEngine {
                 match_offset: h.match_offset,
             })
             .collect())
+    }
+
+    pub async fn get_progress(&self, book_id: String) -> Result<Option<BookProgressDto>, FfiError> {
+        let p = self
+            .blocking(move |core| core.get_progress(&book_id))
+            .await?;
+        Ok(p.map(Into::into))
+    }
+
+    pub async fn save_progress(
+        &self,
+        book_id: String,
+        section_index: u32,
+        locator: String,
+        fraction: f64,
+        page_current: u32,
+        page_total: u32,
+    ) -> Result<BookProgressDto, FfiError> {
+        let p = self
+            .blocking(move |core| {
+                core.save_progress(
+                    &book_id,
+                    section_index,
+                    locator,
+                    fraction,
+                    page_current,
+                    page_total,
+                )
+            })
+            .await?;
+        Ok(p.into())
+    }
+
+    pub async fn list_notes(&self, book_id: String) -> Result<Vec<BookNoteDto>, FfiError> {
+        let notes = self.blocking(move |core| core.list_notes(&book_id)).await?;
+        Ok(notes.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn upsert_note(&self, note: BookNoteDto) -> Result<BookNoteDto, FfiError> {
+        let domain = BookNote {
+            note_id: note.note_id,
+            book_id: note.book_id,
+            note_type: NoteType::from_db_str(&note.note_type),
+            section_index: note.section_index,
+            locator: note.locator,
+            quote_text: note.quote_text,
+            note_text: note.note_text,
+            color: note.color,
+            style: HighlightStyle::from_db_str(&note.style),
+            created_at: note.created_at,
+            updated_at: note.updated_at,
+            deleted_at: None,
+        };
+        let saved = self.blocking(move |core| core.upsert_note(domain)).await?;
+        Ok(saved.into())
+    }
+
+    pub async fn delete_note(&self, note_id: String) -> Result<(), FfiError> {
+        self.blocking(move |core| core.delete_note(&note_id)).await
+    }
+
+    pub async fn export_notes_markdown(&self, book_id: String) -> Result<String, FfiError> {
+        self.blocking(move |core| core.export_notes_markdown(&book_id))
+            .await
     }
 
     pub fn get_view_settings_json(
@@ -352,5 +608,51 @@ impl ReaderEngine {
         let settings: ViewSettings = serde_json::from_str(&json).map_err(FfiError::msg)?;
         self.core.save_view_settings(&scope, &settings)?;
         Ok(())
+    }
+
+    pub fn has_book_view_settings(&self, book_id: String) -> Result<bool, FfiError> {
+        Ok(self.core.has_book_view_settings(&book_id)?)
+    }
+
+    pub fn clear_book_view_settings(&self, book_id: String) -> Result<(), FfiError> {
+        Ok(self.core.clear_book_view_settings(&book_id)?)
+    }
+
+    pub async fn import_custom_asset(
+        &self,
+        kind: String,
+        source_path: String,
+        display_name: String,
+    ) -> Result<CustomAssetDto, FfiError> {
+        let asset_kind = AssetKind::from_db_str(&kind);
+        let asset = self
+            .blocking(move |core| {
+                core.import_custom_asset(asset_kind, Path::new(&source_path), &display_name)
+            })
+            .await?;
+        Ok(asset.into())
+    }
+
+    pub async fn list_custom_assets(&self, kind: String) -> Result<Vec<CustomAssetDto>, FfiError> {
+        let asset_kind = AssetKind::from_db_str(&kind);
+        let items = self
+            .blocking(move |core| core.list_custom_assets(asset_kind))
+            .await?;
+        Ok(items.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn delete_custom_asset(&self, asset_id: String) -> Result<(), FfiError> {
+        self.blocking(move |core| core.delete_custom_asset(&asset_id))
+            .await
+    }
+
+    pub async fn read_custom_asset_bytes(
+        &self,
+        asset_id: String,
+    ) -> Result<ResourceBytesDto, FfiError> {
+        let (bytes, mime_type) = self
+            .blocking(move |core| core.read_custom_asset_bytes(&asset_id))
+            .await?;
+        Ok(ResourceBytesDto { bytes, mime_type })
     }
 }

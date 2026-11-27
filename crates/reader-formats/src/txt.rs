@@ -277,10 +277,23 @@ where
     Ok(())
 }
 
+pub fn is_valid_encoding_label(label: &str) -> bool {
+    Encoding::for_label(label.trim().as_bytes()).is_some()
+}
+
 pub fn index_txt_file(
     path: &Path,
     original_filename: &str,
     custom_regex: Option<&str>,
+) -> ReaderResult<TxtIndexResult> {
+    index_txt_file_with_encoding(path, original_filename, custom_regex, None)
+}
+
+pub fn index_txt_file_with_encoding(
+    path: &Path,
+    original_filename: &str,
+    custom_regex: Option<&str>,
+    encoding_override: Option<&str>,
 ) -> ReaderResult<TxtIndexResult> {
     let mut file = File::open(path)?;
     let file_len = file.metadata()?.len();
@@ -289,7 +302,11 @@ pub fn index_txt_file(
     if !sample.is_empty() {
         file.read_exact(&mut sample)?;
     }
-    let encoding = detect_txt_encoding(&sample);
+    let encoding = encoding_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|label| Encoding::for_label(label.as_bytes()))
+        .unwrap_or_else(|| detect_txt_encoding(&sample));
     let bom_len = bom_info(&sample)
         .filter(|(enc, _)| *enc == encoding)
         .map(|(_, len)| len as u64)

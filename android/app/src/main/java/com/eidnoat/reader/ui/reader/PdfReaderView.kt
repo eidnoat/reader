@@ -1,0 +1,404 @@
+package com.eidnoat.reader.ui.reader
+
+import android.graphics.Bitmap
+import android.util.LruCache
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import com.eidnoat.reader.core.ReaderCoreHolder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.reader_ffi.PdfTextSegmentDto
+import java.nio.ByteBuffer
+import kotlin.math.roundToInt
+
+private val NIGHT_SOFT_INVERT_FILTER = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            -0.90f, 0f, 0f, 0f, 238f,
+            0f, -0.90f, 0f, 0f, 232f,
+            0f, 0f, -0.90f, 0f, 224f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    ),
+)
+
+data class PdfSpread(
+    val leftPage: Int,
+    val rightPage: Int?,
+)
+
+fun buildPdfSpreads(pageCount: Int, twoPage: Boolean, keepCoverSolo: Boolean): List<PdfSpread> {
+    if (pageCount <= 0) return emptyList()
+    if (!twoPage) return List(pageCount) { PdfSpread(it, null) }
+    val out = mutableListOf<PdfSpread>()
+    var i = 0
+    if (keepCoverSolo) {
+        out.add(PdfSpread(0, null))
+        i = 1
+    }
+    while (i < pageCount) {
+        val right = if (i + 1 < pageCount) i + 1 else null
+        out.add(PdfSpread(i, right))
+        i += 2
+    }
+    return out
+}
+
+fun snapRenderWidthBucket(desiredWidthPx: Int): Int = when {
+    desiredWidthPx <= 720 -> 720
+    desiredWidthPx <= 1150 -> 1080
+    desiredWidthPx <= 1650 -> 1600
+    else -> 2200
+}
+
+@Composable
+fun PdfReaderView(
+    modifier: Modifier = Modifier,
+    bookId: String,
+    pageCount: Int,
+    currentPage: Int,
+    isContinuousScroll: Boolean,
+    isTwoPageSpread: Boolean,
+    keepCoverSolo: Boolean,
+    fitWidth: Boolean,
+    isDarkInvert: Boolean,
+    highlightQuery: String?,
+    onPageSelected: (Int) -> Unit,
+    onTap: (Float, Float) -> Unit,
+) {
+    val bitmapCache = remember(bookId) {
+        object : LruCache<String, Bitmap>(6) {}
+    }
+
+    var scale by remember(bookId) { mutableFloatStateOf(1f) }
+    var offset by remember(bookId) { mutableStateOf(Offset.Zero) }
+
+    val colorFilter = if (isDarkInvert) NIGHT_SOFT_INVERT_FILTER else null
+    val containerBg = if (isDarkInvert) Color(0xFF141414) else Color(0xFFE9E4DC)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(containerBg),
+    ) {
+        val density = LocalDensity.current
+        val viewportWidthPx = with(density) { maxWidth.roundToPx() }.coerceAtLeast(360)
+        val perPageWidthPx = if (isTwoPageSpread && !isContinuousScroll) viewportWidthPx / 2 else viewportWidthPx
+        val renderBucketPx = snapRenderWidthBucket((perPageWidthPx * scale).roundToInt())
+
+        if (isContinuousScroll) {
+            val listState = rememberLazyListState(initialFirstVisibleItemIndex = currentPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
+
+            LaunchedEffect(currentPage) {
+                if (currentPage in 0 until pageCount && listState.firstVisibleItemIndex != currentPage) {
+                    listState.scrollToItem(currentPage)
+                }
+            }
+
+            LaunchedEffect(listState) {
+                snapshotFlow { listState.firstVisibleItemIndex }
+                    .distinctUntilChanged()
+                    .collect { visiblePage ->
+                        if (visiblePage in 0 until pageCount) {
+                            onPageSelected(visiblePage)
+                        }
+                    }
+            }
+
+            LazyColumn(
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val newScale = (scale * zoom).coerceIn(1f, 3.5f)
+                            scale = newScale
+                            offset = if (newScale <= 1.01f) Offset.Zero else offset + pan
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                scale = if (scale > 1.2f) 1f else 2f
+                                offset = Offset.Zero
+                            },
+                            onTap = { pos ->
+                                onTap(
+                                    pos.x / size.width.coerceAtLeast(1).toFloat(),
+                                    pos.y / size.height.coerceAtLeast(1).toFloat(),
+                                )
+                            },
+                        )
+                    }
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offset.x,
+                        translationY = offset.y,
+                    ),
+            ) {
+                items(pageCount.coerceAtLeast(0), key = { it }) { pageIdx ->
+                    PdfSinglePageCanvas(
+                        bookId = bookId,
+                        pageIndex = pageIdx,
+                        renderWidthPx = renderBucketPx,
+                        bitmapCache = bitmapCache,
+                        fitWidth = fitWidth,
+                        colorFilter = colorFilter,
+                        highlightQuery = highlightQuery,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                    )
+                }
+            }
+        } else {
+            val spreads = remember(pageCount, isTwoPageSpread, keepCoverSolo) {
+                buildPdfSpreads(pageCount, isTwoPageSpread, keepCoverSolo)
+            }
+            val spreadIndex = remember(spreads, currentPage) {
+                spreads.indexOfFirst { it.leftPage == currentPage || it.rightPage == currentPage }
+                    .coerceAtLeast(0)
+            }
+            val activeSpread = spreads.getOrNull(spreadIndex)
+
+            LaunchedEffect(activeSpread, renderBucketPx) {
+                if (activeSpread == null) return@LaunchedEffect
+                val nextPage = (activeSpread.rightPage ?: activeSpread.leftPage) + 1
+                val prevPage = activeSpread.leftPage - 1
+                listOf(nextPage, prevPage).filter { it in 0 until pageCount }.forEach { prefetchIdx ->
+                    launch(Dispatchers.IO) {
+                        loadOrRenderPdfBitmap(bookId, prefetchIdx, renderBucketPx, bitmapCache)
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(spreadIndex) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                            scale = nextScale
+                            if (nextScale > 1.05f) {
+                                offset = Offset(
+                                    (offset.x + pan.x).coerceIn(-size.width * 1.2f, size.width * 1.2f),
+                                    (offset.y + pan.y).coerceIn(-size.height * 1.2f, size.height * 1.2f),
+                                )
+                            } else {
+                                offset = Offset.Zero
+                            }
+                        }
+                    }
+                    .pointerInput(currentPage, pageCount) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                scale = if (scale > 1.2f) 1f else 2f
+                                offset = Offset.Zero
+                            },
+                            onTap = { pos ->
+                                val nx = pos.x / size.width.coerceAtLeast(1).toFloat()
+                                val ny = pos.y / size.height.coerceAtLeast(1).toFloat()
+                                if (scale <= 1.05f) {
+                                    onTap(nx, ny)
+                                } else {
+                                    onTap(0.5f, ny)
+                                }
+                            },
+                        )
+                    }
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offset.x,
+                        translationY = offset.y,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (activeSpread == null) {
+                    Text("无可渲染 PDF 页面", style = MaterialTheme.typography.bodyMedium)
+                } else if (activeSpread.rightPage != null) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PdfSinglePageCanvas(
+                            bookId = bookId,
+                            pageIndex = activeSpread.leftPage,
+                            renderWidthPx = renderBucketPx,
+                            bitmapCache = bitmapCache,
+                            fitWidth = fitWidth,
+                            colorFilter = colorFilter,
+                            highlightQuery = highlightQuery,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                        PdfSinglePageCanvas(
+                            bookId = bookId,
+                            pageIndex = activeSpread.rightPage,
+                            renderWidthPx = renderBucketPx,
+                            bitmapCache = bitmapCache,
+                            fitWidth = fitWidth,
+                            colorFilter = colorFilter,
+                            highlightQuery = highlightQuery,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                    }
+                } else {
+                    PdfSinglePageCanvas(
+                        bookId = bookId,
+                        pageIndex = activeSpread.leftPage,
+                        renderWidthPx = renderBucketPx,
+                        bitmapCache = bitmapCache,
+                        fitWidth = fitWidth,
+                        colorFilter = colorFilter,
+                        highlightQuery = highlightQuery,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PdfSinglePageCanvas(
+    bookId: String,
+    pageIndex: Int,
+    renderWidthPx: Int,
+    bitmapCache: LruCache<String, Bitmap>,
+    fitWidth: Boolean,
+    colorFilter: ColorFilter?,
+    highlightQuery: String?,
+    modifier: Modifier = Modifier,
+) {
+    val bitmap by produceState<Bitmap?>(initialValue = bitmapCache.get("$pageIndex@$renderWidthPx"), bookId, pageIndex, renderWidthPx) {
+        value = loadOrRenderPdfBitmap(bookId, pageIndex, renderWidthPx, bitmapCache)
+    }
+
+    val searchSegments by produceState<List<PdfTextSegmentDto>>(initialValue = emptyList(), bookId, pageIndex, highlightQuery) {
+        val q = highlightQuery?.trim().orEmpty()
+        value = if (q.isEmpty()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    ReaderCoreHolder.engine()
+                        .extractPdfPageText(bookId, pageIndex.toUInt())
+                        .segments
+                        .filter { it.text.contains(q, ignoreCase = true) }
+                }.getOrDefault(emptyList())
+            }
+        }
+    }
+
+    val aspect = bitmap?.let { if (it.height > 0) it.width.toFloat() / it.height.toFloat() else 0.7f } ?: 0.7f
+    Box(
+        modifier = modifier.aspectRatio(aspect),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = bitmap
+        if (bmp == null) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator()
+                Text(
+                    text = "第 ${pageIndex + 1} 页渲染中...",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        } else {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "PDF 第 ${pageIndex + 1} 页",
+                contentScale = if (fitWidth) ContentScale.FillWidth else ContentScale.Fit,
+                colorFilter = colorFilter,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (searchSegments.isNotEmpty()) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    searchSegments.forEach { seg ->
+                        val left = seg.left.coerceIn(0f, 1f) * size.width
+                        val top = seg.top.coerceIn(0f, 1f) * size.height
+                        val right = seg.right.coerceIn(0f, 1f) * size.width
+                        val bottom = seg.bottom.coerceIn(0f, 1f) * size.height
+                        if (right > left && bottom > top) {
+                            drawRect(
+                                color = Color(0x66FF7F00),
+                                topLeft = Offset(left, top),
+                                size = Size(right - left, bottom - top),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private suspend fun loadOrRenderPdfBitmap(
+    bookId: String,
+    pageIndex: Int,
+    widthPx: Int,
+    cache: LruCache<String, Bitmap>,
+): Bitmap? {
+    val key = "$pageIndex@$widthPx"
+    cache.get(key)?.let { return it }
+    return withContext(Dispatchers.IO) {
+        runCatching {
+            val dto = ReaderCoreHolder.engine().renderPdfPage(bookId, pageIndex.toUInt(), widthPx.toUInt())
+            val w = dto.width.toInt()
+            val h = dto.height.toInt()
+            if (w <= 0 || h <= 0 || dto.rgbaBytes.size < w * h * 4) return@runCatching null
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+                copyPixelsFromBuffer(ByteBuffer.wrap(dto.rgbaBytes, 0, w * h * 4))
+            }.also { cache.put(key, it) }
+        }.getOrNull()
+    }
+}

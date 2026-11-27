@@ -1,6 +1,7 @@
 package com.eidnoat.reader.ui
 
 import android.net.Uri
+import android.view.KeyEvent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,8 +44,10 @@ import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.adaptive.rememberDeviceLayoutClass
 import com.eidnoat.reader.ui.library.LibraryScreen
+import com.eidnoat.reader.ui.reader.ReaderScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import uniffi.reader_ffi.BookSummaryDto
 import uniffi.reader_ffi.CoreHealthDto
 
 enum class RootTab(
@@ -60,27 +64,47 @@ enum class RootTab(
 fun ReaderRoot(
     incomingUri: Uri? = null,
     onIncomingUriConsumed: () -> Unit = {},
+    onRegisterVolumeKeyHandler: ((KeyEvent) -> Boolean) -> Unit = {},
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(RootTab.Library) }
+    var activeBook by remember { mutableStateOf<BookSummaryDto?>(null) }
+    var libraryRefreshSignal by remember { mutableIntStateOf(0) }
     var coreHealth by remember { mutableStateOf<CoreHealthDto?>(null) }
     var coreError by remember { mutableStateOf<String?>(null) }
     val layoutClass = rememberDeviceLayoutClass()
 
-    LaunchedEffect(selectedTab) {
-        withContext(Dispatchers.IO) {
-            runCatching { ReaderCoreHolder.healthCheck() }
-                .onSuccess {
-                    coreHealth = it
-                    coreError = null
-                }
-                .onFailure { coreError = it.message ?: "Rust core init failed" }
+    LaunchedEffect(selectedTab, activeBook) {
+        if (activeBook == null) {
+            withContext(Dispatchers.IO) {
+                runCatching { ReaderCoreHolder.healthCheck() }
+                    .onSuccess {
+                        coreHealth = it
+                        coreError = null
+                    }
+                    .onFailure { coreError = it.message ?: "Rust core init failed" }
+            }
         }
     }
 
     LaunchedEffect(incomingUri) {
         if (incomingUri != null) {
+            activeBook = null
             selectedTab = RootTab.Library
         }
+    }
+
+    val openingBook = activeBook
+    if (openingBook != null) {
+        ReaderScreen(
+            book = openingBook,
+            layoutClass = layoutClass,
+            onRegisterVolumeKeyHandler = onRegisterVolumeKeyHandler,
+            onBack = {
+                activeBook = null
+                libraryRefreshSignal += 1
+            },
+        )
+        return
     }
 
     NavigationSuiteScaffold(
@@ -123,6 +147,8 @@ fun ReaderRoot(
                     layoutClass = layoutClass,
                     incomingUri = incomingUri,
                     onIncomingUriConsumed = onIncomingUriConsumed,
+                    onOpenBook = { activeBook = it },
+                    refreshSignal = libraryRefreshSignal,
                 )
                 RootTab.WebDav -> PlaceholderTabScreen(
                     modifier = Modifier.padding(innerPadding),

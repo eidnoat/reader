@@ -38,6 +38,7 @@ tracing = "0.1"
 uniffi = { version = "0.29", features = ["tokio"] }
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
+zhconv = "0.4"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [profile.release]

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapVert
@@ -85,6 +86,8 @@ fun LibraryScreen(
     layoutClass: DeviceLayoutClass,
     incomingUri: Uri? = null,
     onIncomingUriConsumed: () -> Unit = {},
+    onOpenBook: (BookSummaryDto) -> Unit = {},
+    refreshSignal: Int = 0,
     viewModel: LibraryViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -97,6 +100,12 @@ fun LibraryScreen(
     ) { uris ->
         if (uris.isNotEmpty()) {
             viewModel.importUris(context, uris)
+        }
+    }
+
+    LaunchedEffect(refreshSignal) {
+        if (refreshSignal > 0) {
+            viewModel.refreshLibrary()
         }
     }
 
@@ -248,7 +257,8 @@ fun LibraryScreen(
                     items(state.books, key = { it.bookId }) { book ->
                         BookGridItem(
                             book = book,
-                            onOpen = { viewModel.openPreview(book) },
+                            onOpen = { onOpenBook(book) },
+                            onDetails = { viewModel.openPreview(book) },
                             onEdit = { viewModel.startEditBook(book) },
                             onDelete = { viewModel.startDeleteBook(book) },
                         )
@@ -262,7 +272,8 @@ fun LibraryScreen(
                     items(state.books, key = { it.bookId }) { book ->
                         BookListItem(
                             book = book,
-                            onOpen = { viewModel.openPreview(book) },
+                            onOpen = { onOpenBook(book) },
+                            onDetails = { viewModel.openPreview(book) },
                             onEdit = { viewModel.startEditBook(book) },
                             onDelete = { viewModel.startDeleteBook(book) },
                         )
@@ -308,6 +319,7 @@ fun LibraryScreen(
 private fun BookGridItem(
     book: BookSummaryDto,
     onOpen: () -> Unit,
+    onDetails: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -338,7 +350,7 @@ private fun BookGridItem(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                BookActionsMenu(onEdit = onEdit, onDelete = onDelete)
+                BookActionsMenu(onDetails = onDetails, onEdit = onEdit, onDelete = onDelete)
             }
             if (book.progressFraction > 0.0) {
                 Spacer(Modifier.height(4.dp))
@@ -355,6 +367,7 @@ private fun BookGridItem(
 private fun BookListItem(
     book: BookSummaryDto,
     onOpen: () -> Unit,
+    onDetails: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -403,13 +416,14 @@ private fun BookListItem(
                     )
                 }
             }
-            BookActionsMenu(onEdit = onEdit, onDelete = onDelete)
+            BookActionsMenu(onDetails = onDetails, onEdit = onEdit, onDelete = onDelete)
         }
     }
 }
 
 @Composable
 private fun BookActionsMenu(
+    onDetails: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -429,6 +443,14 @@ private fun BookActionsMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
+            DropdownMenuItem(
+                leadingIcon = { Icon(Icons.Outlined.MenuBook, contentDescription = null) },
+                text = { Text("书籍详情与目录") },
+                onClick = {
+                    expanded = false
+                    onDetails()
+                },
+            )
             DropdownMenuItem(
                 leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                 text = { Text("编辑信息") },

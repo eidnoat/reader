@@ -831,6 +831,75 @@ impl Storage {
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         Ok(())
     }
+
+    pub fn soft_delete_note(&self, note_id: &str, now_ms: i64) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE book_notes SET deleted_at = ?2, updated_at = ?2 WHERE note_id = ?1",
+            params![note_id, now_ms],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn has_book_view_settings(&self, book_id: &str) -> ReaderResult<bool> {
+        let conn = self.lock()?;
+        let scope = format!("book:{book_id}");
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM view_settings WHERE scope = ?1 LIMIT 1",
+                params![scope],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(exists.is_some())
+    }
+
+    pub fn get_custom_asset(&self, asset_id: &str) -> ReaderResult<Option<CustomAsset>> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT asset_id, kind, name, family, file_path, created_at FROM custom_assets WHERE asset_id = ?1",
+            params![asset_id],
+            |row| {
+                Ok(CustomAsset {
+                    asset_id: row.get(0)?,
+                    kind: AssetKind::from_db_str(&row.get::<_, String>(1)?),
+                    name: row.get(2)?,
+                    family: row.get(3)?,
+                    file_path: row.get(4)?,
+                    created_at: row.get(5)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| ReaderError::Storage(e.to_string()))
+    }
+
+    pub fn delete_custom_asset(&self, asset_id: &str) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM custom_assets WHERE asset_id = ?1",
+            params![asset_id],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn update_book_reading_status(
+        &self,
+        book_id: &str,
+        status: ReadingStatus,
+        now_ms: i64,
+    ) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE books SET reading_status = ?2, status_updated_at = ?3, updated_at = MAX(updated_at, ?3) WHERE book_id = ?1",
+            params![book_id, status.as_str(), now_ms],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
 }
 
 fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {

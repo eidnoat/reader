@@ -3,6 +3,7 @@ package com.eidnoat.reader
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,6 +16,7 @@ import com.eidnoat.reader.ui.theme.ReaderTheme
 
 class MainActivity : ComponentActivity() {
     private var incomingUri by mutableStateOf<Uri?>(null)
+    private var volumeKeyHandler: (KeyEvent) -> Boolean = { false }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -26,6 +28,7 @@ class MainActivity : ComponentActivity() {
                 ReaderRoot(
                     incomingUri = incomingUri,
                     onIncomingUriConsumed = { incomingUri = null },
+                    onRegisterVolumeKeyHandler = { volumeKeyHandler = it },
                 )
             }
         }
@@ -35,6 +38,15 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         extractViewUri(intent)?.let { incomingUri = it }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if ((event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) &&
+            volumeKeyHandler(event)
+        ) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun extractViewUri(intent: Intent?): Uri? {

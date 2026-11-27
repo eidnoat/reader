@@ -1,0 +1,469 @@
+package com.eidnoat.reader.ui.reader
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import com.eidnoat.reader.core.ReaderCoreHolder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+import uniffi.reader_ffi.BookNoteDto
+import java.io.ByteArrayInputStream
+import java.lang.ref.WeakReference
+
+private const val LOCAL_HOST = "reader.local"
+
+data class SelectionPayload(
+    val quote: String,
+    val startChar: Int,
+    val endChar: Int,
+)
+
+class ReflowWebController {
+    private var webViewRef: WeakReference<WebView>? = null
+    internal var bridgeReady: Boolean = false
+
+    internal fun attach(webView: WebView) {
+        webViewRef = WeakReference(webView)
+    }
+
+    internal fun detach() {
+        webViewRef = null
+        bridgeReady = false
+    }
+
+    fun nextPage() {
+        eval("window.ReaderBridge && window.ReaderBridge.nextPage()")
+    }
+
+    fun prevPage() {
+        eval("window.ReaderBridge && window.ReaderBridge.prevPage()")
+    }
+
+    fun goToLastPage() {
+        eval("window.ReaderBridge && window.ReaderBridge.goToLastPage()")
+    }
+
+    fun goToFraction(fraction: Double) {
+        eval("window.ReaderBridge && window.ReaderBridge.goToFraction($fraction)")
+    }
+
+    fun goToAnchor(locator: String) {
+        val quoted = JSONObject.quote(locator)
+        eval("window.ReaderBridge && window.ReaderBridge.goToAnchor($quoted)")
+    }
+
+    fun applySettingsJson(configJson: String) {
+        val quoted = JSONObject.quote(configJson)
+        eval("window.ReaderBridge && window.ReaderBridge.applySettings($quoted)")
+    }
+
+    fun renderHighlights(notes: List<BookNoteDto>) {
+        val arr = JSONArray()
+        notes.forEach { n ->
+            if (n.locator.startsWith("range:")) {
+                arr.put(
+                    JSONObject().apply {
+                        put("noteId", n.noteId)
+                        put("locator", n.locator)
+                        put("color", n.color)
+                        put("style", n.style)
+                    },
+                )
+            }
+        }
+        val quoted = JSONObject.quote(arr.toString())
+        eval("window.ReaderBridge && window.ReaderBridge.renderHighlights($quoted)")
+    }
+
+    fun scrollToSearchQuery(query: String) {
+        val quoted = JSONObject.quote(query)
+        eval("window.ReaderBridge && window.ReaderBridge.scrollToSearchQuery($quoted)")
+    }
+
+    fun extractSelection(onResult: (SelectionPayload?) -> Unit) {
+        val wv = webViewRef?.get() ?: return onResult(null)
+        wv.evaluateJavascript("window.ReaderBridge ? window.ReaderBridge.getSelectionJson() : ''") { raw ->
+            val payload = runCatching {
+                val jsonStr = (JSONTokener(raw ?: "null").nextValue() as? String)?.trim()
+                if (jsonStr.isNullOrEmpty()) return@runCatching null
+                val obj = JSONObject(jsonStr)
+                val quote = obj.optString("quote").trim()
+                if (quote.isEmpty()) return@runCatching null
+                SelectionPayload(
+                    quote = quote,
+                    startChar = obj.optInt("startChar", 0),
+                    endChar = obj.optInt("endChar", 0),
+                )
+            }.getOrNull()
+            onResult(payload)
+        }
+    }
+
+    fun clearSelection() {
+        eval("window.ReaderBridge && window.ReaderBridge.clearSelection()")
+    }
+
+    private fun eval(script: String) {
+        val wv = webViewRef?.get() ?: return
+        wv.post { wv.evaluateJavascript(script, null) }
+    }
+}
+
+private class NativeJsCallbacks(
+    private val mainHandler: Handler,
+    private val onReady: () -> Unit,
+    private val onTap: (Float, Float) -> Unit,
+    private val onChapterBoundary: (Int) -> Unit,
+    private val onPositionChanged: (Int, Int, Double, String) -> Unit,
+    private val onSelectionChanged: (Boolean) -> Unit,
+    private val onHighlightTap: (String) -> Unit,
+    private val onImageTap: (String) -> Unit,
+    private val onFootnoteTap: (String, String) -> Unit,
+    private val onInternalLink: (String) -> Unit,
+) {
+    @JavascriptInterface
+    fun onBridgeReady() {
+        mainHandler.post(onReady)
+    }
+
+    @JavascriptInterface
+    fun onTap(normX: Double, normY: Double) {
+        mainHandler.post { onTap(normX.toFloat(), normY.toFloat()) }
+    }
+
+    @JavascriptInterface
+    fun onChapterBoundary(dir: Int) {
+        mainHandler.post { onChapterBoundary(dir) }
+    }
+
+    @JavascriptInterface
+    fun onPositionChanged(pageCur: Int, pageTotal: Int, fraction: Double, locator: String) {
+        mainHandler.post { onPositionChanged(pageCur, pageTotal, fraction, locator) }
+    }
+
+    @JavascriptInterface
+    fun onSelectionChanged(hasSelection: Boolean) {
+        mainHandler.post { onSelectionChanged(hasSelection) }
+    }
+
+    @JavascriptInterface
+    fun onHighlightTap(noteId: String) {
+        mainHandler.post { onHighlightTap(noteId) }
+    }
+
+    @JavascriptInterface
+    fun onImageTap(src: String) {
+        mainHandler.post { onImageTap(src) }
+    }
+
+    @JavascriptInterface
+    fun onFootnoteTap(label: String, text: String) {
+        mainHandler.post { onFootnoteTap(label, text) }
+    }
+
+    @JavascriptInterface
+    fun onInternalLink(href: String) {
+        mainHandler.post { onInternalLink(href) }
+    }
+}
+
+private fun wrapTxtXhtml(title: String, articleXhtml: String): String =
+    """<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<title>${title.replace("<", "&lt;")}</title>
+<link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>
+</head>
+<body>
+$articleXhtml
+<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>
+</body>
+</html>"""
+
+private fun injectBridgeIntoEpubHtml(rawHtml: String): String {
+    val cssTag = """<link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>"""
+    val jsTag = """<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>"""
+    var html = rawHtml
+    val headClose = Regex("</head>", RegexOption.IGNORE_CASE).find(html)
+    html = if (headClose != null) {
+        html.substring(0, headClose.range.first) + cssTag + html.substring(headClose.range.first)
+    } else {
+        cssTag + html
+    }
+    val bodyClose = Regex("</body>", RegexOption.IGNORE_CASE).find(html)
+    html = if (bodyClose != null) {
+        html.substring(0, bodyClose.range.first) + jsTag + html.substring(bodyClose.range.first)
+    } else {
+        html + jsTag
+    }
+    return html
+}
+
+private fun localResponse(mime: String, bytes: ByteArray): WebResourceResponse {
+    val resp = WebResourceResponse(mime, "utf-8", ByteArrayInputStream(bytes))
+    resp.responseHeaders = mapOf(
+        "Access-Control-Allow-Origin" to "https://$LOCAL_HOST",
+        "Cache-Control" to "no-store",
+    )
+    return resp
+}
+
+private fun interceptLocalRequest(
+    context: Context,
+    request: WebResourceRequest,
+    bookId: String,
+    bookTitle: String,
+    chineseModeProvider: () -> String,
+): WebResourceResponse? {
+    val url = request.url
+    if (url.host != LOCAL_HOST) {
+        // Block external network requests from untrusted book HTML.
+        return WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            403,
+            "Blocked",
+            emptyMap(),
+            ByteArrayInputStream(ByteArray(0)),
+        )
+    }
+    val path = url.path.orEmpty()
+    return runCatching {
+        val appCtx = context.applicationContext
+        val engine = ReaderCoreHolder.engine()
+        when {
+            path == "/bridge/bridge.css" -> {
+                val bytes = appCtx.assets.open("reader_bridge/bridge.css").use { it.readBytes() }
+                localResponse("text/css", bytes)
+            }
+            path == "/bridge/bridge.js" -> {
+                val bytes = appCtx.assets.open("reader_bridge/bridge.js").use { it.readBytes() }
+                localResponse("application/javascript", bytes)
+            }
+            path.startsWith("/assets/font/") || path.startsWith("/assets/texture/") -> {
+                val assetId = path.substringAfterLast('/')
+                val res = runBlocking(Dispatchers.IO) { engine.readCustomAssetBytes(assetId) }
+                localResponse(res.mimeType, res.bytes)
+            }
+            path.startsWith("/book/$bookId/txt/") -> {
+                val idxStr = path.removePrefix("/book/$bookId/txt/").removeSuffix(".html")
+                val chapterIdx = idxStr.toUIntOrNull() ?: 0u
+                val conv = chineseModeProvider()
+                val article = runBlocking(Dispatchers.IO) {
+                    engine.getTxtChapterXhtmlWithConv(bookId, chapterIdx, conv)
+                }
+                localResponse("text/html", wrapTxtXhtml(bookTitle, article).toByteArray(Charsets.UTF_8))
+            }
+            path.startsWith("/book/$bookId/epub/") -> {
+                val relHref = Uri.decode(path.removePrefix("/book/$bookId/epub/"))
+                val conv = chineseModeProvider()
+                val res = runBlocking(Dispatchers.IO) {
+                    engine.readEpubResourceWithConv(bookId, relHref, conv)
+                }
+                val isHtmlDoc = res.mimeType == "application/xhtml+xml" || res.mimeType == "text/html"
+                if (isHtmlDoc && (request.isForMainFrame || url.getQueryParameter("reader_frame") == "1")) {
+                    val injected = injectBridgeIntoEpubHtml(res.bytes.toString(Charsets.UTF_8))
+                    localResponse("text/html", injected.toByteArray(Charsets.UTF_8))
+                } else {
+                    localResponse(res.mimeType, res.bytes)
+                }
+            }
+            else -> WebResourceResponse(
+                "text/plain",
+                "utf-8",
+                404,
+                "Not Found",
+                emptyMap(),
+                ByteArrayInputStream(ByteArray(0)),
+            )
+        }
+    }.getOrElse { err ->
+        val msg = "<html><body><pre>${err.message}</pre></body></html>".toByteArray(Charsets.UTF_8)
+        localResponse("text/html", msg)
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun ReflowReaderView(
+    modifier: Modifier = Modifier,
+    controller: ReflowWebController,
+    bookId: String,
+    bookTitle: String,
+    format: String,
+    sectionIndex: Int,
+    epubChapterHref: String?,
+    chineseConversion: String,
+    contentRevision: Int,
+    configJson: String,
+    pendingAnchor: String?,
+    pendingSearchQuery: String?,
+    notes: List<BookNoteDto>,
+    onAnchorApplied: () -> Unit,
+    onSearchHighlightApplied: () -> Unit,
+    onTap: (Float, Float) -> Unit,
+    onChapterBoundary: (Int) -> Unit,
+    onPositionChanged: (Int, Int, Double, String) -> Unit,
+    onSelectionChanged: (Boolean) -> Unit,
+    onHighlightTap: (String) -> Unit,
+    onImageTap: (String) -> Unit,
+    onFootnoteTap: (String, String) -> Unit,
+    onInternalLink: (String) -> Unit,
+) {
+    val latestConv by rememberUpdatedState(chineseConversion)
+    val latestConfig by rememberUpdatedState(configJson)
+    val latestNotes by rememberUpdatedState(notes)
+    val latestAnchor by rememberUpdatedState(pendingAnchor)
+    val latestSearch by rememberUpdatedState(pendingSearchQuery)
+
+    val latestOnTap by rememberUpdatedState(onTap)
+    val latestOnBoundary by rememberUpdatedState(onChapterBoundary)
+    val latestOnPosition by rememberUpdatedState(onPositionChanged)
+    val latestOnSelection by rememberUpdatedState(onSelectionChanged)
+    val latestOnHighlightTap by rememberUpdatedState(onHighlightTap)
+    val latestOnImageTap by rememberUpdatedState(onImageTap)
+    val latestOnFootnoteTap by rememberUpdatedState(onFootnoteTap)
+    val latestOnInternalLink by rememberUpdatedState(onInternalLink)
+    val latestOnAnchorApplied by rememberUpdatedState(onAnchorApplied)
+    val latestOnSearchApplied by rememberUpdatedState(onSearchHighlightApplied)
+
+    var lastLoadedKey by remember { mutableStateOf("") }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    val targetUrl = remember(bookId, format, sectionIndex, epubChapterHref, chineseConversion, contentRevision) {
+        if (format.equals("TXT", ignoreCase = true)) {
+            "https://$LOCAL_HOST/book/$bookId/txt/$sectionIndex.html?rev=$contentRevision&conv=$chineseConversion"
+        } else {
+            val href = epubChapterHref ?: ""
+            "https://$LOCAL_HOST/book/$bookId/epub/${Uri.encode(href, "/")}?reader_frame=1&conv=$chineseConversion"
+        }
+    }
+
+    LaunchedEffect(configJson) {
+        if (controller.bridgeReady) {
+            controller.applySettingsJson(configJson)
+        }
+    }
+
+    LaunchedEffect(notes) {
+        if (controller.bridgeReady) {
+            controller.renderHighlights(notes)
+        }
+    }
+
+    LaunchedEffect(pendingSearchQuery) {
+        val q = pendingSearchQuery
+        if (controller.bridgeReady && !q.isNullOrBlank()) {
+            controller.scrollToSearchQuery(q)
+            latestOnSearchApplied()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { controller.detach() }
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            WebView(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                setBackgroundColor(Color.TRANSPARENT)
+                isVerticalScrollBarEnabled = false
+                isHorizontalScrollBarEnabled = false
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = false
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    builtInZoomControls = false
+                    displayZoomControls = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    textZoom = 100
+                }
+                val bridgeObj = NativeJsCallbacks(
+                    mainHandler = mainHandler,
+                    onReady = {
+                        controller.bridgeReady = true
+                        controller.applySettingsJson(latestConfig)
+                        controller.renderHighlights(latestNotes)
+                        val anchor = latestAnchor
+                        when {
+                            anchor == "__LAST__" -> {
+                                controller.goToLastPage()
+                                latestOnAnchorApplied()
+                            }
+                            !anchor.isNullOrEmpty() -> {
+                                controller.goToAnchor(anchor)
+                                latestOnAnchorApplied()
+                            }
+                        }
+                        val q = latestSearch
+                        if (!q.isNullOrBlank()) {
+                            controller.scrollToSearchQuery(q)
+                            latestOnSearchApplied()
+                        }
+                    },
+                    onTap = { x, y -> latestOnTap(x, y) },
+                    onChapterBoundary = { dir -> latestOnBoundary(dir) },
+                    onPositionChanged = { c, t, f, l -> latestOnPosition(c, t, f, l) },
+                    onSelectionChanged = { has -> latestOnSelection(has) },
+                    onHighlightTap = { id -> latestOnHighlightTap(id) },
+                    onImageTap = { src -> latestOnImageTap(src) },
+                    onFootnoteTap = { lbl, txt -> latestOnFootnoteTap(lbl, txt) },
+                    onInternalLink = { href -> latestOnInternalLink(href) },
+                )
+                addJavascriptInterface(bridgeObj, "AndroidReaderBridge")
+                webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest,
+                    ): WebResourceResponse? = interceptLocalRequest(
+                        context = ctx,
+                        request = request,
+                        bookId = bookId,
+                        bookTitle = bookTitle,
+                        chineseModeProvider = { latestConv },
+                    )
+                }
+                controller.attach(this)
+            }
+        },
+        update = { webView ->
+            if (lastLoadedKey != targetUrl && (!format.equals("EPUB", ignoreCase = true) || epubChapterHref != null)) {
+                lastLoadedKey = targetUrl
+                controller.bridgeReady = false
+                webView.loadUrl(targetUrl)
+            }
+        },
+    )
+}

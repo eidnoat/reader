@@ -1,0 +1,558 @@
+package com.eidnoat.reader.ui.reader
+
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.IosShare
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.eidnoat.reader.core.ReaderCoreHolder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import uniffi.reader_ffi.BookNoteDto
+import uniffi.reader_ffi.SearchHitDto
+import uniffi.reader_ffi.TocItemDto
+
+val HIGHLIGHT_COLORS = listOf(
+    "yellow" to Color(0xFFFFD54F),
+    "green" to Color(0xFF81C784),
+    "blue" to Color(0xFF64B5F6),
+    "pink" to Color(0xFFF06292),
+    "purple" to Color(0xFFBA68C8),
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReaderTocSheet(
+    toc: List<TocItemDto>,
+    currentSectionIndex: Int,
+    isPdf: Boolean,
+    currentPdfPage: Int,
+    onSelect: (TocItemDto) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            Text(
+                text = "目录 (${toc.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(10.dp))
+            if (toc.isEmpty()) {
+                Text("暂无目录条目", style = MaterialTheme.typography.bodySmall)
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 460.dp)) {
+                    items(toc, key = { "${it.index}:${it.href}" }) { item ->
+                        val isCurrent = if (isPdf) {
+                            item.page?.toInt() == currentPdfPage
+                        } else {
+                            item.page?.toInt() == currentSectionIndex || item.index.toInt() == currentSectionIndex
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(item) }
+                                .padding(
+                                    start = (item.level.toInt() * 14).dp,
+                                    top = 10.dp,
+                                    bottom = 10.dp,
+                                ),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            item.page?.let { p ->
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (isPdf) "p.${p + 1u}" else "#${p + 1u}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReaderSearchSheet(
+    query: String,
+    results: List<SearchHitDto>,
+    isSearching: Boolean,
+    isPdf: Boolean,
+    toc: List<TocItemDto>,
+    onQueryChange: (String) -> Unit,
+    onSelectHit: (SearchHitDto) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "书内全文搜索",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = { Text("输入关键词...") },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "清空")
+                        }
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (isSearching) {
+                Box(modifier = Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else if (query.isNotBlank() && results.isEmpty()) {
+                Text("未找到匹配内容", style = MaterialTheme.typography.bodySmall)
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                    items(results) { hit ->
+                        val secTitle = if (isPdf) {
+                            "第 ${hit.sectionIndex + 1u} 页"
+                        } else {
+                            toc.firstOrNull { it.index == hit.sectionIndex }?.title
+                                ?: "第 ${hit.sectionIndex + 1u} 节"
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectHit(hit) }
+                                .padding(vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = secTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = hit.snippet,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReaderNotesSheet(
+    notes: List<BookNoteDto>,
+    toc: List<TocItemDto>,
+    isPdf: Boolean,
+    onJump: (BookNoteDto) -> Unit,
+    onDelete: (BookNoteDto) -> Unit,
+    onExportMarkdown: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "书签与笔记 (${notes.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                TextButton(onClick = onExportMarkdown, enabled = notes.isNotEmpty()) {
+                    Icon(Icons.Outlined.IosShare, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("导出 Markdown")
+                }
+            }
+            if (notes.isEmpty()) {
+                Text("长按正文可选中划线或记录想法，点击右上角可添加书签。", style = MaterialTheme.typography.bodySmall)
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 440.dp)) {
+                    items(notes, key = { it.noteId }) { note ->
+                        val secTitle = if (isPdf) {
+                            "第 ${note.sectionIndex + 1u} 页"
+                        } else {
+                            toc.firstOrNull { it.index == note.sectionIndex }?.title
+                                ?: "第 ${note.sectionIndex + 1u} 节"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onJump(note) }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = if (note.noteType == "bookmark") "书签 · $secTitle" else secTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                note.quoteText?.let { q ->
+                                    Text(
+                                        text = q,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                note.noteText?.let { body ->
+                                    Text(
+                                        text = "笔记：$body",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { onDelete(note) }) {
+                                Icon(Icons.Outlined.Delete, contentDescription = "删除")
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SelectionActionPill(
+    onHighlightColor: (String, String) -> Unit,
+    onAddNote: () -> Unit,
+    onCopy: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var underlineMode by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        tonalElevation = 6.dp,
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HIGHLIGHT_COLORS.forEach { (id, color) ->
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(color)
+                        .clickable { onHighlightColor(id, if (underlineMode) "underline" else "highlight") },
+                )
+            }
+            FilterChip(
+                selected = underlineMode,
+                onClick = { underlineMode = !underlineMode },
+                label = { Text("下划线") },
+            )
+            IconButton(onClick = onAddNote, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Outlined.EditNote, contentDescription = "写笔记")
+            }
+            IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Outlined.ContentCopy, contentDescription = "复制")
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Outlined.Close, contentDescription = "取消选择")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun NoteEditorDialog(
+    quote: String?,
+    existingNote: BookNoteDto?,
+    onDismiss: () -> Unit,
+    onSave: (color: String, style: String, noteText: String?) -> Unit,
+    onDeleteExisting: (() -> Unit)?,
+) {
+    var noteText by remember(existingNote?.noteId) { mutableStateOf(existingNote?.noteText.orEmpty()) }
+    var color by remember(existingNote?.noteId) { mutableStateOf(existingNote?.color ?: "yellow") }
+    var style by remember(existingNote?.noteId) { mutableStateOf(existingNote?.style ?: "highlight") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existingNote == null) "新建批注" else "编辑批注") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val qText = existingNote?.quoteText ?: quote
+                if (!qText.isNullOrBlank()) {
+                    Text(
+                        text = qText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    label = { Text("笔记内容（可选）") },
+                    minLines = 2,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HIGHLIGHT_COLORS.forEach { (id, c) ->
+                        Box(
+                            modifier = Modifier
+                                .size(if (color == id) 28.dp else 22.dp)
+                                .clip(CircleShape)
+                                .background(c)
+                                .clickable { color = id },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = style == "highlight",
+                        onClick = { style = "highlight" },
+                        label = { Text("背景高亮") },
+                    )
+                    FilterChip(
+                        selected = style == "underline",
+                        onClick = { style = "underline" },
+                        label = { Text("下划线") },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(color, style, noteText) }) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            Row {
+                if (onDeleteExisting != null) {
+                    TextButton(onClick = onDeleteExisting) {
+                        Text("删除", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("取消")
+                }
+            }
+        },
+    )
+}
+
+@Composable
+fun FootnoteDialog(
+    title: String,
+    body: String,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title.ifBlank { "脚注" }) },
+        text = { Text(body, style = MaterialTheme.typography.bodyMedium) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+@Composable
+fun PdfPageTextDialog(
+    text: String,
+    onCopy: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("本页提取文字") },
+        text = {
+            SelectionContainer {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+            }
+        },
+        confirmButton = { Button(onClick = onCopy) { Text("全部复制") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+@Composable
+fun EpubImageLightboxDialog(
+    imageUrl: String,
+    bookId: String,
+    onDismiss: () -> Unit,
+) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, imageUrl, bookId) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = Uri.parse(imageUrl)
+                val path = uri.path.orEmpty()
+                val prefix = "/book/$bookId/epub/"
+                if (path.startsWith(prefix)) {
+                    val href = Uri.decode(path.removePrefix(prefix))
+                    val res = ReaderCoreHolder.engine().readEpubResource(bookId, href)
+                    BitmapFactory.decodeByteArray(res.bytes, 0, res.bytes.size)
+                } else {
+                    null
+                }
+            }.getOrNull()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.92f))
+                .clickable(onClick = onDismiss)
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, _, zoom, _ ->
+                        scale = (scale * zoom).coerceIn(1f, 4f)
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            val bmp = bitmap
+            if (bmp == null) {
+                CircularProgressIndicator(color = Color.White)
+            } else {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "图片大图预览",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer(scaleX = scale, scaleY = scale),
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp),
+            ) {
+                Icon(Icons.Outlined.Close, contentDescription = "关闭大图", tint = Color.White)
+            }
+        }
+    }
+}

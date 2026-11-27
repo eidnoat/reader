@@ -1,13 +1,20 @@
+use reader_formats::convert_xhtml_chinese;
 use reader_formats::detect_format;
-use reader_formats::epub::{extract_epub_spine_plain_text, inspect_epub, read_epub_resource};
+use reader_formats::epub::{
+    extract_epub_spine_plain_text, infer_mime_type, inspect_epub, read_epub_resource,
+};
 use reader_formats::pdf::{
     extract_pdf_page_text, inspect_pdf, is_valid_pdf_header, render_pdf_page,
     set_pdfium_search_dir, PdfPageTextData, PdfRenderedPage,
 };
-use reader_formats::txt::{index_txt_file, read_txt_chapter_plain, render_txt_chapter_xhtml};
+use reader_formats::txt::{
+    index_txt_file, index_txt_file_with_encoding, is_valid_encoding_label, read_txt_chapter_plain,
+    render_txt_chapter_xhtml,
+};
 use reader_model::{
-    compute_file_book_id, compute_file_sha256, Book, BookFormat, DeviceFormFactor, ReaderError,
-    ReaderResult, ReadingStatus, SearchHit, TocItem, TxtChapterSpan, ViewSettings,
+    compute_file_book_id, compute_file_sha256, AssetKind, Book, BookFormat, BookNote, BookProgress,
+    ChineseConversionMode, CustomAsset, DeviceFormFactor, ReaderError, ReaderResult, ReadingStatus,
+    SearchHit, TocItem, TxtChapterSpan, ViewSettings,
 };
 use reader_storage::Storage;
 pub use reader_storage::{LibraryQuery, LibrarySort};
@@ -369,6 +376,15 @@ impl AppCore {
     }
 
     pub fn get_txt_chapter_xhtml(&self, book_id: &str, chapter_index: u32) -> ReaderResult<String> {
+        self.get_txt_chapter_xhtml_converted(book_id, chapter_index, ChineseConversionMode::None)
+    }
+
+    pub fn get_txt_chapter_xhtml_converted(
+        &self,
+        book_id: &str,
+        chapter_index: u32,
+        mode: ChineseConversionMode,
+    ) -> ReaderResult<String> {
         let (book, path) = self.require_local_book(book_id)?;
         if book.format != BookFormat::Txt {
             return Err(ReaderError::InvalidFormat(
@@ -388,7 +404,64 @@ impl AppCore {
                 ReaderError::NotFound(format!("TXT chapter {chapter_index} not found"))
             })?;
         let plain = read_txt_chapter_plain(&path, &encoding, &span)?;
-        Ok(render_txt_chapter_xhtml(&span.title, &plain))
+        let xhtml = render_txt_chapter_xhtml(&span.title, &plain);
+        Ok(convert_xhtml_chinese(&xhtml, mode))
+    }
+
+    pub fn get_txt_meta(&self, book_id: &str) -> ReaderResult<Option<(String, Option<String>)>> {
+        self.storage.get_txt_meta(book_id)
+    }
+
+    pub fn set_txt_encoding(
+        &self,
+        book_id: &str,
+        encoding_name: &str,
+    ) -> ReaderResult<Vec<TocItem>> {
+        let (book, path) = self.require_local_book(book_id)?;
+        if book.format != BookFormat::Txt {
+            return Err(ReaderError::InvalidFormat(
+                "only TXT books support encoding selection".to_string(),
+            ));
+        }
+        let clean_enc = encoding_name.trim();
+        if !is_valid_encoding_label(clean_enc) {
+            return Err(ReaderError::InvalidFormat(format!(
+                "unsupported encoding: {clean_enc}"
+            )));
+        }
+        let existing_regex = self.storage.get_txt_meta(book_id)?.and_then(|(_, r)| r);
+        let indexed = index_txt_file_with_encoding(
+            &path,
+            &book.original_filename,
+            existing_regex.as_deref(),
+            Some(clean_enc),
+        )?;
+        self.storage.save_txt_index(
+            book_id,
+            &indexed.encoding,
+            existing_regex.as_deref(),
+            &indexed.chapters,
+        )?;
+        let mut fts_sections = Vec::new();
+        for ch in indexed.chapters.iter().take(MAX_TXT_FTS_CHAPTERS) {
+            if let Ok(plain) = read_txt_chapter_plain(&path, &indexed.encoding, ch) {
+                fts_sections.push((ch.chapter_index, plain));
+            }
+        }
+        self.storage
+            .replace_book_fts_sections(book_id, &fts_sections)?;
+
+        Ok(indexed
+            .chapters
+            .into_iter()
+            .map(|c| TocItem {
+                index: c.chapter_index,
+                title: c.title,
+                href: format!("txt:chapter/{}", c.chapter_index),
+                level: if c.is_volume { 0 } else { 1 },
+                page: Some(c.chapter_index),
+            })
+            .collect())
     }
 
     pub fn reindex_txt_chapters(
@@ -444,13 +517,30 @@ impl AppCore {
     }
 
     pub fn read_epub_resource(&self, book_id: &str, href: &str) -> ReaderResult<(Vec<u8>, String)> {
+        self.read_epub_resource_converted(book_id, href, ChineseConversionMode::None)
+    }
+
+    pub fn read_epub_resource_converted(
+        &self,
+        book_id: &str,
+        href: &str,
+        mode: ChineseConversionMode,
+    ) -> ReaderResult<(Vec<u8>, String)> {
         let (book, path) = self.require_local_book(book_id)?;
         if book.format != BookFormat::Epub {
             return Err(ReaderError::InvalidFormat(
                 "book is not EPUB format".to_string(),
             ));
         }
-        read_epub_resource(&path, href)
+        let (bytes, mime) = read_epub_resource(&path, href)?;
+        if mode != ChineseConversionMode::None
+            && (mime == "application/xhtml+xml" || mime == "text/html")
+        {
+            let text = String::from_utf8_lossy(&bytes);
+            let converted = convert_xhtml_chinese(text.as_ref(), mode);
+            return Ok((converted.into_bytes(), mime));
+        }
+        Ok((bytes, mime))
     }
 
     pub fn render_pdf_page(
@@ -498,6 +588,224 @@ impl AppCore {
     pub fn save_view_settings(&self, scope: &str, settings: &ViewSettings) -> ReaderResult<()> {
         self.storage
             .save_view_settings(scope, settings, now_epoch_ms())
+    }
+
+    pub fn has_book_view_settings(&self, book_id: &str) -> ReaderResult<bool> {
+        self.storage.has_book_view_settings(book_id)
+    }
+
+    pub fn clear_book_view_settings(&self, book_id: &str) -> ReaderResult<()> {
+        self.storage.clear_book_view_settings(book_id)
+    }
+
+    pub fn get_or_create_device_id(&self) -> ReaderResult<String> {
+        if let Some(existing) = self.storage.get_sync_kv("device_id")? {
+            if !existing.trim().is_empty() {
+                return Ok(existing);
+            }
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        self.storage.set_sync_kv("device_id", &id)?;
+        Ok(id)
+    }
+
+    pub fn get_progress(&self, book_id: &str) -> ReaderResult<Option<BookProgress>> {
+        self.storage.get_progress(book_id)
+    }
+
+    pub fn save_progress(
+        &self,
+        book_id: &str,
+        section_index: u32,
+        locator: String,
+        fraction: f64,
+        page_current: u32,
+        page_total: u32,
+    ) -> ReaderResult<BookProgress> {
+        let clamped_fraction = fraction.clamp(0.0, 1.0);
+        let now = now_epoch_ms();
+        let device_id = self.get_or_create_device_id()?;
+        let progress = BookProgress {
+            book_id: book_id.to_string(),
+            section_index,
+            locator,
+            fraction: clamped_fraction,
+            page_current: page_current.max(1),
+            page_total: page_total.max(1),
+            updated_at: now,
+            device_id,
+        };
+        self.storage.upsert_progress(&progress)?;
+        if let Some(book) = self.storage.get_book(book_id)? {
+            if clamped_fraction >= 0.995 && book.reading_status != ReadingStatus::Finished {
+                self.storage
+                    .update_book_reading_status(book_id, ReadingStatus::Finished, now)?;
+            } else if book.reading_status == ReadingStatus::Unread && clamped_fraction > 0.005 {
+                self.storage
+                    .update_book_reading_status(book_id, ReadingStatus::Reading, now)?;
+            }
+        }
+        Ok(progress)
+    }
+
+    pub fn list_notes(&self, book_id: &str) -> ReaderResult<Vec<BookNote>> {
+        self.storage.list_notes(book_id, false)
+    }
+
+    pub fn upsert_note(&self, mut note: BookNote) -> ReaderResult<BookNote> {
+        let now = now_epoch_ms();
+        if note.note_id.trim().is_empty() {
+            note.note_id = uuid::Uuid::new_v4().to_string();
+        }
+        if note.created_at <= 0 {
+            note.created_at = now;
+        }
+        note.updated_at = now;
+        note.deleted_at = None;
+        self.storage.upsert_note(&note)?;
+        Ok(note)
+    }
+
+    pub fn delete_note(&self, note_id: &str) -> ReaderResult<()> {
+        self.storage.soft_delete_note(note_id, now_epoch_ms())
+    }
+
+    pub fn export_notes_markdown(&self, book_id: &str) -> ReaderResult<String> {
+        let book = self
+            .storage
+            .get_book(book_id)?
+            .ok_or_else(|| ReaderError::NotFound(format!("book not found: {book_id}")))?;
+        let notes = self.storage.list_notes(book_id, false)?;
+        let toc_titles: std::collections::HashMap<u32, String> = self
+            .get_book_toc(book_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| (t.index, t.title))
+            .collect();
+
+        let mut md = format!("# {}\n> 作者: {}\n\n", book.title, book.author);
+        if notes.is_empty() {
+            md.push_str("_暂无书签或批注_\n");
+            return Ok(md);
+        }
+
+        let mut last_sec: Option<u32> = None;
+        for n in notes {
+            if last_sec != Some(n.section_index) {
+                let sec_title = toc_titles
+                    .get(&n.section_index)
+                    .cloned()
+                    .unwrap_or_else(|| format!("第 {} 节", n.section_index + 1));
+                md.push_str(&format!("## {sec_title}\n\n"));
+                last_sec = Some(n.section_index);
+            }
+            if let Some(q) = n
+                .quote_text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                for line in q.lines() {
+                    md.push_str(&format!("> {line}\n"));
+                }
+            }
+            match n.note_type {
+                reader_model::NoteType::Bookmark => {
+                    md.push_str(&format!("- **[书签]** `{}`\n", n.locator));
+                }
+                _ => {
+                    if let Some(body) = n
+                        .note_text
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        md.push_str(&format!("- 笔记 ({}): {body}\n", n.color));
+                    } else {
+                        md.push_str(&format!("- 高亮 ({})\n", n.color));
+                    }
+                }
+            }
+            md.push('\n');
+        }
+        Ok(md)
+    }
+
+    pub fn import_custom_asset(
+        &self,
+        kind: AssetKind,
+        source_path: &Path,
+        display_name: &str,
+    ) -> ReaderResult<CustomAsset> {
+        if !source_path.exists() {
+            return Err(ReaderError::NotFound(format!(
+                "asset file not found: {}",
+                source_path.display()
+            )));
+        }
+        let ext = source_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(str::to_ascii_lowercase)
+            .ok_or_else(|| ReaderError::InvalidFormat("asset missing file extension".into()))?;
+
+        let allowed = match kind {
+            AssetKind::Font => matches!(ext.as_str(), "ttf" | "otf" | "woff" | "woff2"),
+            AssetKind::Texture => matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "svg"),
+        };
+        if !allowed {
+            return Err(ReaderError::InvalidFormat(format!(
+                "unsupported {} extension: .{ext}",
+                kind.as_str()
+            )));
+        }
+
+        let asset_id = compute_file_book_id(source_path)?;
+        let subdir = match kind {
+            AssetKind::Font => "fonts",
+            AssetKind::Texture => "textures",
+        };
+        let dest = self.data_dir.join(subdir).join(format!("{asset_id}.{ext}"));
+        let size = std::fs::metadata(source_path)?.len();
+        atomic_copy_if_missing(source_path, &dest, size)?;
+
+        let clean_name = clean_filename_stem(display_name);
+        let family = if kind == AssetKind::Font {
+            Some(format!("ReaderCustom_{}", &asset_id[..8]))
+        } else {
+            None
+        };
+        let asset = CustomAsset {
+            asset_id,
+            kind,
+            name: clean_name,
+            family,
+            file_path: dest.to_string_lossy().into_owned(),
+            created_at: now_epoch_ms(),
+        };
+        self.storage.upsert_custom_asset(&asset)?;
+        Ok(asset)
+    }
+
+    pub fn list_custom_assets(&self, kind: AssetKind) -> ReaderResult<Vec<CustomAsset>> {
+        self.storage.list_custom_assets(kind)
+    }
+
+    pub fn delete_custom_asset(&self, asset_id: &str) -> ReaderResult<()> {
+        if let Some(asset) = self.storage.get_custom_asset(asset_id)? {
+            let _ = std::fs::remove_file(asset.file_path);
+        }
+        self.storage.delete_custom_asset(asset_id)
+    }
+
+    pub fn read_custom_asset_bytes(&self, asset_id: &str) -> ReaderResult<(Vec<u8>, String)> {
+        let asset = self
+            .storage
+            .get_custom_asset(asset_id)?
+            .ok_or_else(|| ReaderError::NotFound(format!("asset not found: {asset_id}")))?;
+        let bytes = std::fs::read(&asset.file_path)?;
+        let mime = infer_mime_type(&asset.file_path).to_string();
+        Ok((bytes, mime))
     }
 }
 
@@ -619,6 +927,92 @@ mod tests {
         core.delete_book(&txt_book.book_id, true).unwrap();
         assert!(core.get_book(&txt_book.book_id).unwrap().is_none());
         assert!(!Path::new(txt_book.local_path.as_ref().unwrap()).exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn m3_progress_notes_assets_encoding_and_zhconv() {
+        let root = test_root("m3_features");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+
+        let txt_src = root.join("conv.txt");
+        let gbk_text = "第一章 简体起步\n我们在图书馆阅读电子书。\n";
+        let (encoded, _, _) = encoding_rs::GB18030.encode(gbk_text);
+        std::fs::write(&txt_src, encoded.as_ref()).unwrap();
+
+        let book = core.import_book(&txt_src, "conv.txt").unwrap();
+        core.set_txt_encoding(&book.book_id, "GB18030").unwrap();
+        let (enc, _) = core.get_txt_meta(&book.book_id).unwrap().unwrap();
+        assert_eq!(enc.to_uppercase(), "GB18030");
+
+        let trad_html = core
+            .get_txt_chapter_xhtml_converted(&book.book_id, 0, ChineseConversionMode::S2T)
+            .unwrap();
+        assert!(trad_html.contains("圖書館"));
+
+        let saved_p = core
+            .save_progress(&book.book_id, 0, "char:10".to_string(), 0.5, 2, 4)
+            .unwrap();
+        assert_eq!(saved_p.page_current, 2);
+        assert_eq!(
+            core.get_progress(&book.book_id).unwrap().unwrap().locator,
+            "char:10"
+        );
+        assert_eq!(
+            core.get_book(&book.book_id)
+                .unwrap()
+                .unwrap()
+                .reading_status,
+            ReadingStatus::Reading
+        );
+
+        let note = core
+            .upsert_note(BookNote {
+                note_id: String::new(),
+                book_id: book.book_id.clone(),
+                note_type: reader_model::NoteType::Note,
+                section_index: 0,
+                locator: "range:0:8".to_string(),
+                quote_text: Some("在图书馆阅读".to_string()),
+                note_text: Some("重点段落".to_string()),
+                color: "yellow".to_string(),
+                style: reader_model::HighlightStyle::Highlight,
+                created_at: 0,
+                updated_at: 0,
+                deleted_at: None,
+            })
+            .unwrap();
+        assert_eq!(core.list_notes(&book.book_id).unwrap().len(), 1);
+        let md = core.export_notes_markdown(&book.book_id).unwrap();
+        assert!(md.contains("重点段落"));
+        assert!(md.contains("在图书馆阅读"));
+        core.delete_note(&note.note_id).unwrap();
+        assert!(core.list_notes(&book.book_id).unwrap().is_empty());
+
+        let font_src = root.join("CustomFont.ttf");
+        std::fs::write(&font_src, b"dummy-ttf-bytes").unwrap();
+        let asset = core
+            .import_custom_asset(AssetKind::Font, &font_src, "My Serif.ttf")
+            .unwrap();
+        assert!(core.list_custom_assets(AssetKind::Font).unwrap().len() == 1);
+        let (bytes, mime) = core.read_custom_asset_bytes(&asset.asset_id).unwrap();
+        assert_eq!(bytes, b"dummy-ttf-bytes");
+        assert_eq!(mime, "font/ttf");
+        core.delete_custom_asset(&asset.asset_id).unwrap();
+        assert!(core.list_custom_assets(AssetKind::Font).unwrap().is_empty());
+
+        assert!(!core.has_book_view_settings(&book.book_id).unwrap());
+        core.save_view_settings(
+            &format!("book:{}", book.book_id),
+            &ViewSettings::default_for_phone(),
+        )
+        .unwrap();
+        assert!(core.has_book_view_settings(&book.book_id).unwrap());
+        core.clear_book_view_settings(&book.book_id).unwrap();
+        assert!(!core.has_book_view_settings(&book.book_id).unwrap());
 
         let _ = std::fs::remove_dir_all(&root);
     }

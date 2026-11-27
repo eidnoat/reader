@@ -13,4 +13,5 @@ quick-xml.workspace = true
 reader-model = { path = "../reader-model" }
 regex.workspace = true
 serde.workspace = true
+zhconv.workspace = true
 zip.workspace = true
