@@ -1,0 +1,245 @@
+//! Minimal blocking WebDAV client (PROPFIND / GET / PUT / MKCOL / DELETE).
+
+use std::time::Duration;
+
+use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use quick_xml::events::Event;
+use quick_xml::Reader;
+use reader_model::{ReaderError, ReaderResult, WebDavConfig, WebDavEntry};
+use reqwest::blocking::{Client, RequestBuilder};
+use reqwest::{Method, StatusCode};
+
+const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+pub struct WebDavClient {
+    http: Client,
+    base: String,
+    base_path: String,
+    username: String,
+    password: String,
+}
+
+fn net(e: impl std::fmt::Display) -> ReaderError {
+    ReaderError::Network(e.to_string())
+}
+
+impl WebDavClient {
+    pub fn new(cfg: &WebDavConfig) -> ReaderResult<Self> {
+        let raw = cfg.server_url.trim().trim_end_matches('/').to_string();
+        let parsed = url::Url::parse(&raw)
+            .map_err(|e| ReaderError::Network(format!("invalid server url: {e}")))?;
+        let base_path = parsed.path().trim_end_matches('/').to_string();
+        let http = Client::builder()
+            .timeout(Duration::from_secs(300))
+            .connect_timeout(Duration::from_secs(20))
+            .build()
+            .map_err(net)?;
+        Ok(Self {
+            http,
+            base: raw,
+            base_path,
+            username: cfg.username.clone(),
+            password: cfg.password.clone(),
+        })
+    }
+
+    fn url_for(&self, path: &str) -> String {
+        let encoded: Vec<String> = path
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(|s| utf8_percent_encode(s, SEGMENT).to_string())
+            .collect();
+        if encoded.is_empty() {
+            format!("{}/", self.base)
+        } else {
+            format!("{}/{}", self.base, encoded.join("/"))
+        }
+    }
+
+    fn req(&self, method: &str, path: &str) -> RequestBuilder {
+        let m = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
+        self.http
+            .request(m, self.url_for(path))
+            .basic_auth(&self.username, Some(&self.password))
+    }
+
+    fn check(status: StatusCode, what: &str) -> ReaderResult<()> {
+        if status.is_success() {
+            return Ok(());
+        }
+        match status {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                Err(ReaderError::Auth(format!("{what}: HTTP {status}")))
+            }
+            StatusCode::NOT_FOUND => Err(ReaderError::NotFound(what.to_string())),
+            _ => Err(ReaderError::Network(format!("{what}: HTTP {status}"))),
+        }
+    }
+
+    pub fn test_connection(&self) -> ReaderResult<()> {
+        self.list("/").map(|_| ())
+    }
+
+    pub fn get_opt(&self, path: &str) -> ReaderResult<Option<Vec<u8>>> {
+        let resp = self.req("GET", path).send().map_err(net)?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        Self::check(resp.status(), &format!("GET {path}"))?;
+        Ok(Some(resp.bytes().map_err(net)?.to_vec()))
+    }
+
+    pub fn get(&self, path: &str) -> ReaderResult<Vec<u8>> {
+        self.get_opt(path)?
+            .ok_or_else(|| ReaderError::NotFound(path.to_string()))
+    }
+
+    pub fn put(&self, path: &str, body: Vec<u8>) -> ReaderResult<()> {
+        let resp = self.req("PUT", path).body(body).send().map_err(net)?;
+        Self::check(resp.status(), &format!("PUT {path}"))
+    }
+
+    pub fn delete(&self, path: &str) -> ReaderResult<()> {
+        let resp = self.req("DELETE", path).send().map_err(net)?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+        Self::check(resp.status(), &format!("DELETE {path}"))
+    }
+
+    /// Create every missing directory along `path`.
+    pub fn mkcol_all(&self, path: &str) -> ReaderResult<()> {
+        let mut acc = String::new();
+        for seg in path.split('/').filter(|s| !s.is_empty()) {
+            acc.push('/');
+            acc.push_str(seg);
+            let resp = self.req("MKCOL", &acc).send().map_err(net)?;
+            let st = resp.status();
+            // 405 / 301 = already exists on most servers.
+            if st.is_success() || st == StatusCode::METHOD_NOT_ALLOWED || st.is_redirection() {
+                continue;
+            }
+            Self::check(st, &format!("MKCOL {acc}"))?;
+        }
+        Ok(())
+    }
+
+    /// List direct children of `path` (directories first, then by name).
+    pub fn list(&self, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
+        let body = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>"#;
+        let resp = self
+            .req("PROPFIND", path)
+            .header("Depth", "1")
+            .header("Content-Type", "application/xml")
+            .body(body)
+            .send()
+            .map_err(net)?;
+        let status = resp.status();
+        if status != StatusCode::MULTI_STATUS && !status.is_success() {
+            Self::check(status, &format!("PROPFIND {path}"))?;
+        }
+        let text = resp.text().map_err(net)?;
+        let mut entries = self.parse_multistatus(&text)?;
+        let me = trim_slashes(path);
+        entries.retain(|e| trim_slashes(&e.path) != me);
+        entries.sort_by(|a, b| {
+            b.is_directory
+                .cmp(&a.is_directory)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        Ok(entries)
+    }
+
+    fn normalize_href(&self, href: &str) -> String {
+        let path_part = if href.starts_with("http://") || href.starts_with("https://") {
+            url::Url::parse(href)
+                .map(|u| u.path().to_string())
+                .unwrap_or_else(|_| href.to_string())
+        } else {
+            href.to_string()
+        };
+        let decoded = percent_decode_str(&path_part)
+            .decode_utf8_lossy()
+            .to_string();
+        let mut p = decoded.as_str();
+        if !self.base_path.is_empty() {
+            let bp = percent_decode_str(&self.base_path)
+                .decode_utf8_lossy()
+                .to_string();
+            if let Some(rest) = p.strip_prefix(bp.as_str()) {
+                p = rest;
+            }
+        }
+        let t = p.trim_matches('/');
+        format!("/{t}")
+    }
+
+    fn parse_multistatus(&self, xml: &str) -> ReaderResult<Vec<WebDavEntry>> {
+        let mut reader = Reader::from_str(xml);
+        reader.config_mut().trim_text(true);
+        let mut out = Vec::new();
+        let mut cur: Option<(String, bool, Option<u64>, Option<String>)> = None;
+        let mut field = String::new();
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(e)) => {
+                    let name = String::from_utf8_lossy(e.local_name().as_ref()).to_lowercase();
+                    if name == "response" {
+                        cur = Some((String::new(), false, None, None));
+                    }
+                    field = name;
+                }
+                Ok(Event::Empty(e)) => {
+                    let name = String::from_utf8_lossy(e.local_name().as_ref()).to_lowercase();
+                    if name == "collection" {
+                        if let Some(c) = cur.as_mut() {
+                            c.1 = true;
+                        }
+                    }
+                }
+                Ok(Event::Text(t)) => {
+                    let value = t.unescape().map_err(net)?.to_string();
+                    if let Some(c) = cur.as_mut() {
+                        match field.as_str() {
+                            "href" => c.0 = value,
+                            "getcontentlength" => c.2 = value.trim().parse().ok(),
+                            "getlastmodified" => c.3 = Some(value),
+                            _ => {}
+                        }
+                    }
+                }
+                Ok(Event::End(e)) => {
+                    let name = String::from_utf8_lossy(e.local_name().as_ref()).to_lowercase();
+                    if name == "response" {
+                        if let Some((href, is_dir, size, modified)) = cur.take() {
+                            let path = self.normalize_href(&href);
+                            let name = path.rsplit('/').next().unwrap_or("").to_string();
+                            if !name.is_empty() || path == "/" {
+                                out.push(WebDavEntry {
+                                    name,
+                                    path,
+                                    is_directory: is_dir,
+                                    size: if is_dir { None } else { size },
+                                    last_modified: modified,
+                                });
+                            }
+                        }
+                    }
+                    field.clear();
+                }
+                Ok(Event::Eof) => break,
+                Err(e) => return Err(ReaderError::Network(format!("invalid PROPFIND xml: {e}"))),
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn trim_slashes(p: &str) -> &str {
+    p.trim_matches('/')
+}

@@ -25,7 +25,7 @@ pdfium-render = "0.9"
 percent-encoding = "2"
 quick-xml = "0.37"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "blocking"] }
 rusqlite = { version = "0.34", features = ["bundled", "modern_sqlite"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }

@@ -1,6 +1,7 @@
 package com.eidnoat.reader.ui
 
 import android.net.Uri
+import android.widget.Toast
 import android.view.KeyEvent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,11 +30,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,7 +48,11 @@ import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.adaptive.rememberDeviceLayoutClass
 import com.eidnoat.reader.ui.library.LibraryScreen
 import com.eidnoat.reader.ui.reader.ReaderScreen
+import com.eidnoat.reader.ui.webdav.WebDavActions
+import com.eidnoat.reader.ui.webdav.WebDavScreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.BookSummaryDto
 import uniffi.reader_ffi.CoreHealthDto
@@ -72,6 +79,8 @@ fun ReaderRoot(
     var coreHealth by remember { mutableStateOf<CoreHealthDto?>(null) }
     var coreError by remember { mutableStateOf<String?>(null) }
     val layoutClass = rememberDeviceLayoutClass()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     LaunchedEffect(selectedTab, activeBook) {
         if (activeBook == null) {
@@ -102,6 +111,11 @@ fun ReaderRoot(
             onBack = {
                 activeBook = null
                 libraryRefreshSignal += 1
+                scope.launch {
+                    delay(800)
+                    WebDavActions.syncIfEnabled(context)
+                    libraryRefreshSignal += 1
+                }
             },
         )
         return
@@ -147,13 +161,29 @@ fun ReaderRoot(
                     layoutClass = layoutClass,
                     incomingUri = incomingUri,
                     onIncomingUriConsumed = onIncomingUriConsumed,
-                    onOpenBook = { activeBook = it },
+                    onOpenBook = { b ->
+                        if (b.hasLocalFile) {
+                            activeBook = b
+                        } else if (b.hasFileOnRemote) {
+                            scope.launch {
+                                Toast.makeText(context, "正在从 WebDAV 下载…", Toast.LENGTH_SHORT).show()
+                                runCatching { WebDavActions.downloadBook(context, b.bookId) }
+                                    .onSuccess {
+                                        libraryRefreshSignal += 1
+                                        activeBook = it
+                                    }
+                                    .onFailure {
+                                        Toast.makeText(context, "下载失败: ${it.message}", Toast.LENGTH_LONG).show()
+                                    }
+                            }
+                        }
+                    },
                     refreshSignal = libraryRefreshSignal,
                 )
-                RootTab.WebDav -> PlaceholderTabScreen(
+                RootTab.WebDav -> WebDavScreen(
                     modifier = Modifier.padding(innerPadding),
-                    title = "WebDAV 跨设备同步",
-                    subtitle = "将在 M4 接入独立 WebDAV 双向增量同步与远程目录浏览器",
+                    layoutClass = layoutClass,
+                    onLibraryChanged = { libraryRefreshSignal += 1 },
                 )
                 RootTab.Settings -> SettingsStatusScreen(
                     modifier = Modifier.padding(innerPadding),

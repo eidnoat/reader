@@ -14,7 +14,7 @@ use reader_formats::txt::{
 use reader_model::{
     compute_file_book_id, compute_file_sha256, AssetKind, Book, BookFormat, BookNote, BookProgress,
     ChineseConversionMode, CustomAsset, DeviceFormFactor, ReaderError, ReaderResult, ReadingStatus,
-    SearchHit, TocItem, TxtChapterSpan, ViewSettings,
+    SearchHit, TocItem, TxtChapterSpan, ViewSettings, WebDavConfig, WebDavEntry,
 };
 use reader_storage::Storage;
 pub use reader_storage::{LibraryQuery, LibrarySort};
@@ -806,6 +806,97 @@ impl AppCore {
         let bytes = std::fs::read(&asset.file_path)?;
         let mime = infer_mime_type(&asset.file_path).to_string();
         Ok((bytes, mime))
+    }
+}
+
+const WEBDAV_CONFIG_KEY: &str = "webdav.config";
+
+impl AppCore {
+    fn webdav_with_device(&self, mut cfg: WebDavConfig) -> ReaderResult<WebDavConfig> {
+        cfg.device_id = self.get_or_create_device_id()?;
+        Ok(cfg)
+    }
+
+    /// Persist WebDAV settings. The plaintext password is never stored here.
+    pub fn save_webdav_settings(&self, mut cfg: WebDavConfig) -> ReaderResult<()> {
+        cfg.password = String::new();
+        cfg.device_id = String::new();
+        self.storage
+            .set_sync_kv(WEBDAV_CONFIG_KEY, &serde_json::to_string(&cfg)?)
+    }
+
+    pub fn load_webdav_settings(&self) -> ReaderResult<WebDavConfig> {
+        let cfg = match self.storage.get_sync_kv(WEBDAV_CONFIG_KEY)? {
+            Some(s) => serde_json::from_str(&s)?,
+            None => WebDavConfig {
+                enabled: false,
+                server_url: String::new(),
+                username: String::new(),
+                password: String::new(),
+                root_path: "/".to_string(),
+                sync_progress: true,
+                sync_notes: true,
+                sync_books: true,
+                conflict_policy: Default::default(),
+                device_id: String::new(),
+            },
+        };
+        self.webdav_with_device(cfg)
+    }
+
+    pub fn get_sync_logs(&self) -> Vec<String> {
+        reader_sync::read_log(&self.storage)
+    }
+
+    pub fn webdav_test(&self, cfg: WebDavConfig) -> ReaderResult<()> {
+        reader_sync::test_connection(&cfg)
+    }
+
+    pub fn webdav_sync(&self, cfg: WebDavConfig) -> ReaderResult<reader_sync::SyncOutcome> {
+        let cfg = self.webdav_with_device(cfg)?;
+        match reader_sync::sync_all(&self.storage, &cfg, &self.data_dir) {
+            Ok(o) => Ok(o),
+            Err(e) => {
+                reader_sync::append_log(&self.storage, &format!("sync failed: {e}"));
+                Err(e)
+            }
+        }
+    }
+
+    pub fn webdav_resolve_conflict(
+        &self,
+        cfg: WebDavConfig,
+        book_id: &str,
+        use_remote: bool,
+    ) -> ReaderResult<()> {
+        let cfg = self.webdav_with_device(cfg)?;
+        reader_sync::resolve_conflict(&self.storage, &cfg, book_id, use_remote)
+    }
+
+    pub fn webdav_download_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<Book> {
+        let cfg = self.webdav_with_device(cfg)?;
+        reader_sync::download_book(&self.storage, &cfg, book_id, &self.data_dir.join("books"))?;
+        self.storage
+            .get_book(book_id)?
+            .ok_or_else(|| ReaderError::NotFound(book_id.to_string()))
+    }
+
+    pub fn webdav_browse(&self, cfg: WebDavConfig, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
+        reader_sync::browse(&cfg, path)
+    }
+
+    /// Download an arbitrary remote file and import it into the library.
+    pub fn webdav_import_file(
+        &self,
+        cfg: WebDavConfig,
+        remote_path: &str,
+        filename: &str,
+    ) -> ReaderResult<Book> {
+        let tmp = self.cache_dir.join("webdav_import").join(filename);
+        reader_sync::download_to(&cfg, remote_path, &tmp)?;
+        let res = self.import_book(&tmp, filename);
+        let _ = std::fs::remove_file(&tmp);
+        res
     }
 }
 

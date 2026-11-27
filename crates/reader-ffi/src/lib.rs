@@ -656,3 +656,194 @@ impl ReaderEngine {
         Ok(ResourceBytesDto { bytes, mime_type })
     }
 }
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WebDavConfigDto {
+    pub enabled: bool,
+    pub server_url: String,
+    pub username: String,
+    pub password: String,
+    pub root_path: String,
+    pub sync_progress: bool,
+    pub sync_notes: bool,
+    pub sync_books: bool,
+    /// "silent" | "prompt" | "send" | "receive"
+    pub conflict_policy: String,
+}
+
+impl From<reader_model::WebDavConfig> for WebDavConfigDto {
+    fn from(c: reader_model::WebDavConfig) -> Self {
+        Self {
+            enabled: c.enabled,
+            server_url: c.server_url,
+            username: c.username,
+            password: c.password,
+            root_path: c.root_path,
+            sync_progress: c.sync_progress,
+            sync_notes: c.sync_notes,
+            sync_books: c.sync_books,
+            conflict_policy: match c.conflict_policy {
+                reader_model::ConflictPolicy::Silent => "silent",
+                reader_model::ConflictPolicy::Prompt => "prompt",
+                reader_model::ConflictPolicy::Send => "send",
+                reader_model::ConflictPolicy::Receive => "receive",
+            }
+            .to_string(),
+        }
+    }
+}
+
+impl From<WebDavConfigDto> for reader_model::WebDavConfig {
+    fn from(c: WebDavConfigDto) -> Self {
+        Self {
+            enabled: c.enabled,
+            server_url: c.server_url,
+            username: c.username,
+            password: c.password,
+            root_path: c.root_path,
+            sync_progress: c.sync_progress,
+            sync_notes: c.sync_notes,
+            sync_books: c.sync_books,
+            conflict_policy: match c.conflict_policy.as_str() {
+                "prompt" => reader_model::ConflictPolicy::Prompt,
+                "send" => reader_model::ConflictPolicy::Send,
+                "receive" => reader_model::ConflictPolicy::Receive,
+                _ => reader_model::ConflictPolicy::Silent,
+            },
+            device_id: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WebDavEntryDto {
+    pub name: String,
+    pub path: String,
+    pub is_directory: bool,
+    pub size: Option<u64>,
+    pub last_modified: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ProgressConflictDto {
+    pub book_id: String,
+    pub title: String,
+    pub local: BookProgressDto,
+    pub remote: BookProgressDto,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SyncOutcomeDto {
+    pub total_books: u32,
+    pub books_added: u32,
+    pub books_deleted: u32,
+    pub metadata_updated: u32,
+    pub states_downloaded: u32,
+    pub states_uploaded: u32,
+    pub files_uploaded: u32,
+    pub covers_synced: u32,
+    pub failures: Vec<String>,
+    pub conflicts: Vec<ProgressConflictDto>,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl ReaderEngine {
+    pub async fn load_webdav_settings(&self) -> Result<WebDavConfigDto, FfiError> {
+        let c = self.blocking(|core| core.load_webdav_settings()).await?;
+        Ok(c.into())
+    }
+
+    pub async fn save_webdav_settings(&self, cfg: WebDavConfigDto) -> Result<(), FfiError> {
+        self.blocking(move |core| core.save_webdav_settings(cfg.into()))
+            .await
+    }
+
+    pub async fn get_sync_logs(&self) -> Result<Vec<String>, FfiError> {
+        self.blocking(|core| Ok(core.get_sync_logs())).await
+    }
+
+    pub async fn test_webdav_connection(&self, cfg: WebDavConfigDto) -> Result<(), FfiError> {
+        self.blocking(move |core| core.webdav_test(cfg.into()))
+            .await
+    }
+
+    pub async fn sync_webdav(&self, cfg: WebDavConfigDto) -> Result<SyncOutcomeDto, FfiError> {
+        let o = self
+            .blocking(move |core| core.webdav_sync(cfg.into()))
+            .await?;
+        let r = o.result;
+        Ok(SyncOutcomeDto {
+            total_books: r.total_books,
+            books_added: r.books_added,
+            books_deleted: r.books_deleted,
+            metadata_updated: r.metadata_updated,
+            states_downloaded: r.states_downloaded,
+            states_uploaded: r.states_uploaded,
+            files_uploaded: r.files_uploaded,
+            covers_synced: r.covers_synced,
+            failures: r.failures,
+            conflicts: o
+                .conflicts
+                .into_iter()
+                .map(|c| ProgressConflictDto {
+                    book_id: c.book_id,
+                    title: c.title,
+                    local: c.local.into(),
+                    remote: c.remote.into(),
+                })
+                .collect(),
+        })
+    }
+
+    pub async fn resolve_sync_conflict(
+        &self,
+        cfg: WebDavConfigDto,
+        book_id: String,
+        use_remote: bool,
+    ) -> Result<(), FfiError> {
+        self.blocking(move |core| core.webdav_resolve_conflict(cfg.into(), &book_id, use_remote))
+            .await
+    }
+
+    pub async fn download_remote_book(
+        &self,
+        cfg: WebDavConfigDto,
+        book_id: String,
+    ) -> Result<BookSummaryDto, FfiError> {
+        let b = self
+            .blocking(move |core| core.webdav_download_book(cfg.into(), &book_id))
+            .await?;
+        Ok(b.into())
+    }
+
+    pub async fn browse_webdav_dir(
+        &self,
+        cfg: WebDavConfigDto,
+        path: String,
+    ) -> Result<Vec<WebDavEntryDto>, FfiError> {
+        let v = self
+            .blocking(move |core| core.webdav_browse(cfg.into(), &path))
+            .await?;
+        Ok(v.into_iter()
+            .map(|e| WebDavEntryDto {
+                name: e.name,
+                path: e.path,
+                is_directory: e.is_directory,
+                size: e.size,
+                last_modified: e.last_modified,
+            })
+            .collect())
+    }
+
+    pub async fn import_webdav_file(
+        &self,
+        cfg: WebDavConfigDto,
+        remote_path: String,
+        filename: String,
+    ) -> Result<BookSummaryDto, FfiError> {
+        let b = self
+            .blocking(move |core| core.webdav_import_file(cfg.into(), &remote_path, &filename))
+            .await?;
+        Ok(b.into())
+    }
+}

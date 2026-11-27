@@ -1,3 +1,11 @@
+pub mod client;
+pub mod engine;
+
+pub use engine::{
+    append_log, browse, download_book, download_to, read_log, resolve_conflict, sync_all,
+    test_connection, ProgressConflict, SyncOutcome,
+};
+
 use reader_model::{TtsVoice, WebDavConfig};
 
 pub const WEBDAV_ROOT_FOLDER: &str = "Reader";
