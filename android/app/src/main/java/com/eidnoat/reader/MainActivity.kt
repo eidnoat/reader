@@ -1,5 +1,6 @@
 package com.eidnoat.reader
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -40,6 +41,7 @@ class MainActivity : ComponentActivity() {
         extractViewUri(intent)?.let { incomingUri = it }
     }
 
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if ((event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) &&
             volumeKeyHandler(event)

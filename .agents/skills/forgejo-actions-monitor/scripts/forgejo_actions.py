@@ -135,6 +135,7 @@ class ForgejoClient:
         accept: str = "application/json",
     ) -> tuple[int, bytes, dict[str, str]]:
         url = self._build_url(path, query)
+        upper_method = method.upper()
         headers = {"Accept": accept, "User-Agent": "forgejo-actions-monitor/1.0"}
         if auth:
             headers["Authorization"] = f"token {self.cfg.token}"
@@ -143,23 +144,36 @@ class ForgejoClient:
             data = json.dumps(json_body).encode("utf-8")
             headers["Content-Type"] = "application/json"
 
-        req = urllib.request.Request(url, data=data, headers=headers, method=method.upper())
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                return resp.status, resp.read(), dict(resp.headers.items())
-        except urllib.error.HTTPError as err:
-            raw = b""
+        retryable = upper_method in ("GET", "HEAD")
+        retry_delays = (2, 4, 8, 16)
+        max_attempts = (len(retry_delays) + 1) if retryable else 1
+
+        for attempt in range(max_attempts):
+            req = urllib.request.Request(url, data=data, headers=headers, method=upper_method)
             try:
-                raw = err.read()
-            except OSError:
-                pass
-            detail = raw.decode("utf-8", errors="replace").strip()
-            msg = f"HTTP {err.code} {method.upper()} {path}"
-            if detail:
-                msg = f"{msg}: {detail[:500]}"
-            raise ForgejoApiError(msg, status=err.code, body=detail) from None
-        except urllib.error.URLError as err:
-            raise ForgejoApiError(f"Network error calling {path}: {err.reason}") from None
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    return resp.status, resp.read(), dict(resp.headers.items())
+            except urllib.error.HTTPError as err:
+                raw = b""
+                try:
+                    raw = err.read()
+                except OSError:
+                    pass
+                detail = raw.decode("utf-8", errors="replace").strip()
+                if retryable and err.code in (429, 502, 503, 504) and attempt < len(retry_delays):
+                    time.sleep(retry_delays[attempt])
+                    continue
+                msg = f"HTTP {err.code} {upper_method} {path}"
+                if detail:
+                    msg = f"{msg}: {detail[:500]}"
+                raise ForgejoApiError(msg, status=err.code, body=detail) from None
+            except urllib.error.URLError as err:
+                if retryable and attempt < len(retry_delays):
+                    time.sleep(retry_delays[attempt])
+                    continue
+                raise ForgejoApiError(f"Network error calling {path}: {err.reason}") from None
+
+        raise ForgejoApiError(f"Exhausted retries calling {path}")
 
     def request_json(
         self,
@@ -642,10 +656,33 @@ def cmd_watch(client: ForgejoClient, args: argparse.Namespace) -> int:
     run_id = int(run["id"])
     deadline = time.monotonic() + args.timeout
     last_snapshot: tuple[str, tuple[tuple[Any, Any], ...]] | None = None
+    consecutive_errors = 0
+    max_consecutive_errors = 5
 
     while True:
-        run = client.get_run(run_id)
-        jobs = client.list_run_jobs(run_id)
+        try:
+            run = client.get_run(run_id)
+            jobs = client.list_run_jobs(run_id)
+            consecutive_errors = 0
+        except ForgejoApiError as err:
+            transient = err.status is None or err.status >= 500 or err.status == 429
+            consecutive_errors += 1
+            if (
+                not transient
+                or consecutive_errors > max_consecutive_errors
+                or time.monotonic() >= deadline
+            ):
+                raise
+            if not args.json:
+                ts = time.strftime("%H:%M:%S")
+                print(
+                    f"[{ts}] transient error polling run #{run_id} ({consecutive_errors}/{max_consecutive_errors}): {err}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            time.sleep(args.interval)
+            continue
+
         status = str(run.get("status") or "unknown")
         job_sig = tuple((j.get("id"), j.get("status")) for j in jobs)
         snapshot = (status, job_sig)

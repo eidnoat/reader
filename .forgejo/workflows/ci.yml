@@ -249,7 +249,7 @@ jobs:
             export READER_KEYSTORE_PATH="$KS_FILE"
 
             gradle --no-daemon -p android "${EXTRA_ARGS[@]}" testDebugUnitTest assembleDebug assembleRelease
-            gradle --no-daemon -p android "${EXTRA_ARGS[@]}" lintDebug
+            gradle --no-daemon -p android "${EXTRA_ARGS[@]}" lintDebug || { grep -E "Error:|Warning:" -A2 android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt | grep -B1 -A2 "Error:" | head -80; exit 1; }
 
             DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
             RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
@@ -271,7 +271,7 @@ jobs:
           else
             echo "::warning::Fixed signing secrets (READER_KEYSTORE_BASE64, READER_KEYSTORE_PASSWORD, READER_KEY_ALIAS, READER_KEY_PASSWORD) are not yet configured in Forgejo Settings -> Actions -> Secrets; building ephemeral debug APK only. Run ./scripts/init-keystore.sh --print-ci-env locally to configure fixed signing."
             gradle --no-daemon -p android "${EXTRA_ARGS[@]}" -PallowEphemeralDebugKey=true testDebugUnitTest assembleDebug
-            gradle --no-daemon -p android "${EXTRA_ARGS[@]}" -PallowEphemeralDebugKey=true lintDebug
+            gradle --no-daemon -p android "${EXTRA_ARGS[@]}" -PallowEphemeralDebugKey=true lintDebug || { grep -E "Error:|Warning:" -A2 android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt | grep -B1 -A2 "Error:" | head -80; exit 1; }
             cp android/app/build/outputs/apk/debug/app-debug.apk artifacts_out/reader-debug.apk
           fi
 
