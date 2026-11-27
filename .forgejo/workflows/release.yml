@@ -75,7 +75,7 @@ jobs:
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
 
-          NDK_DIR="$SDK_ROOT/ndk/27.2.12479018"
+          NDK_DIR="$SDK_ROOT/ndk/27.3.13750724"
           GRADLE_EXTRA_ARGS=""
           if [ "$HOST_ARCH" = "aarch64" ]; then
             if ! "$SDK_ROOT/build-tools/35.0.0/aapt2" version >/dev/null 2>&1; then
@@ -103,7 +103,7 @@ jobs:
               ln -s "$ACTUAL_HOST" "$PREBUILT_DIR/linux-x86_64"
             fi
           else
-            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "ndk;27.2.12479018"
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "ndk;27.3.13750724"
           fi
 
           GRADLE_DIR="$HOME/.gradle-dist/gradle-8.13"

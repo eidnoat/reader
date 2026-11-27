@@ -47,6 +47,13 @@ fi
 echo "Generating UniFFI Kotlin bindings from $HOST_SO ..."
 rm -rf "$KT_OUT/uniffi"
 cargo run --features bindgen-cli -p reader-ffi --bin uniffi-bindgen -- \
-  generate --no-format --library "$HOST_SO" --language kotlin --out-dir "$KT_OUT"
+  generate --config "$REPO_ROOT/crates/reader-ffi/uniffi.toml" \
+  --no-format --library "$HOST_SO" --language kotlin --out-dir "$KT_OUT"
+
+GENERATED_KT="$KT_OUT/uniffi/reader_ffi/reader_ffi.kt"
+if [[ ! -s "$GENERATED_KT" ]]; then
+  echo "Error: UniFFI did not generate expected Kotlin bindings at $GENERATED_KT" >&2
+  exit 1
+fi
 
 echo "Rust Android build and UniFFI binding generation complete."
