@@ -900,6 +900,110 @@ impl AppCore {
     }
 }
 
+const TTS_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
+
+fn strip_markup(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                out.push('\n');
+            }
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&")
+}
+
+impl AppCore {
+    pub fn tts_voices(&self) -> Vec<reader_model::TtsVoice> {
+        reader_tts::curated_default_voices()
+    }
+
+    /// Plain text of a reading section (TXT chapter / EPUB spine item / PDF page) split into sentences.
+    pub fn tts_section_sentences(
+        &self,
+        book_id: &str,
+        section_index: u32,
+    ) -> ReaderResult<Vec<String>> {
+        let (book, path) = self.require_local_book(book_id)?;
+        let text = match book.format {
+            BookFormat::Txt => strip_markup(&self.get_txt_chapter_xhtml(book_id, section_index)?),
+            BookFormat::Epub => extract_epub_spine_plain_text(&path, section_index)?,
+            BookFormat::Pdf => {
+                self.extract_pdf_page_text(book_id, section_index)?
+                    .full_text
+            }
+        };
+        Ok(reader_tts::split_sentences(&text, 90))
+    }
+
+    /// Synthesize (or fetch from the disk LRU cache) one sentence. Always rate-keyed.
+    pub fn tts_synthesize(
+        &self,
+        text: &str,
+        voice_id: &str,
+        lang: &str,
+        rate: f64,
+    ) -> ReaderResult<reader_model::TtsAudioArtifact> {
+        use sha2::{Digest, Sha256};
+        let key_src = format!("{voice_id}|{lang}|{rate:.2}|{text}");
+        let digest = Sha256::digest(key_src.as_bytes());
+        let cache_key: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
+        if let Some(hit) = self.storage.get_tts_cache(&cache_key, now_epoch_ms())? {
+            if Path::new(&hit.audio_path).is_file() {
+                return Ok(hit);
+            }
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| ReaderError::Tts(e.to_string()))?;
+        let mut last_err = None;
+        let mut audio = None;
+        for _ in 0..3 {
+            match rt.block_on(reader_tts::synthesize(text, voice_id, lang, rate)) {
+                Ok(a) => {
+                    audio = Some(a);
+                    break;
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+        let audio = audio.ok_or_else(|| {
+            last_err.unwrap_or_else(|| ReaderError::Tts("synthesis failed".to_string()))
+        })?;
+        let dir = self.cache_dir.join("tts");
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join(format!("{cache_key}.mp3"));
+        std::fs::write(&file, &audio.mp3)?;
+        let artifact = reader_model::TtsAudioArtifact {
+            cache_key,
+            audio_path: file.to_string_lossy().to_string(),
+            boundaries: audio.boundaries,
+        };
+        let evicted = self.storage.put_tts_cache(
+            &artifact,
+            voice_id,
+            audio.mp3.len() as u64,
+            now_epoch_ms(),
+            TTS_CACHE_MAX_BYTES,
+        )?;
+        for p in evicted {
+            let _ = std::fs::remove_file(p);
+        }
+        Ok(artifact)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

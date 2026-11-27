@@ -847,3 +847,76 @@ impl ReaderEngine {
         Ok(b.into())
     }
 }
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TtsVoiceDto {
+    pub id: String,
+    pub name: String,
+    pub lang: String,
+    pub gender: String,
+    pub locale_display: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TtsBoundaryDto {
+    pub offset_ticks: u64,
+    pub duration_ticks: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TtsAudioDto {
+    pub cache_key: String,
+    pub audio_path: String,
+    pub boundaries: Vec<TtsBoundaryDto>,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl ReaderEngine {
+    pub async fn tts_list_voices(&self) -> Result<Vec<TtsVoiceDto>, FfiError> {
+        let v = self.blocking(|core| Ok(core.tts_voices())).await?;
+        Ok(v.into_iter()
+            .map(|v| TtsVoiceDto {
+                id: v.id,
+                name: v.name,
+                lang: v.lang,
+                gender: v.gender,
+                locale_display: v.locale_display,
+            })
+            .collect())
+    }
+
+    pub async fn tts_section_sentences(
+        &self,
+        book_id: String,
+        section_index: u32,
+    ) -> Result<Vec<String>, FfiError> {
+        self.blocking(move |core| core.tts_section_sentences(&book_id, section_index))
+            .await
+    }
+
+    pub async fn tts_synthesize(
+        &self,
+        text: String,
+        voice_id: String,
+        lang: String,
+        rate: f64,
+    ) -> Result<TtsAudioDto, FfiError> {
+        let a = self
+            .blocking(move |core| core.tts_synthesize(&text, &voice_id, &lang, rate))
+            .await?;
+        Ok(TtsAudioDto {
+            cache_key: a.cache_key,
+            audio_path: a.audio_path,
+            boundaries: a
+                .boundaries
+                .into_iter()
+                .map(|b| TtsBoundaryDto {
+                    offset_ticks: b.offset_ticks,
+                    duration_ticks: b.duration_ticks,
+                    text: b.text,
+                })
+                .collect(),
+        })
+    }
+}

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AssistChip
@@ -75,6 +76,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.eidnoat.reader.tts.TtsPanel
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.findActivity
 import com.eidnoat.reader.ui.adaptive.isTabletLike
@@ -97,6 +99,7 @@ fun ReaderScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    var showTts by remember { mutableStateOf(false) }
     val view = LocalView.current
     val isSystemDark = isSystemInDarkTheme()
     val hingeGapDp = rememberFoldableHingeGapDp()
@@ -480,6 +483,15 @@ fun ReaderScreen(
                 }
             }
 
+            if (showTts) {
+                TtsPanel(
+                    bookId = book.bookId,
+                    bookTitle = book.title,
+                    section = if (isPdf) state.pdfPageIndex else state.sectionIndex,
+                    onDismiss = { showTts = false },
+                )
+            }
+
             // Top & Bottom HUD
             AnimatedVisibility(
                 visible = state.showHud,
@@ -500,6 +512,7 @@ fun ReaderScreen(
                     onOpenNotes = { viewModel.setShowNotes(true) },
                     onOpenToc = { viewModel.setShowToc(true) },
                     onOpenSettings = { viewModel.setShowSettings(true) },
+                    onOpenTts = { showTts = true },
                     onUndoJump = viewModel::undoLastJump,
                     onDismissUndo = viewModel::dismissUndoJump,
                     onJumpFraction = { f -> viewModel.jumpToOverallFraction(f, webController) },
@@ -652,6 +665,7 @@ private fun ReaderHudOverlay(
     onOpenNotes: () -> Unit,
     onOpenToc: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenTts: () -> Unit,
     onUndoJump: () -> Unit,
     onDismissUndo: () -> Unit,
     onJumpFraction: (Double) -> Unit,
@@ -698,6 +712,9 @@ private fun ReaderHudOverlay(
                     }
                     IconButton(onClick = onOpenSearch) {
                         Icon(Icons.Outlined.Search, contentDescription = "搜索")
+                    }
+                    IconButton(onClick = onOpenTts) {
+                        Icon(Icons.Outlined.RecordVoiceOver, contentDescription = "语音朗读")
                     }
                     IconButton(onClick = onOpenNotes) {
                         Icon(Icons.Outlined.Bookmarks, contentDescription = "书签与笔记")

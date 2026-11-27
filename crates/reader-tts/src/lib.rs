@@ -1,3 +1,7 @@
+pub mod edge;
+
+pub use edge::{gen_ssml, split_sentences, synthesize, SynthesizedAudio};
+
 use reader_model::TtsVoice;
 use sha2::{Digest, Sha256};
 
@@ -121,29 +125,48 @@ fn to_upper_hex(bytes: &[u8]) -> String {
 }
 
 pub fn curated_default_voices() -> Vec<TtsVoice> {
-    vec![
-        TtsVoice {
-            id: "zh-CN-XiaoxiaoNeural".into(),
-            name: "Xiaoxiao".into(),
-            lang: "zh-CN".into(),
-            gender: "Female".into(),
-            locale_display: "中文 (普通话)".into(),
-        },
-        TtsVoice {
-            id: "zh-CN-YunxiNeural".into(),
-            name: "Yunxi".into(),
-            lang: "zh-CN".into(),
-            gender: "Male".into(),
-            locale_display: "中文 (普通话)".into(),
-        },
-        TtsVoice {
-            id: "en-US-AriaNeural".into(),
-            name: "Aria".into(),
-            lang: "en-US".into(),
-            gender: "Female".into(),
-            locale_display: "English (US)".into(),
-        },
-    ]
+    const V: &[(&str, &str, &str, &str)] = &[
+        ("zh-CN-XiaoxiaoNeural", "Female", "zh-CN", "中文 (普通话)"),
+        ("zh-CN-XiaoyiNeural", "Female", "zh-CN", "中文 (普通话)"),
+        ("zh-CN-YunxiNeural", "Male", "zh-CN", "中文 (普通话)"),
+        ("zh-CN-YunjianNeural", "Male", "zh-CN", "中文 (普通话)"),
+        ("zh-CN-YunxiaNeural", "Male", "zh-CN", "中文 (普通话)"),
+        ("zh-CN-YunyangNeural", "Male", "zh-CN", "中文 (普通话)"),
+        ("zh-TW-HsiaoChenNeural", "Female", "zh-TW", "中文 (台湾)"),
+        ("zh-TW-YunJheNeural", "Male", "zh-TW", "中文 (台湾)"),
+        ("zh-HK-HiuGaaiNeural", "Female", "zh-HK", "中文 (粤语)"),
+        ("zh-HK-WanLungNeural", "Male", "zh-HK", "中文 (粤语)"),
+        ("en-US-AriaNeural", "Female", "en-US", "English (US)"),
+        ("en-US-JennyNeural", "Female", "en-US", "English (US)"),
+        ("en-US-GuyNeural", "Male", "en-US", "English (US)"),
+        ("en-US-AndrewNeural", "Male", "en-US", "English (US)"),
+        ("en-GB-SoniaNeural", "Female", "en-GB", "English (UK)"),
+        ("en-GB-RyanNeural", "Male", "en-GB", "English (UK)"),
+        ("ja-JP-NanamiNeural", "Female", "ja-JP", "日本語"),
+        ("ja-JP-KeitaNeural", "Male", "ja-JP", "日本語"),
+        ("ko-KR-SunHiNeural", "Female", "ko-KR", "한국어"),
+        ("ko-KR-InJoonNeural", "Male", "ko-KR", "한국어"),
+        ("fr-FR-DeniseNeural", "Female", "fr-FR", "Français"),
+        ("fr-FR-HenriNeural", "Male", "fr-FR", "Français"),
+        ("de-DE-KatjaNeural", "Female", "de-DE", "Deutsch"),
+        ("de-DE-ConradNeural", "Male", "de-DE", "Deutsch"),
+        ("es-ES-ElviraNeural", "Female", "es-ES", "Español"),
+        ("es-ES-AlvaroNeural", "Male", "es-ES", "Español"),
+        ("ru-RU-SvetlanaNeural", "Female", "ru-RU", "Русский"),
+        ("ru-RU-DmitryNeural", "Male", "ru-RU", "Русский"),
+    ];
+    V.iter()
+        .map(|(id, gender, lang, display)| TtsVoice {
+            id: (*id).into(),
+            name: id
+                .trim_start_matches(&format!("{lang}-"))
+                .trim_end_matches("Neural")
+                .into(),
+            lang: (*lang).into(),
+            gender: (*gender).into(),
+            locale_display: (*display).into(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
