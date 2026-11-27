@@ -12,7 +12,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,9 +22,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
@@ -72,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -111,6 +117,7 @@ fun ReaderScreen(
     var showTts by remember { mutableStateOf(false) }
     val view = LocalView.current
     val isSystemDark = isSystemInDarkTheme()
+    val isLandscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
     val hingeGapDp = rememberFoldableHingeGapDp()
     val webController = remember(book.bookId) { ReflowWebController() }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -120,6 +127,29 @@ fun ReaderScreen(
     var batteryPct by remember { mutableStateOf<Int?>(null) }
     var brightnessHudText by remember { mutableStateOf<String?>(null) }
     var currentBrightness by remember { mutableFloatStateOf(0.5f) }
+
+    val palette = resolveReaderPalette(state.settings, isSystemDark)
+    val bgColor = parseHexColor(palette.bgHex)
+    val fgColor = parseHexColor(palette.fgHex)
+    val chromeColor = fgColor.copy(alpha = 0.62f)
+    val pdfTwoPage = isPdf &&
+        layoutClass == DeviceLayoutClass.TabletExpanded &&
+        isLandscape &&
+        state.settings.readingFlow != "scrolled"
+    val dockSettings = layoutClass == DeviceLayoutClass.TabletExpanded && isLandscape
+
+    val tocRefs = remember(state.toc) {
+        state.toc.map { TocRef(it.index.toInt(), it.href, it.page?.toInt()) }
+    }
+    val currentTocIdx = remember(state.book?.format, state.sectionIndex, state.pdfPageIndex, state.epubSpine, tocRefs) {
+        findCurrentTocIndex(
+            format = state.book?.format ?: book.format,
+            sectionIndex = state.sectionIndex,
+            pdfPageIndex = state.pdfPageIndex,
+            epubSpine = state.epubSpine,
+            toc = tocRefs,
+        )
+    }
 
     LaunchedEffect(book.bookId, layoutClass) {
         viewModel.openBook(book, layoutClass.isTabletLike())
@@ -175,16 +205,14 @@ fun ReaderScreen(
         viewModel.clearExportedMarkdown()
     }
 
-    // Immersive system bars + keepScreenOn + orientation lock
-    LaunchedEffect(state.showHud, state.settings.orientationLock) {
+    // Keep system bars hidden in reading mode (swipe edge for transient bars) so HUD toggle never resizes WebView.
+    LaunchedEffect(palette.isDark, state.settings.orientationLock) {
         val activity = context.findActivity() ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(activity.window, view)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (state.showHud) {
-            controller.show(WindowInsetsCompat.Type.systemBars())
-        } else {
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-        }
+        controller.isAppearanceLightStatusBars = !palette.isDark
+        controller.isAppearanceLightNavigationBars = !palette.isDark
+        controller.hide(WindowInsetsCompat.Type.systemBars())
         activity.requestedOrientation = when (state.settings.orientationLock) {
             "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -208,10 +236,6 @@ fun ReaderScreen(
             }
         }
     }
-
-    val pdfTwoPage = isPdf &&
-        layoutClass == DeviceLayoutClass.TabletExpanded &&
-        state.settings.readingFlow != "scrolled"
 
     val pauseAutoFollowIfTtsActive = {
         if (ttsState.active && ttsState.bookId == book.bookId) {
@@ -267,12 +291,16 @@ fun ReaderScreen(
         }
     }
 
-    val palette = resolveReaderPalette(state.settings, isSystemDark)
-    val bgColor = parseHexColor(palette.bgHex)
-    val fgColor = parseHexColor(palette.fgHex)
-    val chromeColor = fgColor.copy(alpha = 0.62f)
-    val configJson = remember(state.settings, state.customFonts, state.book?.format, hingeGapDp, isSystemDark) {
-        viewModel.buildBridgeConfigJson(hingeGapDp, isSystemDark)
+    val configJson = remember(
+        state.settings,
+        state.customFonts,
+        state.book?.format,
+        layoutClass,
+        isLandscape,
+        hingeGapDp,
+        isSystemDark,
+    ) {
+        viewModel.buildBridgeConfigJson(layoutClass, isLandscape, hingeGapDp, isSystemDark)
     }
 
     val handleTapZone: (Float, Float) -> Unit = { nx, ny ->
@@ -324,71 +352,20 @@ fun ReaderScreen(
                 AssistChip(onClick = onBack, label = { Text("返回书架") })
             }
         } else {
-            if (isPdf) {
-                PdfReaderView(
-                    modifier = Modifier.fillMaxSize(),
-                    bookId = book.bookId,
-                    pageCount = state.pdfPageCount,
-                    currentPage = state.pdfPageIndex,
-                    isContinuousScroll = state.settings.readingFlow == "scrolled",
-                    isTwoPageSpread = pdfTwoPage,
-                    keepCoverSolo = state.pdfKeepCoverSpread,
-                    fitWidth = state.pdfFitWidth,
-                    isDarkInvert = palette.isDark,
-                    highlightQuery = state.pendingSearchQuery,
-                    onPageSelected = viewModel::onPdfPageChanged,
-                    onTap = handleTapZone,
-                )
-            } else {
-                val epubHref = if (book.format.equals("EPUB", ignoreCase = true)) {
-                    state.epubSpine.getOrNull(state.sectionIndex)
-                } else {
-                    null
-                }
-                ReflowReaderView(
-                    modifier = Modifier.fillMaxSize(),
-                    controller = webController,
-                    bookId = book.bookId,
-                    bookTitle = book.title,
-                    format = book.format,
-                    sectionIndex = state.sectionIndex,
-                    epubChapterHref = epubHref,
-                    chineseConversion = state.settings.chineseConversion,
-                    contentRevision = state.contentRevision,
-                    configJson = configJson,
-                    pendingAnchor = state.pendingWebAnchor,
-                    pendingSearchQuery = state.pendingSearchQuery,
-                    notes = state.notes,
-                    onAnchorApplied = viewModel::onWebAnchorApplied,
-                    onSearchHighlightApplied = viewModel::onSearchHighlightApplied,
-                    onTap = handleTapZone,
-                    onChapterBoundary = { dir ->
-                        pauseAutoFollowIfTtsActive()
-                        viewModel.onChapterBoundary(dir)
-                    },
-                    onPositionChanged = viewModel::onWebPositionChanged,
-                    onSelectionChanged = viewModel::onSelectionChanged,
-                    onHighlightTap = viewModel::onHighlightTap,
-                    onImageTap = viewModel::showFullscreenImage,
-                    onFootnoteTap = viewModel::showFootnote,
-                    onInternalLink = viewModel::jumpToEpubHref,
-                )
-            }
-
-            // Header & Footer chrome
+            // Strict 3-row layout so header & footer never overlap text or collide with WebView columns.
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing),
-                verticalArrangement = Arrangement.SpaceBetween,
+                    .windowInsetsPadding(WindowInsets.displayCutout),
             ) {
                 if (state.settings.showHeader) {
-                    val activeChap = currentSectionTitle(state)
+                    val activeChap = currentSectionTitle(state, currentTocIdx)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = book.title,
@@ -409,8 +386,151 @@ fun ReaderScreen(
                             )
                         }
                     }
-                } else {
-                    Spacer(Modifier)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    if (isPdf) {
+                        PdfReaderView(
+                            modifier = Modifier.fillMaxSize(),
+                            bookId = book.bookId,
+                            pageCount = state.pdfPageCount,
+                            currentPage = state.pdfPageIndex,
+                            isContinuousScroll = state.settings.readingFlow == "scrolled",
+                            isTwoPageSpread = pdfTwoPage,
+                            keepCoverSolo = state.pdfKeepCoverSpread,
+                            fitWidth = state.pdfFitWidth,
+                            isDarkInvert = palette.isDark,
+                            highlightQuery = state.pendingSearchQuery,
+                            onPageSelected = viewModel::onPdfPageChanged,
+                            onPrevPage = {
+                                pauseAutoFollowIfTtsActive()
+                                viewModel.prevPdfPage(if (pdfTwoPage) 2 else 1)
+                            },
+                            onNextPage = {
+                                pauseAutoFollowIfTtsActive()
+                                viewModel.nextPdfPage(if (pdfTwoPage) 2 else 1)
+                            },
+                            onTap = handleTapZone,
+                        )
+                    } else {
+                        val epubHref = if (book.format.equals("EPUB", ignoreCase = true)) {
+                            state.epubSpine.getOrNull(state.sectionIndex)
+                        } else {
+                            null
+                        }
+                        ReflowReaderView(
+                            modifier = Modifier.fillMaxSize(),
+                            controller = webController,
+                            bookId = book.bookId,
+                            bookTitle = book.title,
+                            format = book.format,
+                            sectionIndex = state.sectionIndex,
+                            epubChapterHref = epubHref,
+                            chineseConversion = state.settings.chineseConversion,
+                            contentRevision = state.contentRevision,
+                            configJson = configJson,
+                            pendingAnchor = state.pendingWebAnchor,
+                            pendingSearchQuery = state.pendingSearchQuery,
+                            notes = state.notes,
+                            onAnchorApplied = viewModel::onWebAnchorApplied,
+                            onSearchHighlightApplied = viewModel::onSearchHighlightApplied,
+                            onTap = handleTapZone,
+                            onChapterBoundary = { dir ->
+                                pauseAutoFollowIfTtsActive()
+                                viewModel.onChapterBoundary(dir)
+                            },
+                            onPositionChanged = viewModel::onWebPositionChanged,
+                            onSelectionChanged = viewModel::onSelectionChanged,
+                            onHighlightTap = viewModel::onHighlightTap,
+                            onImageTap = viewModel::showFullscreenImage,
+                            onFootnoteTap = viewModel::showFootnote,
+                            onInternalLink = viewModel::jumpToEpubHref,
+                        )
+                    }
+
+                    // Left-edge vertical brightness swipe zone
+                    if (state.settings.leftEdgeBrightnessGesture &&
+                        !state.showHud &&
+                        !state.showSettings &&
+                        !state.showToc
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .fillMaxHeight(0.75f)
+                                .width(24.dp)
+                                .pointerInput(Unit) {
+                                    detectVerticalDragGestures(
+                                        onDragEnd = { brightnessHudText = null },
+                                        onDragCancel = { brightnessHudText = null },
+                                    ) { _, dragAmount ->
+                                        val activity = context.findActivity() ?: return@detectVerticalDragGestures
+                                        val win = activity.window
+                                        val lp = win.attributes
+                                        val cur = if (lp.screenBrightness in 0.01f..1.0f) lp.screenBrightness else currentBrightness
+                                        val next = (cur - dragAmount / 700f).coerceIn(0.05f, 1.0f)
+                                        currentBrightness = next
+                                        lp.screenBrightness = next
+                                        win.attributes = lp
+                                        brightnessHudText = "亮度 ${(next * 100).roundToInt()}%"
+                                    }
+                                },
+                        )
+                    }
+
+                    brightnessHudText?.let { txt ->
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color.Black.copy(alpha = 0.72f),
+                            modifier = Modifier.align(Alignment.Center),
+                        ) {
+                            Text(
+                                text = txt,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+
+                    if (state.hasTextSelection && !isPdf) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 12.dp),
+                        ) {
+                            SelectionActionPill(
+                                onHighlightColor = { color, style ->
+                                    webController.extractSelection { payload ->
+                                        if (payload != null) {
+                                            viewModel.saveSelectionHighlight(payload, color, style, null)
+                                            webController.clearSelection()
+                                        }
+                                    }
+                                },
+                                onAddNote = {
+                                    webController.extractSelection { payload ->
+                                        if (payload != null) {
+                                            viewModel.openNoteCreator(payload)
+                                            webController.clearSelection()
+                                        }
+                                    }
+                                },
+                                onCopy = {
+                                    webController.extractSelection { payload ->
+                                        if (payload != null) {
+                                            copyToClipboard(context, payload.quote)
+                                            webController.clearSelection()
+                                        }
+                                    }
+                                },
+                                onDismiss = { webController.clearSelection() },
+                            )
+                        }
+                    }
                 }
 
                 if (state.settings.showFooter) {
@@ -423,7 +543,7 @@ fun ReaderScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
@@ -439,87 +559,6 @@ fun ReaderScreen(
                             )
                         }
                     }
-                }
-            }
-
-            // Left-edge vertical brightness swipe zone
-            if (state.settings.leftEdgeBrightnessGesture &&
-                !state.showHud &&
-                !state.showSettings &&
-                !state.showToc
-            ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .fillMaxHeight(0.75f)
-                        .width(24.dp)
-                        .pointerInput(Unit) {
-                            detectVerticalDragGestures(
-                                onDragEnd = { brightnessHudText = null },
-                                onDragCancel = { brightnessHudText = null },
-                            ) { _, dragAmount ->
-                                val activity = context.findActivity() ?: return@detectVerticalDragGestures
-                                val win = activity.window
-                                val lp = win.attributes
-                                val cur = if (lp.screenBrightness in 0.01f..1.0f) lp.screenBrightness else currentBrightness
-                                val next = (cur - dragAmount / 700f).coerceIn(0.05f, 1.0f)
-                                currentBrightness = next
-                                lp.screenBrightness = next
-                                win.attributes = lp
-                                brightnessHudText = "亮度 ${(next * 100).roundToInt()}%"
-                            }
-                        },
-                )
-            }
-
-            brightnessHudText?.let { txt ->
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color.Black.copy(alpha = 0.72f),
-                    modifier = Modifier.align(Alignment.Center),
-                ) {
-                    Text(
-                        text = txt,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
-            }
-
-            if (state.hasTextSelection && !isPdf) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(top = 14.dp),
-                ) {
-                    SelectionActionPill(
-                        onHighlightColor = { color, style ->
-                            webController.extractSelection { payload ->
-                                if (payload != null) {
-                                    viewModel.saveSelectionHighlight(payload, color, style, null)
-                                    webController.clearSelection()
-                                }
-                            }
-                        },
-                        onAddNote = {
-                            webController.extractSelection { payload ->
-                                if (payload != null) {
-                                    viewModel.openNoteCreator(payload)
-                                    webController.clearSelection()
-                                }
-                            }
-                        },
-                        onCopy = {
-                            webController.extractSelection { payload ->
-                                if (payload != null) {
-                                    copyToClipboard(context, payload.quote)
-                                    webController.clearSelection()
-                                }
-                            }
-                        },
-                        onDismiss = { webController.clearSelection() },
-                    )
                 }
             }
 
@@ -547,6 +586,7 @@ fun ReaderScreen(
                         viewModel.flushProgress()
                         onBack()
                     },
+                    onDismissHud = viewModel::hideHud,
                     onToggleBookmark = viewModel::toggleBookmark,
                     onOpenSearch = { viewModel.setShowSearch(true) },
                     onOpenNotes = { viewModel.setShowNotes(true) },
@@ -560,10 +600,12 @@ fun ReaderScreen(
                         viewModel.jumpToOverallFraction(f, webController)
                     },
                     onPrevStep = {
+                        pauseAutoFollowIfTtsActive()
                         if (isPdf) viewModel.prevPdfPage(if (pdfTwoPage) 2 else 1)
                         else viewModel.onChapterBoundary(-1)
                     },
                     onNextStep = {
+                        pauseAutoFollowIfTtsActive()
                         if (isPdf) viewModel.nextPdfPage(if (pdfTwoPage) 2 else 1)
                         else viewModel.onChapterBoundary(1)
                     },
@@ -571,21 +613,37 @@ fun ReaderScreen(
                 )
             }
 
-            if (state.showSettings && layoutClass.isTabletLike()) {
-                Box(modifier = Modifier.align(Alignment.CenterEnd)) {
-                    ReaderSettingsPanel(
-                        state = state,
-                        isTabletDocked = true,
-                        onUpdateSettings = viewModel::updateSettings,
-                        onEnableBookOverride = viewModel::enableBookOverride,
-                        onImportCustomAsset = { kind, uri -> viewModel.importCustomAsset(context, kind, uri) },
-                        onDeleteCustomAsset = viewModel::deleteCustomAsset,
-                        onTxtEncodingChange = viewModel::setTxtEncoding,
-                        onTxtReindexRegex = viewModel::reindexTxtWithRegex,
-                        onTogglePdfFitWidth = viewModel::togglePdfFitWidth,
-                        onTogglePdfKeepCover = viewModel::togglePdfKeepCoverSpread,
-                        onDismiss = { viewModel.setShowSettings(false) },
-                    )
+            if (state.showSettings && dockSettings) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { viewModel.setShowSettings(false) },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {},
+                    ) {
+                        ReaderSettingsPanel(
+                            state = state,
+                            isTabletDocked = true,
+                            onUpdateSettings = viewModel::updateSettings,
+                            onEnableBookOverride = viewModel::enableBookOverride,
+                            onImportCustomAsset = { kind, uri -> viewModel.importCustomAsset(context, kind, uri) },
+                            onDeleteCustomAsset = viewModel::deleteCustomAsset,
+                            onTxtEncodingChange = viewModel::setTxtEncoding,
+                            onTxtReindexRegex = viewModel::reindexTxtWithRegex,
+                            onTogglePdfFitWidth = viewModel::togglePdfFitWidth,
+                            onTogglePdfKeepCover = viewModel::togglePdfKeepCoverSpread,
+                            onDismiss = { viewModel.setShowSettings(false) },
+                        )
+                    }
                 }
             }
 
@@ -626,7 +684,7 @@ fun ReaderScreen(
         }
     }
 
-    if (state.showSettings && !layoutClass.isTabletLike()) {
+    if (state.showSettings && !dockSettings) {
         ReaderSettingsPanel(
             state = state,
             isTabletDocked = false,
@@ -645,9 +703,8 @@ fun ReaderScreen(
     if (state.showToc) {
         ReaderTocSheet(
             toc = state.toc,
-            currentSectionIndex = state.sectionIndex,
+            currentTocIndex = currentTocIdx,
             isPdf = isPdf,
-            currentPdfPage = state.pdfPageIndex,
             onSelect = viewModel::jumpToTocItem,
             onDismiss = { viewModel.setShowToc(false) },
         )
@@ -795,6 +852,7 @@ private fun ReaderHudOverlay(
     state: ReaderUiState,
     isPdf: Boolean,
     onBack: () -> Unit,
+    onDismissHud: () -> Unit,
     onToggleBookmark: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenNotes: () -> Unit,
@@ -821,7 +879,6 @@ private fun ReaderHudOverlay(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Surface(tonalElevation = 4.dp, shadowElevation = 4.dp) {
             TopAppBar(
@@ -858,11 +915,22 @@ private fun ReaderHudOverlay(
             )
         }
 
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismissHud,
+                ),
+        )
+
         Surface(tonalElevation = 4.dp, shadowElevation = 6.dp) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -942,15 +1010,17 @@ private fun ReaderHudOverlay(
     }
 }
 
-private fun currentSectionTitle(state: ReaderUiState): String {
+private fun currentSectionTitle(state: ReaderUiState, currentTocIdx: Int): String {
     val book = state.book ?: return ""
     if (book.format.equals("PDF", ignoreCase = true)) {
-        return "第 ${state.pdfPageIndex + 1} / ${state.pdfPageCount} 页"
+        val tocTitle = if (currentTocIdx in state.toc.indices) state.toc[currentTocIdx].title else null
+        return if (tocTitle != null) {
+            "$tocTitle · ${state.pdfPageIndex + 1}/${state.pdfPageCount}"
+        } else {
+            "第 ${state.pdfPageIndex + 1} / ${state.pdfPageCount} 页"
+        }
     }
-    val item = state.toc.firstOrNull {
-        it.page?.toInt() == state.sectionIndex || it.index.toInt() == state.sectionIndex
-    }
-    return item?.title.orEmpty()
+    return if (currentTocIdx in state.toc.indices) state.toc[currentTocIdx].title else ""
 }
 
 private fun formatFooterProgress(state: ReaderUiState): String = when (state.settings.progressDisplayStyle) {

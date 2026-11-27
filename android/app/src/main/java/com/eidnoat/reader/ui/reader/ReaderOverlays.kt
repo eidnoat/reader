@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,13 +90,15 @@ val HIGHLIGHT_COLORS = listOf(
 @Composable
 fun ReaderTocSheet(
     toc: List<TocItemDto>,
-    currentSectionIndex: Int,
+    currentTocIndex: Int,
     isPdf: Boolean,
-    currentPdfPage: Int,
     onSelect: (TocItemDto) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = currentTocIndex.coerceIn(0, (toc.size - 1).coerceAtLeast(0)),
+    )
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier
@@ -111,13 +115,12 @@ fun ReaderTocSheet(
             if (toc.isEmpty()) {
                 Text("暂无目录条目", style = MaterialTheme.typography.bodySmall)
             } else {
-                LazyColumn(modifier = Modifier.heightIn(max = 460.dp)) {
-                    items(toc, key = { "${it.index}:${it.href}" }) { item ->
-                        val isCurrent = if (isPdf) {
-                            item.page?.toInt() == currentPdfPage
-                        } else {
-                            item.page?.toInt() == currentSectionIndex || item.index.toInt() == currentSectionIndex
-                        }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.heightIn(max = 460.dp),
+                ) {
+                    itemsIndexed(toc, key = { idx, it -> "$idx:${it.index}:${it.href}" }) { idx, item ->
+                        val isCurrent = idx == currentTocIndex
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

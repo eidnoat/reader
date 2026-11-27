@@ -3,8 +3,6 @@ package com.eidnoat.reader.ui
 import android.net.Uri
 import android.view.KeyEvent
 import android.widget.Toast
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
@@ -12,7 +10,6 @@ import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -26,16 +23,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
-import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.adaptive.rememberDeviceLayoutClass
 import com.eidnoat.reader.ui.library.LibraryScreen
 import com.eidnoat.reader.ui.reader.ReaderScreen
@@ -129,20 +123,10 @@ fun ReaderRoot(
             topBar = {
                 TopAppBar(
                     title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                stringResource(selectedTab.labelRes),
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = if (layoutClass.isTabletLike()) "平板模式" else "手机模式",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
+                        Text(
+                            stringResource(selectedTab.labelRes),
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     },
                 )
             },

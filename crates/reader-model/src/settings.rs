@@ -224,8 +224,8 @@ impl ViewSettings {
             background_texture_id: "none".to_string(),
             background_texture_opacity: 0.35,
 
-            margin_top_dp: 28,
-            margin_bottom_dp: 24,
+            margin_top_dp: 12,
+            margin_bottom_dp: 12,
             margin_left_dp: 18,
             margin_right_dp: 18,
             reading_flow: ReadingFlow::Paginated,
@@ -252,14 +252,14 @@ impl ViewSettings {
 
     pub fn default_for_tablet() -> Self {
         let mut s = Self::default_for_phone();
-        s.font_size_sp = 21.0;
-        s.margin_top_dp = 36;
-        s.margin_bottom_dp = 32;
-        s.margin_left_dp = 32;
-        s.margin_right_dp = 32;
+        s.font_size_sp = 20.0;
+        s.margin_top_dp = 16;
+        s.margin_bottom_dp = 16;
+        s.margin_left_dp = 28;
+        s.margin_right_dp = 28;
         s.column_mode = ColumnMode::Auto;
         s.column_gap_dp = 44;
-        s.max_line_width_dp = 760;
+        s.max_line_width_dp = 680;
         s
     }
 }

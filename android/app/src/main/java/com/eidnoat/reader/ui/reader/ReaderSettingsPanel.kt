@@ -13,12 +13,15 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -82,11 +85,14 @@ fun ReaderSettingsPanel(
             shadowElevation = 6.dp,
             modifier = Modifier
                 .width(360.dp)
-                .padding(top = 56.dp, bottom = 56.dp, end = 8.dp)
+                .fillMaxHeight()
+                .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing)
+                .padding(top = 12.dp, bottom = 12.dp, end = 12.dp)
                 .clip(RoundedCornerShape(16.dp)),
         ) {
             SettingsPanelBody(
                 state = state,
+                isTabletDocked = true,
                 onUpdateSettings = onUpdateSettings,
                 onEnableBookOverride = onEnableBookOverride,
                 onImportCustomAsset = onImportCustomAsset,
@@ -103,6 +109,7 @@ fun ReaderSettingsPanel(
         ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
             SettingsPanelBody(
                 state = state,
+                isTabletDocked = false,
                 onUpdateSettings = onUpdateSettings,
                 onEnableBookOverride = onEnableBookOverride,
                 onImportCustomAsset = onImportCustomAsset,
@@ -120,6 +127,7 @@ fun ReaderSettingsPanel(
 @Composable
 private fun SettingsPanelBody(
     state: ReaderUiState,
+    isTabletDocked: Boolean,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
     onEnableBookOverride: (Boolean) -> Unit,
     onImportCustomAsset: (String, Uri) -> Unit,
@@ -136,9 +144,11 @@ private fun SettingsPanelBody(
     val isTxt = state.book?.format.equals("TXT", ignoreCase = true)
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 520.dp),
+        modifier = if (isTabletDocked) {
+            Modifier.fillMaxWidth().fillMaxHeight()
+        } else {
+            Modifier.fillMaxWidth().heightIn(max = 520.dp)
+        },
     ) {
         Row(
             modifier = Modifier
@@ -534,7 +544,7 @@ private fun LayoutTab(
 
         Text("分栏与排版方向", style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("auto" to "自动双栏", "single" to "单栏", "double" to "双栏").forEach { (k, l) ->
+            listOf("auto" to "横屏自动双栏", "single" to "单栏", "double" to "双栏").forEach { (k, l) ->
                 FilterChip(
                     selected = s.columnMode == k,
                     onClick = { onUpdateSettings { it.copy(columnMode = k) } },

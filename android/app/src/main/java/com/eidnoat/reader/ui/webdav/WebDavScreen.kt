@@ -3,6 +3,8 @@ package com.eidnoat.reader.ui.webdav
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,6 +46,7 @@ import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import uniffi.reader_ffi.WebDavConfigDto
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WebDavScreen(
     modifier: Modifier = Modifier,
@@ -113,13 +116,12 @@ fun WebDavScreen(
                 SwitchRow("笔记与高亮", cfg.syncNotes) { v -> vm.updateConfig { it.copy(syncNotes = v) } }
                 SwitchRow("书籍文件与封面", cfg.syncBooks) { v -> vm.updateConfig { it.copy(syncBooks = v) } }
                 Text("进度冲突策略", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-                Column {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     conflictPolicies.forEach { (key, label) ->
                         FilterChip(
                             selected = cfg.conflictPolicy == key,
                             onClick = { vm.updateConfig { it.copy(conflictPolicy = key) } },
                             label = { Text(label) },
-                            modifier = Modifier.padding(end = 8.dp),
                         )
                     }
                 }

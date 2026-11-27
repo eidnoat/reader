@@ -219,16 +219,17 @@ class ReaderViewModel : ViewModel() {
         }
     }
 
-    fun buildBridgeConfigJson(hingeGapDp: Int, isSystemDark: Boolean = false): String {
+    fun buildBridgeConfigJson(
+        layoutClass: com.eidnoat.reader.ui.adaptive.DeviceLayoutClass,
+        isLandscape: Boolean,
+        hingeGapDp: Int,
+        isSystemDark: Boolean = false,
+    ): String {
         val state = _uiState.value
         val s = state.settings
         val palette = resolveReaderPalette(s, isSystemDark = isSystemDark)
         val isTxt = state.book?.format.equals("TXT", ignoreCase = true)
-        val effCols = resolveEffectiveColumnCount(
-            s,
-            if (state.isTablet) com.eidnoat.reader.ui.adaptive.DeviceLayoutClass.TabletExpanded else com.eidnoat.reader.ui.adaptive.DeviceLayoutClass.PhoneCompact,
-            hingeGapDp,
-        )
+        val effCols = resolveEffectiveColumnCount(s, layoutClass, isLandscape, hingeGapDp)
         val customFont = s.customFontId?.let { id -> state.customFonts.firstOrNull { it.assetId == id } }
         return org.json.JSONObject().apply {
             put("isTxt", isTxt)

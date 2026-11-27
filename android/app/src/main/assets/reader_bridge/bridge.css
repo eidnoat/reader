@@ -5,25 +5,32 @@
   --reader-font-family: Georgia, "Noto Serif CJK", serif;
   --reader-font-size: 20px;
   --reader-font-weight: 400;
-  --reader-line-height: 1.55;
+  --reader-line-height: 31px;
   --reader-para-spacing: 0.6em;
   --reader-indent: 2em;
   --reader-letter-spacing: 0.2px;
   --reader-align: justify;
   --reader-hyphens: auto;
-  --reader-margin-top: 28px;
-  --reader-margin-bottom: 24px;
+  --reader-margin-top: 12px;
+  --reader-margin-bottom: 12px;
   --reader-margin-left: 18px;
   --reader-margin-right: 18px;
+  --reader-col-width: 100%;
+  --reader-col-height: 80vh;
   --reader-texture-url: none;
   --reader-texture-opacity: 0.35;
 }
 
 html, body {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  box-sizing: border-box !important;
+  -webkit-text-size-adjust: none !important;
+  text-size-adjust: none !important;
+  -webkit-line-box-contain: block glyphs replaced;
   background-color: var(--reader-bg) !important;
   color: var(--reader-fg) !important;
   -webkit-tap-highlight-color: transparent;
@@ -56,13 +63,17 @@ body.mode-paginated {
 body.mode-paginated #reader-clip {
   position: fixed;
   overflow: hidden;
+  box-sizing: border-box;
 }
 
 body.mode-paginated #reader-content {
-  height: 100%;
-  box-sizing: border-box;
-  column-fill: auto;
-  -webkit-column-fill: auto;
+  position: relative;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  box-sizing: border-box !important;
+  column-fill: auto !important;
+  -webkit-column-fill: auto !important;
   will-change: transform;
 }
 
@@ -106,10 +117,18 @@ body.writing-vertical-rl #reader-clip {
   word-break: break-word;
 }
 
+#reader-content p,
+#reader-content li,
+#reader-content div,
+#reader-content blockquote {
+  orphans: 1;
+  widows: 1;
+}
+
 #reader-content img,
 #reader-content svg {
-  max-width: 100% !important;
-  max-height: 82vh !important;
+  max-width: var(--reader-col-width, 100%) !important;
+  max-height: var(--reader-col-height, 80vh) !important;
   height: auto !important;
   object-fit: contain;
   display: block;
@@ -141,7 +160,7 @@ body.writing-vertical-rl #reader-clip {
 #reader-content h1.chapter-title {
   font-size: 1.35em;
   font-weight: 700;
-  margin: 0 0 1em 0;
+  margin: 0 0 0.8em 0;
   text-align: left;
   text-indent: 0 !important;
 }
@@ -151,6 +170,16 @@ body.override-layout #reader-content p {
   margin-top: 0 !important;
   margin-bottom: var(--reader-para-spacing) !important;
   text-indent: var(--reader-indent) !important;
+}
+
+body.override-layout #reader-content div,
+body.override-layout #reader-content section,
+body.override-layout #reader-content article {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  max-width: none !important;
 }
 
 body.override-font #reader-content,
@@ -169,6 +198,13 @@ body.override-layout #reader-content li {
   letter-spacing: var(--reader-letter-spacing) !important;
   text-align: var(--reader-align) !important;
   hyphens: var(--reader-hyphens) !important;
+}
+
+body.override-layout #reader-content h1 *,
+body.override-layout #reader-content h2 *,
+body.override-layout #reader-content h3 * {
+  font-size: inherit !important;
+  line-height: inherit !important;
 }
 
 body.override-color #reader-content,

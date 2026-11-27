@@ -5,8 +5,11 @@ import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,6 +44,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -51,6 +55,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.PdfTextSegmentDto
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val NIGHT_SOFT_INVERT_FILTER = ColorFilter.colorMatrix(
@@ -106,6 +111,8 @@ fun PdfReaderView(
     isDarkInvert: Boolean,
     highlightQuery: String?,
     onPageSelected: (Int) -> Unit,
+    onPrevPage: () -> Unit = {},
+    onNextPage: () -> Unit = {},
     onTap: (Float, Float) -> Unit,
 ) {
     val bitmapCache = remember(bookId) {
@@ -152,14 +159,29 @@ fun PdfReaderView(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val newScale = (scale * zoom).coerceIn(1f, 3.5f)
-                            scale = newScale
-                            offset = if (newScale <= 1.01f) Offset.Zero else offset + pan
+                    .pointerInput(bookId) {
+                        // Two-finger pinch zoom only; leave 1-finger vertical scroll untouched for LazyColumn.
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2 || scale > 1.05f) {
+                                    val zoomChange = if (pressedCount >= 2) event.calculateZoom() else 1f
+                                    val panChange = event.calculatePan()
+                                    if (zoomChange != 1f || scale > 1.05f) {
+                                        val nextScale = (scale * zoomChange).coerceIn(1f, 3.5f)
+                                        scale = nextScale
+                                        offset = if (nextScale <= 1.02f) Offset.Zero else offset + panChange
+                                        if (pressedCount >= 2 || nextScale > 1.05f) {
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
                         }
                     }
-                    .pointerInput(Unit) {
+                    .pointerInput(bookId) {
                         detectTapGestures(
                             onDoubleTap = {
                                 scale = if (scale > 1.2f) 1f else 2f
@@ -173,12 +195,18 @@ fun PdfReaderView(
                             },
                         )
                     }
-                    .graphicsLayer(
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offset.x,
-                        translationY = offset.y,
-                    ),
+                    .let { base ->
+                        if (scale > 1.01f) {
+                            base.graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offset.x,
+                                translationY = offset.y,
+                            )
+                        } else {
+                            base
+                        }
+                    },
             ) {
                 items(pageCount.coerceAtLeast(0), key = { it }) { pageIdx ->
                     PdfSinglePageCanvas(
@@ -219,17 +247,49 @@ fun PdfReaderView(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(spreadIndex) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val nextScale = (scale * zoom).coerceIn(1f, 4f)
-                            scale = nextScale
-                            if (nextScale > 1.05f) {
-                                offset = Offset(
-                                    (offset.x + pan.x).coerceIn(-size.width * 1.2f, size.width * 1.2f),
-                                    (offset.y + pan.y).coerceIn(-size.height * 1.2f, size.height * 1.2f),
-                                )
-                            } else {
-                                offset = Offset.Zero
+                    .pointerInput(spreadIndex, isTwoPageSpread) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var multiTouch = false
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2) {
+                                    multiTouch = true
+                                    val nextScale = (scale * event.calculateZoom()).coerceIn(1f, 4f)
+                                    val pan = event.calculatePan()
+                                    scale = nextScale
+                                    offset = if (nextScale <= 1.05f) {
+                                        Offset.Zero
+                                    } else {
+                                        Offset(
+                                            (offset.x + pan.x).coerceIn(-size.width * 1.2f, size.width * 1.2f),
+                                            (offset.y + pan.y).coerceIn(-size.height * 1.2f, size.height * 1.2f),
+                                        )
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                } else if (scale > 1.05f) {
+                                    val pan = event.calculatePan()
+                                    offset = Offset(
+                                        (offset.x + pan.x).coerceIn(-size.width * 1.2f, size.width * 1.2f),
+                                        (offset.y + pan.y).coerceIn(-size.height * 1.2f, size.height * 1.2f),
+                                    )
+                                    event.changes.forEach { it.consume() }
+                                } else if (pressedCount == 1) {
+                                    event.changes.firstOrNull { it.pressed }?.let { ch ->
+                                        val delta = ch.positionChange()
+                                        totalDx += delta.x
+                                        totalDy += delta.y
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+
+                            if (!multiTouch && scale <= 1.05f &&
+                                abs(totalDx) > 48f && abs(totalDx) > abs(totalDy) * 1.3f
+                            ) {
+                                if (totalDx < 0f) onNextPage() else onPrevPage()
                             }
                         }
                     }

@@ -54,8 +54,8 @@ data class ViewSettingsState(
     val invertTransparentImagesInDark: Boolean = false,
     val backgroundTextureId: String = "none",
     val backgroundTextureOpacity: Float = 0.35f,
-    val marginTopDp: Int = 28,
-    val marginBottomDp: Int = 24,
+    val marginTopDp: Int = 12,
+    val marginBottomDp: Int = 12,
     val marginLeftDp: Int = 18,
     val marginRightDp: Int = 18,
     val readingFlow: String = "paginated",
@@ -141,14 +141,14 @@ data class ViewSettingsState(
 
     companion object {
         fun defaultForTablet(): ViewSettingsState = ViewSettingsState(
-            fontSizeSp = 21f,
-            marginTopDp = 36,
-            marginBottomDp = 32,
-            marginLeftDp = 32,
-            marginRightDp = 32,
+            fontSizeSp = 20f,
+            marginTopDp = 16,
+            marginBottomDp = 16,
+            marginLeftDp = 28,
+            marginRightDp = 28,
             columnMode = "auto",
             columnGapDp = 44,
-            maxLineWidthDp = 760,
+            maxLineWidthDp = 680,
         )
 
         fun fromJson(raw: String): ViewSettingsState {
@@ -189,8 +189,8 @@ data class ViewSettingsState(
                 invertTransparentImagesInDark = map.bool("invertTransparentImagesInDark", false),
                 backgroundTextureId = map.str("backgroundTextureId", "none"),
                 backgroundTextureOpacity = map.flt("backgroundTextureOpacity", 0.35f),
-                marginTopDp = map.int("marginTopDp", 28),
-                marginBottomDp = map.int("marginBottomDp", 24),
+                marginTopDp = map.int("marginTopDp", 12),
+                marginBottomDp = map.int("marginBottomDp", 12),
                 marginLeftDp = map.int("marginLeftDp", 18),
                 marginRightDp = map.int("marginRightDp", 18),
                 readingFlow = map.str("readingFlow", "paginated"),
@@ -241,16 +241,72 @@ fun resolveReaderPalette(settings: ViewSettingsState, isSystemDark: Boolean): Re
     }
 }
 
+data class TocRef(
+    val index: Int,
+    val href: String,
+    val page: Int?,
+)
+
+fun epubHrefMatches(a: String, b: String): Boolean {
+    val cleanA = a.substringBefore('#').trimStart('/')
+    val cleanB = b.substringBefore('#').trimStart('/')
+    if (cleanA.isEmpty() || cleanB.isEmpty()) return false
+    return cleanA == cleanB || cleanA.endsWith("/$cleanB") || cleanB.endsWith("/$cleanA")
+}
+
+fun findCurrentTocIndex(
+    format: String,
+    sectionIndex: Int,
+    pdfPageIndex: Int,
+    epubSpine: List<String>,
+    toc: List<TocRef>,
+): Int {
+    if (toc.isEmpty()) return -1
+    if (format.equals("PDF", ignoreCase = true)) {
+        var best = -1
+        for (i in toc.indices) {
+            val p = toc[i].page ?: continue
+            if (p <= pdfPageIndex) best = i
+        }
+        return best
+    }
+    if (format.equals("EPUB", ignoreCase = true)) {
+        val activeHref = epubSpine.getOrNull(sectionIndex).orEmpty()
+        if (activeHref.isNotEmpty()) {
+            val exact = toc.indexOfFirst { it.href.substringBefore('#').trimStart('/') == activeHref.substringBefore('#').trimStart('/') }
+            if (exact >= 0) return exact
+            val suffix = toc.indexOfFirst { epubHrefMatches(it.href, activeHref) }
+            if (suffix >= 0) return suffix
+        }
+        var best = -1
+        val maxSpine = sectionIndex.coerceAtMost((epubSpine.size - 1).coerceAtLeast(0))
+        for (spIdx in 0..maxSpine) {
+            val spHref = epubSpine.getOrNull(spIdx) ?: continue
+            val match = toc.indexOfLast { epubHrefMatches(it.href, spHref) }
+            if (match >= 0) best = match
+        }
+        if (best >= 0) return best
+        return toc.indexOfLast { (it.page ?: it.index) <= sectionIndex }
+    }
+    var best = -1
+    for (i in toc.indices) {
+        val sec = toc[i].page ?: toc[i].index
+        if (sec <= sectionIndex) best = i
+    }
+    return best
+}
+
 fun resolveEffectiveColumnCount(
     settings: ViewSettingsState,
     layoutClass: DeviceLayoutClass,
+    isLandscape: Boolean,
     hingeGapDp: Int,
 ): Int {
     if (settings.readingFlow != "paginated" || settings.writingMode == "vertical-rl") return 1
     return when (settings.columnMode) {
         "single" -> 1
         "double" -> if (layoutClass.isTabletLike() || hingeGapDp > 0) 2 else 1
-        else -> if (layoutClass == DeviceLayoutClass.TabletExpanded || hingeGapDp > 0) 2 else 1
+        else -> if ((layoutClass == DeviceLayoutClass.TabletExpanded && isLandscape) || hingeGapDp > 0) 2 else 1
     }
 }
 

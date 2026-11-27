@@ -13,6 +13,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.Keep
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -75,12 +76,25 @@ class ReflowWebController {
         eval("window.ReaderBridge && window.ReaderBridge.goToAnchor($quoted)")
     }
 
+    fun initChapter(configJson: String, notes: List<BookNoteDto>, anchor: String?, searchQuery: String?) {
+        val qCfg = JSONObject.quote(configJson)
+        val qNotes = JSONObject.quote(encodeNotesJson(notes))
+        val qAnchor = JSONObject.quote(anchor.orEmpty())
+        val qSearch = JSONObject.quote(searchQuery.orEmpty())
+        eval("window.ReaderBridge && window.ReaderBridge.initChapter($qCfg, $qNotes, $qAnchor, $qSearch)")
+    }
+
     fun applySettingsJson(configJson: String) {
         val quoted = JSONObject.quote(configJson)
         eval("window.ReaderBridge && window.ReaderBridge.applySettings($quoted)")
     }
 
     fun renderHighlights(notes: List<BookNoteDto>) {
+        val quoted = JSONObject.quote(encodeNotesJson(notes))
+        eval("window.ReaderBridge && window.ReaderBridge.renderHighlights($quoted)")
+    }
+
+    private fun encodeNotesJson(notes: List<BookNoteDto>): String {
         val arr = JSONArray()
         notes.forEach { n ->
             if (n.locator.startsWith("range:")) {
@@ -94,8 +108,7 @@ class ReflowWebController {
                 )
             }
         }
-        val quoted = JSONObject.quote(arr.toString())
-        eval("window.ReaderBridge && window.ReaderBridge.renderHighlights($quoted)")
+        return arr.toString()
     }
 
     fun scrollToSearchQuery(query: String) {
@@ -142,7 +155,8 @@ class ReflowWebController {
     }
 }
 
-private class NativeJsCallbacks(
+@Keep
+class NativeJsCallbacks(
     private val mainHandler: Handler,
     private val onReady: () -> Unit,
     private val onTap: (Float, Float) -> Unit,
@@ -216,15 +230,17 @@ $articleXhtml
 </body>
 </html>"""
 
+private val VIEWPORT_META_REGEX = Regex("""<meta\b[^>]*name\s*=\s*["']viewport["'][^>]*>""", RegexOption.IGNORE_CASE)
+
 private fun injectBridgeIntoEpubHtml(rawHtml: String): String {
-    val cssTag = """<link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>"""
+    val headInject = """<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/><link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>"""
     val jsTag = """<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>"""
-    var html = rawHtml
+    var html = VIEWPORT_META_REGEX.replace(rawHtml, "")
     val headClose = Regex("</head>", RegexOption.IGNORE_CASE).find(html)
     html = if (headClose != null) {
-        html.substring(0, headClose.range.first) + cssTag + html.substring(headClose.range.first)
+        html.substring(0, headClose.range.first) + headInject + html.substring(headClose.range.first)
     } else {
-        cssTag + html
+        headInject + html
     }
     val bodyClose = Regex("</body>", RegexOption.IGNORE_CASE).find(html)
     html = if (bodyClose != null) {
@@ -424,22 +440,18 @@ fun ReflowReaderView(
                     mainHandler = mainHandler,
                     onReady = {
                         controller.bridgeReady = true
-                        controller.applySettingsJson(latestConfig)
-                        controller.renderHighlights(latestNotes)
                         val anchor = latestAnchor
-                        when {
-                            anchor == "__LAST__" -> {
-                                controller.goToLastPage()
-                                latestOnAnchorApplied()
-                            }
-                            !anchor.isNullOrEmpty() -> {
-                                controller.goToAnchor(anchor)
-                                latestOnAnchorApplied()
-                            }
+                        val search = latestSearch
+                        controller.initChapter(
+                            configJson = latestConfig,
+                            notes = latestNotes,
+                            anchor = anchor,
+                            searchQuery = search,
+                        )
+                        if (!anchor.isNullOrEmpty()) {
+                            latestOnAnchorApplied()
                         }
-                        val q = latestSearch
-                        if (!q.isNullOrBlank()) {
-                            controller.scrollToSearchQuery(q)
+                        if (!search.isNullOrBlank()) {
                             latestOnSearchApplied()
                         }
                     },

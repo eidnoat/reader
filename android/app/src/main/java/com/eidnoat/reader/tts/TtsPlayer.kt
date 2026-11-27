@@ -128,7 +128,7 @@ object TtsPlayer {
         _state.update { it.copy(sleepMode = mode, sleepRemainingMs = duration) }
         if (duration == null) return
         sleepJob = scope.launch {
-            var remaining = duration
+            var remaining: Long = duration
             while (remaining > 0L && isActive) {
                 delay(1_000L)
                 remaining = (remaining - 1_000L).coerceAtLeast(0L)
