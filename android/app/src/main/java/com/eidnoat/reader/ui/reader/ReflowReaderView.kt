@@ -126,6 +126,16 @@ class ReflowWebController {
         eval("window.ReaderBridge && window.ReaderBridge.clearSelection()")
     }
 
+    fun highlightTtsText(snippet: String, autoFollow: Boolean) {
+        val quoted = JSONObject.quote(snippet)
+        val follow = if (autoFollow) "true" else "false"
+        eval("window.ReaderBridge && window.ReaderBridge.highlightTtsText($quoted, $follow)")
+    }
+
+    fun clearTtsHighlight() {
+        eval("window.ReaderBridge && window.ReaderBridge.clearTtsHighlight()")
+    }
+
     private fun eval(script: String) {
         val wv = webViewRef?.get() ?: return
         wv.post { wv.evaluateJavascript(script, null) }

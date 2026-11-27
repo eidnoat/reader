@@ -1,22 +1,15 @@
 package com.eidnoat.reader.ui
 
 import android.net.Uri
-import android.widget.Toast
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,14 +33,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.eidnoat.reader.BuildConfig
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
-import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.adaptive.rememberDeviceLayoutClass
 import com.eidnoat.reader.ui.library.LibraryScreen
 import com.eidnoat.reader.ui.reader.ReaderScreen
+import com.eidnoat.reader.ui.settings.SettingsScreen
 import com.eidnoat.reader.ui.webdav.WebDavActions
 import com.eidnoat.reader.ui.webdav.WebDavScreen
 import kotlinx.coroutines.Dispatchers
@@ -185,74 +177,14 @@ fun ReaderRoot(
                     layoutClass = layoutClass,
                     onLibraryChanged = { libraryRefreshSignal += 1 },
                 )
-                RootTab.Settings -> SettingsStatusScreen(
+                RootTab.Settings -> SettingsScreen(
                     modifier = Modifier.padding(innerPadding),
                     layoutClass = layoutClass,
                     health = coreHealth,
                     error = coreError,
+                    onOpenWebDav = { selectedTab = RootTab.WebDav },
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun SettingsStatusScreen(
-    modifier: Modifier = Modifier,
-    layoutClass: DeviceLayoutClass,
-    health: CoreHealthDto?,
-    error: String?,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = if (layoutClass.isTabletLike()) 24.dp else 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Reader ${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = if (error != null) {
-                        "Rust 内核异常: $error"
-                    } else if (health != null) {
-                        "Rust Core v${health.version} · Schema v${health.schemaVersion} · 在库书籍 ${health.activeBooks} 本"
-                    } else {
-                        "正在初始化核心工作区..."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlaceholderTabScreen(
-    modifier: Modifier = Modifier,
-    title: String,
-    subtitle: String,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(text = title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

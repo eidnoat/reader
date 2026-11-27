@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.eidnoat.reader.core.ReaderCoreHolder
+import com.eidnoat.reader.ui.webdav.WebDavActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +33,7 @@ data class LibraryUiState(
     val isGridView: Boolean = true,
     val isLoading: Boolean = true,
     val isImporting: Boolean = false,
+    val isSyncing: Boolean = false,
     val snackbarMessage: String? = null,
     val editingBook: BookSummaryDto? = null,
     val deletingBook: BookSummaryDto? = null,
@@ -72,7 +74,14 @@ class LibraryViewModel : ViewModel() {
             }
             result
                 .onSuccess { (books, groups) ->
-                    _uiState.update { it.copy(books = books, groups = groups, isLoading = false) }
+                    _uiState.update { s ->
+                        s.copy(
+                            books = books,
+                            groups = groups,
+                            isLoading = false,
+                            previewBook = s.previewBook?.let { pb -> books.firstOrNull { it.bookId == pb.bookId } ?: pb },
+                        )
+                    }
                 }
                 .onFailure { err ->
                     _uiState.update {
@@ -144,6 +153,37 @@ class LibraryViewModel : ViewModel() {
         }
     }
 
+    fun syncWebDav(context: Context) {
+        if (_uiState.value.isSyncing) return
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncing = true) }
+            val outcome = runCatching {
+                val cfg = WebDavActions.loadConfig(appContext)
+                if (!cfg.enabled || cfg.serverUrl.isBlank()) {
+                    return@runCatching null
+                }
+                ReaderCoreHolder.engine().syncWebdav(cfg)
+            }
+            outcome
+                .onSuccess { res ->
+                    val msg = if (res == null) {
+                        "请先在 WebDAV 标签页配置并启用同步"
+                    } else {
+                        "同步完成: 新增 ${res.booksAdded}, 进度 ↑${res.statesUploaded} ↓${res.statesDownloaded}" +
+                            if (res.conflicts.isNotEmpty()) ", 存在 ${res.conflicts.size} 个冲突请在 WebDAV 页确认" else ""
+                    }
+                    _uiState.update { it.copy(isSyncing = false, snackbarMessage = msg) }
+                    if (res != null) refreshLibrary()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isSyncing = false, snackbarMessage = "同步失败: ${err.message}")
+                    }
+                }
+        }
+    }
+
     fun importUris(context: Context, uris: List<Uri>) {
         if (uris.isEmpty()) return
         val appContext = context.applicationContext
@@ -188,6 +228,40 @@ class LibraryViewModel : ViewModel() {
         }
     }
 
+    fun updateCover(context: Context, bookId: String, imageUri: Uri) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val tmpDir = File(appContext.cacheDir, "cover_tmp").apply { mkdirs() }
+                val tmpFile = File(tmpDir, "${UUID.randomUUID()}.img")
+                try {
+                    val input = appContext.contentResolver.openInputStream(imageUri)
+                        ?: error("无法读取所选图片")
+                    input.use { src -> tmpFile.outputStream().use { dst -> src.copyTo(dst) } }
+                    runCatching {
+                        ReaderCoreHolder.engine().updateBookCover(bookId, tmpFile.absolutePath)
+                    }
+                } finally {
+                    tmpFile.delete()
+                }
+            }
+            result
+                .onSuccess { updated ->
+                    _uiState.update { s ->
+                        s.copy(
+                            editingBook = if (s.editingBook?.bookId == bookId) updated else s.editingBook,
+                            previewBook = if (s.previewBook?.bookId == bookId) updated else s.previewBook,
+                            snackbarMessage = "已更新封面",
+                        )
+                    }
+                    refreshLibrary()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(snackbarMessage = "更换封面失败: ${err.message}") }
+                }
+        }
+    }
+
     fun saveBookMetadata(
         bookId: String,
         title: String,
@@ -208,9 +282,13 @@ class LibraryViewModel : ViewModel() {
                 }
             }
             result
-                .onSuccess {
-                    _uiState.update {
-                        it.copy(editingBook = null, snackbarMessage = "已更新书籍信息")
+                .onSuccess { updated ->
+                    _uiState.update { s ->
+                        s.copy(
+                            editingBook = null,
+                            previewBook = if (s.previewBook?.bookId == bookId) updated else s.previewBook,
+                            snackbarMessage = "已更新书籍信息",
+                        )
                     }
                     refreshLibrary()
                 }
@@ -263,6 +341,9 @@ class LibraryViewModel : ViewModel() {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
                     val engine = ReaderCoreHolder.engine()
+                    if (!book.hasLocalFile) {
+                        return@runCatching Triple(emptyList<TocItemDto>(), "书籍尚未下载到本地，点击卡片即可从 WebDAV 下载后阅读。", null)
+                    }
                     val toc = runCatching { engine.getBookToc(book.bookId) }.getOrDefault(emptyList())
                     var snippet: String? = null
                     var bitmap: Bitmap? = null

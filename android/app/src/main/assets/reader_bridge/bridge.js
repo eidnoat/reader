@@ -602,6 +602,40 @@
       if (sel) sel.removeAllRanges();
       callNative("onSelectionChanged", false);
     },
+
+    clearTtsHighlight() {
+      clearMarks("reader-tts-active");
+    },
+
+    highlightTtsText(snippet, autoFollow) {
+      clearMarks("reader-tts-active");
+      if (!snippet || !contentEl) return;
+      const nodes = collectTextNodes(contentEl);
+      const rawAll = nodes.map((n) => n.nodeValue).join("");
+      const lowerAll = rawAll.toLowerCase();
+      const target = String(snippet).trim().toLowerCase();
+      if (!target) return;
+      let idx = lowerAll.indexOf(target);
+      let matchLen = target.length;
+      if (idx < 0) {
+        const probe = target.replace(/\s+/g, " ").slice(0, 16).trim();
+        if (probe.length >= 2) {
+          idx = lowerAll.indexOf(probe);
+          matchLen = probe.length;
+        }
+      }
+      if (idx >= 0) {
+        wrapCharRange(idx, idx + matchLen, "reader-tts-active", null);
+        if (autoFollow) {
+          const hit = contentEl.querySelector("mark.reader-tts-active");
+          if (hit) {
+            const r = document.createRange();
+            r.selectNodeContents(hit);
+            this.jumpToRange(r);
+          }
+        }
+      }
+    },
   };
 
   if (document.readyState === "loading") {

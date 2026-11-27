@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -72,6 +73,12 @@ private val SORT_OPTIONS = listOf(
     "created_desc" to "最近添加",
     "title_asc" to "按书名",
     "author_asc" to "按作者",
+)
+
+private val STATUS_FILTER_OPTIONS = listOf(
+    "unread" to "未读",
+    "reading" to "在读",
+    "finished" to "已读",
 )
 
 private val IMPORT_MIME_TYPES = arrayOf(
@@ -122,6 +129,8 @@ fun LibraryScreen(
         viewModel.clearSnackbar()
     }
 
+    val splitPreviewBook = if (layoutClass == DeviceLayoutClass.TabletExpanded) state.previewBook else null
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -134,151 +143,196 @@ fun LibraryScreen(
         },
     ) { innerPadding ->
         val horizontalPad = if (layoutClass.isTabletLike()) 24.dp else 14.dp
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = horizontalPad),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (state.isImporting) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(6.dp))
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier
+                    .weight(if (splitPreviewBook != null) 0.65f else 1f)
+                    .fillMaxSize(),
             ) {
-                OutlinedTextField(
-                    value = state.searchQuery,
-                    onValueChange = viewModel::onSearchQueryChanged,
-                    placeholder = { Text("搜索书名或作者") },
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = "搜索") },
-                    trailingIcon = {
-                        if (state.searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.onSearchQueryChanged("") }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "清空搜索")
+                if (state.isImporting || state.isSyncing) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(6.dp))
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    OutlinedTextField(
+                        value = state.searchQuery,
+                        onValueChange = viewModel::onSearchQueryChanged,
+                        placeholder = { Text("搜索书名或作者") },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = "搜索") },
+                        trailingIcon = {
+                            if (state.searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { viewModel.onSearchQueryChanged("") }) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "清空搜索")
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+
+                    IconButton(
+                        enabled = !state.isSyncing,
+                        onClick = { viewModel.syncWebDav(context) },
+                    ) {
+                        Icon(Icons.Outlined.Sync, contentDescription = "WebDAV 快速同步")
+                    }
+
+                    Box {
+                        IconButton(onClick = { sortMenuExpanded = true }) {
+                            Icon(Icons.Outlined.SwapVert, contentDescription = "排序方式")
+                        }
+                        DropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false },
+                        ) {
+                            SORT_OPTIONS.forEach { (key, label) ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (state.sortMode == key) "✓ $label" else label,
+                                        )
+                                    },
+                                    onClick = {
+                                        sortMenuExpanded = false
+                                        viewModel.onSortModeChanged(key)
+                                    },
+                                )
                             }
                         }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-
-                Box {
-                    IconButton(onClick = { sortMenuExpanded = true }) {
-                        Icon(Icons.Outlined.SwapVert, contentDescription = "排序方式")
                     }
-                    DropdownMenu(
-                        expanded = sortMenuExpanded,
-                        onDismissRequest = { sortMenuExpanded = false },
+
+                    IconButton(onClick = viewModel::toggleViewMode) {
+                        Icon(
+                            imageVector = if (state.isGridView) Icons.Outlined.ViewAgenda else Icons.Outlined.GridView,
+                            contentDescription = if (state.isGridView) "切换到列表视图" else "切换到网格视图",
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    item {
+                        FilterChip(
+                            selected = state.formatFilter == null &&
+                                state.statusFilter == null &&
+                                state.groupFilter == null,
+                            onClick = {
+                                viewModel.onFormatFilterSelected(null)
+                                viewModel.onStatusFilterSelected(null)
+                                viewModel.onGroupFilterSelected(null)
+                            },
+                            label = { Text("全部") },
+                        )
+                    }
+                    items(STATUS_FILTER_OPTIONS) { (key, label) ->
+                        FilterChip(
+                            selected = state.statusFilter == key,
+                            onClick = {
+                                viewModel.onStatusFilterSelected(
+                                    if (state.statusFilter == key) null else key,
+                                )
+                            },
+                            label = { Text(label) },
+                        )
+                    }
+                    items(listOf("TXT", "EPUB", "PDF")) { fmt ->
+                        FilterChip(
+                            selected = state.formatFilter == fmt,
+                            onClick = {
+                                viewModel.onFormatFilterSelected(
+                                    if (state.formatFilter == fmt) null else fmt,
+                                )
+                            },
+                            label = { Text(fmt) },
+                        )
+                    }
+                    items(state.groups) { grp ->
+                        FilterChip(
+                            selected = state.groupFilter == grp,
+                            onClick = {
+                                viewModel.onGroupFilterSelected(
+                                    if (state.groupFilter == grp) null else grp,
+                                )
+                            },
+                            label = { Text(grp) },
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                if (state.books.isEmpty() && !state.isLoading) {
+                    EmptyLibraryState(
+                        hasActiveFilter = state.searchQuery.isNotBlank() ||
+                            state.formatFilter != null ||
+                            state.statusFilter != null ||
+                            state.groupFilter != null,
+                        onImportClick = { importLauncher.launch(IMPORT_MIME_TYPES) },
+                    )
+                } else if (state.isGridView) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
+                        contentPadding = PaddingValues(bottom = 88.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        SORT_OPTIONS.forEach { (key, label) ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (state.sortMode == key) "✓ $label" else label,
-                                    )
-                                },
-                                onClick = {
-                                    sortMenuExpanded = false
-                                    viewModel.onSortModeChanged(key)
-                                },
+                        items(state.books, key = { it.bookId }) { book ->
+                            BookGridItem(
+                                book = book,
+                                onOpen = { onOpenBook(book) },
+                                onDetails = { viewModel.openPreview(book) },
+                                onEdit = { viewModel.startEditBook(book) },
+                                onDelete = { viewModel.startDeleteBook(book) },
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(bottom = 88.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(state.books, key = { it.bookId }) { book ->
+                            BookListItem(
+                                book = book,
+                                onOpen = { onOpenBook(book) },
+                                onDetails = { viewModel.openPreview(book) },
+                                onEdit = { viewModel.startEditBook(book) },
+                                onDelete = { viewModel.startDeleteBook(book) },
                             )
                         }
                     }
                 }
-
-                IconButton(onClick = viewModel::toggleViewMode) {
-                    Icon(
-                        imageVector = if (state.isGridView) Icons.Outlined.ViewAgenda else Icons.Outlined.GridView,
-                        contentDescription = if (state.isGridView) "切换到列表视图" else "切换到网格视图",
-                    )
-                }
             }
 
-            Spacer(Modifier.height(8.dp))
-
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                item {
-                    FilterChip(
-                        selected = state.formatFilter == null && state.groupFilter == null,
-                        onClick = {
-                            viewModel.onFormatFilterSelected(null)
-                            viewModel.onGroupFilterSelected(null)
-                        },
-                        label = { Text("全部") },
-                    )
-                }
-                items(listOf("TXT", "EPUB", "PDF")) { fmt ->
-                    FilterChip(
-                        selected = state.formatFilter == fmt,
-                        onClick = {
-                            viewModel.onFormatFilterSelected(
-                                if (state.formatFilter == fmt) null else fmt,
-                            )
-                        },
-                        label = { Text(fmt) },
-                    )
-                }
-                items(state.groups) { grp ->
-                    FilterChip(
-                        selected = state.groupFilter == grp,
-                        onClick = {
-                            viewModel.onGroupFilterSelected(
-                                if (state.groupFilter == grp) null else grp,
-                            )
-                        },
-                        label = { Text(grp) },
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            if (state.books.isEmpty() && !state.isLoading) {
-                EmptyLibraryState(
-                    hasActiveFilter = state.searchQuery.isNotBlank() ||
-                        state.formatFilter != null ||
-                        state.groupFilter != null,
-                    onImportClick = { importLauncher.launch(IMPORT_MIME_TYPES) },
+            if (splitPreviewBook != null) {
+                BookDetailSidePane(
+                    book = splitPreviewBook,
+                    toc = state.previewToc,
+                    snippet = state.previewSnippet,
+                    pdfBitmap = state.previewPdfBitmap,
+                    isLoading = state.previewLoading,
+                    error = state.previewError,
+                    onOpen = { onOpenBook(splitPreviewBook) },
+                    onEdit = { viewModel.startEditBook(splitPreviewBook) },
+                    onDelete = { viewModel.startDeleteBook(splitPreviewBook) },
+                    onDismiss = viewModel::dismissPreview,
+                    modifier = Modifier.weight(0.35f),
                 )
-            } else if (state.isGridView) {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
-                    contentPadding = PaddingValues(bottom = 88.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    items(state.books, key = { it.bookId }) { book ->
-                        BookGridItem(
-                            book = book,
-                            onOpen = { onOpenBook(book) },
-                            onDetails = { viewModel.openPreview(book) },
-                            onEdit = { viewModel.startEditBook(book) },
-                            onDelete = { viewModel.startDeleteBook(book) },
-                        )
-                    }
-                }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(bottom = 88.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(state.books, key = { it.bookId }) { book ->
-                        BookListItem(
-                            book = book,
-                            onOpen = { onOpenBook(book) },
-                            onDetails = { viewModel.openPreview(book) },
-                            onEdit = { viewModel.startEditBook(book) },
-                            onDelete = { viewModel.startDeleteBook(book) },
-                        )
-                    }
-                }
             }
         }
     }
@@ -287,6 +341,7 @@ fun LibraryScreen(
         EditBookMetaDialog(
             book = book,
             existingGroups = state.groups,
+            onPickCover = { uri -> viewModel.updateCover(context, book.bookId, uri) },
             onDismiss = viewModel::dismissEditBook,
             onSave = { title, author, group, status ->
                 viewModel.saveBookMetadata(book.bookId, title, author, group, status)
@@ -302,16 +357,19 @@ fun LibraryScreen(
         )
     }
 
-    state.previewBook?.let { book ->
-        BookPreviewSheet(
-            book = book,
-            toc = state.previewToc,
-            snippet = state.previewSnippet,
-            pdfBitmap = state.previewPdfBitmap,
-            isLoading = state.previewLoading,
-            error = state.previewError,
-            onDismiss = viewModel::dismissPreview,
-        )
+    if (layoutClass != DeviceLayoutClass.TabletExpanded) {
+        state.previewBook?.let { book ->
+            BookPreviewSheet(
+                book = book,
+                toc = state.previewToc,
+                snippet = state.previewSnippet,
+                pdfBitmap = state.previewPdfBitmap,
+                isLoading = state.previewLoading,
+                error = state.previewError,
+                onOpen = { onOpenBook(book) },
+                onDismiss = viewModel::dismissPreview,
+            )
+        }
     }
 }
 
@@ -403,6 +461,7 @@ private fun BookListItem(
                     append(formatFileSize(book.fileSize.toLong()))
                     book.groupName?.let { append(" · $it") }
                     append(" · ${(book.progressFraction * 100).toInt()}%")
+                    if (!book.hasLocalFile && book.hasFileOnRemote) append(" · 仅云端")
                 }
                 Text(
                     text = subtitle,
@@ -453,7 +512,7 @@ private fun BookActionsMenu(
             )
             DropdownMenuItem(
                 leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-                text = { Text("编辑信息") },
+                text = { Text("编辑信息与封面") },
                 onClick = {
                     expanded = false
                     onEdit()

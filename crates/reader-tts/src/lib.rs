@@ -2,8 +2,43 @@ pub mod edge;
 
 pub use edge::{gen_ssml, split_sentences, synthesize, SynthesizedAudio};
 
+use md5::{Digest as Md5Digest, Md5};
 use reader_model::TtsVoice;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
+
+/// Extensible TTS provider abstraction (Microsoft Edge open TTS + future offline/system fallback).
+pub trait TtsProvider: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn list_voices(&self) -> Vec<TtsVoice>;
+}
+
+pub struct EdgeTtsProvider;
+
+impl TtsProvider for EdgeTtsProvider {
+    fn id(&self) -> &'static str {
+        "edge"
+    }
+
+    fn list_voices(&self) -> Vec<TtsVoice> {
+        curated_default_voices()
+    }
+}
+
+/// Stable rate-independent cache key (`md5(voice|lang|text)`) matching fixed 1.0 synthesis.
+pub fn compute_tts_cache_key(voice_id: &str, lang: &str, text: &str) -> String {
+    let mut hasher = Md5::new();
+    hasher.update(voice_id.as_bytes());
+    hasher.update(b"|");
+    hasher.update(lang.as_bytes());
+    hasher.update(b"|");
+    hasher.update(text.as_bytes());
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
 
 pub const EDGE_SPEECH_WSS_URL: &str =
     "wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1";
@@ -181,5 +216,18 @@ mod tests {
         assert_eq!(parts[0].len(), 16);
         assert_eq!(parts[1].len(), 64);
         assert_eq!(token, generate_sec_ms_gec(1_760_000_050_000));
+    }
+
+    #[test]
+    fn tts_cache_key_is_rate_independent_md5() {
+        let k1 = compute_tts_cache_key("zh-CN-XiaoxiaoNeural", "zh-CN", "你好");
+        let k2 = compute_tts_cache_key("zh-CN-XiaoxiaoNeural", "zh-CN", "你好");
+        let k3 = compute_tts_cache_key("zh-CN-YunxiNeural", "zh-CN", "你好");
+        assert_eq!(k1.len(), 32);
+        assert_eq!(k1, k2);
+        assert_ne!(k1, k3);
+        let provider = EdgeTtsProvider;
+        assert_eq!(provider.id(), "edge");
+        assert!(!provider.list_voices().is_empty());
     }
 }

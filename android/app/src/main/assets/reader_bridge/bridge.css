@@ -235,3 +235,10 @@ mark.reader-search-hit {
   color: inherit;
   border-radius: 2px;
 }
+
+mark.reader-tts-active {
+  background: rgba(255, 127, 0, 0.28);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}

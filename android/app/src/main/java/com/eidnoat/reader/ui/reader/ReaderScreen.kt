@@ -38,8 +38,13 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +57,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -77,6 +83,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.eidnoat.reader.tts.TtsPanel
+import com.eidnoat.reader.tts.TtsPlayer
+import com.eidnoat.reader.tts.TtsState
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.findActivity
 import com.eidnoat.reader.ui.adaptive.isTabletLike
@@ -98,6 +106,7 @@ fun ReaderScreen(
     viewModel: ReaderViewModel = viewModel(key = book.bookId),
 ) {
     val state by viewModel.uiState.collectAsState()
+    val ttsState by TtsPlayer.state.collectAsState()
     val context = LocalContext.current
     var showTts by remember { mutableStateOf(false) }
     val view = LocalView.current
@@ -114,6 +123,20 @@ fun ReaderScreen(
 
     LaunchedEffect(book.bookId, layoutClass) {
         viewModel.openBook(book, layoutClass.isTabletLike())
+    }
+
+    LaunchedEffect(ttsState.active, ttsState.bookId, ttsState.section, ttsState.currentText, ttsState.autoFollow) {
+        if (ttsState.active && ttsState.bookId == book.bookId) {
+            val activeSection = if (isPdf) state.pdfPageIndex else state.sectionIndex
+            if (ttsState.autoFollow && ttsState.section != activeSection) {
+                viewModel.jumpToSection(ttsState.section)
+            }
+            if (!isPdf && ttsState.section == state.sectionIndex && ttsState.currentText.isNotBlank()) {
+                webController.highlightTtsText(ttsState.currentText, ttsState.autoFollow)
+            }
+        } else if (!isPdf) {
+            webController.clearTtsHighlight()
+        }
     }
 
     LaunchedEffect(state.settings.showClock) {
@@ -190,6 +213,12 @@ fun ReaderScreen(
         layoutClass == DeviceLayoutClass.TabletExpanded &&
         state.settings.readingFlow != "scrolled"
 
+    val pauseAutoFollowIfTtsActive = {
+        if (ttsState.active && ttsState.bookId == book.bookId) {
+            TtsPlayer.setAutoFollow(false)
+        }
+    }
+
     DisposableEffect(state.settings.volumeKeysToFlip, isPdf, pdfTwoPage) {
         val handler: (KeyEvent) -> Boolean = { event ->
             if (!state.settings.volumeKeysToFlip) {
@@ -198,6 +227,7 @@ fun ReaderScreen(
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_VOLUME_DOWN -> {
                         if (event.action == KeyEvent.ACTION_DOWN) {
+                            pauseAutoFollowIfTtsActive()
                             if (isPdf) viewModel.nextPdfPage(if (pdfTwoPage) 2 else 1)
                             else webController.nextPage()
                         }
@@ -205,6 +235,7 @@ fun ReaderScreen(
                     }
                     KeyEvent.KEYCODE_VOLUME_UP -> {
                         if (event.action == KeyEvent.ACTION_DOWN) {
+                            pauseAutoFollowIfTtsActive()
                             if (isPdf) viewModel.prevPdfPage(if (pdfTwoPage) 2 else 1)
                             else webController.prevPage()
                         }
@@ -249,8 +280,14 @@ fun ReaderScreen(
             webController.clearSelection()
         } else {
             val step = if (pdfTwoPage) 2 else 1
-            val goNext = { if (isPdf) viewModel.nextPdfPage(step) else webController.nextPage() }
-            val goPrev = { if (isPdf) viewModel.prevPdfPage(step) else webController.prevPage() }
+            val goNext = {
+                pauseAutoFollowIfTtsActive()
+                if (isPdf) viewModel.nextPdfPage(step) else webController.nextPage()
+            }
+            val goPrev = {
+                pauseAutoFollowIfTtsActive()
+                if (isPdf) viewModel.prevPdfPage(step) else webController.prevPage()
+            }
             when (state.settings.tapZoneMode) {
                 "fullscreennext" -> {
                     if (nx in 0.35f..0.65f && ny in 0.35f..0.65f) viewModel.toggleHud()
@@ -325,7 +362,10 @@ fun ReaderScreen(
                     onAnchorApplied = viewModel::onWebAnchorApplied,
                     onSearchHighlightApplied = viewModel::onSearchHighlightApplied,
                     onTap = handleTapZone,
-                    onChapterBoundary = viewModel::onChapterBoundary,
+                    onChapterBoundary = { dir ->
+                        pauseAutoFollowIfTtsActive()
+                        viewModel.onChapterBoundary(dir)
+                    },
                     onPositionChanged = viewModel::onWebPositionChanged,
                     onSelectionChanged = viewModel::onSelectionChanged,
                     onHighlightTap = viewModel::onHighlightTap,
@@ -515,7 +555,10 @@ fun ReaderScreen(
                     onOpenTts = { showTts = true },
                     onUndoJump = viewModel::undoLastJump,
                     onDismissUndo = viewModel::dismissUndoJump,
-                    onJumpFraction = { f -> viewModel.jumpToOverallFraction(f, webController) },
+                    onJumpFraction = { f ->
+                        pauseAutoFollowIfTtsActive()
+                        viewModel.jumpToOverallFraction(f, webController)
+                    },
                     onPrevStep = {
                         if (isPdf) viewModel.prevPdfPage(if (pdfTwoPage) 2 else 1)
                         else viewModel.onChapterBoundary(-1)
@@ -544,6 +587,33 @@ fun ReaderScreen(
                         onDismiss = { viewModel.setShowSettings(false) },
                     )
                 }
+            }
+
+            if (ttsState.active &&
+                ttsState.bookId == book.bookId &&
+                !state.showHud &&
+                !state.showSettings &&
+                !state.showToc
+            ) {
+                val activeSec = if (isPdf) state.pdfPageIndex else state.sectionIndex
+                val detached = !ttsState.autoFollow || ttsState.section != activeSec
+                TtsMiniBar(
+                    ttsState = ttsState,
+                    detachedFromReading = detached,
+                    onJumpBackToReading = {
+                        TtsPlayer.setAutoFollow(true)
+                        viewModel.jumpToSection(ttsState.section)
+                        if (!isPdf && ttsState.currentText.isNotBlank()) {
+                            webController.highlightTtsText(ttsState.currentText, true)
+                        }
+                    },
+                    onOpenTtsPanel = { showTts = true },
+                    onStop = { TtsPlayer.stop(context) },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(horizontal = 16.dp, vertical = 28.dp),
+                )
             }
 
             SnackbarHost(
@@ -650,6 +720,71 @@ fun ReaderScreen(
             },
             onDismiss = viewModel::dismissPdfExtractedText,
         )
+    }
+}
+
+@Composable
+private fun TtsMiniBar(
+    ttsState: TtsState,
+    detachedFromReading: Boolean,
+    onJumpBackToReading: () -> Unit,
+    onOpenTtsPanel: () -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 6.dp,
+        shadowElevation = 6.dp,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(onClick = TtsPlayer::prevSentence) {
+                    Icon(Icons.Outlined.SkipPrevious, contentDescription = "上一句")
+                }
+                IconButton(onClick = TtsPlayer::togglePause) {
+                    Icon(
+                        imageVector = if (ttsState.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        contentDescription = if (ttsState.playing) "暂停朗读" else "继续朗读",
+                    )
+                }
+                IconButton(onClick = TtsPlayer::nextSentence) {
+                    Icon(Icons.Outlined.SkipNext, contentDescription = "下一句")
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = ttsState.currentText.ifBlank {
+                            if (ttsState.preparing) "正在合成语音…" else "第 ${ttsState.section + 1} 节朗读中"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val rateLabel = ((ttsState.rate * 100.0).roundToInt() / 100.0)
+                    Text(
+                        text = "${ttsState.sentence + 1}/${ttsState.total.coerceAtLeast(1)} · ${rateLabel}x",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (detachedFromReading) {
+                    TextButton(onClick = onJumpBackToReading) {
+                        Text("回到朗读")
+                    }
+                }
+                IconButton(onClick = onOpenTtsPanel) {
+                    Icon(Icons.Outlined.Tune, contentDescription = "朗读设置")
+                }
+                IconButton(onClick = onStop) {
+                    Icon(Icons.Outlined.Stop, contentDescription = "停止朗读")
+                }
+            }
+        }
     }
 }
 

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use reader_model::{
     Book, BookFormat, BookNote, BookProgress, ConflictPolicy, ReaderError, ReaderResult,
-    SyncResult, WebDavConfig, WebDavEntry,
+    ReadingStatus, SyncResult, WebDavConfig, WebDavEntry,
 };
 use reader_storage::{LibraryQuery, Storage};
 use serde::{Deserialize, Serialize};
@@ -34,8 +34,16 @@ pub struct IndexEntry {
     pub file_size: u64,
     pub original_filename: String,
     #[serde(default)]
+    pub reading_status: ReadingStatus,
+    #[serde(default)]
+    pub group_name: Option<String>,
+    #[serde(default)]
+    pub cover_sha256: Option<String>,
+    #[serde(default)]
     pub has_file: bool,
     pub meta_updated_at: i64,
+    #[serde(default)]
+    pub status_updated_at: i64,
     #[serde(default)]
     pub deleted_at: Option<i64>,
 }
@@ -63,7 +71,7 @@ pub struct SyncOutcome {
     pub conflicts: Vec<ProgressConflict>,
 }
 
-fn entry_from_book(b: &Book, has_file: bool) -> IndexEntry {
+fn entry_from_book(b: &Book, has_file: bool, cover_sha256: Option<String>) -> IndexEntry {
     IndexEntry {
         book_id: b.book_id.clone(),
         format: b.format,
@@ -73,8 +81,12 @@ fn entry_from_book(b: &Book, has_file: bool) -> IndexEntry {
         page_count: b.page_count,
         file_size: b.file_size,
         original_filename: b.original_filename.clone(),
+        reading_status: b.reading_status,
+        group_name: b.group_name.clone(),
+        cover_sha256,
         has_file,
         meta_updated_at: b.meta_updated_at,
+        status_updated_at: b.status_updated_at,
         deleted_at: b.deleted_at,
     }
 }
@@ -92,15 +104,15 @@ fn book_from_entry(e: &IndexEntry) -> Book {
         original_filename: e.original_filename.clone(),
         local_path: None,
         cover_path: None,
-        cover_sha256: None,
-        reading_status: Default::default(),
-        group_name: None,
+        cover_sha256: e.cover_sha256.clone(),
+        reading_status: e.reading_status,
+        group_name: e.group_name.clone(),
         progress_fraction: 0.0,
         has_file_on_remote: e.has_file,
         created_at: e.meta_updated_at,
-        updated_at: e.meta_updated_at,
+        updated_at: e.meta_updated_at.max(e.status_updated_at),
         meta_updated_at: e.meta_updated_at,
-        status_updated_at: 0,
+        status_updated_at: e.status_updated_at,
         deleted_at: e.deleted_at,
     }
 }
@@ -203,6 +215,14 @@ pub fn download_to(cfg: &WebDavConfig, remote_path: &str, dest: &Path) -> Reader
     Ok(bytes.len() as u64)
 }
 
+fn save_cover_to_disk(data_dir: &Path, book_id: &str, bytes: &[u8]) -> Option<String> {
+    let covers_dir = data_dir.join("covers");
+    std::fs::create_dir_all(&covers_dir).ok()?;
+    let cp = covers_dir.join(format!("{book_id}.jpg"));
+    std::fs::write(&cp, bytes).ok()?;
+    Some(cp.to_string_lossy().to_string())
+}
+
 /// Download the remote file (and cover) of a remote-only book.
 pub fn download_book(
     storage: &Storage,
@@ -220,10 +240,10 @@ pub fn download_book(
     std::fs::create_dir_all(books_dir)?;
     let dest = books_dir.join(format!("{book_id}.{ext}"));
     std::fs::write(&dest, &bytes)?;
+    let data_dir = books_dir.parent().unwrap_or(books_dir);
     if let Ok(Some(cover)) = client.get_opt(&format!("{}/cover.jpg", book_dir(&base, book_id))) {
-        let cp = books_dir.join(format!("{book_id}.cover.jpg"));
-        if std::fs::write(&cp, cover).is_ok() {
-            book.cover_path = Some(cp.to_string_lossy().to_string());
+        if let Some(cp) = save_cover_to_disk(data_dir, book_id, &cover) {
+            book.cover_path = Some(cp);
         }
     }
     book.local_path = Some(dest.to_string_lossy().to_string());
@@ -293,25 +313,79 @@ pub fn sync_all(
         let local = local_map.get(id).cloned().expect("present");
         match remote_pos.get(id) {
             None => {
-                index.books.push(entry_from_book(&local, false));
+                index.books.push(entry_from_book(&local, false, None));
                 remote_pos.insert(id.clone(), index.books.len() - 1);
                 out.result.metadata_updated += 1;
             }
             Some(&pos) => {
                 let remote = index.books[pos].clone();
+                let mut updated = remote.clone();
+                let mut b = local.clone();
+                let mut remote_changed = false;
+                let mut local_changed = false;
+
                 if local.meta_updated_at > remote.meta_updated_at {
-                    index.books[pos] = entry_from_book(&local, remote.has_file);
-                    out.result.metadata_updated += 1;
+                    updated.title = local.title.clone();
+                    updated.author = local.author.clone();
+                    updated.language = local.language.clone();
+                    updated.page_count = local.page_count;
+                    updated.deleted_at = local.deleted_at;
+                    updated.meta_updated_at = local.meta_updated_at;
+                    remote_changed = true;
                 } else if local.meta_updated_at < remote.meta_updated_at {
-                    let mut b = local.clone();
                     b.title = remote.title.clone();
                     b.author = remote.author.clone();
+                    b.language = remote.language.clone();
+                    b.page_count = remote.page_count;
                     b.meta_updated_at = remote.meta_updated_at;
                     if remote.deleted_at.is_some() && b.deleted_at.is_none() {
                         out.result.books_deleted += 1;
                     }
                     b.deleted_at = remote.deleted_at;
-                    b.has_file_on_remote = remote.has_file;
+                    local_changed = true;
+                }
+
+                if local.status_updated_at > remote.status_updated_at {
+                    updated.reading_status = local.reading_status;
+                    updated.group_name = local.group_name.clone();
+                    updated.status_updated_at = local.status_updated_at;
+                    remote_changed = true;
+                } else if local.status_updated_at < remote.status_updated_at {
+                    b.reading_status = remote.reading_status;
+                    b.group_name = remote.group_name.clone();
+                    b.status_updated_at = remote.status_updated_at;
+                    local_changed = true;
+                }
+
+                if remote.has_file && !b.has_file_on_remote {
+                    b.has_file_on_remote = true;
+                    local_changed = true;
+                }
+
+                if cfg.sync_books
+                    && remote.has_file
+                    && remote.cover_sha256.is_some()
+                    && remote.cover_sha256 != b.cover_sha256
+                    && remote.meta_updated_at > local.meta_updated_at
+                    && b.deleted_at.is_none()
+                {
+                    if let Ok(Some(bytes)) =
+                        client.get_opt(&format!("{}/cover.jpg", book_dir(&base, &b.book_id)))
+                    {
+                        if let Some(cp) = save_cover_to_disk(data_dir, &b.book_id, &bytes) {
+                            b.cover_path = Some(cp);
+                            b.cover_sha256 = remote.cover_sha256.clone();
+                            local_changed = true;
+                            out.result.covers_synced += 1;
+                        }
+                    }
+                }
+
+                if remote_changed {
+                    index.books[pos] = updated;
+                    out.result.metadata_updated += 1;
+                }
+                if local_changed {
                     storage.upsert_book(&b)?;
                     local_map.insert(id.clone(), b);
                     out.result.metadata_updated += 1;
@@ -321,7 +395,17 @@ pub fn sync_all(
     }
     for e in index.books.clone() {
         if !local_map.contains_key(&e.book_id) && e.deleted_at.is_none() {
-            let b = book_from_entry(&e);
+            let mut b = book_from_entry(&e);
+            if cfg.sync_books && e.has_file {
+                if let Ok(Some(bytes)) =
+                    client.get_opt(&format!("{}/cover.jpg", book_dir(&base, &e.book_id)))
+                {
+                    if let Some(cp) = save_cover_to_disk(data_dir, &e.book_id, &bytes) {
+                        b.cover_path = Some(cp);
+                        out.result.covers_synced += 1;
+                    }
+                }
+            }
             storage.upsert_book(&b)?;
             local_map.insert(e.book_id.clone(), b);
             out.result.books_added += 1;
@@ -334,41 +418,69 @@ pub fn sync_all(
             let Some(local) = local_map.get(&e.book_id) else {
                 continue;
             };
-            if e.has_file || local.deleted_at.is_some() {
+            if local.deleted_at.is_some() {
                 continue;
             }
-            let Some(lp) = local.local_path.as_deref() else {
-                continue;
-            };
-            let fp = resolve_path(data_dir, lp);
-            if !fp.is_file() {
-                continue;
-            }
-            let res: ReaderResult<()> = (|| {
-                let dir = book_dir(&base, &e.book_id);
-                client.mkcol_all(&dir)?;
-                client.put(
-                    &format!("{dir}/{}.{}", e.book_id, ext_of(e.format)),
-                    std::fs::read(&fp)?,
-                )?;
+            if !e.has_file {
+                let Some(lp) = local.local_path.as_deref() else {
+                    continue;
+                };
+                let fp = resolve_path(data_dir, lp);
+                if !fp.is_file() {
+                    continue;
+                }
+                let res: ReaderResult<bool> = (|| {
+                    let dir = book_dir(&base, &e.book_id);
+                    client.mkcol_all(&dir)?;
+                    client.put(
+                        &format!("{dir}/{}.{}", e.book_id, ext_of(e.format)),
+                        std::fs::read(&fp)?,
+                    )?;
+                    let mut uploaded_cover = false;
+                    if let Some(cp) = local.cover_path.as_deref() {
+                        let cp = resolve_path(data_dir, cp);
+                        if cp.is_file() {
+                            client.put(&format!("{dir}/cover.jpg"), std::fs::read(cp)?)?;
+                            uploaded_cover = true;
+                        }
+                    }
+                    Ok(uploaded_cover)
+                })();
+                match res {
+                    Ok(uploaded_cover) => {
+                        e.has_file = true;
+                        if uploaded_cover {
+                            e.cover_sha256 = local.cover_sha256.clone();
+                            out.result.covers_synced += 1;
+                        }
+                        out.result.files_uploaded += 1;
+                        let mut b = local.clone();
+                        b.has_file_on_remote = true;
+                        storage.upsert_book(&b)?;
+                    }
+                    Err(err) => out.result.failures.push(format!("{}: {err}", e.title)),
+                }
+            } else if local.cover_sha256.is_some()
+                && local.cover_sha256 != e.cover_sha256
+                && local.meta_updated_at >= e.meta_updated_at
+            {
                 if let Some(cp) = local.cover_path.as_deref() {
                     let cp = resolve_path(data_dir, cp);
                     if cp.is_file() {
-                        client.put(&format!("{dir}/cover.jpg"), std::fs::read(cp)?)?;
-                        out.result.covers_synced += 1;
+                        let dir = book_dir(&base, &e.book_id);
+                        if client.mkcol_all(&dir).is_ok()
+                            && std::fs::read(&cp)
+                                .ok()
+                                .and_then(|bytes| {
+                                    client.put(&format!("{dir}/cover.jpg"), bytes).ok()
+                                })
+                                .is_some()
+                        {
+                            e.cover_sha256 = local.cover_sha256.clone();
+                            out.result.covers_synced += 1;
+                        }
                     }
                 }
-                Ok(())
-            })();
-            match res {
-                Ok(()) => {
-                    e.has_file = true;
-                    out.result.files_uploaded += 1;
-                    let mut b = local.clone();
-                    b.has_file_on_remote = true;
-                    storage.upsert_book(&b)?;
-                }
-                Err(err) => out.result.failures.push(format!("{}: {err}", e.title)),
             }
         }
     }

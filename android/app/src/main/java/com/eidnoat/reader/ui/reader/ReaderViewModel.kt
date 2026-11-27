@@ -429,6 +429,25 @@ class ReaderViewModel : ViewModel() {
         _uiState.update { it.copy(undoSnapshot = null) }
     }
 
+    fun jumpToSection(targetSection: Int) {
+        val state = _uiState.value
+        val book = state.book ?: return
+        if (book.format.equals("PDF", ignoreCase = true)) {
+            onPdfPageChanged(targetSection)
+            return
+        }
+        val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
+        val clamped = targetSection.coerceIn(0, (secTotal - 1).coerceAtLeast(0))
+        if (clamped == state.sectionIndex) return
+        _uiState.update {
+            it.copy(
+                sectionIndex = clamped,
+                pendingWebAnchor = "char:0",
+                pageCurrent = 1,
+            )
+        }
+    }
+
     fun jumpToTocItem(item: TocItemDto) {
         val state = _uiState.value
         val book = state.book ?: return

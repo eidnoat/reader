@@ -332,6 +332,19 @@ impl AppCore {
         )
     }
 
+    pub fn update_book_cover(&self, book_id: &str, source_image_path: &Path) -> ReaderResult<Book> {
+        if !source_image_path.is_file() {
+            return Err(ReaderError::NotFound(format!(
+                "cover image not found: {}",
+                source_image_path.display()
+            )));
+        }
+        let bytes = std::fs::read(source_image_path)?;
+        let (cover_path, cover_sha256) = self.save_cover_jpeg(book_id, &bytes)?;
+        self.storage
+            .update_book_cover(book_id, &cover_path, &cover_sha256, now_epoch_ms())
+    }
+
     pub fn delete_book(&self, book_id: &str, delete_local_file: bool) -> ReaderResult<()> {
         if delete_local_file {
             if let Some(book) = self.storage.get_book(book_id)? {
@@ -875,10 +888,80 @@ impl AppCore {
 
     pub fn webdav_download_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<Book> {
         let cfg = self.webdav_with_device(cfg)?;
-        reader_sync::download_book(&self.storage, &cfg, book_id, &self.data_dir.join("books"))?;
-        self.storage
+        let local_path =
+            reader_sync::download_book(&self.storage, &cfg, book_id, &self.data_dir.join("books"))?;
+        let mut book = self
+            .storage
             .get_book(book_id)?
-            .ok_or_else(|| ReaderError::NotFound(book_id.to_string()))
+            .ok_or_else(|| ReaderError::NotFound(book_id.to_string()))?;
+
+        match book.format {
+            BookFormat::Txt => {
+                if self.storage.list_txt_chapters(book_id)?.is_empty() {
+                    let indexed = index_txt_file(&local_path, &book.original_filename, None)?;
+                    let chapter_count = indexed.chapters.len() as u32;
+                    let mut fts_sections = Vec::new();
+                    for ch in indexed.chapters.iter().take(MAX_TXT_FTS_CHAPTERS) {
+                        if let Ok(plain) =
+                            read_txt_chapter_plain(&local_path, &indexed.encoding, ch)
+                        {
+                            fts_sections.push((ch.chapter_index, plain));
+                        }
+                    }
+                    self.storage.save_txt_index(
+                        book_id,
+                        &indexed.encoding,
+                        None,
+                        &indexed.chapters,
+                    )?;
+                    if !fts_sections.is_empty() {
+                        self.storage
+                            .replace_book_fts_sections(book_id, &fts_sections)?;
+                    }
+                    if book.page_count.is_none() {
+                        book.page_count = Some(chapter_count);
+                        self.storage.upsert_book(&book)?;
+                    }
+                }
+            }
+            BookFormat::Epub => {
+                if let Ok(meta) = inspect_epub(&local_path, &book.original_filename) {
+                    let mut fts_sections = Vec::new();
+                    for spine in meta.spine.iter().take(MAX_EPUB_FTS_SPINES) {
+                        if let Ok(plain) = extract_epub_spine_plain_text(&local_path, spine.index) {
+                            fts_sections.push((spine.index, plain));
+                        }
+                    }
+                    if !fts_sections.is_empty() {
+                        self.storage
+                            .replace_book_fts_sections(book_id, &fts_sections)?;
+                    }
+                    if book.page_count.is_none() {
+                        book.page_count = Some(meta.spine.len() as u32);
+                        self.storage.upsert_book(&book)?;
+                    }
+                }
+            }
+            BookFormat::Pdf => {
+                if let Ok(pdf_meta) = inspect_pdf(&local_path) {
+                    let mut fts_sections = Vec::new();
+                    for page_idx in 0..pdf_meta.page_count.min(MAX_PDF_FTS_PAGES) {
+                        if let Ok(text_data) = extract_pdf_page_text(&local_path, page_idx) {
+                            fts_sections.push((page_idx, text_data.full_text));
+                        }
+                    }
+                    if !fts_sections.is_empty() {
+                        self.storage
+                            .replace_book_fts_sections(book_id, &fts_sections)?;
+                    }
+                    if book.page_count.is_none() {
+                        book.page_count = Some(pdf_meta.page_count);
+                        self.storage.upsert_book(&book)?;
+                    }
+                }
+            }
+        }
+        Ok(book)
     }
 
     pub fn webdav_browse(&self, cfg: WebDavConfig, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
@@ -900,7 +983,7 @@ impl AppCore {
     }
 }
 
-const TTS_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
+const TTS_CACHE_MAX_BYTES: u64 = 300 * 1024 * 1024;
 
 fn strip_markup(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
@@ -946,18 +1029,15 @@ impl AppCore {
         Ok(reader_tts::split_sentences(&text, 90))
     }
 
-    /// Synthesize (or fetch from the disk LRU cache) one sentence. Always rate-keyed.
+    /// Synthesize (or fetch from the disk LRU cache) one sentence at fixed 1.0x rate.
     pub fn tts_synthesize(
         &self,
         text: &str,
         voice_id: &str,
         lang: &str,
-        rate: f64,
+        _rate: f64,
     ) -> ReaderResult<reader_model::TtsAudioArtifact> {
-        use sha2::{Digest, Sha256};
-        let key_src = format!("{voice_id}|{lang}|{rate:.2}|{text}");
-        let digest = Sha256::digest(key_src.as_bytes());
-        let cache_key: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
+        let cache_key = reader_tts::compute_tts_cache_key(voice_id, lang, text);
         if let Some(hit) = self.storage.get_tts_cache(&cache_key, now_epoch_ms())? {
             if Path::new(&hit.audio_path).is_file() {
                 return Ok(hit);
@@ -970,7 +1050,7 @@ impl AppCore {
         let mut last_err = None;
         let mut audio = None;
         for _ in 0..3 {
-            match rt.block_on(reader_tts::synthesize(text, voice_id, lang, rate)) {
+            match rt.block_on(reader_tts::synthesize(text, voice_id, lang, 1.0)) {
                 Ok(a) => {
                     audio = Some(a);
                     break;
@@ -981,7 +1061,7 @@ impl AppCore {
         let audio = audio.ok_or_else(|| {
             last_err.unwrap_or_else(|| ReaderError::Tts("synthesis failed".to_string()))
         })?;
-        let dir = self.cache_dir.join("tts");
+        let dir = self.cache_dir.join("tts_cache");
         std::fs::create_dir_all(&dir)?;
         let file = dir.join(format!("{cache_key}.mp3"));
         std::fs::write(&file, &audio.mp3)?;
@@ -1001,6 +1081,29 @@ impl AppCore {
             let _ = std::fs::remove_file(p);
         }
         Ok(artifact)
+    }
+
+    pub fn tts_cache_stats(&self) -> ReaderResult<(u64, u32)> {
+        self.storage.get_tts_cache_stats()
+    }
+
+    pub fn clear_tts_cache(&self) -> ReaderResult<u32> {
+        let paths = self.storage.clear_tts_cache()?;
+        let mut removed = 0u32;
+        for p in paths {
+            if std::fs::remove_file(&p).is_ok() {
+                removed += 1;
+            }
+        }
+        let cache_dir = self.cache_dir.join("tts_cache");
+        if let Ok(entries) = std::fs::read_dir(&cache_dir) {
+            for entry in entries.flatten() {
+                if std::fs::remove_file(entry.path()).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        Ok(removed)
     }
 }
 
@@ -1208,6 +1311,17 @@ mod tests {
         assert!(core.has_book_view_settings(&book.book_id).unwrap());
         core.clear_book_view_settings(&book.book_id).unwrap();
         assert!(!core.has_book_view_settings(&book.book_id).unwrap());
+
+        let new_cover = root.join("cover.png");
+        std::fs::write(&new_cover, b"fake-cover-jpeg-bytes").unwrap();
+        let covered = core.update_book_cover(&book.book_id, &new_cover).unwrap();
+        assert!(covered.cover_path.is_some());
+        assert!(covered.cover_sha256.is_some());
+
+        let (bytes, count) = core.tts_cache_stats().unwrap();
+        assert_eq!((bytes, count), (0, 0));
+        let cleared = core.clear_tts_cache().unwrap();
+        assert_eq!(cleared, 0);
 
         let _ = std::fs::remove_dir_all(&root);
     }

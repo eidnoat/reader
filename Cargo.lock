@@ -1467,7 +1467,6 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "sha2",
  "tokio",
  "tracing",
  "uuid",
@@ -1521,8 +1520,6 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -1550,14 +1547,12 @@ dependencies = [
  "futures-util",
  "md-5",
  "reader-model",
- "reader-storage",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
  "tokio-tungstenite",
- "tracing",
- "url",
  "uuid",
 ]
 

@@ -900,6 +900,70 @@ impl Storage {
         .map_err(|e| ReaderError::Storage(e.to_string()))?;
         Ok(())
     }
+
+    pub fn update_book_cover(
+        &self,
+        book_id: &str,
+        cover_path: &str,
+        cover_sha256: &str,
+        now_ms: i64,
+    ) -> ReaderResult<Book> {
+        let rows_affected = {
+            let conn = self.lock()?;
+            conn.execute(
+                r#"
+                UPDATE books
+                SET cover_path = ?2,
+                    cover_sha256 = ?3,
+                    meta_updated_at = ?4,
+                    updated_at = ?4
+                WHERE book_id = ?1 AND deleted_at IS NULL
+                "#,
+                params![book_id, cover_path, cover_sha256, now_ms],
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?
+        };
+        if rows_affected == 0 {
+            return Err(ReaderError::NotFound(format!("book not found: {book_id}")));
+        }
+        self.get_book(book_id)?
+            .ok_or_else(|| ReaderError::NotFound(format!("book not found: {book_id}")))
+    }
+
+    pub fn get_tts_cache_stats(&self) -> ReaderResult<(u64, u32)> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT COALESCE(SUM(byte_size), 0), COUNT(*) FROM tts_cache",
+            [],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, u32>(1)?)),
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))
+    }
+
+    pub fn clear_tts_cache(&self) -> ReaderResult<Vec<String>> {
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let paths: Vec<String> = {
+            let mut stmt = tx
+                .prepare("SELECT audio_path FROM tts_cache")
+                .map_err(|e| ReaderError::Storage(e.to_string()))?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| ReaderError::Storage(e.to_string()))?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
+            }
+            out
+        };
+        tx.execute("DELETE FROM tts_cache", [])
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(paths)
+    }
 }
 
 fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
@@ -1051,5 +1115,18 @@ mod tests {
         assert_eq!(evicted, vec!["/tmp/1.mp3".to_string()]);
         assert!(db.get_tts_cache("k1", 300).unwrap().is_none());
         assert!(db.get_tts_cache("k2", 300).unwrap().is_some());
+
+        let (bytes, count) = db.get_tts_cache_stats().unwrap();
+        assert_eq!(bytes, 60);
+        assert_eq!(count, 1);
+        let cleared = db.clear_tts_cache().unwrap();
+        assert_eq!(cleared, vec!["/tmp/2.mp3".to_string()]);
+        assert_eq!(db.get_tts_cache_stats().unwrap(), (0, 0));
+
+        let updated = db
+            .update_book_cover("b_fts", "/tmp/new_cover.jpg", "abc123", 999)
+            .unwrap();
+        assert_eq!(updated.cover_path.as_deref(), Some("/tmp/new_cover.jpg"));
+        assert_eq!(updated.cover_sha256.as_deref(), Some("abc123"));
     }
 }

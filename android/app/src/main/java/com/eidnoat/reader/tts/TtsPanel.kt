@@ -3,6 +3,8 @@ package com.eidnoat.reader.tts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -11,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -34,6 +37,9 @@ import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.TtsVoiceDto
 import kotlin.math.roundToInt
 
+private val VOICE_GROUPS = listOf("全部", "中文", "English", "日韩", "其他")
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TtsPanel(
     bookId: String,
@@ -45,6 +51,7 @@ fun TtsPanel(
     val st by TtsPlayer.state.collectAsState()
     var settings by remember { mutableStateOf(TtsPlayer.loadSettings(ctx)) }
     var voices by remember { mutableStateOf<List<TtsVoiceDto>>(emptyList()) }
+    var selectedGroup by remember { mutableStateOf("全部") }
 
     LaunchedEffect(Unit) {
         voices = withContext(Dispatchers.IO) {
@@ -52,28 +59,78 @@ fun TtsPanel(
         }
     }
 
+    val filteredVoices = remember(voices, selectedGroup) {
+        if (selectedGroup == "全部") voices
+        else voices.filter { voiceLocaleGroup(it.lang) == selectedGroup }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("语音朗读 (Microsoft Edge TTS)") },
+        title = { Text("语音朗读 (Edge TTS)") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val status = when {
                     st.error != null && !st.active -> "错误: ${st.error}"
+                    st.previewing -> "正在试听…"
                     st.active && st.preparing -> "正在合成语音…"
                     st.active -> "第 ${st.section + 1} 节 · ${st.sentence + 1}/${st.total}\n${st.currentText}"
                     else -> "未在朗读"
                 }
                 Text(status, style = MaterialTheme.typography.bodySmall, maxLines = 4)
-                Text("语速 ${((settings.rate * 100).roundToInt() / 100.0)}x", style = MaterialTheme.typography.labelLarge)
+
+                val rateDisplay = (settings.rate * 100.0).roundToInt() / 100.0
+                Text("语速 ${rateDisplay}x（本地实时变速）", style = MaterialTheme.typography.labelLarge)
                 Slider(
                     value = settings.rate.toFloat(),
-                    onValueChange = { v -> settings = settings.copy(rate = (v * 20).roundToInt() / 20.0) },
-                    valueRange = 0.5f..2.0f,
+                    onValueChange = { v ->
+                        val stepped = ((v * 20).roundToInt() / 20.0)
+                        settings = settings.copy(rate = clampTtsRate(stepped))
+                        TtsPlayer.setPlaybackSpeed(ctx, settings.rate)
+                    },
+                    valueRange = MIN_TTS_RATE.toFloat()..MAX_TTS_RATE.toFloat(),
                     onValueChangeFinished = { TtsPlayer.saveSettings(ctx, settings) },
                 )
-                Text("声音", style = MaterialTheme.typography.labelLarge)
-                LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
-                    items(voices, key = { it.id }) { v ->
+
+                Text("睡眠定时", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SLEEP_TIMER_OPTIONS.forEach { (key, label) ->
+                        val chipLabel = if (key == st.sleepMode && st.sleepRemainingMs != null) {
+                            "$label (${formatRemainingTimer(st.sleepRemainingMs ?: 0L)})"
+                        } else {
+                            label
+                        }
+                        FilterChip(
+                            selected = st.sleepMode == key,
+                            onClick = { TtsPlayer.setSleepTimer(key) },
+                            label = { Text(chipLabel) },
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("音色列表", style = MaterialTheme.typography.labelLarge)
+                    TextButton(
+                        enabled = !st.active && !st.previewing,
+                        onClick = { TtsPlayer.previewVoice(ctx, settings.voiceId, settings.lang) },
+                    ) { Text(if (st.previewing) "试听中…" else "试听") }
+                }
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    VOICE_GROUPS.forEach { grp ->
+                        FilterChip(
+                            selected = selectedGroup == grp,
+                            onClick = { selectedGroup = grp },
+                            label = { Text(grp) },
+                        )
+                    }
+                }
+
+                LazyColumn(modifier = Modifier.heightIn(max = 170.dp)) {
+                    items(filteredVoices, key = { it.id }) { v ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -92,16 +149,23 @@ fun TtsPanel(
                         }
                     }
                 }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         TtsPlayer.saveSettings(ctx, settings)
                         TtsPlayer.start(ctx, bookId, bookTitle, section, settings)
-                    }) { Text(if (st.active) "从当前位置重读" else "开始朗读") }
+                    }) { Text(if (st.active) "从本页重读" else "开始朗读") }
                     if (st.active) {
-                        OutlinedButton(onClick = { TtsPlayer.togglePause() }) {
+                        OutlinedButton(onClick = TtsPlayer::togglePause) {
                             Text(if (st.playing) "暂停" else "继续")
                         }
                         OutlinedButton(onClick = { TtsPlayer.stop(ctx) }) { Text("停止") }
+                    }
+                }
+                if (st.active) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = TtsPlayer::prevSentence) { Text("上一句") }
+                        TextButton(onClick = TtsPlayer::nextSentence) { Text("下一句") }
                     }
                 }
             }

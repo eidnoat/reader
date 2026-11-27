@@ -332,4 +332,18 @@ mod tests {
         let v = split_sentences("他说：“走吧。”然后离开了。", 80);
         assert_eq!(v, vec!["他说：“走吧。”然后离开了。"]);
     }
+
+    #[tokio::test]
+    #[ignore = "live network check against api.msedgeservices.com"]
+    async fn live_edge_tts_synthesizes_with_word_boundaries() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let audio = synthesize("你好，世界。", "zh-CN-XiaoxiaoNeural", "zh-CN", 1.0)
+            .await
+            .expect("Edge TTS websocket synthesis should succeed");
+        assert!(!audio.mp3.is_empty(), "MP3 audio must not be empty");
+        assert!(
+            !audio.boundaries.is_empty(),
+            "WordBoundary metadata must not be empty"
+        );
+    }
 }

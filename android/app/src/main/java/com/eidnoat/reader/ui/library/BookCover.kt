@@ -6,9 +6,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,12 +67,6 @@ fun BookCoverCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            FormatBadge(
-                format = book.format,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp),
-            )
         } else {
             val palette = FALLBACK_PALETTES[coverPaletteIndex(book.bookId, FALLBACK_PALETTES.size)]
             Column(
@@ -76,38 +74,62 @@ fun BookCoverCard(
                     .fillMaxSize()
                     .background(Brush.verticalGradient(listOf(palette.top, palette.bottom)))
                     .padding(10.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.Bottom,
             ) {
-                RowFormatHeader(book.format)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = book.title,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        lineHeight = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = book.author,
-                        color = palette.accent,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    text = book.title,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = book.author,
+                    color = palette.accent,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
+
+        if (book.hasFileOnRemote) {
+            CloudStatusBadge(
+                remoteOnly = !book.hasLocalFile,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp),
+            )
+        }
+
+        FormatBadge(
+            format = book.format,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(6.dp),
+        )
     }
 }
 
 @Composable
-private fun RowFormatHeader(format: String) {
-    Box(modifier = Modifier.fillMaxWidth()) {
-        FormatBadge(
-            format = format,
-            modifier = Modifier.align(Alignment.TopEnd),
+fun CloudStatusBadge(
+    remoteOnly: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        color = if (remoteOnly) Color(0xD9FF7F00) else Color(0xA616120E),
+        shape = RoundedCornerShape(4.dp),
+    ) {
+        Icon(
+            imageVector = if (remoteOnly) Icons.Outlined.CloudDownload else Icons.Outlined.CloudDone,
+            contentDescription = if (remoteOnly) "云端书籍，点击下载" else "已同步到云端",
+            tint = Color.White,
+            modifier = Modifier
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+                .size(13.dp),
         )
     }
 }

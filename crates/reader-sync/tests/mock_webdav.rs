@@ -263,3 +263,71 @@ fn prompt_policy_reports_conflict_and_resolves() {
     reader_sync::resolve_conflict(&b, &cb, "bk2", true).unwrap();
     assert!((b.get_progress("bk2").unwrap().unwrap().fraction - 0.9).abs() < 1e-9);
 }
+
+#[test]
+fn syncs_status_group_cover_and_note_tombstones() {
+    use reader_model::{BookNote, HighlightStyle, NoteType};
+
+    let url = start_server();
+    let dir_a = tmp("sa");
+    let dir_b = tmp("sb");
+    let file_a = dir_a.join("book.txt");
+    let cover_a = dir_a.join("cover.jpg");
+    std::fs::write(&file_a, b"hello-sync").unwrap();
+    std::fs::write(&cover_a, b"jpeg-bytes").unwrap();
+
+    let a = Storage::open_in_memory().unwrap();
+    let b = Storage::open_in_memory().unwrap();
+    let mut bk = book("bk3", file_a.to_str().unwrap());
+    bk.cover_path = Some(cover_a.to_str().unwrap().to_string());
+    bk.cover_sha256 = Some("sha_cover_1".to_string());
+    bk.reading_status = ReadingStatus::Reading;
+    bk.group_name = Some("科幻".to_string());
+    bk.status_updated_at = 250;
+    a.upsert_book(&bk).unwrap();
+
+    a.upsert_note(&BookNote {
+        note_id: "n1".into(),
+        book_id: "bk3".into(),
+        note_type: NoteType::Note,
+        section_index: 0,
+        locator: "range:1:4".into(),
+        quote_text: Some("hel".into()),
+        note_text: Some("first note".into()),
+        color: "yellow".into(),
+        style: HighlightStyle::Highlight,
+        created_at: 100,
+        updated_at: 100,
+        deleted_at: None,
+    })
+    .unwrap();
+
+    let ca = cfg(&url, "A", ConflictPolicy::Silent);
+    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    let ra = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert_eq!(ra.result.covers_synced, 1);
+
+    let rb = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    assert_eq!(rb.result.books_added, 1);
+    assert_eq!(rb.result.covers_synced, 1);
+    let synced_b = b.get_book("bk3").unwrap().unwrap();
+    assert_eq!(synced_b.reading_status, ReadingStatus::Reading);
+    assert_eq!(synced_b.group_name.as_deref(), Some("科幻"));
+    assert!(synced_b
+        .cover_path
+        .as_deref()
+        .is_some_and(|p| std::path::Path::new(p).is_file()));
+    assert_eq!(b.list_notes("bk3", false).unwrap().len(), 1);
+
+    // B deletes the note (tombstone) and updates reading_status -> Finished; A receives both.
+    b.soft_delete_note("n1", 500).unwrap();
+    b.update_book_reading_status("bk3", ReadingStatus::Finished, 600)
+        .unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert!(a.list_notes("bk3", false).unwrap().is_empty());
+    assert_eq!(
+        a.get_book("bk3").unwrap().unwrap().reading_status,
+        ReadingStatus::Finished
+    );
+}

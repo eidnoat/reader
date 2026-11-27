@@ -871,8 +871,41 @@ pub struct TtsAudioDto {
     pub boundaries: Vec<TtsBoundaryDto>,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TtsCacheStatsDto {
+    pub total_bytes: u64,
+    pub entry_count: u32,
+}
+
 #[uniffi::export(async_runtime = "tokio")]
 impl ReaderEngine {
+    pub async fn get_device_id(&self) -> Result<String, FfiError> {
+        self.blocking(|core| core.get_or_create_device_id()).await
+    }
+
+    pub async fn update_book_cover(
+        &self,
+        book_id: String,
+        image_path: String,
+    ) -> Result<BookSummaryDto, FfiError> {
+        let b = self
+            .blocking(move |core| core.update_book_cover(&book_id, Path::new(&image_path)))
+            .await?;
+        Ok(b.into())
+    }
+
+    pub async fn get_tts_cache_stats(&self) -> Result<TtsCacheStatsDto, FfiError> {
+        let (total_bytes, entry_count) = self.blocking(|core| core.tts_cache_stats()).await?;
+        Ok(TtsCacheStatsDto {
+            total_bytes,
+            entry_count,
+        })
+    }
+
+    pub async fn clear_tts_cache(&self) -> Result<u32, FfiError> {
+        self.blocking(|core| core.clear_tts_cache()).await
+    }
+
     pub async fn tts_list_voices(&self) -> Result<Vec<TtsVoiceDto>, FfiError> {
         let v = self.blocking(|core| Ok(core.tts_voices())).await?;
         Ok(v.into_iter()
