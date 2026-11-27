@@ -1,0 +1,21 @@
+name: Edge TTS Smoke Check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  tts-smoke:
+    name: Probe Edge Read Aloud Endpoint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure Rust toolchain & run ignored Edge TTS smoke tests
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+          fi
+          cargo test -p reader-tts -- --ignored --nocapture

@@ -1,0 +1,25 @@
+[package]
+name = "reader-ffi"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "reader_ffi"
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+required-features = ["bindgen-cli"]
+
+[features]
+default = []
+bindgen-cli = ["uniffi/cli"]
+
+[dependencies]
+reader-core = { path = "../reader-core" }
+reader-model = { path = "../reader-model" }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uniffi.workspace = true

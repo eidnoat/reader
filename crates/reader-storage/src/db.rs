@@ -1,0 +1,868 @@
+use crate::migrations::apply_migrations;
+use reader_model::{
+    AssetKind, Book, BookFormat, BookNote, BookProgress, CustomAsset, DeviceFormFactor,
+    HighlightStyle, NoteType, ReaderError, ReaderResult, ReadingStatus, SearchHit,
+    TtsAudioArtifact, TtsWordBoundary, TxtChapterSpan, ViewSettings,
+};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::path::Path;
+use std::sync::Mutex;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub enum LibrarySort {
+    #[default]
+    UpdatedDesc,
+    CreatedDesc,
+    TitleAsc,
+    AuthorAsc,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LibraryQuery {
+    pub search: Option<String>,
+    pub format: Option<BookFormat>,
+    pub status: Option<ReadingStatus>,
+    pub group_name: Option<String>,
+    pub sort: LibrarySort,
+    pub include_deleted: bool,
+}
+
+pub struct Storage {
+    conn: Mutex<Connection>,
+}
+
+impl Storage {
+    pub fn open(db_path: &Path) -> ReaderResult<Self> {
+        if let Some(parent) = db_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut conn =
+            Connection::open(db_path).map_err(|e| ReaderError::Storage(e.to_string()))?;
+        apply_migrations(&mut conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    pub fn open_in_memory() -> ReaderResult<Self> {
+        let mut conn =
+            Connection::open_in_memory().map_err(|e| ReaderError::Storage(e.to_string()))?;
+        apply_migrations(&mut conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    fn lock(&self) -> ReaderResult<std::sync::MutexGuard<'_, Connection>> {
+        self.conn
+            .lock()
+            .map_err(|_| ReaderError::Storage("database mutex poisoned".to_string()))
+    }
+
+    pub fn schema_version(&self) -> ReaderResult<u32> {
+        let conn = self.lock()?;
+        conn.query_row("PRAGMA user_version;", [], |row| row.get(0))
+            .map_err(|e| ReaderError::Storage(e.to_string()))
+    }
+
+    pub fn upsert_book(&self, book: &Book) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            r#"
+            INSERT INTO books (
+                book_id, format, title, author, language, description, page_count, file_size,
+                original_filename, local_path, cover_path, cover_sha256, reading_status, group_name,
+                progress_fraction, has_file_on_remote, created_at, updated_at, meta_updated_at,
+                status_updated_at, deleted_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+            ON CONFLICT(book_id) DO UPDATE SET
+                format = excluded.format,
+                title = excluded.title,
+                author = excluded.author,
+                language = excluded.language,
+                description = excluded.description,
+                page_count = excluded.page_count,
+                file_size = excluded.file_size,
+                original_filename = excluded.original_filename,
+                local_path = COALESCE(excluded.local_path, books.local_path),
+                cover_path = COALESCE(excluded.cover_path, books.cover_path),
+                cover_sha256 = COALESCE(excluded.cover_sha256, books.cover_sha256),
+                reading_status = excluded.reading_status,
+                group_name = excluded.group_name,
+                progress_fraction = excluded.progress_fraction,
+                has_file_on_remote = excluded.has_file_on_remote,
+                updated_at = excluded.updated_at,
+                meta_updated_at = excluded.meta_updated_at,
+                status_updated_at = excluded.status_updated_at,
+                deleted_at = excluded.deleted_at
+            "#,
+            params![
+                book.book_id,
+                book.format.as_str(),
+                book.title,
+                book.author,
+                book.language,
+                book.description,
+                book.page_count,
+                book.file_size as i64,
+                book.original_filename,
+                book.local_path,
+                book.cover_path,
+                book.cover_sha256,
+                book.reading_status.as_str(),
+                book.group_name,
+                book.progress_fraction,
+                book.has_file_on_remote as i32,
+                book.created_at,
+                book.updated_at,
+                book.meta_updated_at,
+                book.status_updated_at,
+                book.deleted_at,
+            ],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn get_book(&self, book_id: &str) -> ReaderResult<Option<Book>> {
+        let conn = self.lock()?;
+        conn.query_row(
+            r#"
+            SELECT book_id, format, title, author, language, description, page_count, file_size,
+                   original_filename, local_path, cover_path, cover_sha256, reading_status,
+                   group_name, progress_fraction, has_file_on_remote, created_at, updated_at,
+                   meta_updated_at, status_updated_at, deleted_at
+            FROM books WHERE book_id = ?1
+            "#,
+            params![book_id],
+            row_to_book,
+        )
+        .optional()
+        .map_err(|e| ReaderError::Storage(e.to_string()))
+    }
+
+    pub fn list_books(&self, query: &LibraryQuery) -> ReaderResult<Vec<Book>> {
+        let conn = self.lock()?;
+        let order_by = match query.sort {
+            LibrarySort::UpdatedDesc => "updated_at DESC",
+            LibrarySort::CreatedDesc => "created_at DESC",
+            LibrarySort::TitleAsc => "title COLLATE NOCASE ASC",
+            LibrarySort::AuthorAsc => "author COLLATE NOCASE ASC",
+        };
+        let sql = format!(
+            r#"
+            SELECT book_id, format, title, author, language, description, page_count, file_size,
+                   original_filename, local_path, cover_path, cover_sha256, reading_status,
+                   group_name, progress_fraction, has_file_on_remote, created_at, updated_at,
+                   meta_updated_at, status_updated_at, deleted_at
+            FROM books
+            WHERE (?1 = 1 OR deleted_at IS NULL)
+              AND (?2 IS NULL OR format = ?2)
+              AND (?3 IS NULL OR reading_status = ?3)
+              AND (?4 IS NULL OR group_name = ?4)
+              AND (?5 IS NULL OR title LIKE ?5 ESCAPE '\' OR author LIKE ?5 ESCAPE '\')
+            ORDER BY {order_by}
+            "#
+        );
+        let like_pattern = query
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("%{}%", escape_like(s)));
+
+        let mut stmt = conn
+            .prepare(&sql)
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(
+                params![
+                    query.include_deleted as i32,
+                    query.format.map(|f| f.as_str()),
+                    query.status.map(|s| s.as_str()),
+                    query.group_name.as_deref(),
+                    like_pattern.as_deref(),
+                ],
+                row_to_book,
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    pub fn count_active_books(&self) -> ReaderResult<u32> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT COUNT(*) FROM books WHERE deleted_at IS NULL",
+            [],
+            |row| row.get::<_, u32>(0),
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))
+    }
+
+    pub fn save_txt_index(
+        &self,
+        book_id: &str,
+        encoding: &str,
+        custom_regex: Option<&str>,
+        chapters: &[TxtChapterSpan],
+    ) -> ReaderResult<()> {
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            r#"
+            INSERT INTO txt_meta(book_id, encoding, custom_regex)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT(book_id) DO UPDATE SET
+                encoding = excluded.encoding,
+                custom_regex = excluded.custom_regex
+            "#,
+            params![book_id, encoding, custom_regex],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM txt_chapters WHERE book_id = ?1",
+            params![book_id],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO txt_chapters(book_id, chapter_index, title, start_byte, end_byte, is_volume) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )
+                .map_err(|e| ReaderError::Storage(e.to_string()))?;
+            for c in chapters {
+                stmt.execute(params![
+                    book_id,
+                    c.chapter_index,
+                    c.title,
+                    c.start_byte as i64,
+                    c.end_byte as i64,
+                    c.is_volume as i32,
+                ])
+                .map_err(|e| ReaderError::Storage(e.to_string()))?;
+            }
+        }
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn list_txt_chapters(&self, book_id: &str) -> ReaderResult<Vec<TxtChapterSpan>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT chapter_index, title, start_byte, end_byte, is_volume FROM txt_chapters WHERE book_id = ?1 ORDER BY chapter_index ASC",
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![book_id], |row| {
+                Ok(TxtChapterSpan {
+                    chapter_index: row.get(0)?,
+                    title: row.get(1)?,
+                    start_byte: row.get::<_, i64>(2)? as u64,
+                    end_byte: row.get::<_, i64>(3)? as u64,
+                    is_volume: row.get::<_, i32>(4)? != 0,
+                })
+            })
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_progress(&self, progress: &BookProgress) -> ReaderResult<()> {
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            r#"
+            INSERT INTO book_progress(book_id, section_index, locator, fraction, page_current, page_total, updated_at, device_id)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            ON CONFLICT(book_id) DO UPDATE SET
+                section_index = excluded.section_index,
+                locator = excluded.locator,
+                fraction = excluded.fraction,
+                page_current = excluded.page_current,
+                page_total = excluded.page_total,
+                updated_at = excluded.updated_at,
+                device_id = excluded.device_id
+            "#,
+            params![
+                progress.book_id,
+                progress.section_index,
+                progress.locator,
+                progress.fraction,
+                progress.page_current,
+                progress.page_total,
+                progress.updated_at,
+                progress.device_id,
+            ],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            "UPDATE books SET progress_fraction = ?2, updated_at = MAX(updated_at, ?3) WHERE book_id = ?1",
+            params![progress.book_id, progress.fraction, progress.updated_at],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn get_progress(&self, book_id: &str) -> ReaderResult<Option<BookProgress>> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT book_id, section_index, locator, fraction, page_current, page_total, updated_at, device_id FROM book_progress WHERE book_id = ?1",
+            params![book_id],
+            |row| {
+                Ok(BookProgress {
+                    book_id: row.get(0)?,
+                    section_index: row.get(1)?,
+                    locator: row.get(2)?,
+                    fraction: row.get(3)?,
+                    page_current: row.get(4)?,
+                    page_total: row.get(5)?,
+                    updated_at: row.get(6)?,
+                    device_id: row.get(7)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| ReaderError::Storage(e.to_string()))
+    }
+
+    pub fn upsert_note(&self, note: &BookNote) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            r#"
+            INSERT INTO book_notes(note_id, book_id, note_type, section_index, locator, quote_text, note_text, color, style, created_at, updated_at, deleted_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            ON CONFLICT(note_id) DO UPDATE SET
+                section_index = excluded.section_index,
+                locator = excluded.locator,
+                quote_text = excluded.quote_text,
+                note_text = excluded.note_text,
+                color = excluded.color,
+                style = excluded.style,
+                updated_at = excluded.updated_at,
+                deleted_at = excluded.deleted_at
+            "#,
+            params![
+                note.note_id,
+                note.book_id,
+                note.note_type.as_str(),
+                note.section_index,
+                note.locator,
+                note.quote_text,
+                note.note_text,
+                note.color,
+                note.style.as_str(),
+                note.created_at,
+                note.updated_at,
+                note.deleted_at,
+            ],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn list_notes(&self, book_id: &str, include_deleted: bool) -> ReaderResult<Vec<BookNote>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                r#"
+                SELECT note_id, book_id, note_type, section_index, locator, quote_text, note_text,
+                       color, style, created_at, updated_at, deleted_at
+                FROM book_notes
+                WHERE book_id = ?1 AND (?2 = 1 OR deleted_at IS NULL)
+                ORDER BY section_index ASC, created_at ASC
+                "#,
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![book_id, include_deleted as i32], |row| {
+                Ok(BookNote {
+                    note_id: row.get(0)?,
+                    book_id: row.get(1)?,
+                    note_type: NoteType::from_db_str(&row.get::<_, String>(2)?),
+                    section_index: row.get(3)?,
+                    locator: row.get(4)?,
+                    quote_text: row.get(5)?,
+                    note_text: row.get(6)?,
+                    color: row.get(7)?,
+                    style: HighlightStyle::from_db_str(&row.get::<_, String>(8)?),
+                    created_at: row.get(9)?,
+                    updated_at: row.get(10)?,
+                    deleted_at: row.get(11)?,
+                })
+            })
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_view_settings(&self, scope: &str) -> ReaderResult<Option<ViewSettings>> {
+        let conn = self.lock()?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT profile_json FROM view_settings WHERE scope = ?1",
+                params![scope],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        match raw {
+            Some(json) => Ok(Some(serde_json::from_str(&json)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn save_view_settings(
+        &self,
+        scope: &str,
+        settings: &ViewSettings,
+        updated_at: i64,
+    ) -> ReaderResult<()> {
+        let json = serde_json::to_string(settings)?;
+        let conn = self.lock()?;
+        conn.execute(
+            r#"
+            INSERT INTO view_settings(scope, profile_json, updated_at)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT(scope) DO UPDATE SET
+                profile_json = excluded.profile_json,
+                updated_at = excluded.updated_at
+            "#,
+            params![scope, json, updated_at],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn clear_book_view_settings(&self, book_id: &str) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        let scope = format!("book:{book_id}");
+        conn.execute("DELETE FROM view_settings WHERE scope = ?1", params![scope])
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn get_effective_view_settings(
+        &self,
+        form_factor: DeviceFormFactor,
+        book_id: Option<&str>,
+    ) -> ReaderResult<ViewSettings> {
+        if let Some(id) = book_id {
+            let book_scope = format!("book:{id}");
+            if let Some(book_settings) = self.get_view_settings(&book_scope)? {
+                return Ok(book_settings);
+            }
+        }
+        if let Some(global) = self.get_view_settings(form_factor.global_scope())? {
+            return Ok(global);
+        }
+        Ok(ViewSettings::default_for(form_factor))
+    }
+
+    pub fn upsert_custom_asset(&self, asset: &CustomAsset) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            r#"
+            INSERT INTO custom_assets(asset_id, kind, name, family, file_path, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT(asset_id) DO UPDATE SET
+                name = excluded.name,
+                family = excluded.family,
+                file_path = excluded.file_path
+            "#,
+            params![
+                asset.asset_id,
+                asset.kind.as_str(),
+                asset.name,
+                asset.family,
+                asset.file_path,
+                asset.created_at,
+            ],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn list_custom_assets(&self, kind: AssetKind) -> ReaderResult<Vec<CustomAsset>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT asset_id, kind, name, family, file_path, created_at FROM custom_assets WHERE kind = ?1 ORDER BY created_at DESC",
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![kind.as_str()], |row| {
+                Ok(CustomAsset {
+                    asset_id: row.get(0)?,
+                    kind: AssetKind::from_db_str(&row.get::<_, String>(1)?),
+                    name: row.get(2)?,
+                    family: row.get(3)?,
+                    file_path: row.get(4)?,
+                    created_at: row.get(5)?,
+                })
+            })
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_tts_cache(
+        &self,
+        cache_key: &str,
+        now_ms: i64,
+    ) -> ReaderResult<Option<TtsAudioArtifact>> {
+        let conn = self.lock()?;
+        let row: Option<(String, String)> = conn
+            .query_row(
+                "SELECT audio_path, boundaries_json FROM tts_cache WHERE cache_key = ?1",
+                params![cache_key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        match row {
+            Some((audio_path, boundaries_json)) => {
+                let _ = conn.execute(
+                    "UPDATE tts_cache SET last_used_at = ?2 WHERE cache_key = ?1",
+                    params![cache_key, now_ms],
+                );
+                let boundaries: Vec<TtsWordBoundary> = serde_json::from_str(&boundaries_json)?;
+                Ok(Some(TtsAudioArtifact {
+                    cache_key: cache_key.to_string(),
+                    audio_path,
+                    boundaries,
+                }))
+            }
+            None => Ok(None),
+        }
+    }
+
+    pub fn put_tts_cache(
+        &self,
+        artifact: &TtsAudioArtifact,
+        voice_id: &str,
+        byte_size: u64,
+        now_ms: i64,
+        max_bytes: u64,
+    ) -> ReaderResult<Vec<String>> {
+        let boundaries_json = serde_json::to_string(&artifact.boundaries)?;
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            r#"
+            INSERT INTO tts_cache(cache_key, voice_id, audio_path, boundaries_json, byte_size, last_used_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                audio_path = excluded.audio_path,
+                boundaries_json = excluded.boundaries_json,
+                byte_size = excluded.byte_size,
+                last_used_at = excluded.last_used_at
+            "#,
+            params![
+                artifact.cache_key,
+                voice_id,
+                artifact.audio_path,
+                boundaries_json,
+                byte_size as i64,
+                now_ms,
+            ],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+
+        let mut total_bytes: u64 =
+            tx.query_row(
+                "SELECT COALESCE(SUM(byte_size), 0) FROM tts_cache",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))? as u64;
+
+        let mut evicted_paths = Vec::new();
+        if total_bytes > max_bytes {
+            let candidates: Vec<(String, String, u64)> = {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT cache_key, audio_path, byte_size FROM tts_cache WHERE cache_key != ?1 ORDER BY last_used_at ASC",
+                    )
+                    .map_err(|e| ReaderError::Storage(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![artifact.cache_key], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64))
+                    })
+                    .map_err(|e| ReaderError::Storage(e.to_string()))?;
+                let mut vec = Vec::new();
+                for r in rows {
+                    vec.push(r.map_err(|e| ReaderError::Storage(e.to_string()))?);
+                }
+                vec
+            };
+            for (k, path, sz) in candidates {
+                if total_bytes <= max_bytes {
+                    break;
+                }
+                tx.execute("DELETE FROM tts_cache WHERE cache_key = ?1", params![k])
+                    .map_err(|e| ReaderError::Storage(e.to_string()))?;
+                total_bytes = total_bytes.saturating_sub(sz);
+                evicted_paths.push(path);
+            }
+        }
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(evicted_paths)
+    }
+
+    pub fn index_fts_section(
+        &self,
+        book_id: &str,
+        section_index: u32,
+        content: &str,
+    ) -> ReaderResult<()> {
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM book_fts WHERE book_id = ?1 AND section_index = ?2",
+            params![book_id, section_index],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            "INSERT INTO book_fts(book_id, section_index, content) VALUES (?1, ?2, ?3)",
+            params![book_id, section_index, content],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn search_book_fts(&self, book_id: &str, query: &str) -> ReaderResult<Vec<SearchHit>> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let escaped = format!("\"{}\"", trimmed.replace('"', "\"\""));
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                r#"
+                SELECT section_index, snippet(book_fts, 2, '[', ']', '...', 18)
+                FROM book_fts
+                WHERE book_id = ?1 AND book_fts MATCH ?2
+                ORDER BY section_index ASC
+                LIMIT 100
+                "#,
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![book_id, escaped], |row| {
+                Ok(SearchHit {
+                    section_index: row.get(0)?,
+                    snippet: row.get(1)?,
+                    match_offset: 0,
+                })
+            })
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_sync_kv(&self, key: &str) -> ReaderResult<Option<String>> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT value FROM sync_kv WHERE key = ?1",
+            params![key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| ReaderError::Storage(e.to_string()))
+    }
+
+    pub fn set_sync_kv(&self, key: &str, value: &str) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO sync_kv(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+}
+
+fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
+    let fmt_str: String = row.get(1)?;
+    let status_str: String = row.get(12)?;
+    Ok(Book {
+        book_id: row.get(0)?,
+        format: BookFormat::from_db_str(&fmt_str).unwrap_or(BookFormat::Txt),
+        title: row.get(2)?,
+        author: row.get(3)?,
+        language: row.get(4)?,
+        description: row.get(5)?,
+        page_count: row.get(6)?,
+        file_size: row.get::<_, i64>(7)? as u64,
+        original_filename: row.get(8)?,
+        local_path: row.get(9)?,
+        cover_path: row.get(10)?,
+        cover_sha256: row.get(11)?,
+        reading_status: ReadingStatus::from_db_str(&status_str),
+        group_name: row.get(13)?,
+        progress_fraction: row.get(14)?,
+        has_file_on_remote: row.get::<_, i32>(15)? != 0,
+        created_at: row.get(16)?,
+        updated_at: row.get(17)?,
+        meta_updated_at: row.get(18)?,
+        status_updated_at: row.get(19)?,
+        deleted_at: row.get(20)?,
+    })
+}
+
+fn escape_like(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_book(id: &str) -> Book {
+        Book {
+            book_id: id.to_string(),
+            format: BookFormat::Epub,
+            title: "Three Body".to_string(),
+            author: "Liu Cixin".to_string(),
+            language: Some("zh".to_string()),
+            description: None,
+            page_count: Some(300),
+            file_size: 1024,
+            original_filename: "three_body.epub".to_string(),
+            local_path: Some("/books/three_body.epub".to_string()),
+            cover_path: None,
+            cover_sha256: None,
+            reading_status: ReadingStatus::Reading,
+            group_name: Some("SciFi".to_string()),
+            progress_fraction: 0.25,
+            has_file_on_remote: false,
+            created_at: 100,
+            updated_at: 200,
+            meta_updated_at: 100,
+            status_updated_at: 150,
+            deleted_at: None,
+        }
+    }
+
+    #[test]
+    fn migration_and_book_crud_work() {
+        let db = Storage::open_in_memory().unwrap();
+        assert_eq!(db.schema_version().unwrap(), 1);
+        let book = sample_book("0123456789abcdef0123456789abcdef");
+        db.upsert_book(&book).unwrap();
+        let loaded = db.get_book(&book.book_id).unwrap().unwrap();
+        assert_eq!(loaded, book);
+        assert_eq!(db.count_active_books().unwrap(), 1);
+    }
+
+    #[test]
+    fn view_settings_three_layer_resolution() {
+        let db = Storage::open_in_memory().unwrap();
+        let phone_default = db
+            .get_effective_view_settings(DeviceFormFactor::Phone, Some("b1"))
+            .unwrap();
+        assert_eq!(phone_default, ViewSettings::default_for_phone());
+
+        let mut custom_tablet = ViewSettings::default_for_tablet();
+        custom_tablet.font_size_sp = 24.0;
+        db.save_view_settings(DeviceFormFactor::Tablet.global_scope(), &custom_tablet, 10)
+            .unwrap();
+
+        let tablet_resolved = db
+            .get_effective_view_settings(DeviceFormFactor::Tablet, Some("b1"))
+            .unwrap();
+        assert_eq!(tablet_resolved.font_size_sp, 24.0);
+
+        let mut per_book = custom_tablet.clone();
+        per_book.font_size_sp = 17.0;
+        db.save_view_settings("book:b1", &per_book, 20).unwrap();
+        let book_resolved = db
+            .get_effective_view_settings(DeviceFormFactor::Tablet, Some("b1"))
+            .unwrap();
+        assert_eq!(book_resolved.font_size_sp, 17.0);
+
+        db.clear_book_view_settings("b1").unwrap();
+        let reverted = db
+            .get_effective_view_settings(DeviceFormFactor::Tablet, Some("b1"))
+            .unwrap();
+        assert_eq!(reverted.font_size_sp, 24.0);
+    }
+
+    #[test]
+    fn fts5_search_and_tts_lru_eviction() {
+        let db = Storage::open_in_memory().unwrap();
+        let b = sample_book("b_fts");
+        db.upsert_book(&b).unwrap();
+        db.index_fts_section(
+            &b.book_id,
+            0,
+            "Rust makes native readers fast and reliable.",
+        )
+        .unwrap();
+        let hits = db.search_book_fts(&b.book_id, "native").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].snippet.contains("[native]"));
+
+        let a1 = TtsAudioArtifact {
+            cache_key: "k1".into(),
+            audio_path: "/tmp/1.mp3".into(),
+            boundaries: vec![],
+        };
+        let a2 = TtsAudioArtifact {
+            cache_key: "k2".into(),
+            audio_path: "/tmp/2.mp3".into(),
+            boundaries: vec![],
+        };
+        db.put_tts_cache(&a1, "zh-CN-XiaoxiaoNeural", 60, 100, 100)
+            .unwrap();
+        let evicted = db
+            .put_tts_cache(&a2, "zh-CN-XiaoxiaoNeural", 60, 200, 100)
+            .unwrap();
+        assert_eq!(evicted, vec!["/tmp/1.mp3".to_string()]);
+        assert!(db.get_tts_cache("k1", 300).unwrap().is_none());
+        assert!(db.get_tts_cache("k2", 300).unwrap().is_some());
+    }
+}

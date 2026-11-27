@@ -1,0 +1,15 @@
+[package]
+name = "reader-formats"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chardetng.workspace = true
+encoding_rs.workspace = true
+image.workspace = true
+pdfium-render.workspace = true
+percent-encoding.workspace = true
+quick-xml.workspace = true
+reader-model = { path = "../reader-model" }
+regex.workspace = true
+zip.workspace = true

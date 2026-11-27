@@ -1,0 +1,54 @@
+use reader_model::{TtsVoice, WebDavConfig};
+
+pub const WEBDAV_ROOT_FOLDER: &str = "Reader";
+
+pub fn normalize_root_path(root: &str) -> String {
+    let trimmed = root.trim();
+    if trimmed.is_empty() || trimmed == "/" {
+        return "/".to_string();
+    }
+    let stripped = trimmed.trim_matches('/');
+    format!("/{stripped}")
+}
+
+pub fn build_sync_base_path(cfg: &WebDavConfig) -> String {
+    let root = normalize_root_path(&cfg.root_path);
+    if root == "/" {
+        format!("/{WEBDAV_ROOT_FOLDER}")
+    } else {
+        format!("{root}/{WEBDAV_ROOT_FOLDER}")
+    }
+}
+
+pub fn default_voice_hint() -> TtsVoice {
+    TtsVoice {
+        id: "zh-CN-XiaoxiaoNeural".to_string(),
+        name: "Xiaoxiao".to_string(),
+        lang: "zh-CN".to_string(),
+        gender: "Female".to_string(),
+        locale_display: "Chinese (Simplified)".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reader_model::ConflictPolicy;
+
+    #[test]
+    fn builds_independent_reader_sync_path() {
+        let cfg = WebDavConfig {
+            enabled: true,
+            server_url: "https://dav.example.com/dav".into(),
+            username: "u".into(),
+            password: "p".into(),
+            root_path: "/books/".into(),
+            sync_progress: true,
+            sync_notes: true,
+            sync_books: true,
+            conflict_policy: ConflictPolicy::Silent,
+            device_id: "d1".into(),
+        };
+        assert_eq!(build_sync_base_path(&cfg), "/books/Reader");
+    }
+}

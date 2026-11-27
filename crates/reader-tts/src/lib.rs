@@ -1,0 +1,162 @@
+use reader_model::TtsVoice;
+use sha2::{Digest, Sha256};
+
+pub const EDGE_SPEECH_WSS_URL: &str =
+    "wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1";
+pub const EDGE_API_TOKEN: &str = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+pub const CHROMIUM_FULL_VERSION: &str = "143.0.3650.75";
+
+const WIN_EPOCH_OFFSET_SEC: u64 = 11_644_473_600;
+const GEC_PREFIX_WORDS: [u32; 15] = [
+    0x7970_6f43,
+    0x6867_6972,
+    0x4328_2074,
+    0x694d_2029,
+    0x736f_7263,
+    0x2074_666f,
+    0x7072_6f43,
+    0x7461_726f,
+    0x2e6e_6f69,
+    0x6c6c_4120,
+    0x6769_7220,
+    0x2073_7468,
+    0x6573_6572,
+    0x6465_7672,
+    0x0000_002e,
+];
+const GEC_PREFIX_LEN: usize = 57;
+
+/// Generates Microsoft Edge Read Aloud v2 `Sec-MS-GEC` token matching `readest/src/libs/edgeTTS.ts`.
+pub fn generate_sec_ms_gec(unix_millis: u64) -> String {
+    let mut ticks = unix_millis / 1000;
+    ticks += WIN_EPOCH_OFFSET_SEC;
+    ticks -= ticks % 300;
+    ticks *= 10_000_000;
+
+    let suffix = format!("{ticks}{EDGE_API_TOKEN}");
+    let mut data = Vec::with_capacity(GEC_PREFIX_LEN + suffix.len());
+    for word in GEC_PREFIX_WORDS {
+        data.extend_from_slice(&word.to_le_bytes());
+    }
+    data.truncate(GEC_PREFIX_LEN);
+    data.extend_from_slice(suffix.as_bytes());
+
+    let digest: [u8; 32] = Sha256::digest(&data).into();
+    let words = to_padded_le_words(&data);
+    let key0 = u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]]);
+    let key1 = u32::from_le_bytes([digest[4], digest[5], digest[6], digest[7]]);
+    let a = key0 | 1;
+    let b = key1 | 1;
+
+    let (s0, s1) = cs64_word_swap(&words, a, b);
+    let (r0, r1) = cs64_reversible(&words, a, b);
+    let mut cs64 = [0u8; 8];
+    cs64[..4].copy_from_slice(&(s0 ^ r0).to_le_bytes());
+    cs64[4..].copy_from_slice(&(s1 ^ r1).to_le_bytes());
+
+    format!("{}-{}", to_upper_hex(&cs64), to_upper_hex(&digest))
+}
+
+fn to_padded_le_words(bytes: &[u8]) -> Vec<u32> {
+    let padded_len = bytes.len().div_ceil(8) * 8;
+    let mut padded = vec![0u8; padded_len];
+    padded[..bytes.len()].copy_from_slice(bytes);
+    padded
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| u32::from_le_bytes(*c))
+        .collect()
+}
+
+fn cs64_word_swap(words: &[u32], a: u32, b: u32) -> (u32, u32) {
+    let mut acc = 0u32;
+    let mut last = 0u32;
+    for &[x, y] in words.as_chunks::<2>().0 {
+        let t = (x.rotate_left(16).wrapping_mul(0xef05_69fb)).wrapping_add(x.wrapping_mul(a));
+        let t = t.rotate_left(16);
+        let q = t.wrapping_mul(0x76f5_0f34);
+        acc = acc
+            .wrapping_add(q.rotate_left(16).wrapping_mul(0xc3ef_ea97))
+            .wrapping_add(q);
+
+        let t2 = (y.rotate_left(16).wrapping_mul(0xc317_13db)).wrapping_add(y.wrapping_mul(b));
+        let t2 = t2.rotate_left(16);
+        let q2 = t2.wrapping_mul(0x1881_ce3c);
+        last = (q2.rotate_left(16).wrapping_mul(0x35bd_1ec9)).wrapping_add(q2);
+        acc = acc.wrapping_add(last);
+    }
+    (last, acc)
+}
+
+fn cs64_reversible(words: &[u32], a: u32, b: u32) -> (u32, u32) {
+    let mut state = 0u32;
+    let mut acc = 0u32;
+    for &[w0, w1] in words.as_chunks::<2>().0 {
+        state = state.wrapping_add(w0).wrapping_mul(a);
+        for c in [0xcf98_b111u32, 0x8708_5b9f, 0x12ce_b96d, 0x257e_1d83] {
+            state = state.rotate_left(16).wrapping_mul(c);
+        }
+        let mut t = w1.wrapping_add(state).wrapping_mul(b);
+        t = t.rotate_left(16).wrapping_mul(0xa274_16f5);
+        t = t.rotate_left(16).wrapping_mul(0xd383_96ff).rotate_left(16);
+        acc = acc.wrapping_add(state);
+        state = t
+            .wrapping_mul(0x7c93_2b89)
+            .rotate_left(16)
+            .wrapping_mul(0xbfa4_9f69);
+        acc = acc.wrapping_add(state);
+    }
+    (state, acc)
+}
+
+fn to_upper_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+pub fn curated_default_voices() -> Vec<TtsVoice> {
+    vec![
+        TtsVoice {
+            id: "zh-CN-XiaoxiaoNeural".into(),
+            name: "Xiaoxiao".into(),
+            lang: "zh-CN".into(),
+            gender: "Female".into(),
+            locale_display: "中文 (普通话)".into(),
+        },
+        TtsVoice {
+            id: "zh-CN-YunxiNeural".into(),
+            name: "Yunxi".into(),
+            lang: "zh-CN".into(),
+            gender: "Male".into(),
+            locale_display: "中文 (普通话)".into(),
+        },
+        TtsVoice {
+            id: "en-US-AriaNeural".into(),
+            name: "Aria".into(),
+            lang: "en-US".into(),
+            gender: "Female".into(),
+            locale_display: "English (US)".into(),
+        },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sec_ms_gec_v2_vector_format_is_deterministic() {
+        let token = generate_sec_ms_gec(1_760_000_000_000);
+        let parts: Vec<&str> = token.split('-').collect();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].len(), 16);
+        assert_eq!(parts[1].len(), 64);
+        assert_eq!(token, generate_sec_ms_gec(1_760_000_050_000));
+    }
+}

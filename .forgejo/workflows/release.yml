@@ -1,0 +1,165 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-android:
+    name: Build Signed Release APKs & Publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+
+      - name: Ensure fixed signing secrets are present
+        env:
+          READER_KEYSTORE_BASE64: ${{ secrets.READER_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "${READER_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::Fixed signing secrets are required for tagged releases."
+            exit 1
+          fi
+
+      - name: Install JDK 17, system tools, Rust & cargo-ndk
+        run: |
+          set -euo pipefail
+          SUDO=""
+          if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+            SUDO="sudo"
+          fi
+          export DEBIAN_FRONTEND=noninteractive
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            curl unzip tar xz-utils ca-certificates git build-essential pkg-config python3 openjdk-17-jdk-headless
+
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+          fi
+          rustup toolchain install stable --component rustfmt clippy
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            cargo install cargo-ndk --locked
+          fi
+
+      - name: Setup Android SDK, NDK r27 & Gradle 8.13
+        run: |
+          set -euo pipefail
+          JAVA_17_JAVAC="$(find /usr/lib/jvm -maxdepth 3 -path '*17*/bin/javac' 2>/dev/null | head -n 1 || true)"
+          if [ -n "$JAVA_17_JAVAC" ]; then
+            JAVA_HOME_DIR="$(dirname "$(dirname "$JAVA_17_JAVAC")")"
+          else
+            JAVA_HOME_DIR="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          fi
+          export JAVA_HOME="$JAVA_HOME_DIR"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          SDK_ROOT="${ANDROID_HOME:-$HOME/.android-sdk}"
+          if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            TMP_ZIP="$(mktemp /tmp/cmdline-tools-XXXX.zip)"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+            unzip -q "$TMP_ZIP" -d "$SDK_ROOT/cmdline-tools"
+            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            rm -f "$TMP_ZIP"
+          fi
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+
+          GRADLE_DIR="$HOME/.gradle-dist/gradle-8.13"
+          if [ ! -x "$GRADLE_DIR/bin/gradle" ]; then
+            mkdir -p "$HOME/.gradle-dist"
+            TMP_GR="$(mktemp /tmp/gradle-XXXX.zip)"
+            curl -fsSL "https://services.gradle.org/distributions/gradle-8.13-bin.zip" -o "$TMP_GR"
+            unzip -q "$TMP_GR" -d "$HOME/.gradle-dist"
+            rm -f "$TMP_GR"
+          fi
+
+          {
+            echo "ANDROID_HOME=$SDK_ROOT"
+            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+            echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018"
+            echo "JAVA_HOME=$JAVA_HOME_DIR"
+          } >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_DIR/bin" >> "$GITHUB_PATH"
+          echo "$GRADLE_DIR/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Run Rust workspace tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Fetch PDFium & Build Rust Android binaries
+        env:
+          ANDROID_ABIS: "arm64-v8a armeabi-v7a x86_64"
+          CARGO_PROFILE: release
+        run: |
+          ./scripts/fetch-pdfium-android.sh
+          ./scripts/build-android-rust.sh
+
+      - name: Build fixed-signed release APKs and verify fingerprint
+        env:
+          READER_KEYSTORE_BASE64: ${{ secrets.READER_KEYSTORE_BASE64 }}
+          READER_KEYSTORE_PASSWORD: ${{ secrets.READER_KEYSTORE_PASSWORD }}
+          READER_KEY_ALIAS: ${{ secrets.READER_KEY_ALIAS }}
+          READER_KEY_PASSWORD: ${{ secrets.READER_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ vars.READER_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME#v}"
+          VERSION_CODE="$(git rev-list --count HEAD)"
+          KS_FILE="${RUNNER_TEMP:-/tmp}/reader.keystore"
+          printf '%s' "$READER_KEYSTORE_BASE64" | base64 -d > "$KS_FILE"
+          chmod 600 "$KS_FILE"
+          export READER_KEYSTORE_PATH="$KS_FILE"
+
+          gradle --no-daemon -p android \
+            -PsplitApks=true \
+            -PreaderVersionName="$TAG" \
+            -PreaderVersionCode="$VERSION_CODE" \
+            testDebugUnitTest assembleRelease
+
+          mkdir -p release_dist
+          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_dist/reader-v${TAG}-arm64-v8a.apk"
+          cp android/app/build/outputs/apk/release/app-universal-release.apk "release_dist/reader-v${TAG}-universal.apk"
+
+          for apk in release_dist/*.apk; do
+            apksigner verify --print-certs "$apk"
+            if [ -n "${EXPECTED_CERT_SHA256:-}" ]; then
+              ACTUAL="$(apksigner verify --print-certs "$apk" | awk '/Signer #1 certificate SHA-256 digest:/ {print toupper($NF)}' | head -n1)"
+              if [ "$ACTUAL" != "$(printf '%s' "$EXPECTED_CERT_SHA256" | tr '[:lower:]' '[:upper:]')" ]; then
+                echo "::error::Certificate mismatch on $apk"
+                exit 1
+              fi
+            fi
+          done
+          (cd release_dist && sha256sum *.apk > SHA256SUMS.txt)
+          cat release_dist/SHA256SUMS.txt
+
+      - name: Upload Release APKs as workflow artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: reader-release-apks
+          path: release_dist/*
+
+      - name: Create Forgejo Release & upload APK assets
+        env:
+          FORGEJO_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          API="${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}"
+          BODY=$(printf '{"tag_name":"%s","name":"Reader %s","body":"Automated release built by Forgejo Actions."}' "$TAG" "$TAG")
+          REL_JSON=$(curl -fsSL -X POST -H "Authorization: token $FORGEJO_API_TOKEN" -H "Content-Type: application/json" -d "$BODY" "$API/releases")
+          REL_ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<< "$REL_JSON")
+          for f in release_dist/*; do
+            curl -fsSL -X POST -H "Authorization: token $FORGEJO_API_TOKEN" -F "attachment=@$f" "$API/releases/${REL_ID}/assets" >/dev/null
+          done

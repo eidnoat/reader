@@ -1,0 +1,16 @@
+[package]
+name = "reader-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+reader-formats = { path = "../reader-formats" }
+reader-model = { path = "../reader-model" }
+reader-storage = { path = "../reader-storage" }
+reader-sync = { path = "../reader-sync" }
+reader-tts = { path = "../reader-tts" }
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
