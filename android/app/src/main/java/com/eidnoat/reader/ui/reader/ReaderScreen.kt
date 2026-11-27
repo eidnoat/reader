@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.os.BatteryManager
 import android.view.KeyEvent
@@ -32,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.automirrored.outlined.TextSnippet
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -39,7 +39,6 @@ import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -125,11 +124,10 @@ fun ReaderScreen(
 
     LaunchedEffect(state.settings.showBattery) {
         if (state.settings.showBattery) {
-            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            val lvl = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-            if (lvl >= 0 && scale > 0) {
-                batteryPct = (lvl * 100) / scale
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (pct != null && pct in 0..100) {
+                batteryPct = pct
             }
         }
     }
@@ -776,7 +774,7 @@ private fun ReaderHudOverlay(
                     }
                     if (isPdf) {
                         IconButton(onClick = onExtractPdfText) {
-                            Icon(Icons.Outlined.TextSnippet, contentDescription = "提取本页文字")
+                            Icon(Icons.AutoMirrored.Outlined.TextSnippet, contentDescription = "提取本页文字")
                         }
                     } else {
                         IconButton(onClick = onOpenNotes) {

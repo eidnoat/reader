@@ -2,8 +2,6 @@ package com.eidnoat.reader.ui.reader
 
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
-import org.json.JSONArray
-import org.json.JSONObject
 
 data class CustomThemeItem(
     val id: String,
@@ -79,65 +77,66 @@ data class ViewSettingsState(
     val orientationLock: String = "auto",
 ) {
     fun toJson(): String {
-        val customArr = JSONArray()
-        customThemes.forEach { t ->
-            customArr.put(
-                JSONObject().apply {
-                    put("id", t.id)
-                    put("name", t.name)
-                    put("backgroundHex", t.backgroundHex)
-                    put("textHex", t.textHex)
-                    put("accentHex", t.accentHex)
-                    put("isDark", t.isDark)
-                },
-            )
+        val sb = StringBuilder(1024)
+        sb.append('{')
+        appendField(sb, "fontFamily", fontFamily, first = true)
+        appendField(sb, "cjkFontFamily", cjkFontFamily)
+        appendNullableStringField(sb, "customFontId", customFontId)
+        appendNumberField(sb, "fontSizeSp", fontSizeSp)
+        appendNumberField(sb, "fontWeight", fontWeight)
+        appendNumberField(sb, "lineHeight", lineHeight)
+        appendNumberField(sb, "paragraphSpacingEm", paragraphSpacingEm)
+        appendNumberField(sb, "textIndentEm", textIndentEm)
+        appendNumberField(sb, "letterSpacingPx", letterSpacingPx)
+        appendField(sb, "textAlignment", textAlignment)
+        appendBoolField(sb, "hyphenation", hyphenation)
+        appendBoolField(sb, "overrideBookFont", overrideBookFont)
+        appendBoolField(sb, "overrideBookLayout", overrideBookLayout)
+        appendBoolField(sb, "overrideBookColor", overrideBookColor)
+        appendField(sb, "chineseConversion", chineseConversion)
+        appendField(sb, "colorMode", colorMode)
+        appendField(sb, "themePreset", themePreset)
+        appendNullableStringField(sb, "activeCustomThemeId", activeCustomThemeId)
+        sb.append(",\"customThemes\":[")
+        customThemes.forEachIndexed { index, t ->
+            if (index > 0) sb.append(',')
+            sb.append('{')
+            appendField(sb, "id", t.id, first = true)
+            appendField(sb, "name", t.name)
+            appendField(sb, "backgroundHex", t.backgroundHex)
+            appendField(sb, "textHex", t.textHex)
+            appendField(sb, "accentHex", t.accentHex)
+            appendBoolField(sb, "isDark", t.isDark)
+            sb.append('}')
         }
-        return JSONObject().apply {
-            put("fontFamily", fontFamily)
-            put("cjkFontFamily", cjkFontFamily)
-            if (customFontId != null) put("customFontId", customFontId) else put("customFontId", JSONObject.NULL)
-            put("fontSizeSp", fontSizeSp.toDouble())
-            put("fontWeight", fontWeight)
-            put("lineHeight", lineHeight.toDouble())
-            put("paragraphSpacingEm", paragraphSpacingEm.toDouble())
-            put("textIndentEm", textIndentEm)
-            put("letterSpacingPx", letterSpacingPx.toDouble())
-            put("textAlignment", textAlignment)
-            put("hyphenation", hyphenation)
-            put("overrideBookFont", overrideBookFont)
-            put("overrideBookLayout", overrideBookLayout)
-            put("overrideBookColor", overrideBookColor)
-            put("chineseConversion", chineseConversion)
-            put("colorMode", colorMode)
-            put("themePreset", themePreset)
-            if (activeCustomThemeId != null) put("activeCustomThemeId", activeCustomThemeId) else put("activeCustomThemeId", JSONObject.NULL)
-            put("customThemes", customArr)
-            put("dimImagesInDark", dimImagesInDark)
-            put("invertTransparentImagesInDark", invertTransparentImagesInDark)
-            put("backgroundTextureId", backgroundTextureId)
-            put("backgroundTextureOpacity", backgroundTextureOpacity.toDouble())
-            put("marginTopDp", marginTopDp)
-            put("marginBottomDp", marginBottomDp)
-            put("marginLeftDp", marginLeftDp)
-            put("marginRightDp", marginRightDp)
-            put("readingFlow", readingFlow)
-            put("pageTurnAnimation", pageTurnAnimation)
-            put("columnMode", columnMode)
-            put("columnGapDp", columnGapDp)
-            put("maxLineWidthDp", maxLineWidthDp)
-            put("writingMode", writingMode)
-            put("showHeader", showHeader)
-            put("showFooter", showFooter)
-            put("progressDisplayStyle", progressDisplayStyle)
-            put("showClock", showClock)
-            put("showBattery", showBattery)
-            put("headerFooterFontSizeSp", headerFooterFontSizeSp.toDouble())
-            put("tapZoneMode", tapZoneMode)
-            put("volumeKeysToFlip", volumeKeysToFlip)
-            put("leftEdgeBrightnessGesture", leftEdgeBrightnessGesture)
-            put("keepScreenOn", keepScreenOn)
-            put("orientationLock", orientationLock)
-        }.toString()
+        sb.append(']')
+        appendBoolField(sb, "dimImagesInDark", dimImagesInDark)
+        appendBoolField(sb, "invertTransparentImagesInDark", invertTransparentImagesInDark)
+        appendField(sb, "backgroundTextureId", backgroundTextureId)
+        appendNumberField(sb, "backgroundTextureOpacity", backgroundTextureOpacity)
+        appendNumberField(sb, "marginTopDp", marginTopDp)
+        appendNumberField(sb, "marginBottomDp", marginBottomDp)
+        appendNumberField(sb, "marginLeftDp", marginLeftDp)
+        appendNumberField(sb, "marginRightDp", marginRightDp)
+        appendField(sb, "readingFlow", readingFlow)
+        appendField(sb, "pageTurnAnimation", pageTurnAnimation)
+        appendField(sb, "columnMode", columnMode)
+        appendNumberField(sb, "columnGapDp", columnGapDp)
+        appendNumberField(sb, "maxLineWidthDp", maxLineWidthDp)
+        appendField(sb, "writingMode", writingMode)
+        appendBoolField(sb, "showHeader", showHeader)
+        appendBoolField(sb, "showFooter", showFooter)
+        appendField(sb, "progressDisplayStyle", progressDisplayStyle)
+        appendBoolField(sb, "showClock", showClock)
+        appendBoolField(sb, "showBattery", showBattery)
+        appendNumberField(sb, "headerFooterFontSizeSp", headerFooterFontSizeSp)
+        appendField(sb, "tapZoneMode", tapZoneMode)
+        appendBoolField(sb, "volumeKeysToFlip", volumeKeysToFlip)
+        appendBoolField(sb, "leftEdgeBrightnessGesture", leftEdgeBrightnessGesture)
+        appendBoolField(sb, "keepScreenOn", keepScreenOn)
+        appendField(sb, "orientationLock", orientationLock)
+        sb.append('}')
+        return sb.toString()
     }
 
     companion object {
@@ -153,68 +152,64 @@ data class ViewSettingsState(
         )
 
         fun fromJson(raw: String): ViewSettingsState {
-            val o = JSONObject(raw)
-            val customArr = o.optJSONArray("customThemes") ?: JSONArray()
-            val themes = buildList {
-                for (i in 0 until customArr.length()) {
-                    val item = customArr.optJSONObject(i) ?: continue
-                    add(
-                        CustomThemeItem(
-                            id = item.optString("id"),
-                            name = item.optString("name"),
-                            backgroundHex = item.optString("backgroundHex", "#FFFFFF"),
-                            textHex = item.optString("textHex", "#222222"),
-                            accentHex = item.optString("accentHex", "#FF7F00"),
-                            isDark = item.optBoolean("isDark", false),
-                        ),
-                    )
-                }
+            val map = MiniJsonParser(raw).parseObject()
+            val themesRaw = (map["customThemes"] as? List<*>) ?: emptyList<Any?>()
+            val themes = themesRaw.mapNotNull { entry ->
+                val item = entry as? Map<*, *> ?: return@mapNotNull null
+                CustomThemeItem(
+                    id = item["id"] as? String ?: "",
+                    name = item["name"] as? String ?: "",
+                    backgroundHex = item["backgroundHex"] as? String ?: "#FFFFFF",
+                    textHex = item["textHex"] as? String ?: "#222222",
+                    accentHex = item["accentHex"] as? String ?: "#FF7F00",
+                    isDark = item["isDark"] as? Boolean ?: false,
+                )
             }
             return ViewSettingsState(
-                fontFamily = o.optString("fontFamily", "serif"),
-                cjkFontFamily = o.optString("cjkFontFamily", "Noto Serif CJK"),
-                customFontId = o.optString("customFontId").takeIf { !o.isNull("customFontId") && it.isNotEmpty() },
-                fontSizeSp = o.optDouble("fontSizeSp", 20.0).toFloat(),
-                fontWeight = o.optInt("fontWeight", 400),
-                lineHeight = o.optDouble("lineHeight", 1.55).toFloat(),
-                paragraphSpacingEm = o.optDouble("paragraphSpacingEm", 0.6).toFloat(),
-                textIndentEm = o.optInt("textIndentEm", 2),
-                letterSpacingPx = o.optDouble("letterSpacingPx", 0.2).toFloat(),
-                textAlignment = o.optString("textAlignment", "justify"),
-                hyphenation = o.optBoolean("hyphenation", true),
-                overrideBookFont = o.optBoolean("overrideBookFont", true),
-                overrideBookLayout = o.optBoolean("overrideBookLayout", true),
-                overrideBookColor = o.optBoolean("overrideBookColor", false),
-                chineseConversion = o.optString("chineseConversion", "none"),
-                colorMode = o.optString("colorMode", "system"),
-                themePreset = o.optString("themePreset", "sepia"),
-                activeCustomThemeId = o.optString("activeCustomThemeId").takeIf { !o.isNull("activeCustomThemeId") && it.isNotEmpty() },
+                fontFamily = map.str("fontFamily", "serif"),
+                cjkFontFamily = map.str("cjkFontFamily", "Noto Serif CJK"),
+                customFontId = map.optStr("customFontId"),
+                fontSizeSp = map.flt("fontSizeSp", 20f),
+                fontWeight = map.int("fontWeight", 400),
+                lineHeight = map.flt("lineHeight", 1.55f),
+                paragraphSpacingEm = map.flt("paragraphSpacingEm", 0.6f),
+                textIndentEm = map.int("textIndentEm", 2),
+                letterSpacingPx = map.flt("letterSpacingPx", 0.2f),
+                textAlignment = map.str("textAlignment", "justify"),
+                hyphenation = map.bool("hyphenation", true),
+                overrideBookFont = map.bool("overrideBookFont", true),
+                overrideBookLayout = map.bool("overrideBookLayout", true),
+                overrideBookColor = map.bool("overrideBookColor", false),
+                chineseConversion = map.str("chineseConversion", "none"),
+                colorMode = map.str("colorMode", "system"),
+                themePreset = map.str("themePreset", "sepia"),
+                activeCustomThemeId = map.optStr("activeCustomThemeId"),
                 customThemes = themes,
-                dimImagesInDark = o.optBoolean("dimImagesInDark", true),
-                invertTransparentImagesInDark = o.optBoolean("invertTransparentImagesInDark", false),
-                backgroundTextureId = o.optString("backgroundTextureId", "none"),
-                backgroundTextureOpacity = o.optDouble("backgroundTextureOpacity", 0.35).toFloat(),
-                marginTopDp = o.optInt("marginTopDp", 28),
-                marginBottomDp = o.optInt("marginBottomDp", 24),
-                marginLeftDp = o.optInt("marginLeftDp", 18),
-                marginRightDp = o.optInt("marginRightDp", 18),
-                readingFlow = o.optString("readingFlow", "paginated"),
-                pageTurnAnimation = o.optString("pageTurnAnimation", "push"),
-                columnMode = o.optString("columnMode", "single"),
-                columnGapDp = o.optInt("columnGapDp", 24),
-                maxLineWidthDp = o.optInt("maxLineWidthDp", 680),
-                writingMode = o.optString("writingMode", "auto"),
-                showHeader = o.optBoolean("showHeader", true),
-                showFooter = o.optBoolean("showFooter", true),
-                progressDisplayStyle = o.optString("progressDisplayStyle", "percentage"),
-                showClock = o.optBoolean("showClock", true),
-                showBattery = o.optBoolean("showBattery", true),
-                headerFooterFontSizeSp = o.optDouble("headerFooterFontSizeSp", 12.0).toFloat(),
-                tapZoneMode = o.optString("tapZoneMode", "threezone"),
-                volumeKeysToFlip = o.optBoolean("volumeKeysToFlip", false),
-                leftEdgeBrightnessGesture = o.optBoolean("leftEdgeBrightnessGesture", true),
-                keepScreenOn = o.optBoolean("keepScreenOn", false),
-                orientationLock = o.optString("orientationLock", "auto"),
+                dimImagesInDark = map.bool("dimImagesInDark", true),
+                invertTransparentImagesInDark = map.bool("invertTransparentImagesInDark", false),
+                backgroundTextureId = map.str("backgroundTextureId", "none"),
+                backgroundTextureOpacity = map.flt("backgroundTextureOpacity", 0.35f),
+                marginTopDp = map.int("marginTopDp", 28),
+                marginBottomDp = map.int("marginBottomDp", 24),
+                marginLeftDp = map.int("marginLeftDp", 18),
+                marginRightDp = map.int("marginRightDp", 18),
+                readingFlow = map.str("readingFlow", "paginated"),
+                pageTurnAnimation = map.str("pageTurnAnimation", "push"),
+                columnMode = map.str("columnMode", "single"),
+                columnGapDp = map.int("columnGapDp", 24),
+                maxLineWidthDp = map.int("maxLineWidthDp", 680),
+                writingMode = map.str("writingMode", "auto"),
+                showHeader = map.bool("showHeader", true),
+                showFooter = map.bool("showFooter", true),
+                progressDisplayStyle = map.str("progressDisplayStyle", "percentage"),
+                showClock = map.bool("showClock", true),
+                showBattery = map.bool("showBattery", true),
+                headerFooterFontSizeSp = map.flt("headerFooterFontSizeSp", 12f),
+                tapZoneMode = map.str("tapZoneMode", "threezone"),
+                volumeKeysToFlip = map.bool("volumeKeysToFlip", false),
+                leftEdgeBrightnessGesture = map.bool("leftEdgeBrightnessGesture", true),
+                keepScreenOn = map.bool("keepScreenOn", false),
+                orientationLock = map.str("orientationLock", "auto"),
             )
         }
     }
@@ -256,5 +251,187 @@ fun resolveEffectiveColumnCount(
         "single" -> 1
         "double" -> if (layoutClass.isTabletLike() || hingeGapDp > 0) 2 else 1
         else -> if (layoutClass == DeviceLayoutClass.TabletExpanded || hingeGapDp > 0) 2 else 1
+    }
+}
+
+private fun appendField(sb: StringBuilder, key: String, value: String, first: Boolean = false) {
+    if (!first) sb.append(',')
+    appendQuoted(sb, key)
+    sb.append(':')
+    appendQuoted(sb, value)
+}
+
+private fun appendNullableStringField(sb: StringBuilder, key: String, value: String?) {
+    sb.append(',')
+    appendQuoted(sb, key)
+    sb.append(':')
+    if (value == null) sb.append("null") else appendQuoted(sb, value)
+}
+
+private fun appendNumberField(sb: StringBuilder, key: String, value: Number) {
+    sb.append(',')
+    appendQuoted(sb, key)
+    sb.append(':')
+    sb.append(value.toString())
+}
+
+private fun appendBoolField(sb: StringBuilder, key: String, value: Boolean) {
+    sb.append(',')
+    appendQuoted(sb, key)
+    sb.append(':')
+    sb.append(value)
+}
+
+private fun appendQuoted(sb: StringBuilder, s: String) {
+    sb.append('"')
+    for (ch in s) {
+        when (ch) {
+            '\\' -> sb.append("\\\\")
+            '"' -> sb.append("\\\"")
+            '\n' -> sb.append("\\n")
+            '\r' -> sb.append("\\r")
+            '\t' -> sb.append("\\t")
+            else -> if (ch.code < 0x20) {
+                sb.append("\\u").append(ch.code.toString(16).padStart(4, '0'))
+            } else {
+                sb.append(ch)
+            }
+        }
+    }
+    sb.append('"')
+}
+
+private fun Map<String, Any?>.str(key: String, default: String): String =
+    (this[key] as? String) ?: default
+
+private fun Map<String, Any?>.optStr(key: String): String? =
+    (this[key] as? String)?.takeIf { it.isNotEmpty() }
+
+private fun Map<String, Any?>.int(key: String, default: Int): Int =
+    (this[key] as? Number)?.toInt() ?: default
+
+private fun Map<String, Any?>.flt(key: String, default: Float): Float =
+    (this[key] as? Number)?.toFloat() ?: default
+
+private fun Map<String, Any?>.bool(key: String, default: Boolean): Boolean =
+    (this[key] as? Boolean) ?: default
+
+private class MiniJsonParser(private val src: String) {
+    private var idx = 0
+
+    fun parseObject(): Map<String, Any?> {
+        skipWs()
+        if (idx >= src.length || src[idx] != '{') return emptyMap()
+        idx++
+        val map = LinkedHashMap<String, Any?>()
+        skipWs()
+        if (idx < src.length && src[idx] == '}') {
+            idx++
+            return map
+        }
+        while (idx < src.length) {
+            skipWs()
+            val key = parseString()
+            skipWs()
+            if (idx < src.length && src[idx] == ':') idx++
+            val valObj = parseValue()
+            map[key] = valObj
+            skipWs()
+            if (idx < src.length && src[idx] == ',') {
+                idx++
+            } else {
+                if (idx < src.length && src[idx] == '}') idx++
+                break
+            }
+        }
+        return map
+    }
+
+    private fun parseArray(): List<Any?> {
+        idx++ // '['
+        val list = ArrayList<Any?>()
+        skipWs()
+        if (idx < src.length && src[idx] == ']') {
+            idx++
+            return list
+        }
+        while (idx < src.length) {
+            list.add(parseValue())
+            skipWs()
+            if (idx < src.length && src[idx] == ',') {
+                idx++
+            } else {
+                if (idx < src.length && src[idx] == ']') idx++
+                break
+            }
+        }
+        return list
+    }
+
+    private fun parseValue(): Any? {
+        skipWs()
+        if (idx >= src.length) return null
+        return when (src[idx]) {
+            '{' -> parseObject()
+            '[' -> parseArray()
+            '"' -> parseString()
+            't' -> {
+                idx += 4
+                true
+            }
+            'f' -> {
+                idx += 5
+                false
+            }
+            'n' -> {
+                idx += 4
+                null
+            }
+            else -> parseNumber()
+        }
+    }
+
+    private fun parseString(): String {
+        if (idx < src.length && src[idx] == '"') idx++
+        val sb = StringBuilder()
+        while (idx < src.length) {
+            val ch = src[idx++]
+            if (ch == '"') break
+            if (ch == '\\' && idx < src.length) {
+                when (val esc = src[idx++]) {
+                    '"', '\\', '/' -> sb.append(esc)
+                    'b' -> sb.append('\b')
+                    'n' -> sb.append('\n')
+                    'r' -> sb.append('\r')
+                    't' -> sb.append('\t')
+                    'u' -> if (idx + 4 <= src.length) {
+                        val hex = src.substring(idx, idx + 4)
+                        hex.toIntOrNull(16)?.let { sb.append(it.toChar()) }
+                        idx += 4
+                    }
+                    else -> sb.append(esc)
+                }
+            } else {
+                sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun parseNumber(): Double {
+        val start = idx
+        while (idx < src.length) {
+            val c = src[idx]
+            if (c.isDigit() || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E') {
+                idx++
+            } else {
+                break
+            }
+        }
+        return src.substring(start, idx).toDoubleOrNull() ?: 0.0
+    }
+
+    private fun skipWs() {
+        while (idx < src.length && src[idx].isWhitespace()) idx++
     }
 }
