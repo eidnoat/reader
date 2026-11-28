@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+from collections import deque
 import math
+import shutil
 import struct
 import zlib
 from pathlib import Path
@@ -217,11 +219,107 @@ def encode_rgba_png(size: int, scanlines: bytes) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
+def extract_foreground(w: int, h: int, src_px: bytes | bytearray) -> bytearray:
+    """Flood-fill exterior white card pixels and unblend the anti-aliased fringe."""
+    def is_exterior_white(idx: int) -> bool:
+        o = idx * 4
+        r, g, b, a = src_px[o], src_px[o + 1], src_px[o + 2], src_px[o + 3]
+        return a < 10 or (r >= 253 and g >= 253 and b >= 253)
+
+    bg_mask = bytearray(w * h)
+    q: deque[tuple[int, int]] = deque()
+    for x in range(w):
+        for y in (0, h - 1):
+            idx = y * w + x
+            if not bg_mask[idx] and is_exterior_white(idx):
+                bg_mask[idx] = 1
+                q.append((x, y))
+    for y in range(h):
+        for x in (0, w - 1):
+            idx = y * w + x
+            if not bg_mask[idx] and is_exterior_white(idx):
+                bg_mask[idx] = 1
+                q.append((x, y))
+
+    while q:
+        x, y = q.popleft()
+        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if 0 <= nx < w and 0 <= ny < h:
+                idx = ny * w + nx
+                if not bg_mask[idx] and is_exterior_white(idx):
+                    bg_mask[idx] = 1
+                    q.append((nx, ny))
+
+    fg_px = bytearray(src_px)
+    for idx in range(w * h):
+        if bg_mask[idx]:
+            o = idx * 4
+            fg_px[o : o + 4] = b"\x00\x00\x00\x00"
+
+    dist = bytearray(w * h)
+    ring: list[tuple[int, int, int]] = []
+    for y in range(h):
+        for x in range(w):
+            idx = y * w + x
+            if bg_mask[idx]:
+                continue
+            for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                if 0 <= nx < w and 0 <= ny < h and bg_mask[ny * w + nx]:
+                    dist[idx] = 1
+                    ring.append((x, y, idx))
+                    break
+    ring2: list[tuple[int, int, int]] = []
+    for x, y, _ in ring:
+        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if 0 <= nx < w and 0 <= ny < h:
+                idx = ny * w + nx
+                if not bg_mask[idx] and dist[idx] == 0:
+                    dist[idx] = 2
+                    ring2.append((nx, ny, idx))
+
+    candidates = (
+        (126.0, 82.0, 56.0),
+        (196.0, 86.0, 61.0),
+    )
+    for _, _, idx in ring + ring2:
+        o = idx * 4
+        r, g, b = float(src_px[o]), float(src_px[o + 1]), float(src_px[o + 2])
+        best: tuple[tuple[float, float, float], float, float] | None = None
+        for c_fg in candidates:
+            dx, dy, dz = c_fg[0] - 255.0, c_fg[1] - 255.0, c_fg[2] - 255.0
+            denom = dx * dx + dy * dy + dz * dz
+            t = max(0.0, min(1.0, ((r - 255.0) * dx + (g - 255.0) * dy + (b - 255.0) * dz) / denom))
+            pr, pg, pb = 255.0 + t * dx, 255.0 + t * dy, 255.0 + t * dz
+            err = math.sqrt((r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2)
+            if best is None or err < best[2]:
+                best = (c_fg, t, err)
+        assert best is not None
+        c_fg, t, err = best
+        if err <= 18.0:
+            fg_px[o] = int(round(c_fg[0]))
+            fg_px[o + 1] = int(round(c_fg[1]))
+            fg_px[o + 2] = int(round(c_fg[2]))
+            fg_px[o + 3] = int(round(255.0 * t))
+
+    return fg_px
+
+
 def main() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     src = repo_root / "assets/branding/app_icon_source.png"
     res_dir = repo_root / "android/app/src/main/res"
-    w, h, rgba = decode_rgba_png(src)
+    w, h, raw_rgba = decode_rgba_png(src)
+    rgba = extract_foreground(w, h, raw_rgba)
+
+    # Never generate mipmap-night-* legacy raster directories: Android's -night
+    # qualifier outranks -anydpi-v26, which causes dark-mode launchers (e.g.
+    # ColorOS) to bypass mipmap-anydpi-v26/ic_launcher.xml and mask a pre-rounded
+    # PNG into a polygon. Night-mode adaptive backgrounds belong exclusively in
+    # drawable-night/ic_launcher_background.xml.
+    for folder in LEGACY_DENSITIES:
+        night_dir = res_dir / folder.replace("mipmap-", "mipmap-night-")
+        if night_dir.exists():
+            shutil.rmtree(night_dir)
 
     for folder, size in ADAPTIVE_FOREGROUNDS.items():
         out_dir = res_dir / folder
