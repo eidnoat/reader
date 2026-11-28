@@ -6,6 +6,10 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuInflater
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -13,11 +17,13 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.PopupMenu
 import androidx.annotation.Keep
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -45,6 +51,8 @@ data class SelectionPayload(
 class ReflowWebController {
     private var webViewRef: WeakReference<WebView>? = null
     internal var bridgeReady: Boolean = false
+    var bridgeReadyTick: Int by mutableIntStateOf(0)
+        internal set
 
     internal fun attach(webView: WebView) {
         webViewRef = WeakReference(webView)
@@ -181,7 +189,7 @@ class NativeJsCallbacks(
     private val onTapCallback: (Float, Float) -> Unit,
     private val onChapterBoundaryCallback: (Int) -> Unit,
     private val onPositionChangedCallback: (Int, Int, Double, String) -> Unit,
-    private val onSelectionChangedCallback: (Boolean) -> Unit,
+    private val onSelectionChangedCallback: (Boolean, Float, Float, Float) -> Unit,
     private val onHighlightTapCallback: (String) -> Unit,
     private val onImageTapCallback: (String) -> Unit,
     private val onFootnoteTapCallback: (String, String) -> Unit,
@@ -193,7 +201,7 @@ class NativeJsCallbacks(
         onTapCallback: (Float, Float) -> Unit,
         onChapterBoundaryCallback: (Int) -> Unit,
         onPositionChangedCallback: (Int, Int, Double, String) -> Unit,
-        onSelectionChangedCallback: (Boolean) -> Unit,
+        onSelectionChangedCallback: (Boolean, Float, Float, Float) -> Unit,
         onHighlightTapCallback: (String) -> Unit,
         onImageTapCallback: (String) -> Unit,
         onFootnoteTapCallback: (String, String) -> Unit,
@@ -232,8 +240,15 @@ class NativeJsCallbacks(
     }
 
     @JavascriptInterface
-    fun onSelectionChanged(hasSelection: Boolean) {
-        dispatch { onSelectionChangedCallback(hasSelection) }
+    fun onSelectionChanged(hasSelection: Boolean, normX: Double, normTop: Double, normBottom: Double) {
+        dispatch {
+            onSelectionChangedCallback(
+                hasSelection,
+                normX.toFloat(),
+                normTop.toFloat(),
+                normBottom.toFloat(),
+            )
+        }
     }
 
     @JavascriptInterface
@@ -373,8 +388,67 @@ private fun interceptLocalRequest(
             )
         }
     }.getOrElse { err ->
-        val msg = "<html><body><pre>${err.message}</pre></body></html>".toByteArray(Charsets.UTF_8)
-        localResponse("text/html", msg)
+        if (!request.isForMainFrame) {
+            WebResourceResponse(
+                "text/plain",
+                "utf-8",
+                404,
+                "Not Found",
+                emptyMap(),
+                ByteArrayInputStream(ByteArray(0)),
+            )
+        } else {
+            val msg = "<html><body><pre>${err.message}</pre></body></html>".toByteArray(Charsets.UTF_8)
+            localResponse("text/html", msg)
+        }
+    }
+}
+
+/** Suppresses the Android floating selection ActionMode menu while keeping drag handles functional. */
+private class ReaderWebView(context: Context) : WebView(context) {
+    override fun startActionMode(callback: ActionMode.Callback?): ActionMode? {
+        if (callback == null) return null
+        return SilentActionMode(context, this, callback)
+    }
+
+    override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? {
+        if (callback == null) return null
+        return SilentActionMode(context, this, callback)
+    }
+
+    private class SilentActionMode(
+        private val ctx: Context,
+        anchorView: View,
+        private val delegate: ActionMode.Callback,
+    ) : ActionMode() {
+        private val hiddenMenu: Menu = PopupMenu(ctx, anchorView).menu
+        private var finished = false
+
+        init {
+            delegate.onCreateActionMode(this, hiddenMenu)
+            hiddenMenu.clear()
+        }
+
+        override fun setTitle(title: CharSequence?) {}
+        override fun setTitle(resId: Int) {}
+        override fun setSubtitle(subtitle: CharSequence?) {}
+        override fun setSubtitle(resId: Int) {}
+        override fun setCustomView(view: View?) {}
+        override fun invalidate() {}
+        override fun invalidateContentRect() {}
+        override fun hide(duration: Long) {}
+        override fun getMenu(): Menu = hiddenMenu
+        override fun getTitle(): CharSequence = ""
+        override fun getSubtitle(): CharSequence = ""
+        override fun getCustomView(): View? = null
+        override fun getMenuInflater(): MenuInflater = MenuInflater(ctx)
+
+        override fun finish() {
+            if (!finished) {
+                finished = true
+                delegate.onDestroyActionMode(this)
+            }
+        }
     }
 }
 
@@ -401,7 +475,7 @@ fun ReflowReaderView(
     onTap: (Float, Float) -> Unit,
     onChapterBoundary: (Int) -> Unit,
     onPositionChanged: (Int, Int, Double, String) -> Unit,
-    onSelectionChanged: (Boolean) -> Unit,
+    onSelectionChanged: (Boolean, Float, Float, Float) -> Unit,
     onHighlightTap: (String) -> Unit,
     onImageTap: (String) -> Unit,
     onFootnoteTap: (String, String) -> Unit,
@@ -434,7 +508,7 @@ fun ReflowReaderView(
             "https://$LOCAL_HOST/book/$bookId/txt/$sectionIndex.html?rev=$contentRevision&conv=$chineseConversion"
         } else {
             val href = epubChapterHref ?: ""
-            "https://$LOCAL_HOST/book/$bookId/epub/${Uri.encode(href, "/")}?reader_frame=1&conv=$chineseConversion"
+            "https://$LOCAL_HOST/book/$bookId/epub/${Uri.encode(href, "/")}?reader_frame=1&sec=$sectionIndex&rev=$contentRevision&conv=$chineseConversion"
         }
     }
 
@@ -465,7 +539,7 @@ fun ReflowReaderView(
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            WebView(ctx).apply {
+            ReaderWebView(ctx).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -487,6 +561,7 @@ fun ReflowReaderView(
                     mainHandler = mainHandler,
                     onReadyCallback = {
                         controller.bridgeReady = true
+                        controller.bridgeReadyTick += 1
                         val anchor = latestAnchor
                         val search = latestSearch
                         controller.initChapter(
@@ -507,7 +582,7 @@ fun ReflowReaderView(
                     onTapCallback = { x, y -> latestOnTap(x, y) },
                     onChapterBoundaryCallback = { dir -> latestOnBoundary(dir) },
                     onPositionChangedCallback = { c, t, f, l -> latestOnPosition(c, t, f, l) },
-                    onSelectionChangedCallback = { has -> latestOnSelection(has) },
+                    onSelectionChangedCallback = { has, ax, ty, by -> latestOnSelection(has, ax, ty, by) },
                     onHighlightTapCallback = { id -> latestOnHighlightTap(id) },
                     onImageTapCallback = { src -> latestOnImageTap(src) },
                     onFootnoteTapCallback = { lbl, txt -> latestOnFootnoteTap(lbl, txt) },
@@ -525,6 +600,20 @@ fun ReflowReaderView(
                         bookTitle = bookTitle,
                         chineseModeProvider = { latestConv },
                     )
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        mainHandler.postDelayed(
+                            {
+                                if (!controller.bridgeReady) {
+                                    view?.evaluateJavascript(
+                                        "window.ReaderBridge && window.AndroidReaderBridge && window.AndroidReaderBridge.onBridgeReady()",
+                                        null,
+                                    )
+                                }
+                            },
+                            250L,
+                        )
+                    }
                 }
                 controller.attach(this)
             }

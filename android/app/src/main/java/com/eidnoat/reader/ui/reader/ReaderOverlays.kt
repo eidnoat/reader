@@ -2,6 +2,7 @@ package com.eidnoat.reader.ui.reader
 
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -377,6 +378,8 @@ fun ReaderNotesSheet(
 
 @Composable
 fun SelectionActionPill(
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
     onHighlightColor: (String, String) -> Unit,
     onAddNote: () -> Unit,
     onCopy: () -> Unit,
@@ -385,11 +388,14 @@ fun SelectionActionPill(
     var underlineMode by remember { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(24.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.14f)),
         tonalElevation = 6.dp,
-        shadowElevation = 6.dp,
+        shadowElevation = 8.dp,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -509,10 +515,23 @@ fun FootnoteDialog(
     body: String,
     onDismiss: () -> Unit,
 ) {
+    val cleanTitle = when {
+        title.isBlank() -> stringResource(R.string.footnote_default_title)
+        title.startsWith("#") -> "${stringResource(R.string.footnote_default_title)} $title"
+        else -> title
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title.ifBlank { stringResource(R.string.footnote_default_title) }) },
-        text = { Text(body, style = MaterialTheme.typography.bodyMedium) },
+        title = { Text(cleanTitle) },
+        text = {
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+            )
+        },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
         },

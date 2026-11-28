@@ -783,8 +783,6 @@ private fun LayoutTab(
             )
         }
     }
-    SwitchRow(stringResource(R.string.settings_show_clock), s.showClock) { c -> onUpdateSettings { it.copy(showClock = c) } }
-    SwitchRow(stringResource(R.string.settings_show_battery), s.showBattery) { c -> onUpdateSettings { it.copy(showBattery = c) } }
     LabeledSlider(stringResource(R.string.settings_hf_font_size), "${s.headerFooterFontSizeSp.roundToInt()} sp", s.headerFooterFontSizeSp, 10f..18f) { v ->
         onUpdateSettings { it.copy(headerFooterFontSizeSp = v.roundToInt().toFloat()) }
     }

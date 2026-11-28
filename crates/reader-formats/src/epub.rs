@@ -690,6 +690,41 @@ pub fn extract_epub_spine_plain_text(path: &Path, spine_index: u32) -> ReaderRes
     Ok(xhtml_to_plain_text(&xhtml))
 }
 
+pub fn epub_spine_section_weights(path: &Path) -> ReaderResult<Vec<u64>> {
+    let (mut archive, _, opf) = read_spine_and_opf(path)?;
+    let spine = build_spine(&opf);
+    let mut size_exact: HashMap<String, u64> = HashMap::with_capacity(archive.len() * 2);
+    let mut size_ci: HashMap<String, u64> = HashMap::with_capacity(archive.len() * 2);
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            let size = entry.size().max(1);
+            let raw_norm = normalize_zip_path("", &entry.name().replace('\\', "/"));
+            let decoded = percent_decode_str(&raw_norm)
+                .decode_utf8_lossy()
+                .into_owned();
+            size_exact.entry(raw_norm.clone()).or_insert(size);
+            size_exact.entry(decoded.clone()).or_insert(size);
+            size_ci.entry(raw_norm.to_ascii_lowercase()).or_insert(size);
+            size_ci.entry(decoded.to_ascii_lowercase()).or_insert(size);
+        }
+    }
+    Ok(spine
+        .into_iter()
+        .map(|item| {
+            let clean = normalize_zip_path("", &item.href);
+            let decoded = percent_decode_str(&clean).decode_utf8_lossy().into_owned();
+            size_exact
+                .get(&clean)
+                .or_else(|| size_exact.get(&decoded))
+                .or_else(|| size_ci.get(&clean.to_ascii_lowercase()))
+                .or_else(|| size_ci.get(&decoded.to_ascii_lowercase()))
+                .copied()
+                .unwrap_or(1)
+                .max(1)
+        })
+        .collect())
+}
+
 pub fn xhtml_to_plain_text(xhtml: &str) -> String {
     let mut reader = Reader::from_str(xhtml);
     reader.config_mut().trim_text(false);
@@ -908,6 +943,19 @@ mod tests {
 
         let plain = extract_epub_spine_plain_text(&path, 0).unwrap();
         assert_eq!(plain, "Chapter One\nHello EPUB world!");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn computes_epub_spine_section_weights() {
+        let path =
+            std::env::temp_dir().join(format!("reader-epub-weights-{}.epub", std::process::id()));
+        create_sample_epub(&path);
+
+        let weights = epub_spine_section_weights(&path).unwrap();
+        assert_eq!(weights.len(), 1);
+        assert!(weights[0] > 100);
 
         let _ = std::fs::remove_file(&path);
     }

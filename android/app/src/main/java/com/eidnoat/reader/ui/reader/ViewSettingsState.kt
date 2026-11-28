@@ -2,6 +2,8 @@ package com.eidnoat.reader.ui.reader
 
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
+import kotlin.math.round
+import kotlin.math.roundToInt
 
 data class CustomThemeItem(
     val id: String,
@@ -308,6 +310,139 @@ fun resolveEffectiveColumnCount(
         "double" -> if (layoutClass.isTabletLike() || hingeGapDp > 0) 2 else 1
         else -> if ((layoutClass == DeviceLayoutClass.TabletExpanded && isLandscape) || hingeGapDp > 0) 2 else 1
     }
+}
+
+data class WholeBookPagination(
+    val pageCurrent: Int,
+    val pageTotal: Int,
+    val remainingPages: Int,
+    val overallFraction: Double,
+)
+
+private fun estimateSectionPageCounts(
+    sectionWeights: List<Long>,
+    observedSectionPages: Map<Int, Int>,
+    defaultBytesPerPage: Double,
+): List<Int> {
+    if (sectionWeights.isEmpty()) return emptyList()
+    val validObserved = observedSectionPages.entries.filter { (idx, pages) ->
+        idx in sectionWeights.indices && pages > 0
+    }
+    val multiPage = validObserved.filter { it.value >= 2 }
+    val nonTiny = validObserved.filter { sectionWeights[it.key] >= defaultBytesPerPage }
+    val calibrationSource = when {
+        multiPage.isNotEmpty() -> multiPage
+        nonTiny.isNotEmpty() -> nonTiny
+        else -> emptyList()
+    }
+    val bytesPerPage = if (calibrationSource.isNotEmpty()) {
+        val totalW = calibrationSource.sumOf { sectionWeights[it.key].coerceAtLeast(1L) }.toDouble()
+        val totalP = calibrationSource.sumOf { it.value }.toDouble().coerceAtLeast(1.0)
+        maxOf(200.0, totalW / totalP)
+    } else {
+        maxOf(200.0, defaultBytesPerPage)
+    }
+    return sectionWeights.indices.map { idx ->
+        observedSectionPages[idx]?.coerceAtLeast(1)
+            ?: round(sectionWeights[idx].coerceAtLeast(1L) / bytesPerPage).toInt().coerceAtLeast(1)
+    }
+}
+
+fun estimateWholeBookPagination(
+    sectionWeights: List<Long>,
+    observedSectionPages: Map<Int, Int>,
+    currentSection: Int,
+    chapterPageCurrent: Int,
+    chapterPageTotal: Int,
+    defaultBytesPerPage: Double = 1800.0,
+): WholeBookPagination {
+    val curTot = chapterPageTotal.coerceAtLeast(1)
+    val curPage = chapterPageCurrent.coerceIn(1, curTot)
+    if (sectionWeights.isEmpty()) {
+        val frac = if (curTot <= 1) 0.0 else ((curPage - 1).toDouble() / (curTot - 1).toDouble()).coerceIn(0.0, 1.0)
+        return WholeBookPagination(
+            pageCurrent = curPage,
+            pageTotal = curTot,
+            remainingPages = (curTot - curPage).coerceAtLeast(0),
+            overallFraction = frac,
+        )
+    }
+    val sec = currentSection.coerceIn(0, sectionWeights.lastIndex)
+    val mergedObserved = observedSectionPages + (sec to curTot)
+    val estPages = estimateSectionPageCounts(sectionWeights, mergedObserved, defaultBytesPerPage)
+    val pagesBefore = (0 until sec).sumOf { estPages[it] }
+    val bookCurrent = (pagesBefore + curPage).coerceAtLeast(1)
+    val bookTotal = estPages.sum().coerceAtLeast(bookCurrent)
+    val remaining = (bookTotal - bookCurrent).coerceAtLeast(0)
+    val overallFrac = if (bookTotal <= 1) {
+        0.0
+    } else {
+        ((bookCurrent - 1).toDouble() / (bookTotal - 1).toDouble()).coerceIn(0.0, 1.0)
+    }
+    return WholeBookPagination(
+        pageCurrent = bookCurrent,
+        pageTotal = bookTotal,
+        remainingPages = remaining,
+        overallFraction = overallFrac,
+    )
+}
+
+fun mapOverallFractionToSection(
+    sectionWeights: List<Long>,
+    observedSectionPages: Map<Int, Int>,
+    targetFraction: Double,
+    defaultBytesPerPage: Double = 1800.0,
+): Pair<Int, Double> {
+    val clamped = targetFraction.coerceIn(0.0, 1.0)
+    if (sectionWeights.isEmpty()) return 0 to clamped
+    val estPages = estimateSectionPageCounts(sectionWeights, observedSectionPages, defaultBytesPerPage)
+    val totalPages = estPages.sum().coerceAtLeast(1)
+    if (totalPages <= 1) return 0 to 0.0
+    val targetPos = clamped * (totalPages - 1).toDouble()
+    var acc = 0
+    for (idx in estPages.indices) {
+        val count = estPages[idx].coerceAtLeast(1)
+        val end = acc + count
+        if (targetPos < end.toDouble() || idx == estPages.lastIndex) {
+            val localOffset = (targetPos - acc.toDouble()).coerceIn(0.0, (count - 1).coerceAtLeast(0).toDouble())
+            val localFrac = if (count <= 1) 0.0 else (localOffset / (count - 1).toDouble()).coerceIn(0.0, 1.0)
+            return idx to localFrac
+        }
+        acc = end
+    }
+    return sectionWeights.lastIndex to 1.0
+}
+
+fun computeSelectionPillOffset(
+    viewportW: Int,
+    viewportH: Int,
+    pillW: Int,
+    pillH: Int,
+    anchorNormX: Float,
+    selTopNormY: Float,
+    selBottomNormY: Float,
+    gapPx: Int,
+    handleClearancePx: Int,
+    marginPx: Int,
+): Pair<Int, Int> {
+    val safeW = viewportW.coerceAtLeast(1)
+    val safeH = viewportH.coerceAtLeast(1)
+    val maxX = (safeW - pillW - marginPx).coerceAtLeast(marginPx)
+    val x = if (pillW > 0) {
+        ((anchorNormX.coerceIn(0f, 1f) * safeW) - pillW / 2f).roundToInt().coerceIn(marginPx, maxX)
+    } else {
+        marginPx
+    }
+    val maxY = (safeH - pillH - marginPx).coerceAtLeast(marginPx)
+    val topPx = (selTopNormY.coerceIn(0f, 1f) * safeH).roundToInt()
+    val bottomPx = (selBottomNormY.coerceIn(0f, 1f) * safeH).roundToInt()
+    val aboveY = topPx - pillH - gapPx
+    val y = if (aboveY >= marginPx) {
+        aboveY.coerceIn(marginPx, maxY)
+    } else {
+        (bottomPx + handleClearancePx).coerceIn(marginPx, maxY)
+    }
+    return x to y
 }
 
 private fun appendField(sb: StringBuilder, key: String, value: String, first: Boolean = false) {

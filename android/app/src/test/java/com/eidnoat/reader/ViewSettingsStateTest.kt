@@ -6,7 +6,10 @@ import com.eidnoat.reader.ui.reader.CustomThemeItem
 import com.eidnoat.reader.ui.reader.NativeJsCallbacks
 import com.eidnoat.reader.ui.reader.TocRef
 import com.eidnoat.reader.ui.reader.ViewSettingsState
+import com.eidnoat.reader.ui.reader.computeSelectionPillOffset
+import com.eidnoat.reader.ui.reader.estimateWholeBookPagination
 import com.eidnoat.reader.ui.reader.findCurrentTocIndex
+import com.eidnoat.reader.ui.reader.mapOverallFractionToSection
 import com.eidnoat.reader.ui.reader.resolveEffectiveColumnCount
 import com.eidnoat.reader.ui.reader.resolveReaderPalette
 import org.junit.Assert.assertEquals
@@ -114,6 +117,9 @@ class ViewSettingsStateTest {
         var posFraction = 0.0
         var posLocator = ""
         var selection = false
+        var selAnchorX = 0f
+        var selTopY = 0f
+        var selBottomY = 0f
         var hlId = ""
         var imgSrc = ""
         var fnPair = "" to ""
@@ -130,7 +136,12 @@ class ViewSettingsStateTest {
                 posFraction = f
                 posLocator = l
             },
-            onSelectionChangedCallback = { selection = it },
+            onSelectionChangedCallback = { has, ax, ty, by ->
+                selection = has
+                selAnchorX = ax
+                selTopY = ty
+                selBottomY = by
+            },
             onHighlightTapCallback = { hlId = it },
             onImageTapCallback = { imgSrc = it },
             onFootnoteTapCallback = { l, b -> fnPair = l to b },
@@ -141,7 +152,7 @@ class ViewSettingsStateTest {
         cb.onTap(0.5, 0.25)
         cb.onChapterBoundary(1)
         cb.onPositionChanged(3, 10, 0.222, "char:120")
-        cb.onSelectionChanged(true)
+        cb.onSelectionChanged(true, 0.45, 0.60, 0.66)
         cb.onHighlightTap("note-42")
         cb.onImageTap("https://reader.local/a.png")
         cb.onFootnoteTap("fn", "detail")
@@ -156,9 +167,74 @@ class ViewSettingsStateTest {
         assertEquals(0.222, posFraction, 1e-6)
         assertEquals("char:120", posLocator)
         assertTrue(selection)
+        assertEquals(0.45f, selAnchorX, 1e-4f)
+        assertEquals(0.60f, selTopY, 1e-4f)
+        assertEquals(0.66f, selBottomY, 1e-4f)
         assertEquals("note-42", hlId)
         assertEquals("https://reader.local/a.png", imgSrc)
         assertEquals("fn" to "detail", fnPair)
         assertEquals("ch2.xhtml#s1", linkHref)
+    }
+
+    @Test
+    fun estimatesWholeBookPaginationAndWeightedFractionMapping() {
+        // Cover (600B, 1 page) + Chapter 1 (18KB -> 10 pages observed) + Chapter 2 (36KB -> ~20 pages est)
+        val weights = listOf(600L, 18_000L, 36_000L)
+        val observed = mapOf(0 to 1, 1 to 10)
+        val est = estimateWholeBookPagination(
+            sectionWeights = weights,
+            observedSectionPages = observed,
+            currentSection = 1,
+            chapterPageCurrent = 4,
+            chapterPageTotal = 10,
+        )
+        // Total = 1 (cover) + 10 (ch1) + 20 (ch2) = 31 pages; current = 1 + 4 = 5; remaining = 26
+        assertEquals(5, est.pageCurrent)
+        assertEquals(31, est.pageTotal)
+        assertEquals(26, est.remainingPages)
+        assertEquals(4.0 / 30.0, est.overallFraction, 1e-6)
+
+        val (seekSec, localFrac) = mapOverallFractionToSection(weights, observed, est.overallFraction)
+        assertEquals(1, seekSec)
+        assertEquals(3.0 / 9.0, localFrac, 1e-6)
+
+        val (endSec, endFrac) = mapOverallFractionToSection(weights, observed, 1.0)
+        assertEquals(2, endSec)
+        assertEquals(1.0, endFrac, 1e-6)
+    }
+
+    @Test
+    fun positionsSelectionPillAboveOrBelowAndClampsToViewportEdges() {
+        // Normal middle selection: placed centered above selection
+        val (xMid, yMid) = computeSelectionPillOffset(
+            viewportW = 1000,
+            viewportH = 1600,
+            pillW = 300,
+            pillH = 60,
+            anchorNormX = 0.5f,
+            selTopNormY = 0.5f,
+            selBottomNormY = 0.55f,
+            gapPx = 16,
+            handleClearancePx = 40,
+            marginPx = 10,
+        )
+        assertEquals(350, xMid)
+        assertEquals(800 - 60 - 16, yMid)
+
+        // Selection near top-left: clamps x to marginPx and flips below selBottomNormY + handleClearancePx
+        val (xTopLeft, yTopLeft) = computeSelectionPillOffset(
+            viewportW = 1000,
+            viewportH = 1600,
+            pillW = 300,
+            pillH = 60,
+            anchorNormX = 0.02f,
+            selTopNormY = 0.02f,
+            selBottomNormY = 0.06f,
+            gapPx = 16,
+            handleClearancePx = 40,
+            marginPx = 10,
+        )
+        assertEquals(10, xTopLeft)
+        assertEquals(96 + 40, yTopLeft)
     }
 }

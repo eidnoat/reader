@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.os.BatteryManager
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -26,6 +25,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -76,23 +76,32 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.eidnoat.reader.R
 import com.eidnoat.reader.tts.TtsPanel
@@ -102,10 +111,7 @@ import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.findActivity
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.adaptive.rememberFoldableHingeGapDp
-import kotlinx.coroutines.delay
 import uniffi.reader_ffi.BookSummaryDto
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -130,10 +136,11 @@ fun ReaderScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val isPdf = book.format.equals("PDF", ignoreCase = true)
 
-    var clockText by remember { mutableStateOf("") }
-    var batteryPct by remember { mutableStateOf<Int?>(null) }
     var brightnessHudText by remember { mutableStateOf<String?>(null) }
     var currentBrightness by remember { mutableFloatStateOf(0.5f) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var pillSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
 
     val palette = resolveReaderPalette(state.settings, isSystemDark)
     val bgColor = parseHexColor(palette.bgHex)
@@ -218,40 +225,61 @@ fun ReaderScreen(
     }
 
     LaunchedEffect(book.bookId, layoutClass) {
-        viewModel.openBook(book, layoutClass.isTabletLike())
+        val liveTts = TtsPlayer.state.value
+        val activeTtsSec = if (liveTts.active && liveTts.bookId == book.bookId) {
+            TtsPlayer.setAutoFollow(true)
+            liveTts.section
+        } else {
+            null
+        }
+        viewModel.openBook(book, layoutClass.isTabletLike(), activeTtsSection = activeTtsSec)
     }
 
-    LaunchedEffect(ttsState.active, ttsState.bookId, ttsState.section, ttsState.currentText, ttsState.autoFollow) {
+    LaunchedEffect(
+        state.isLoading,
+        webController.bridgeReadyTick,
+        ttsState.active,
+        ttsState.bookId,
+        ttsState.section,
+        ttsState.currentText,
+        ttsState.autoFollow,
+    ) {
+        if (state.isLoading) return@LaunchedEffect
         if (ttsState.active && ttsState.bookId == book.bookId) {
             val activeSection = if (isPdf) state.pdfPageIndex else state.sectionIndex
             if (ttsState.autoFollow && ttsState.section != activeSection) {
-                viewModel.jumpToSection(ttsState.section)
-            }
-            if (!isPdf && ttsState.section == state.sectionIndex && ttsState.currentText.isNotBlank()) {
+                viewModel.jumpToSection(ttsState.section, pendingAnchor = null)
+            } else if (!isPdf &&
+                webController.bridgeReady &&
+                ttsState.section == state.sectionIndex &&
+                ttsState.currentText.isNotBlank()
+            ) {
                 webController.highlightTtsText(ttsState.currentText, ttsState.autoFollow)
             }
-        } else if (!isPdf) {
+        } else if (!isPdf && webController.bridgeReady) {
             webController.clearTtsHighlight()
         }
     }
 
-    LaunchedEffect(state.settings.showClock) {
-        if (!state.settings.showClock) return@LaunchedEffect
-        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-        while (true) {
-            clockText = fmt.format(Date())
-            delay(30_000L)
-        }
-    }
-
-    LaunchedEffect(state.settings.showBattery) {
-        if (state.settings.showBattery) {
-            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-            val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-            if (pct != null && pct in 0..100) {
-                batteryPct = pct
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestIsLoading by rememberUpdatedState(state.isLoading)
+    val latestSectionIdx by rememberUpdatedState(if (isPdf) state.pdfPageIndex else state.sectionIndex)
+    DisposableEffect(lifecycleOwner, book.bookId, isPdf) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && !latestIsLoading) {
+                val liveTts = TtsPlayer.state.value
+                if (liveTts.active && liveTts.bookId == book.bookId) {
+                    TtsPlayer.setAutoFollow(true)
+                    if (liveTts.section != latestSectionIdx) {
+                        viewModel.jumpToSection(liveTts.section, pendingAnchor = null)
+                    } else if (!isPdf && webController.bridgeReady && liveTts.currentText.isNotBlank()) {
+                        webController.highlightTtsText(liveTts.currentText, true)
+                    }
+                }
             }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(state.snackbarMessage) {
@@ -433,7 +461,7 @@ fun ReaderScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 6.dp),
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -461,7 +489,8 @@ fun ReaderScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
+                            .fillMaxWidth()
+                            .onSizeChanged { viewportSize = it },
                     ) {
                         if (isPdf) {
                             PdfReaderView(
@@ -571,12 +600,30 @@ fun ReaderScreen(
                         }
 
                         if (state.hasTextSelection && !isPdf) {
+                            val gapPx = with(density) { 14.dp.roundToPx() }
+                            val handleClearancePx = with(density) { 36.dp.roundToPx() }
+                            val marginPx = with(density) { 8.dp.roundToPx() }
+                            val pillPos = computeSelectionPillOffset(
+                                viewportW = viewportSize.width.coerceAtLeast(1),
+                                viewportH = viewportSize.height.coerceAtLeast(1),
+                                pillW = pillSize.width,
+                                pillH = pillSize.height,
+                                anchorNormX = state.selectionAnchorX,
+                                selTopNormY = state.selectionTopY,
+                                selBottomNormY = state.selectionBottomY,
+                                gapPx = gapPx,
+                                handleClearancePx = handleClearancePx,
+                                marginPx = marginPx,
+                            )
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = 12.dp),
+                                    .offset { IntOffset(pillPos.first, pillPos.second) }
+                                    .onSizeChanged { pillSize = it }
+                                    .graphicsLayer { alpha = if (pillSize.width > 0) 1f else 0f },
                             ) {
                                 SelectionActionPill(
+                                    containerColor = surfaceHighColor,
+                                    contentColor = fgColor,
                                     onHighlightColor = { color, style ->
                                         webController.extractSelection { payload ->
                                             if (payload != null) {
@@ -609,29 +656,16 @@ fun ReaderScreen(
 
                     if (state.settings.showFooter) {
                         val progressText = formatFooterProgress(state)
-                        val metaRight = buildList {
-                            batteryPct?.takeIf { state.settings.showBattery }?.let { add("$it%") }
-                            clockText.takeIf { state.settings.showClock && it.isNotEmpty() }?.let { add(it) }
-                        }.joinToString(" · ")
-
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
                         ) {
                             Text(
                                 text = progressText,
                                 color = chromeColor,
                                 fontSize = state.settings.headerFooterFontSizeSp.sp,
                             )
-                            if (metaRight.isNotEmpty()) {
-                                Text(
-                                    text = metaRight,
-                                    color = chromeColor,
-                                    fontSize = state.settings.headerFooterFontSizeSp.sp,
-                                )
-                            }
                         }
                     }
                 }
@@ -731,7 +765,7 @@ fun ReaderScreen(
                         contentColor = fgColor,
                         onJumpBackToReading = {
                             TtsPlayer.setAutoFollow(true)
-                            viewModel.jumpToSection(ttsState.section)
+                            viewModel.jumpToSection(ttsState.section, pendingAnchor = null)
                             if (!isPdf && ttsState.currentText.isNotBlank()) {
                                 webController.highlightTtsText(ttsState.currentText, true)
                             }
@@ -899,6 +933,7 @@ private fun TtsMiniBar(
     modifier: Modifier = Modifier,
 ) {
     Surface(
+        onClick = onOpenTtsPanel,
         modifier = modifier.fillMaxWidth(),
         color = containerColor,
         contentColor = contentColor,
@@ -948,9 +983,6 @@ private fun TtsMiniBar(
                     TextButton(onClick = onJumpBackToReading) {
                         Text(stringResource(R.string.tts_minibar_back_to_reading))
                     }
-                }
-                IconButton(onClick = onOpenTtsPanel) {
-                    Icon(Icons.Outlined.Tune, contentDescription = stringResource(R.string.tts_minibar_settings))
                 }
                 IconButton(onClick = onStop) {
                     Icon(Icons.Outlined.Stop, contentDescription = stringResource(R.string.tts_stop))

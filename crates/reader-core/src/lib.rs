@@ -1,7 +1,8 @@
 use reader_formats::convert_xhtml_chinese;
 use reader_formats::detect_format;
 use reader_formats::epub::{
-    extract_epub_spine_plain_text, infer_mime_type, inspect_epub, read_epub_resource,
+    epub_spine_section_weights, extract_epub_spine_plain_text, infer_mime_type, inspect_epub,
+    read_epub_resource,
 };
 use reader_formats::pdf::{
     extract_pdf_page_text, inspect_pdf, is_valid_pdf_header, render_pdf_page,
@@ -543,6 +544,34 @@ impl AppCore {
         }
         let meta = inspect_epub(&path, &book.original_filename)?;
         Ok(meta.spine.into_iter().map(|s| s.href).collect())
+    }
+
+    pub fn get_book_section_weights(&self, book_id: &str) -> ReaderResult<Vec<u64>> {
+        let (book, path) = self.require_local_book(book_id)?;
+        match book.format {
+            BookFormat::Epub => epub_spine_section_weights(&path),
+            BookFormat::Txt => {
+                let mut chapters = self.storage.list_txt_chapters(book_id)?;
+                if chapters.is_empty() {
+                    let indexed = index_txt_file(&path, &book.original_filename, None)?;
+                    self.storage.save_txt_index(
+                        book_id,
+                        &indexed.encoding,
+                        None,
+                        &indexed.chapters,
+                    )?;
+                    chapters = indexed.chapters;
+                }
+                Ok(chapters
+                    .into_iter()
+                    .map(|c| c.end_byte.saturating_sub(c.start_byte).max(1))
+                    .collect())
+            }
+            BookFormat::Pdf => {
+                let count = book.page_count.unwrap_or(1).max(1) as usize;
+                Ok(vec![1u64; count])
+            }
+        }
     }
 
     pub fn read_epub_resource(&self, book_id: &str, href: &str) -> ReaderResult<(Vec<u8>, String)> {
@@ -1206,6 +1235,13 @@ mod tests {
 
         let epub_spine = core.get_epub_spine(&epub_book.book_id).unwrap();
         assert_eq!(epub_spine, vec!["ch1.xhtml"]);
+
+        let txt_weights = core.get_book_section_weights(&txt_book.book_id).unwrap();
+        assert_eq!(txt_weights.len(), 2);
+        assert!(txt_weights.iter().all(|&w| w > 0));
+        let epub_weights = core.get_book_section_weights(&epub_book.book_id).unwrap();
+        assert_eq!(epub_weights.len(), 1);
+        assert!(epub_weights[0] > 0);
 
         assert_eq!(
             core.search_book(&txt_book.book_id, "harbor").unwrap().len(),

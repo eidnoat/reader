@@ -259,12 +259,10 @@
     <string name="settings_margin_right">Right Margin</string>
     <string name="settings_header_footer">Header &amp; Footer</string>
     <string name="settings_show_header">Show header (title / chapter)</string>
-    <string name="settings_show_footer">Show footer (progress / clock / battery)</string>
+    <string name="settings_show_footer">Show footer (reading progress)</string>
     <string name="settings_progress_pct">Percentage</string>
     <string name="settings_progress_fraction">Page Fraction</string>
     <string name="settings_progress_remaining">Remaining Pages</string>
-    <string name="settings_show_clock">Show clock in footer</string>
-    <string name="settings_show_battery">Show battery in footer</string>
     <string name="settings_hf_font_size">Header/Footer Font Size</string>
     <string name="settings_tap_zones">Tap Turn Zones</string>
     <string name="settings_tap_three">Left Prev / Center Menu / Right Next</string>
@@ -378,7 +376,6 @@
     <string name="tts_voice_group_other">Other</string>
     <string name="tts_minibar_reading_sec_fmt">Reading section %1$d</string>
     <string name="tts_minibar_back_to_reading">Jump Back</string>
-    <string name="tts_minibar_settings">TTS Settings</string>
     <string name="tts_preview_failed">Voice preview failed</string>
     <string name="tts_playback_failed">Read aloud failed</string>
     <string name="tts_synth_failed">Speech synthesis failed</string>

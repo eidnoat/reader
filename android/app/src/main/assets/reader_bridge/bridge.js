@@ -10,6 +10,7 @@
       "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='k'><feTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3'/></filter><rect width='140' height='140' fill='%23b58950' opacity='0.06'/><rect width='140' height='140' filter='url(%23k)' opacity='0.16'/></svg>\")",
   };
 
+  let stageEl = null;
   let clipEl = null;
   let contentEl = null;
   let overlayEl = null;
@@ -20,12 +21,17 @@
   let colWidthPx = 1;
   let gapPx = 24;
   let activeCols = 1;
+  let winWidthPx = 360;
+  let winHeightPx = 640;
+  let clipLeftPx = 0;
+  let clipTopPx = 0;
   let clipWidthPx = 1;
   let clipHeightPx = 1;
   let pendingNotes = [];
   let touchStartX = 0;
   let touchStartY = 0;
   let touchStartTime = 0;
+  let hadSelectionAtTouchStart = false;
   let isPointerDown = false;
   let dragMode = null; // null | "hscroll"
   let dragAxisLocked = false;
@@ -36,18 +42,35 @@
   let dragAnimKind = "none";
   let dragProgress = 0;
   let animRafId = null;
+  let animWatchdogId = null;
   let activeAnimFinalize = null;
   let turnDom = null;
+  let cachedStageClone = null;
+  let turnCacheDirty = true;
+  let hasDemotedTall = false;
   let selectionTimer = null;
   let mediaRelayoutTimer = null;
   let lastTtsNormIdx = 0;
 
+  function invalidateTurnCache() {
+    turnCacheDirty = true;
+    cachedStageClone = null;
+  }
+
   function ensureStage() {
-    if (!clipEl || !contentEl) {
+    if (!stageEl || !clipEl || !contentEl) {
+      stageEl = document.createElement("div");
+      stageEl.id = "reader-stage";
+
+      const texEl = document.createElement("div");
+      texEl.className = "reader-paper-tex";
+
       clipEl = document.createElement("div");
       clipEl.id = "reader-clip";
+
       contentEl = document.createElement("div");
       contentEl.id = "reader-content";
+
       while (document.body.firstChild) {
         const node = document.body.firstChild;
         if (node.tagName === "SCRIPT") {
@@ -56,8 +79,11 @@
           contentEl.appendChild(node);
         }
       }
+
       clipEl.appendChild(contentEl);
-      document.body.appendChild(clipEl);
+      stageEl.appendChild(texEl);
+      stageEl.appendChild(clipEl);
+      document.body.appendChild(stageEl);
     }
     if (!overlayEl) {
       overlayEl = document.createElement("div");
@@ -65,6 +91,76 @@
       document.body.appendChild(overlayEl);
     }
     classifyImages();
+    enhanceFootnotes();
+  }
+
+  function resolveFootnoteMatch(link) {
+    const rawHref = link.getAttribute("href") || "";
+    if (!rawHref.startsWith("#")) return null;
+    let id = rawHref.slice(1);
+    try {
+      id = decodeURIComponent(id);
+    } catch (_) {}
+    if (!id) return null;
+    const target = document.getElementById(id);
+    if (!target) return null;
+
+    const epubType = (target.getAttribute("epub:type") || link.getAttribute("epub:type") || "").toLowerCase();
+    const cls = ((link.getAttribute("class") || "") + " " + (target.getAttribute("class") || "")).toLowerCase();
+    const hasInlineMedia = !!link.querySelector("img, svg");
+    const linkCompactText = (link.textContent || "").replace(/[\s\u00A0\u200B-\u200D\uFEFF]/g, "");
+    const isFootnoteId = /(?:^|[_-])(?:fn|ftn|note|zhushi|endnote|footnote)/i.test(id);
+    const text = (target.innerText || "").trim();
+    if (!text) return null;
+
+    const matches =
+      epubType.includes("footnote") ||
+      epubType.includes("noteref") ||
+      cls.includes("footnote") ||
+      cls.includes("noteref") ||
+      cls.includes("duokan") ||
+      cls.includes("note") ||
+      !!target.closest("aside") ||
+      !!link.closest("sup, sub") ||
+      (hasInlineMedia && linkCompactText.length <= 2 && text.length <= 2500) ||
+      (isFootnoteId && text.length <= 2500);
+
+    return matches ? { id, text } : null;
+  }
+
+  function enhanceFootnotes() {
+    if (!contentEl) return;
+    let fnCounter = 0;
+    const links = contentEl.querySelectorAll("a[href^='#']");
+    for (const link of links) {
+      if (link.closest("#reader-turn-overlay")) continue;
+      if (link.dataset.readerFnEnhanced === "1") {
+        fnCounter = Math.max(fnCounter, parseInt(link.dataset.fnNum || "0", 10) || fnCounter);
+        continue;
+      }
+      const match = resolveFootnoteMatch(link);
+      if (!match) continue;
+
+      fnCounter += 1;
+      link.dataset.readerFnEnhanced = "1";
+      link.dataset.fnNum = String(fnCounter);
+      link.dataset.readerFnBody = match.text;
+      link.classList.add("reader-footnote-ref", "reader-inline-link");
+
+      const compactText = (link.textContent || "").replace(/[\s\u00A0\u200B-\u200D\uFEFF]/g, "");
+      const icons = link.querySelectorAll("img, svg");
+      if (icons.length > 0 && compactText.length <= 2) {
+        for (const ic of icons) {
+          ic.classList.add("reader-footnote-raw-icon");
+          ic.classList.add("reader-inline-img");
+          ic.classList.remove("reader-block-img");
+        }
+        link.classList.add("reader-fn-icon-replaced");
+      } else {
+        link.classList.add("reader-fn-text-ref");
+      }
+    }
+    invalidateTurnCache();
   }
 
   function classifyImages() {
@@ -72,6 +168,11 @@
     const media = contentEl.querySelectorAll("img, svg");
     for (const el of media) {
       if (el.closest("#reader-turn-overlay")) continue;
+      if (el.classList.contains("reader-footnote-raw-icon")) {
+        el.classList.add("reader-inline-img");
+        el.classList.remove("reader-block-img");
+        continue;
+      }
       const anchor = el.closest("a");
       const inSupSub = !!el.closest("sup, sub");
       const rawClass = (el.getAttribute("class") || "") + " " + (anchor ? anchor.getAttribute("class") || "" : "");
@@ -186,14 +287,27 @@
 
   function currentAnchorOffset() {
     if (!contentEl || !clipEl) return 0;
-    const nodes = collectTextNodes(contentEl);
-    const clipRect = clipEl.getBoundingClientRect();
-    const minLeft = clipRect.left + 2;
-    const maxRight = clipRect.right - 2;
-    const minTop = clipRect.top + 2;
-    const maxBottom = clipRect.bottom - 2;
+    const minLeft = clipLeftPx + 2;
+    const maxRight = clipLeftPx + clipWidthPx - 2;
+    const minTop = clipTopPx + 2;
+    const maxBottom = Math.min(winHeightPx, clipTopPx + clipHeightPx + 6);
     const isPaginated = currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl";
 
+    let searchRoot = contentEl;
+    const blocks = contentEl.querySelectorAll("p, h1, h2, h3, h4, h5, h6, li, blockquote");
+    for (const b of blocks) {
+      const br = b.getBoundingClientRect();
+      if (br.width === 0 && br.height === 0) continue;
+      const inView = isPaginated
+        ? br.right >= minLeft && br.left <= maxRight && br.bottom >= minTop && br.top <= maxBottom
+        : br.bottom >= 8 && br.top < window.innerHeight;
+      if (inView) {
+        searchRoot = b;
+        break;
+      }
+    }
+
+    const nodes = collectTextNodes(searchRoot);
     for (const n of nodes) {
       if (!n.nodeValue.trim()) continue;
       const r = document.createRange();
@@ -216,6 +330,7 @@
   function clearMarks(cls) {
     if (!contentEl) return;
     const marks = Array.from(contentEl.querySelectorAll("mark." + cls));
+    if (marks.length === 0) return;
     for (const m of marks) {
       const parent = m.parentNode;
       if (!parent) continue;
@@ -223,11 +338,13 @@
       parent.removeChild(m);
       parent.normalize();
     }
+    invalidateTurnCache();
   }
 
   function wrapCharRange(startChar, endChar, className, noteId) {
     const nodes = collectTextNodes(contentEl);
     let acc = 0;
+    let wrapped = false;
     for (const n of nodes) {
       const len = n.nodeValue.length;
       const nodeStart = acc;
@@ -247,7 +364,9 @@
       if (noteId) mark.dataset.noteId = noteId;
       target.parentNode.replaceChild(mark, target);
       mark.appendChild(target);
+      wrapped = true;
     }
+    if (wrapped) invalidateTurnCache();
   }
 
   function renderHighlightsInternal(notes) {
@@ -269,16 +388,21 @@
   }
 
   function demoteTallUnfragmentable(maxHeightPx) {
-    if (!contentEl) return;
+    if (!contentEl || hasDemotedTall) return;
+    hasDemotedTall = true;
     const map = {
       "inline-block": "block",
       "inline-flex": "flex",
       "inline-grid": "grid",
       "inline-table": "table",
     };
-    const all = contentEl.querySelectorAll("*");
-    for (const el of all) {
-      if (el.classList.contains("reader-inline-img") || el.classList.contains("reader-inline-link")) {
+    const candidates = contentEl.querySelectorAll("div, section, article, aside, table, figure, blockquote, p, span");
+    for (const el of candidates) {
+      if (
+        el.classList.contains("reader-inline-img") ||
+        el.classList.contains("reader-inline-link") ||
+        el.classList.contains("reader-footnote-ref")
+      ) {
         continue;
       }
       const cs = window.getComputedStyle(el);
@@ -289,10 +413,38 @@
     }
   }
 
+  function hasNonEmptySelection() {
+    const sel = window.getSelection();
+    return !!(sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.toString().trim().length > 0);
+  }
+
+  function notifySelectionState() {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !sel.toString().trim()) {
+      callNative("onSelectionChanged", false, 0.5, 0.0, 0.0);
+      return;
+    }
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    const w = Math.max(1, winWidthPx || window.innerWidth);
+    const h = Math.max(1, winHeightPx || window.innerHeight);
+    if (rect.width === 0 && rect.height === 0) {
+      callNative("onSelectionChanged", true, 0.5, 0.45, 0.52);
+      return;
+    }
+    const centerX = Math.max(0, Math.min(1, (rect.left + rect.right) / 2 / w));
+    const topY = Math.max(0, Math.min(1, rect.top / h));
+    const bottomY = Math.max(topY, Math.min(1, rect.bottom / h));
+    callNative("onSelectionChanged", true, centerX, topY, bottomY);
+  }
+
   function cancelOngoingAnimation() {
     if (animRafId !== null) {
       cancelAnimationFrame(animRafId);
       animRafId = null;
+    }
+    if (animWatchdogId !== null) {
+      clearTimeout(animWatchdogId);
+      animWatchdogId = null;
     }
     if (activeAnimFinalize) {
       const fin = activeAnimFinalize;
@@ -305,48 +457,95 @@
 
   function clearTurnOverlay() {
     turnDom = null;
+    if (stageEl) {
+      stageEl.style.transform = "";
+    }
     if (overlayEl) {
       overlayEl.style.display = "none";
       overlayEl.innerHTML = "";
     }
   }
 
-  function buildTurnPageClone(forPageIndex) {
+  function obtainCloneTemplate() {
+    if (!turnCacheDirty && cachedStageClone) {
+      return cachedStageClone;
+    }
     const clone = contentEl.cloneNode(true);
     clone.removeAttribute("id");
     clone.className = "turn-page-clone";
     clone.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
-    clone.style.transform = "translate3d(" + (-Math.round(forPageIndex * stridePx)) + "px, 0, 0)";
+    cachedStageClone = clone;
+    turnCacheDirty = false;
     return clone;
   }
 
-  function setupTurnOverlay(animKind, snapshotPageIndex) {
+  function createFullPageSheet(forPageIndex) {
+    const sheet = document.createElement("div");
+    sheet.className = "turn-page-sheet";
+
+    const tex = document.createElement("div");
+    tex.className = "reader-paper-tex";
+    sheet.appendChild(tex);
+
+    const pClip = document.createElement("div");
+    pClip.className = "turn-page-clip";
+    pClip.style.left = clipLeftPx + "px";
+    pClip.style.top = "0px";
+    pClip.style.width = clipWidthPx + "px";
+    pClip.style.height = winHeightPx + "px";
+
+    const clone = obtainCloneTemplate().cloneNode(true);
+    clone.style.position = "relative";
+    clone.style.top = clipTopPx + "px";
+    clone.style.transform = "translate3d(" + (-Math.round(forPageIndex * stridePx)) + "px, 0, 0)";
+
+    pClip.appendChild(clone);
+    sheet.appendChild(pClip);
+    return sheet;
+  }
+
+  function setupTurnOverlay(animKind, dir, origPage, targetPage) {
     clearTurnOverlay();
-    if (!overlayEl || animKind === "push" || animKind === "none") return null;
+    if (!overlayEl || animKind === "none") return null;
+
+    if (animKind === "push") {
+      const sheet = document.createElement("div");
+      sheet.className = "turn-push-sheet";
+      sheet.appendChild(createFullPageSheet(targetPage));
+      overlayEl.appendChild(sheet);
+      overlayEl.style.display = "block";
+      return { kind: "push", sheet };
+    }
 
     if (animKind === "slide") {
+      const snapshotPage = dir > 0 ? origPage : targetPage;
       const sheet = document.createElement("div");
       sheet.className = "turn-slide-sheet";
-      sheet.appendChild(buildTurnPageClone(snapshotPageIndex));
+      sheet.appendChild(createFullPageSheet(snapshotPage));
       overlayEl.appendChild(sheet);
       overlayEl.style.display = "block";
       return { kind: "slide", sheet };
     }
 
     if (animKind === "curl") {
+      const snapshotPage = dir > 0 ? origPage : targetPage;
       const frontClip = document.createElement("div");
       frontClip.className = "turn-front-clip";
-      frontClip.appendChild(buildTurnPageClone(snapshotPageIndex));
+      frontClip.appendChild(createFullPageSheet(snapshotPage));
 
       const curlBack = document.createElement("div");
       curlBack.className = "turn-curl-back";
-      const backInner = document.createElement("div");
-      backInner.className = "turn-curl-back-inner";
-      backInner.style.width = clipWidthPx + "px";
-      backInner.appendChild(buildTurnPageClone(snapshotPageIndex));
+      let backInner = null;
+      if (contentEl && contentEl.childElementCount <= 350) {
+        backInner = document.createElement("div");
+        backInner.className = "turn-curl-back-inner";
+        backInner.style.width = winWidthPx + "px";
+        backInner.style.height = winHeightPx + "px";
+        backInner.appendChild(createFullPageSheet(snapshotPage));
+        curlBack.appendChild(backInner);
+      }
       const sheen = document.createElement("div");
       sheen.className = "turn-curl-sheen";
-      curlBack.appendChild(backInner);
       curlBack.appendChild(sheen);
 
       const curlShadow = document.createElement("div");
@@ -363,36 +562,62 @@
 
   function renderTurnOverlayProgress(dom, dir, p) {
     if (!dom) return;
-    const W = clipWidthPx;
+    const W = Math.max(1, winWidthPx);
     const clamped = Math.max(0, Math.min(1, p));
+
+    if (dom.kind === "push") {
+      const stageTx = dir > 0 ? -clamped * W : clamped * W;
+      const sheetTx = dir > 0 ? (1 - clamped) * W : -(1 - clamped) * W;
+      if (stageEl) {
+        stageEl.style.transform = "translate3d(" + stageTx.toFixed(1) + "px, 0, 0)";
+      }
+      dom.sheet.style.transform = "translate3d(" + sheetTx.toFixed(1) + "px, 0, 0)";
+      return;
+    }
+
     if (dom.kind === "slide") {
       const tx = dir > 0 ? -clamped * W : -(1 - clamped) * W;
       dom.sheet.style.transform = "translate3d(" + tx.toFixed(1) + "px, 0, 0)";
       return;
     }
+
     if (dom.kind === "curl") {
       const foldX = dir > 0 ? W * (1 - clamped) : W * clamped;
       const peeled = W - foldX;
-      const curlW = Math.max(0, Math.min(W * 0.25, peeled * 0.48));
-      const shadowW = Math.max(0, Math.min(44, Math.max(12, curlW * 0.55), W - foldX));
+      const curlW = Math.max(0, Math.min(W * 0.24, peeled * 0.46));
+      const shadowW = Math.max(0, Math.min(46, Math.max(14, curlW * 0.62), W - foldX));
       const shadowOpacity = Math.max(0, Math.min(1, Math.min(foldX / 36, (W - foldX) / 20)));
 
       dom.frontClip.style.width = Math.max(0, foldX).toFixed(1) + "px";
       dom.curlBack.style.left = (foldX - curlW).toFixed(1) + "px";
       dom.curlBack.style.width = curlW.toFixed(1) + "px";
+      if (dom.backInner) {
+        dom.backInner.style.transform =
+          "translate3d(" + (foldX + curlW).toFixed(1) + "px, 0, 0) scaleX(-1)";
+      }
       dom.curlShadow.style.left = foldX.toFixed(1) + "px";
       dom.curlShadow.style.width = shadowW.toFixed(1) + "px";
       dom.curlShadow.style.opacity = shadowOpacity.toFixed(2);
     }
   }
 
-  function animateTurnTransition(animKind, dom, dir, fromP, toP, commitFinal, onDone) {
-    const duration = animKind === "curl" ? 290 : 210;
+  function animateTurnTransition(animKind, dom, dir, fromP, toP, onDone) {
+    const duration = animKind === "curl" ? 280 : 210;
     const startTs = performance.now();
     activeAnimFinalize = () => {
-      onDone(commitFinal);
+      if (animWatchdogId !== null) {
+        clearTimeout(animWatchdogId);
+        animWatchdogId = null;
+      }
+      onDone();
       clearTurnOverlay();
     };
+    animWatchdogId = setTimeout(() => {
+      if (activeAnimFinalize) {
+        cancelOngoingAnimation();
+      }
+    }, duration + 200);
+
     const tick = (now) => {
       const t = Math.min(1, (now - startTs) / duration);
       const eased = 1 - Math.pow(1 - t, 3);
@@ -413,9 +638,12 @@
   function recalcLayout(preserveOffset, silent) {
     if (!currentCfg || !clipEl || !contentEl) return;
     cancelOngoingAnimation();
+    invalidateTurnCache();
     const anchor = preserveOffset ? currentAnchorOffset() : -1;
     const winW = Math.max(300, Math.floor(window.innerWidth));
     const winH = Math.max(200, Math.floor(window.innerHeight));
+    winWidthPx = winW;
+    winHeightPx = winH;
 
     const fontSizePx = Math.max(12, Math.round(currentCfg.fontSizeSp || 20));
     const lineHeightPx = Math.max(fontSizePx + 4, Math.round(fontSizePx * (currentCfg.lineHeight || 1.55)));
@@ -448,25 +676,21 @@
         : rawAvailH;
       const topPx = Math.max(0, mTop + Math.floor((rawAvailH - exactClipH) / 2));
 
+      clipLeftPx = leftPx;
+      clipTopPx = topPx;
       clipWidthPx = exactClipW;
-      clipHeightPx = exactClipH + 6;
+      clipHeightPx = exactClipH;
 
-      // Leave 6px bottom clip buffer below the multicol container so descenders/subpixel baselines never slice mid-character.
-      clipEl.style.position = "fixed";
+      // Clip horizontally to column width, while allowing full winH vertically so top/bottom ascenders never clip.
+      clipEl.style.position = "absolute";
       clipEl.style.left = leftPx + "px";
-      clipEl.style.top = topPx + "px";
-      clipEl.style.width = clipWidthPx + "px";
-      clipEl.style.height = clipHeightPx + "px";
+      clipEl.style.top = "0px";
+      clipEl.style.width = exactClipW + "px";
+      clipEl.style.height = winH + "px";
       clipEl.style.right = "";
       clipEl.style.bottom = "";
 
-      if (overlayEl) {
-        overlayEl.style.left = leftPx + "px";
-        overlayEl.style.top = topPx + "px";
-        overlayEl.style.width = clipWidthPx + "px";
-        overlayEl.style.height = clipHeightPx + "px";
-      }
-
+      contentEl.style.top = topPx + "px";
       contentEl.style.width = exactClipW + "px";
       contentEl.style.height = exactClipH + "px";
       contentEl.style.padding = "0";
@@ -503,7 +727,7 @@
       } else {
         pageIndex = Math.max(0, Math.min(pageIndex, pageTotal - 1));
       }
-      applyPageTransform(false, silent);
+      applyPageTransform(silent);
     } else {
       activeCols = 1;
       clipEl.style.position = "relative";
@@ -514,6 +738,7 @@
       clipEl.style.width = "";
       clipEl.style.height = "";
       if (overlayEl) overlayEl.style.display = "none";
+      contentEl.style.top = "";
       contentEl.style.width = "";
       contentEl.style.height = "";
       contentEl.style.columnCount = "auto";
@@ -532,10 +757,9 @@
     }
   }
 
-  function applyPageTransform(animate, silent) {
+  function applyPageTransform(silent) {
     if (!contentEl) return;
-    const animClass = animate ? "anim-push" : "anim-none";
-    contentEl.className = animClass;
+    contentEl.className = "anim-none";
     pageIndex = Math.max(0, Math.min(pageIndex, pageTotal - 1));
     const tx = -Math.round(pageIndex * stridePx);
     contentEl.style.transform = "translate3d(" + tx + "px, 0, 0)";
@@ -555,29 +779,28 @@
 
     cancelOngoingAnimation();
     const anim = currentCfg ? currentCfg.pageTurnAnimation || "push" : "push";
-    if (anim === "none" || anim === "push") {
+    if (anim === "none") {
       pageIndex = targetPage;
-      applyPageTransform(anim === "push", false);
+      applyPageTransform(false);
       return;
     }
 
     const origPage = pageIndex;
-    const snapshotPage = dir > 0 ? origPage : targetPage;
-    const dom = setupTurnOverlay(anim, snapshotPage);
+    const dom = setupTurnOverlay(anim, dir, origPage, targetPage);
     if (!dom) {
       pageIndex = targetPage;
-      applyPageTransform(true, false);
+      applyPageTransform(false);
       return;
     }
 
-    if (dir > 0) {
+    if ((anim === "slide" || anim === "curl") && dir > 0) {
       pageIndex = targetPage;
-      applyPageTransform(false, true);
+      applyPageTransform(true);
     }
     renderTurnOverlayProgress(dom, dir, 0);
-    animateTurnTransition(anim, dom, dir, 0, 1, true, () => {
+    animateTurnTransition(anim, dom, dir, 0, 1, () => {
       pageIndex = targetPage;
-      applyPageTransform(false, false);
+      applyPageTransform(false);
     });
   }
 
@@ -639,6 +862,7 @@
 
     const body = document.body;
     body.classList.toggle("is-txt", !!cfg.isTxt);
+    body.classList.toggle("is-dark-theme", !!cfg.isDark);
     body.classList.toggle("mode-paginated", cfg.readingFlow === "paginated" && cfg.writingMode !== "vertical-rl");
     body.classList.toggle("mode-scrolled", cfg.readingFlow !== "paginated" || cfg.writingMode === "vertical-rl");
     body.classList.toggle("writing-vertical-rl", cfg.writingMode === "vertical-rl");
@@ -661,7 +885,7 @@
       const curShift = pageIndex * stridePx;
       const absX = rect.left - clipRect.left + curShift;
       pageIndex = Math.max(0, Math.min(pageTotal - 1, Math.floor(absX / stridePx)));
-      applyPageTransform(false, silent);
+      applyPageTransform(silent);
     } else {
       window.scrollTo(0, Math.max(0, window.scrollY + rect.top - 48));
       if (!silent) notifyPosition();
@@ -669,10 +893,11 @@
   }
 
   function goToAnchorInternal(locator, silent) {
+    cancelOngoingAnimation();
     if (!locator) {
       pageIndex = 0;
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
-        applyPageTransform(false, silent);
+        applyPageTransform(silent);
       } else {
         window.scrollTo(0, 0);
         if (!silent) notifyPosition();
@@ -682,10 +907,22 @@
     if (locator === "__LAST__") {
       pageIndex = Math.max(0, pageTotal - 1);
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
-        applyPageTransform(false, silent);
+        applyPageTransform(silent);
       } else {
         const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         window.scrollTo(0, maxScroll);
+        if (!silent) notifyPosition();
+      }
+      return;
+    }
+    if (locator.startsWith("frac:")) {
+      const f = Math.max(0, Math.min(1, parseFloat(locator.slice(5)) || 0));
+      if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
+        pageIndex = Math.round(f * Math.max(0, pageTotal - 1));
+        applyPageTransform(silent);
+      } else {
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        window.scrollTo(0, f * maxScroll);
         if (!silent) notifyPosition();
       }
       return;
@@ -714,7 +951,7 @@
       }
     }
     pageIndex = 0;
-    applyPageTransform(false, silent);
+    applyPageTransform(silent);
   }
 
   function scrollToSearchInternal(query, silent) {
@@ -802,12 +1039,26 @@
     dragProgress = 0;
   }
 
+  function abortDragAndRestore() {
+    const wasHDrag = dragMode === "hscroll";
+    const orig = dragOrigPage;
+    cancelOngoingAnimation();
+    clearTurnOverlay();
+    if (wasHDrag) {
+      pageIndex = Math.max(0, Math.min(pageTotal - 1, orig));
+      applyPageTransform(true);
+    }
+    resetDragState();
+  }
+
   function setupListeners() {
     document.addEventListener("touchstart", (e) => {
       if (e.touches.length !== 1) {
-        resetDragState();
+        abortDragAndRestore();
         return;
       }
+      cancelOngoingAnimation();
+      hadSelectionAtTouchStart = hasNonEmptySelection();
       touchStartX = e.touches[0].clientX;
       touchStartY = e.touches[0].clientY;
       touchStartTime = Date.now();
@@ -822,13 +1073,13 @@
       if (!isPointerDown || e.touches.length !== 1) return;
       if (!currentCfg || currentCfg.readingFlow !== "paginated" || currentCfg.writingMode === "vertical-rl") return;
 
-      const sel = window.getSelection();
-      if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+      const dx = e.touches[0].clientX - touchStartX;
+      const dy = e.touches[0].clientY - touchStartY;
+
+      if (hasNonEmptySelection() && !(Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3)) {
         return;
       }
 
-      const dx = e.touches[0].clientX - touchStartX;
-      const dy = e.touches[0].clientY - touchStartY;
       if (!dragAxisLocked) {
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
         dragAxisLocked = true;
@@ -836,6 +1087,11 @@
         if (!dragIsHorizontal) return;
       }
       if (!dragIsHorizontal) return;
+
+      if (hasNonEmptySelection()) {
+        window.ReaderBridge.clearSelection();
+        hadSelectionAtTouchStart = false;
+      }
 
       const dir = dx < 0 ? 1 : -1;
       const targetPage = pageIndex + dir;
@@ -845,42 +1101,34 @@
         dragTargetPage = targetPage;
         dragDir = dir;
         dragMode = "hscroll";
-        if (targetPage >= 0 && targetPage < pageTotal && (dragAnimKind === "curl" || dragAnimKind === "slide")) {
+        if (targetPage >= 0 && targetPage < pageTotal && dragAnimKind !== "none") {
           cancelOngoingAnimation();
-          const snapshotPage = dir > 0 ? dragOrigPage : dragTargetPage;
-          turnDom = setupTurnOverlay(dragAnimKind, snapshotPage);
-          if (dir > 0) {
+          turnDom = setupTurnOverlay(dragAnimKind, dir, dragOrigPage, dragTargetPage);
+          if ((dragAnimKind === "curl" || dragAnimKind === "slide") && dir > 0) {
             pageIndex = dragTargetPage;
-            applyPageTransform(false, true);
+            applyPageTransform(true);
           }
         }
       }
 
       if (dragTargetPage < 0 || dragTargetPage >= pageTotal) {
-        // Gentle edge resistance at chapter boundary
-        if (dragAnimKind !== "none") {
-          contentEl.className = "anim-none";
+        if (dragAnimKind !== "none" && stageEl) {
           const damped = Math.max(-42, Math.min(42, dx * 0.28));
-          contentEl.style.transform = "translate3d(" + (-Math.round(dragOrigPage * stridePx) + damped) + "px, 0, 0)";
+          stageEl.style.transform = "translate3d(" + damped.toFixed(1) + "px, 0, 0)";
         }
         return;
       }
 
-      if (dragAnimKind === "push") {
-        contentEl.className = "anim-none";
-        const clampedDx = dragDir > 0 ? Math.min(0, dx) : Math.max(0, dx);
-        const tx = -Math.round(dragOrigPage * stridePx) + clampedDx;
-        contentEl.style.transform = "translate3d(" + tx.toFixed(1) + "px, 0, 0)";
-      } else if (turnDom) {
+      if (turnDom) {
         const directedDx = dragDir > 0 ? Math.max(0, -dx) : Math.max(0, dx);
-        dragProgress = Math.max(0, Math.min(1, directedDx / Math.max(1, clipWidthPx)));
+        dragProgress = Math.max(0, Math.min(1, directedDx / Math.max(1, winWidthPx)));
         renderTurnOverlayProgress(turnDom, dragDir, dragProgress);
       }
     }, { passive: true });
 
     document.addEventListener("touchend", (e) => {
       if (!e.changedTouches || e.changedTouches.length !== 1) {
-        resetDragState();
+        abortDragAndRestore();
         return;
       }
       const dx = e.changedTouches[0].clientX - touchStartX;
@@ -893,11 +1141,25 @@
       const curTarget = dragTargetPage;
       const curDir = dragDir;
       const curProgress = dragProgress;
+      const hadSelAtStart = hadSelectionAtTouchStart;
       resetDragState();
 
-      const sel = window.getSelection();
-      if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
-        return;
+      if (hasNonEmptySelection()) {
+        if (hadHDrag && curOrig >= 0) {
+          clearTurnOverlay();
+          pageIndex = Math.max(0, Math.min(pageTotal - 1, curOrig));
+          applyPageTransform(true);
+        }
+        if (hadSelAtStart && Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 340) {
+          window.ReaderBridge.clearSelection();
+          return;
+        }
+        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3 && dt < 900) {
+          window.ReaderBridge.clearSelection();
+        } else {
+          notifySelectionState();
+          return;
+        }
       }
 
       const paginated = currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl";
@@ -907,9 +1169,10 @@
         const boundaryPage = hadHDrag ? curTarget : (pageIndex + dir);
 
         if (boundaryPage < 0 || boundaryPage >= pageTotal) {
+          clearTurnOverlay();
           if (hadHDrag && curOrig >= 0) {
             pageIndex = curOrig;
-            applyPageTransform(true, true);
+            applyPageTransform(true);
           }
           if (committed) {
             callNative("onChapterBoundary", dir);
@@ -920,32 +1183,25 @@
         if (hadHDrag && curDom) {
           const domRef = curDom;
           if (committed) {
-            animateTurnTransition(curAnim, domRef, curDir, curProgress, 1, true, () => {
+            animateTurnTransition(curAnim, domRef, curDir, curProgress, 1, () => {
               pageIndex = curTarget;
-              applyPageTransform(false, false);
+              applyPageTransform(false);
             });
           } else {
-            animateTurnTransition(curAnim, domRef, curDir, curProgress, 0, false, () => {
+            animateTurnTransition(curAnim, domRef, curDir, curProgress, 0, () => {
               pageIndex = curOrig;
-              applyPageTransform(false, true);
+              applyPageTransform(true);
             });
           }
           return;
         }
 
         if (committed) {
-          if (hadHDrag && curAnim === "push") {
-            pageIndex = curTarget;
-            applyPageTransform(true, false);
-          } else if (hadHDrag) {
-            pageIndex = curOrig;
-            turnPaginatedPage(dir);
-          } else {
-            turnPaginatedPage(dir);
-          }
+          turnPaginatedPage(dir);
         } else if (hadHDrag) {
+          clearTurnOverlay();
           pageIndex = curOrig;
-          applyPageTransform(true, true);
+          applyPageTransform(true);
         }
         return;
       }
@@ -977,14 +1233,11 @@
       }
     }, { passive: true });
 
-    document.addEventListener("touchcancel", () => {
-      if (dragMode === "hscroll") {
-        clearTurnOverlay();
-        pageIndex = Math.max(0, Math.min(pageTotal - 1, dragOrigPage));
-        applyPageTransform(false, true);
-      }
-      resetDragState();
-    }, { passive: true });
+    document.addEventListener("touchcancel", abortDragAndRestore, { passive: true });
+    window.addEventListener("blur", abortDragAndRestore);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) abortDragAndRestore();
+    });
 
     document.addEventListener("click", (e) => {
       const link = e.target && e.target.closest ? e.target.closest("a[href]") : null;
@@ -992,29 +1245,22 @@
       const rawHref = link.getAttribute("href") || "";
       if (rawHref.startsWith("#")) {
         e.preventDefault();
-        const id = decodeURIComponent(rawHref.slice(1));
-        const target = document.getElementById(id);
-        if (target) {
-          const epubType = (target.getAttribute("epub:type") || link.getAttribute("epub:type") || "").toLowerCase();
-          const cls = ((link.getAttribute("class") || "") + " " + (target.getAttribute("class") || "")).toLowerCase();
-          const hasInlineIcon = !!link.querySelector("img.reader-inline-img, svg.reader-inline-img");
-          const isFootnoteId = /(?:^|[_-])(?:fn|ftn|note|zhushi|endnote|footnote)/i.test(id);
-          const text = (target.innerText || "").trim();
-          if (
-            (epubType.includes("footnote") ||
-              epubType.includes("noteref") ||
-              cls.includes("footnote") ||
-              cls.includes("noteref") ||
-              cls.includes("note") ||
-              !!target.closest("aside") ||
-              !!link.closest("sup, sub") ||
-              (hasInlineIcon && text.length <= 2000) ||
-              (isFootnoteId && text.length <= 2000)) &&
-            text.length > 0
-          ) {
-            callNative("onFootnoteTap", (link.innerText || "").trim(), text);
-            return;
-          }
+        if (link.classList.contains("reader-footnote-ref") && link.dataset.readerFnBody) {
+          const label = (link.innerText || "").trim() || ("#" + (link.dataset.fnNum || ""));
+          callNative("onFootnoteTap", label, link.dataset.readerFnBody);
+          return;
+        }
+        const fn = resolveFootnoteMatch(link);
+        if (fn) {
+          const label = (link.innerText || "").trim();
+          callNative("onFootnoteTap", label, fn.text);
+          return;
+        }
+        let id = rawHref.slice(1);
+        try {
+          id = decodeURIComponent(id);
+        } catch (_) {}
+        if (id && document.getElementById(id)) {
           window.ReaderBridge.goToAnchor(id);
         }
       } else if (!/^https?:/i.test(rawHref) || rawHref.startsWith("https://reader.local/")) {
@@ -1027,11 +1273,7 @@
 
     document.addEventListener("selectionchange", () => {
       if (selectionTimer) clearTimeout(selectionTimer);
-      selectionTimer = setTimeout(() => {
-        const sel = window.getSelection();
-        const has = !!(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
-        callNative("onSelectionChanged", has);
-      }, 150);
+      selectionTimer = setTimeout(notifySelectionState, 90);
     });
 
     let scrollTimer = null;
@@ -1043,12 +1285,14 @@
     }, { passive: true });
 
     window.addEventListener("resize", () => {
-      recalcLayout(true, false);
+      if (!isPointerDown && currentCfg) {
+        recalcLayout(true, false);
+      }
     });
 
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(() => {
-        if (currentCfg) recalcLayout(true, false);
+        if (currentCfg && !isPointerDown) recalcLayout(true, false);
       });
     }
     const imgs = contentEl ? contentEl.querySelectorAll("img") : [];
@@ -1056,9 +1300,10 @@
       if (!img.complete) {
         img.addEventListener("load", () => {
           classifyImages();
+          invalidateTurnCache();
           if (mediaRelayoutTimer) clearTimeout(mediaRelayoutTimer);
           mediaRelayoutTimer = setTimeout(() => {
-            if (currentCfg) recalcLayout(true, false);
+            if (currentCfg && !isPointerDown) recalcLayout(true, false);
           }, 80);
         }, { once: true });
       }
@@ -1068,6 +1313,9 @@
   window.ReaderBridge = {
     initChapter(configJson, notesJson, anchor, searchQuery, ttsSnippet, ttsAutoFollow) {
       lastTtsNormIdx = 0;
+      hasDemotedTall = false;
+      cancelOngoingAnimation();
+      invalidateTurnCache();
       ensureStage();
       const notes = typeof notesJson === "string" ? JSON.parse(notesJson || "[]") : (notesJson || []);
       pendingNotes = notes;
@@ -1110,7 +1358,7 @@
     goToLastPage() {
       recalcLayout(false, true);
       pageIndex = Math.max(0, pageTotal - 1);
-      applyPageTransform(false, false);
+      applyPageTransform(false);
     },
 
     goToFraction(frac) {
@@ -1118,7 +1366,7 @@
       const clamped = Math.max(0, Math.min(1, Number(frac) || 0));
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
         pageIndex = Math.round(clamped * Math.max(0, pageTotal - 1));
-        applyPageTransform(false, false);
+        applyPageTransform(false);
       } else {
         const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         window.scrollTo(0, clamped * maxScroll);
@@ -1177,7 +1425,8 @@
     clearSelection() {
       const sel = window.getSelection();
       if (sel) sel.removeAllRanges();
-      callNative("onSelectionChanged", false);
+      hadSelectionAtTouchStart = false;
+      callNative("onSelectionChanged", false, 0.5, 0.0, 0.0);
     },
 
     clearTtsHighlight() {

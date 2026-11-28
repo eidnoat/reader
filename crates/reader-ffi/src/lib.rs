@@ -442,6 +442,11 @@ impl ReaderEngine {
             .await
     }
 
+    pub async fn get_book_section_weights(&self, book_id: String) -> Result<Vec<u64>, FfiError> {
+        self.blocking(move |core| core.get_book_section_weights(&book_id))
+            .await
+    }
+
     pub async fn read_epub_resource(
         &self,
         book_id: String,
