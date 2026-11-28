@@ -1,7 +1,7 @@
 use crate::migrations::apply_migrations;
 use reader_model::{
     AssetKind, Book, BookFormat, BookNote, BookProgress, CustomAsset, DeviceFormFactor,
-    HighlightStyle, NoteType, ReaderError, ReaderResult, ReadingStatus, SearchHit,
+    HighlightStyle, NoteType, ReaderError, ReaderResult, ReadingStatus, SearchHit, ShelfState,
     TtsAudioArtifact, TtsWordBoundary, TxtChapterSpan, ViewSettings,
 };
 use rusqlite::{params, Connection, OptionalExtension};
@@ -732,6 +732,23 @@ impl Storage {
         Ok(())
     }
 
+    pub fn get_shelf_state(&self) -> ReaderResult<ShelfState> {
+        const SHELF_STATE_KEY: &str = "shelf.state";
+        let Some(raw) = self.get_sync_kv(SHELF_STATE_KEY)? else {
+            return Ok(ShelfState::default());
+        };
+        if raw.trim().is_empty() {
+            return Ok(ShelfState::default());
+        }
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    pub fn save_shelf_state(&self, state: &ShelfState) -> ReaderResult<()> {
+        const SHELF_STATE_KEY: &str = "shelf.state";
+        let json = serde_json::to_string(state)?;
+        self.set_sync_kv(SHELF_STATE_KEY, &json)
+    }
+
     pub fn get_txt_meta(&self, book_id: &str) -> ReaderResult<Option<(String, Option<String>)>> {
         let conn = self.lock()?;
         conn.query_row(
@@ -779,9 +796,9 @@ impl Storage {
                     author = ?3,
                     group_name = ?4,
                     reading_status = ?5,
-                    meta_updated_at = ?6,
-                    status_updated_at = ?6,
-                    updated_at = ?6
+                    meta_updated_at = MAX(meta_updated_at + 1, ?6),
+                    status_updated_at = MAX(status_updated_at + 1, ?6),
+                    updated_at = MAX(updated_at, ?6)
                 WHERE book_id = ?1 AND deleted_at IS NULL
                 "#,
                 params![

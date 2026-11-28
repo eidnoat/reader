@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.tts.TtsPlayer
+import com.eidnoat.reader.ui.webdav.WebDavActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -784,6 +785,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 refreshNotes(book.bookId)
                 _uiState.update { it.copy(snackbarMessage = str(R.string.reader_bookmark_removed)) }
+                WebDavActions.triggerBackgroundSync(getApplication())
             } else {
                 val label = if (isPdf) {
                     str(R.string.reader_pdf_bookmark_fmt, state.pdfPageIndex + 1)
@@ -808,6 +810,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 refreshNotes(book.bookId)
                 _uiState.update { it.copy(snackbarMessage = str(R.string.reader_bookmark_added)) }
+                WebDavActions.triggerBackgroundSync(getApplication())
             }
         }
     }
@@ -847,6 +850,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     ),
                 )
             }
+            WebDavActions.triggerBackgroundSync(getApplication())
         }
     }
 
@@ -863,6 +867,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             }
             refreshNotes(note.bookId)
             _uiState.update { it.copy(pendingNoteEdit = null, snackbarMessage = str(R.string.reader_note_updated)) }
+            WebDavActions.triggerBackgroundSync(getApplication())
         }
     }
 
@@ -873,6 +878,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             }
             refreshNotes(note.bookId)
             _uiState.update { it.copy(snackbarMessage = str(R.string.reader_note_deleted)) }
+            WebDavActions.triggerBackgroundSync(getApplication())
         }
     }
 

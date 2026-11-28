@@ -90,8 +90,14 @@ fun WebDavScreen(
                 SwitchRow(stringResource(R.string.sync_item_progress), cfg.syncProgress) { v ->
                     vm.updateAndPersistConfig { it.copy(syncProgress = v) }
                 }
+                SwitchRow(stringResource(R.string.sync_item_bookmarks), cfg.syncBookmarks) { v ->
+                    vm.updateAndPersistConfig { it.copy(syncBookmarks = v) }
+                }
                 SwitchRow(stringResource(R.string.sync_item_notes), cfg.syncNotes) { v ->
                     vm.updateAndPersistConfig { it.copy(syncNotes = v) }
+                }
+                SwitchRow(stringResource(R.string.sync_item_shelf), cfg.syncShelf) { v ->
+                    vm.updateAndPersistConfig { it.copy(syncShelf = v) }
                 }
                 SwitchRow(stringResource(R.string.sync_item_books), cfg.syncBooks) { v ->
                     vm.updateAndPersistConfig { it.copy(syncBooks = v) }

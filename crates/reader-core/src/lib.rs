@@ -15,7 +15,7 @@ use reader_formats::txt::{
 use reader_model::{
     compute_file_book_id, compute_file_sha256, AssetKind, Book, BookFormat, BookNote, BookProgress,
     ChineseConversionMode, CustomAsset, DeviceFormFactor, ReaderError, ReaderResult, ReadingStatus,
-    SearchHit, TocItem, TxtChapterSpan, ViewSettings, WebDavConfig, WebDavEntry,
+    SearchHit, ShelfState, TocItem, TxtChapterSpan, ViewSettings, WebDavConfig, WebDavEntry,
 };
 use reader_storage::Storage;
 pub use reader_storage::{LibraryQuery, LibrarySort};
@@ -271,7 +271,7 @@ impl AppCore {
         let status_updated_at = match existing.as_ref() {
             Some(b) if b.deleted_at.is_none() => b.status_updated_at,
             Some(b) => now.max(b.status_updated_at + 1),
-            None => now,
+            None => 0,
         };
         let has_file_on_remote = active_existing
             .map(|b| b.has_file_on_remote)
@@ -338,6 +338,31 @@ impl AppCore {
 
     pub fn list_groups(&self) -> ReaderResult<Vec<String>> {
         self.storage.list_groups()
+    }
+
+    pub fn load_shelf_state(&self) -> ReaderResult<ShelfState> {
+        self.storage.get_shelf_state()
+    }
+
+    pub fn save_shelf_state(
+        &self,
+        selected_group: Option<String>,
+        sort_mode: Option<String>,
+        is_grid_view: Option<bool>,
+    ) -> ReaderResult<ShelfState> {
+        let current = self.storage.get_shelf_state()?;
+        let state = ShelfState {
+            selected_group: selected_group
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            sort_mode: sort_mode
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            is_grid_view,
+            updated_at: now_epoch_ms().max(current.updated_at + 1),
+        };
+        self.storage.save_shelf_state(&state)?;
+        Ok(state)
     }
 
     pub fn update_book_meta(
@@ -898,13 +923,6 @@ impl AppCore {
             return Ok(progress);
         }
         self.storage.upsert_progress(&progress)?;
-        if clamped_fraction >= 0.995 && book.reading_status != ReadingStatus::Finished {
-            self.storage
-                .update_book_reading_status(book_id, ReadingStatus::Finished, now)?;
-        } else if book.reading_status == ReadingStatus::Unread && clamped_fraction > 0.005 {
-            self.storage
-                .update_book_reading_status(book_id, ReadingStatus::Reading, now)?;
-        }
         Ok(progress)
     }
 
@@ -1095,7 +1113,9 @@ impl AppCore {
                 password: String::new(),
                 root_path: "/".to_string(),
                 sync_progress: true,
+                sync_bookmarks: true,
                 sync_notes: true,
+                sync_shelf: true,
                 sync_books: true,
                 conflict_policy: Default::default(),
                 device_id: String::new(),
@@ -1619,6 +1639,7 @@ mod tests {
             .unwrap();
         assert!(trad_html.contains("圖書館"));
 
+        let before_progress = core.get_book(&book.book_id).unwrap().unwrap();
         let saved_p = core
             .save_progress(&book.book_id, 0, "char:10".to_string(), 0.5, 2, 4)
             .unwrap();
@@ -1627,13 +1648,12 @@ mod tests {
             core.get_progress(&book.book_id).unwrap().unwrap().locator,
             "char:10"
         );
+        let after_progress = core.get_book(&book.book_id).unwrap().unwrap();
         assert_eq!(
-            core.get_book(&book.book_id)
-                .unwrap()
-                .unwrap()
-                .reading_status,
-            ReadingStatus::Reading
+            after_progress.status_updated_at,
+            before_progress.status_updated_at
         );
+        assert_eq!(after_progress.group_name, before_progress.group_name);
 
         let note = core
             .upsert_note(BookNote {

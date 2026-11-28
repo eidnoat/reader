@@ -113,7 +113,7 @@ fun LibraryScreen(
 
     LaunchedEffect(refreshSignal) {
         if (refreshSignal > 0) {
-            viewModel.refreshLibrary()
+            viewModel.refreshLibrary(applyRemoteShelfState = true)
         }
     }
 

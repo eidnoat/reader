@@ -10,6 +10,23 @@ pub enum ConflictPolicy {
     Receive,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShelfState {
+    #[serde(default)]
+    pub selected_group: Option<String>,
+    #[serde(default)]
+    pub sort_mode: Option<String>,
+    #[serde(default)]
+    pub is_grid_view: Option<bool>,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WebDavConfig {
@@ -19,7 +36,11 @@ pub struct WebDavConfig {
     pub password: String,
     pub root_path: String,
     pub sync_progress: bool,
+    #[serde(default = "default_true")]
+    pub sync_bookmarks: bool,
     pub sync_notes: bool,
+    #[serde(default = "default_true")]
+    pub sync_shelf: bool,
     pub sync_books: bool,
     pub conflict_policy: ConflictPolicy,
     pub device_id: String,

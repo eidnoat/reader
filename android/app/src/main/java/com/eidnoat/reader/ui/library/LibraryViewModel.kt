@@ -69,22 +69,25 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private fun str(@StringRes id: Int, vararg args: Any): String =
         getApplication<Application>().getString(id, *args)
 
+    @Volatile
+    private var lastAppliedShelfUpdatedAt = 0L
+
     init {
-        refreshLibrary()
+        refreshLibrary(applyRemoteShelfState = true)
     }
 
-    fun refreshLibrary() {
+    fun refreshLibrary(applyRemoteShelfState: Boolean = false) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
+            if (applyRemoteShelfState) {
+                applyShelfState()
+            }
             val state = _uiState.value
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val engine = ReaderCoreHolder.engine()
                     val groups = engine.listGroups()
                     val effectiveGroup = state.groupFilter?.takeIf { it in groups }
-                    if (state.groupFilter != null && effectiveGroup == null) {
-                        libraryPrefs.edit().remove(keySelectedGroup).apply()
-                    }
                     val filter = LibraryFilterDto(
                         search = state.searchQuery.trim().ifEmpty { null },
                         format = null,
@@ -133,6 +136,39 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Applies the shelf view state (group / sort / layout) persisted locally or synced from the cloud. */
+    private suspend fun applyShelfState() {
+        val shelf = withContext(Dispatchers.IO) {
+            runCatching { ReaderCoreHolder.engine().loadShelfState() }.getOrNull()
+        } ?: return
+        if (shelf.updatedAt == 0L) {
+            // First run after upgrade: migrate the legacy local group selection.
+            val legacy = libraryPrefs.getString(keySelectedGroup, null)?.trim()?.takeIf { it.isNotEmpty() }
+            if (legacy != null) persistShelfState()
+            return
+        }
+        if (shelf.updatedAt <= lastAppliedShelfUpdatedAt) return
+        lastAppliedShelfUpdatedAt = shelf.updatedAt
+        _uiState.update {
+            it.copy(
+                groupFilter = shelf.selectedGroup,
+                sortMode = shelf.sortMode ?: it.sortMode,
+                isGridView = shelf.isGridView ?: it.isGridView,
+            )
+        }
+    }
+
+    private fun persistShelfState() {
+        val s = _uiState.value
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val saved = ReaderCoreHolder.engine().saveShelfState(s.groupFilter, s.sortMode, s.isGridView)
+                lastAppliedShelfUpdatedAt = saved.updatedAt
+            }
+            WebDavActions.triggerBackgroundSync(getApplication())
+        }
+    }
+
     fun onSearchQueryChanged(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
         refreshLibrary()
@@ -144,16 +180,19 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             if (normalized == null) remove(keySelectedGroup) else putString(keySelectedGroup, normalized)
         }.apply()
         _uiState.update { it.copy(groupFilter = normalized) }
+        persistShelfState()
         refreshLibrary()
     }
 
     fun onSortModeChanged(sortMode: String) {
         _uiState.update { it.copy(sortMode = sortMode) }
+        persistShelfState()
         refreshLibrary()
     }
 
     fun toggleViewMode() {
         _uiState.update { it.copy(isGridView = !it.isGridView) }
+        persistShelfState()
     }
 
     fun clearSnackbar() {
@@ -228,7 +267,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                     _uiState.update { it.copy(isSyncing = false, snackbarMessage = msg) }
-                    if (res != null) refreshLibrary()
+                    if (res != null) refreshLibrary(applyRemoteShelfState = true)
                 }
                 .onFailure { err ->
                     _uiState.update {
@@ -282,6 +321,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             }
             _uiState.update { it.copy(isImporting = false, snackbarMessage = message) }
             refreshLibrary()
+            if (count > 0) WebDavActions.triggerBackgroundSync(appContext)
         }
     }
 
@@ -312,6 +352,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                     refreshLibrary()
+                    WebDavActions.triggerBackgroundSync(appContext)
                 }
                 .onFailure { err ->
                     _uiState.update {
@@ -350,6 +391,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                     refreshLibrary()
+                    WebDavActions.triggerBackgroundSync(getApplication())
                 }
                 .onFailure { err ->
                     _uiState.update {

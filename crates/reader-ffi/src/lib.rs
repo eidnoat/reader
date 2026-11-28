@@ -323,6 +323,23 @@ impl ReaderEngine {
         self.blocking(|core| core.list_groups()).await
     }
 
+    pub async fn load_shelf_state(&self) -> Result<ShelfStateDto, FfiError> {
+        let s = self.blocking(|core| core.load_shelf_state()).await?;
+        Ok(s.into())
+    }
+
+    pub async fn save_shelf_state(
+        &self,
+        selected_group: Option<String>,
+        sort_mode: Option<String>,
+        is_grid_view: Option<bool>,
+    ) -> Result<ShelfStateDto, FfiError> {
+        let s = self
+            .blocking(move |core| core.save_shelf_state(selected_group, sort_mode, is_grid_view))
+            .await?;
+        Ok(s.into())
+    }
+
     pub async fn update_book_meta(
         &self,
         book_id: String,
@@ -664,6 +681,25 @@ impl ReaderEngine {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct ShelfStateDto {
+    pub selected_group: Option<String>,
+    pub sort_mode: Option<String>,
+    pub is_grid_view: Option<bool>,
+    pub updated_at: i64,
+}
+
+impl From<reader_model::ShelfState> for ShelfStateDto {
+    fn from(s: reader_model::ShelfState) -> Self {
+        Self {
+            selected_group: s.selected_group,
+            sort_mode: s.sort_mode,
+            is_grid_view: s.is_grid_view,
+            updated_at: s.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct WebDavConfigDto {
     pub enabled: bool,
     pub server_url: String,
@@ -671,7 +707,9 @@ pub struct WebDavConfigDto {
     pub password: String,
     pub root_path: String,
     pub sync_progress: bool,
+    pub sync_bookmarks: bool,
     pub sync_notes: bool,
+    pub sync_shelf: bool,
     pub sync_books: bool,
     /// "silent" | "prompt" | "send" | "receive"
     pub conflict_policy: String,
@@ -686,7 +724,9 @@ impl From<reader_model::WebDavConfig> for WebDavConfigDto {
             password: c.password,
             root_path: c.root_path,
             sync_progress: c.sync_progress,
+            sync_bookmarks: c.sync_bookmarks,
             sync_notes: c.sync_notes,
+            sync_shelf: c.sync_shelf,
             sync_books: c.sync_books,
             conflict_policy: match c.conflict_policy {
                 reader_model::ConflictPolicy::Silent => "silent",
@@ -708,7 +748,9 @@ impl From<WebDavConfigDto> for reader_model::WebDavConfig {
             password: c.password,
             root_path: c.root_path,
             sync_progress: c.sync_progress,
+            sync_bookmarks: c.sync_bookmarks,
             sync_notes: c.sync_notes,
+            sync_shelf: c.sync_shelf,
             sync_books: c.sync_books,
             conflict_policy: match c.conflict_policy.as_str() {
                 "prompt" => reader_model::ConflictPolicy::Prompt,

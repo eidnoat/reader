@@ -303,6 +303,8 @@
     <string name="sync_root_path_label">Sync root folder (&lt;root&gt;/Reader)</string>
     <string name="sync_content_title">Sync Items</string>
     <string name="sync_item_progress">Reading Progress</string>
+    <string name="sync_item_bookmarks">Bookmarks</string>
+    <string name="sync_item_shelf">Bookshelf &amp; Book Info</string>
     <string name="sync_item_notes">Notes &amp; Highlights</string>
     <string name="sync_item_books">Book Files &amp; Covers</string>
     <string name="sync_conflict_policy_title">Conflict Resolution</string>

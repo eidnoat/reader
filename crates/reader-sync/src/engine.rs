@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use reader_model::{
-    compute_file_sha256, Book, BookFormat, BookNote, BookProgress, ConflictPolicy, ReaderError,
-    ReaderResult, ReadingStatus, SyncResult, WebDavConfig, WebDavEntry,
+    compute_file_sha256, Book, BookFormat, BookNote, BookProgress, ConflictPolicy, NoteType,
+    ReaderError, ReaderResult, ReadingStatus, ShelfState, SyncResult, WebDavConfig, WebDavEntry,
 };
 use reader_storage::{LibraryQuery, Storage};
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,8 @@ use crate::client::WebDavClient;
 pub struct RemoteIndex {
     #[serde(default)]
     pub books: Vec<IndexEntry>,
+    #[serde(default)]
+    pub shelf: Option<ShelfState>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -482,10 +484,12 @@ pub fn sync_all(
                     }
                     continue;
                 }
-                index.books.push(entry_from_book(&local, false, None));
-                remote_pos.insert(id.clone(), index.books.len() - 1);
-                index_dirty = true;
-                out.result.metadata_updated += 1;
+                if cfg.sync_shelf || cfg.sync_books {
+                    index.books.push(entry_from_book(&local, false, None));
+                    remote_pos.insert(id.clone(), index.books.len() - 1);
+                    index_dirty = true;
+                    out.result.metadata_updated += 1;
+                }
             }
             Some(&pos) => {
                 let remote = index.books[pos].clone();
@@ -550,25 +554,33 @@ pub fn sync_all(
                 let mut became_deleted = false;
 
                 if local.meta_updated_at > remote.meta_updated_at {
-                    updated.title = local.title.clone();
-                    updated.author = local.author.clone();
-                    updated.language = local.language.clone();
-                    updated.page_count = local.page_count;
-                    updated.deleted_at = None;
-                    updated.meta_updated_at = local.meta_updated_at;
-                    remote_changed = true;
+                    if cfg.sync_shelf {
+                        updated.title = local.title.clone();
+                        updated.author = local.author.clone();
+                        updated.language = local.language.clone();
+                        updated.page_count = local.page_count;
+                        updated.deleted_at = None;
+                        updated.meta_updated_at = local.meta_updated_at;
+                        remote_changed = true;
+                    } else if cfg.sync_books && remote.deleted_at.is_some() {
+                        updated.deleted_at = None;
+                        updated.meta_updated_at = local.meta_updated_at;
+                        remote_changed = true;
+                    }
                 } else if local.meta_updated_at < remote.meta_updated_at {
                     if remote.deleted_at.is_some() {
-                        cleanup_local_book_files(storage, data_dir, &b);
-                        b.deleted_at = remote.deleted_at;
-                        b.meta_updated_at = remote.meta_updated_at;
-                        b.has_file_on_remote = false;
-                        b.local_path = None;
-                        b.cover_path = None;
-                        became_deleted = true;
-                        local_changed = true;
-                        out.result.books_deleted += 1;
-                    } else {
+                        if cfg.sync_shelf || cfg.sync_books {
+                            cleanup_local_book_files(storage, data_dir, &b);
+                            b.deleted_at = remote.deleted_at;
+                            b.meta_updated_at = remote.meta_updated_at;
+                            b.has_file_on_remote = false;
+                            b.local_path = None;
+                            b.cover_path = None;
+                            became_deleted = true;
+                            local_changed = true;
+                            out.result.books_deleted += 1;
+                        }
+                    } else if cfg.sync_shelf {
                         b.title = remote.title.clone();
                         b.author = remote.author.clone();
                         b.language = remote.language.clone();
@@ -579,16 +591,18 @@ pub fn sync_all(
                 }
 
                 if !became_deleted {
-                    if local.status_updated_at > remote.status_updated_at {
-                        updated.reading_status = local.reading_status;
-                        updated.group_name = local.group_name.clone();
-                        updated.status_updated_at = local.status_updated_at;
-                        remote_changed = true;
-                    } else if local.status_updated_at < remote.status_updated_at {
-                        b.reading_status = remote.reading_status;
-                        b.group_name = remote.group_name.clone();
-                        b.status_updated_at = remote.status_updated_at;
-                        local_changed = true;
+                    if cfg.sync_shelf {
+                        if local.status_updated_at > remote.status_updated_at {
+                            updated.reading_status = local.reading_status;
+                            updated.group_name = local.group_name.clone();
+                            updated.status_updated_at = local.status_updated_at;
+                            remote_changed = true;
+                        } else if local.status_updated_at < remote.status_updated_at {
+                            b.reading_status = remote.reading_status;
+                            b.group_name = remote.group_name.clone();
+                            b.status_updated_at = remote.status_updated_at;
+                            local_changed = true;
+                        }
                     }
 
                     if remote.has_file != b.has_file_on_remote {
@@ -740,6 +754,21 @@ pub fn sync_all(
         }
     }
 
+    if cfg.sync_shelf {
+        let local_shelf = storage.get_shelf_state()?;
+        let remote_updated = index.shelf.as_ref().map(|s| s.updated_at).unwrap_or(0);
+        if local_shelf.updated_at > remote_updated {
+            index.shelf = Some(local_shelf);
+            index_dirty = true;
+            out.result.metadata_updated += 1;
+        } else if let Some(ref remote_shelf) = index.shelf {
+            if remote_shelf.updated_at > local_shelf.updated_at {
+                storage.save_shelf_state(remote_shelf)?;
+                out.result.metadata_updated += 1;
+            }
+        }
+    }
+
     if index_dirty {
         client.put(&index_path, serde_json::to_vec_pretty(&index)?)?;
     }
@@ -751,7 +780,7 @@ pub fn sync_all(
     // ---- per-book state ----
     for b in local_map.values().filter(|b| b.deleted_at.is_none()) {
         let reset_remote_state = pending_state_resets.contains(&b.book_id);
-        if cfg.sync_progress || cfg.sync_notes {
+        if cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks {
             if let Err(err) = sync_state(
                 storage,
                 cfg,
@@ -903,6 +932,74 @@ fn sync_state(
     )
 }
 
+fn partition_notes(notes: Vec<BookNote>) -> (Vec<BookNote>, Vec<BookNote>) {
+    notes
+        .into_iter()
+        .partition(|n| n.note_type == NoteType::Bookmark)
+}
+
+fn dedupe_active_bookmarks(merged: &mut [BookNote]) -> bool {
+    let mut by_loc: HashMap<(u32, String), Vec<usize>> = HashMap::new();
+    for (i, n) in merged.iter().enumerate() {
+        if n.deleted_at.is_none() && n.note_type == NoteType::Bookmark {
+            by_loc
+                .entry((n.section_index, n.locator.clone()))
+                .or_default()
+                .push(i);
+        }
+    }
+    let mut deduped = false;
+    for indices in by_loc.values() {
+        if indices.len() <= 1 {
+            continue;
+        }
+        let winner_idx = *indices
+            .iter()
+            .max_by(|&&a, &&b| {
+                merged[a]
+                    .updated_at
+                    .cmp(&merged[b].updated_at)
+                    .then_with(|| merged[a].note_id.cmp(&merged[b].note_id))
+            })
+            .expect("non-empty");
+        let winner_updated_at = merged[winner_idx].updated_at;
+        for &idx in indices {
+            if idx != winner_idx {
+                let ts = winner_updated_at.max(merged[idx].updated_at) + 1;
+                merged[idx].deleted_at = Some(ts);
+                merged[idx].updated_at = ts;
+                deduped = true;
+            }
+        }
+    }
+    deduped
+}
+
+fn sync_note_partition(
+    storage: &Storage,
+    local: &[BookNote],
+    remote: &[BookNote],
+    is_bookmarks: bool,
+    downloaded: &mut bool,
+    upload: &mut bool,
+) -> ReaderResult<Vec<BookNote>> {
+    let (mut merged, mut local_changed, mut remote_changed) = merge_notes(local, remote);
+    if is_bookmarks && dedupe_active_bookmarks(&mut merged) {
+        local_changed = true;
+        remote_changed = true;
+    }
+    if local_changed {
+        for n in &merged {
+            storage.upsert_note(n)?;
+        }
+        *downloaded = true;
+    }
+    if remote_changed {
+        *upload = true;
+    }
+    Ok(merged)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_notes(
     storage: &Storage,
@@ -918,21 +1015,42 @@ fn finish_notes(
     reset_remote_state: bool,
     out: &mut SyncOutcome,
 ) -> ReaderResult<()> {
-    let mut notes_for_remote = remote.notes.clone();
-    if cfg.sync_notes {
-        let local = storage.list_notes(&book.book_id, true)?;
-        let (merged, local_changed, remote_changed) = merge_notes(&local, &remote.notes);
-        if local_changed {
-            for n in &merged {
-                storage.upsert_note(n)?;
-            }
-            downloaded = true;
-        }
-        if remote_changed {
-            upload = true;
-        }
-        notes_for_remote = merged;
-    }
+    let (local_bookmarks, local_other) = if cfg.sync_bookmarks || cfg.sync_notes {
+        partition_notes(storage.list_notes(&book.book_id, true)?)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let (remote_bookmarks, remote_other) = partition_notes(remote.notes);
+    let bookmarks_for_remote = if cfg.sync_bookmarks {
+        sync_note_partition(
+            storage,
+            &local_bookmarks,
+            &remote_bookmarks,
+            true,
+            &mut downloaded,
+            &mut upload,
+        )?
+    } else {
+        remote_bookmarks
+    };
+    let other_for_remote = if cfg.sync_notes {
+        sync_note_partition(
+            storage,
+            &local_other,
+            &remote_other,
+            false,
+            &mut downloaded,
+            &mut upload,
+        )?
+    } else {
+        remote_other
+    };
+    let mut notes_for_remote =
+        Vec::with_capacity(bookmarks_for_remote.len() + other_for_remote.len());
+    notes_for_remote.extend(bookmarks_for_remote);
+    notes_for_remote.extend(other_for_remote);
+    notes_for_remote.sort_by(|a, b| a.note_id.cmp(&b.note_id));
+
     if !had_remote && (progress_for_remote.is_some() || !notes_for_remote.is_empty()) {
         upload = true;
     }

@@ -3,8 +3,13 @@ package com.eidnoat.reader.ui.webdav
 import android.content.Context
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.core.SecureCredentialStore
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.reader_ffi.BookSummaryDto
 import uniffi.reader_ffi.SyncOutcomeDto
 import uniffi.reader_ffi.WebDavConfigDto
@@ -31,6 +36,28 @@ object WebDavActions {
         val cfg = runCatching { loadConfig(ctx) }.getOrNull() ?: return null
         if (!cfg.enabled || cfg.serverUrl.isBlank()) return null
         return runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }.getOrNull()
+    }
+
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncRunning = AtomicBoolean(false)
+    private val syncPending = AtomicBoolean(false)
+
+    /** Debounced, coalesced background sync used after local edits (bookmarks, shelf, notes). */
+    fun triggerBackgroundSync(ctx: Context, onSynced: (() -> Unit)? = null) {
+        val appCtx = ctx.applicationContext
+        syncPending.set(true)
+        if (!syncRunning.compareAndSet(false, true)) return
+        backgroundScope.launch {
+            try {
+                while (syncPending.getAndSet(false)) {
+                    delay(500)
+                    syncIfEnabled(appCtx)
+                }
+            } finally {
+                syncRunning.set(false)
+            }
+            onSynced?.invoke()
+        }
     }
 
     suspend fun isCloudSyncEnabled(ctx: Context): Boolean {

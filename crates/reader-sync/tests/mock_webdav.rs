@@ -141,7 +141,9 @@ fn cfg(url: &str, device: &str, policy: ConflictPolicy) -> WebDavConfig {
         password: "p".into(),
         root_path: "/sync".into(),
         sync_progress: true,
+        sync_bookmarks: true,
         sync_notes: true,
+        sync_shelf: true,
         sync_books: true,
         conflict_policy: policy,
         device_id: device.into(),
@@ -525,4 +527,219 @@ fn delete_local_and_cloud_then_reimport_does_not_restore_old_progress() {
     let b_after_offline = a.get_book("bk_reimp").unwrap().unwrap();
     assert_eq!(b_after_offline.progress_fraction, 0.0);
     assert_eq!(b_after_offline.reading_status, ReadingStatus::Unread);
+}
+
+fn note(
+    id: &str,
+    book: &str,
+    ty: reader_model::NoteType,
+    loc: &str,
+    at: i64,
+) -> reader_model::BookNote {
+    reader_model::BookNote {
+        note_id: id.into(),
+        book_id: book.into(),
+        note_type: ty,
+        section_index: 2,
+        locator: loc.into(),
+        quote_text: Some("q".into()),
+        note_text: None,
+        color: "yellow".into(),
+        style: reader_model::HighlightStyle::Highlight,
+        created_at: at,
+        updated_at: at,
+        deleted_at: None,
+    }
+}
+
+#[test]
+fn syncs_bookshelf_group_and_shelf_state() {
+    use reader_model::ShelfState;
+    let url = start_server();
+    let dir_a = tmp("shelf_a");
+    let dir_b = tmp("shelf_b");
+    let file_a = dir_a.join("book.txt");
+    std::fs::write(&file_a, b"hello").unwrap();
+
+    let a = Storage::open_in_memory().unwrap();
+    let b = Storage::open_in_memory().unwrap();
+    let mut bk = book("bk_shelf", file_a.to_str().unwrap());
+    bk.group_name = Some("小说".into());
+    bk.status_updated_at = 300;
+    a.upsert_book(&bk).unwrap();
+    a.save_shelf_state(&ShelfState {
+        selected_group: Some("小说".into()),
+        sort_mode: Some("title_asc".into()),
+        is_grid_view: Some(false),
+        updated_at: 500,
+    })
+    .unwrap();
+
+    let ca = cfg(&url, "A", ConflictPolicy::Silent);
+    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    assert_eq!(
+        b.get_book("bk_shelf")
+            .unwrap()
+            .unwrap()
+            .group_name
+            .as_deref(),
+        Some("小说")
+    );
+    let shelf_b = b.get_shelf_state().unwrap();
+    assert_eq!(shelf_b.selected_group.as_deref(), Some("小说"));
+    assert_eq!(shelf_b.sort_mode.as_deref(), Some("title_asc"));
+    assert_eq!(shelf_b.is_grid_view, Some(false));
+
+    // B changes the group later; A receives it.
+    b.update_book_metadata(
+        "bk_shelf",
+        "Hello",
+        "A",
+        Some("科幻"),
+        ReadingStatus::Unread,
+        9_000,
+    )
+    .unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert_eq!(
+        a.get_book("bk_shelf")
+            .unwrap()
+            .unwrap()
+            .group_name
+            .as_deref(),
+        Some("科幻")
+    );
+
+    // sync_shelf = false leaves local group untouched.
+    let mut ca_off = ca.clone();
+    ca_off.sync_shelf = false;
+    b.update_book_metadata(
+        "bk_shelf",
+        "Hello",
+        "A",
+        Some("历史"),
+        ReadingStatus::Unread,
+        20_000,
+    )
+    .unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    reader_sync::sync_all(&a, &ca_off, &dir_a).unwrap();
+    assert_eq!(
+        a.get_book("bk_shelf")
+            .unwrap()
+            .unwrap()
+            .group_name
+            .as_deref(),
+        Some("科幻")
+    );
+}
+
+#[test]
+fn syncs_bookmarks_independently_and_dedupes_same_location() {
+    use reader_model::NoteType;
+    let url = start_server();
+    let dir_a = tmp("bm_a");
+    let dir_b = tmp("bm_b");
+    let file_a = dir_a.join("book.txt");
+    std::fs::write(&file_a, b"hello").unwrap();
+
+    let a = Storage::open_in_memory().unwrap();
+    let b = Storage::open_in_memory().unwrap();
+    a.upsert_book(&book("bk_bm", file_a.to_str().unwrap()))
+        .unwrap();
+
+    let ca = cfg(&url, "A", ConflictPolicy::Silent);
+    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+
+    // Both devices bookmark the same location with different ids, A also adds a highlight.
+    a.upsert_note(&note("bm_a1", "bk_bm", NoteType::Bookmark, "char:10", 100))
+        .unwrap();
+    a.upsert_note(&note(
+        "hl_a1",
+        "bk_bm",
+        NoteType::Highlight,
+        "range:1:3",
+        100,
+    ))
+    .unwrap();
+    b.upsert_note(&note("bm_b1", "bk_bm", NoteType::Bookmark, "char:10", 200))
+        .unwrap();
+
+    // A syncs with notes disabled: only the bookmark travels.
+    let mut ca_bm_only = ca.clone();
+    ca_bm_only.sync_notes = false;
+    reader_sync::sync_all(&a, &ca_bm_only, &dir_a).unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+
+    for s in [&a, &b] {
+        let active: Vec<_> = s
+            .list_notes("bk_bm", false)
+            .unwrap()
+            .into_iter()
+            .filter(|n| n.note_type == NoteType::Bookmark)
+            .collect();
+        assert_eq!(
+            active.len(),
+            1,
+            "duplicate bookmark must converge: {:?}",
+            s.list_notes("bk_bm", true).unwrap()
+        );
+    }
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    assert_eq!(
+        b.list_notes("bk_bm", false)
+            .unwrap()
+            .iter()
+            .filter(|n| n.note_type == NoteType::Highlight)
+            .count(),
+        1
+    );
+
+    // Bookmark deletion propagates as tombstone.
+    let keep = a
+        .list_notes("bk_bm", false)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.note_type == NoteType::Bookmark)
+        .unwrap();
+    a.soft_delete_note(&keep.note_id, 50_000).unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    assert!(b
+        .list_notes("bk_bm", false)
+        .unwrap()
+        .iter()
+        .all(|n| n.note_type != NoteType::Bookmark));
+
+    // sync_bookmarks = false leaves bookmarks local.
+    let mut cb_off = cb.clone();
+    cb_off.sync_bookmarks = false;
+    b.upsert_note(&note(
+        "bm_b2",
+        "bk_bm",
+        NoteType::Bookmark,
+        "char:99",
+        60_000,
+    ))
+    .unwrap();
+    reader_sync::sync_all(&b, &cb_off, &dir_b).unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert!(a
+        .list_notes("bk_bm", false)
+        .unwrap()
+        .iter()
+        .all(|n| n.note_id != "bm_b2"));
+}
+
+#[test]
+fn legacy_webdav_config_defaults_new_sync_flags_to_true() {
+    let json = r#"{"enabled":true,"serverUrl":"u","username":"x","password":"","rootPath":"/","syncProgress":true,"syncNotes":false,"syncBooks":true,"conflictPolicy":"silent","deviceId":""}"#;
+    let c: WebDavConfig = serde_json::from_str(json).unwrap();
+    assert!(c.sync_bookmarks && c.sync_shelf && !c.sync_notes);
 }

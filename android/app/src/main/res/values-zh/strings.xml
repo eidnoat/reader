@@ -303,6 +303,8 @@
     <string name="sync_root_path_label">同步根目录 (将创建 &lt;根目录&gt;/Reader)</string>
     <string name="sync_content_title">同步内容</string>
     <string name="sync_item_progress">阅读进度</string>
+    <string name="sync_item_bookmarks">书签</string>
+    <string name="sync_item_shelf">书架信息</string>
     <string name="sync_item_notes">笔记与高亮</string>
     <string name="sync_item_books">书籍文件与封面</string>
     <string name="sync_conflict_policy_title">进度冲突策略</string>
