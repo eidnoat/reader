@@ -224,6 +224,33 @@ class ViewSettingsStateTest {
     }
 
     @Test
+    fun wholeBookPageTotalStaysInvariantAcrossChapterSwitchesWithVaryingRenderedPages() {
+        val weights = listOf(600L, 18_000L, 18_000L, 36_000L) // Fixed virtual pages: 1 + 10 + 10 + 20 = 41
+        val cover = estimateWholeBookPagination(weights, emptyMap(), 0, 1, 1)
+        val ch1Start = estimateWholeBookPagination(weights, mapOf(0 to 1, 1 to 18), 1, 1, 18)
+        val ch1End = estimateWholeBookPagination(weights, mapOf(0 to 1, 1 to 18), 1, 18, 18)
+        val ch2Start = estimateWholeBookPagination(weights, mapOf(0 to 1, 1 to 18, 2 to 4), 2, 1, 4)
+        val ch2End = estimateWholeBookPagination(weights, mapOf(0 to 1, 1 to 18, 2 to 4), 2, 4, 4)
+        val ch3End = estimateWholeBookPagination(weights, mapOf(0 to 1, 1 to 18, 2 to 4, 3 to 35), 3, 35, 35)
+
+        assertEquals(41, cover.pageTotal)
+        assertEquals(41, ch1Start.pageTotal)
+        assertEquals(41, ch1End.pageTotal)
+        assertEquals(41, ch2Start.pageTotal)
+        assertEquals(41, ch2End.pageTotal)
+        assertEquals(41, ch3End.pageTotal)
+
+        // Monotonic page progression across chapter boundaries
+        assertEquals(1, cover.pageCurrent)
+        assertEquals(2, ch1Start.pageCurrent)
+        assertEquals(11, ch1End.pageCurrent)
+        assertEquals(12, ch2Start.pageCurrent)
+        assertEquals(21, ch2End.pageCurrent)
+        assertEquals(41, ch3End.pageCurrent)
+        assertEquals(1.0, ch3End.overallFraction, 1e-6)
+    }
+
+    @Test
     fun positionsSelectionPillAboveOrBelowAndClampsToViewportEdges() {
         // Normal middle selection: placed centered above selection
         val (xMid, yMid) = computeSelectionPillOffset(

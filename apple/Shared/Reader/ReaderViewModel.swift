@@ -344,8 +344,8 @@ final class ReaderViewModel: ObservableObject {
             sectionWeights: sectionWeights,
             observedSectionPages: observedSectionPages,
             currentSection: nextSec,
-            chapterPageCurrent: estPageInNext,
-            chapterPageTotal: estPagesForNext
+            chapterPageCurrent: dir < 0 ? max(estPageInNext, 2) : 1,
+            chapterPageTotal: dir < 0 ? max(estPagesForNext, 2) : max(estPagesForNext, 1)
         )
         sectionIndex = nextSec
         pendingWebAnchor = dir < 0 ? "__LAST__" : "char:0"

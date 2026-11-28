@@ -103,31 +103,12 @@ func findCurrentTocIndex(
 
 private func estimateSectionPageCounts(
     sectionWeights: [Int64],
-    observedSectionPages: [Int: Int],
     defaultBytesPerPage: Double
 ) -> [Int] {
     guard !sectionWeights.isEmpty else { return [] }
-    let validObserved = observedSectionPages.filter { idx, pages in
-        idx >= 0 && idx < sectionWeights.count && pages > 0
-    }
-    let multiPage = validObserved.filter { $0.value >= 2 }
-    let nonTiny = validObserved.filter { Double(sectionWeights[$0.key]) >= defaultBytesPerPage }
-    let calibrationSource = !multiPage.isEmpty ? multiPage : nonTiny
-
-    let bytesPerPage: Double
-    if !calibrationSource.isEmpty {
-        let totalW = calibrationSource.reduce(0.0) { $0 + Double(max(Int64(1), sectionWeights[$1.key])) }
-        let totalP = max(1.0, calibrationSource.reduce(0.0) { $0 + Double($1.value) })
-        bytesPerPage = max(200.0, totalW / totalP)
-    } else {
-        bytesPerPage = max(200.0, defaultBytesPerPage)
-    }
-
-    return sectionWeights.indices.map { idx in
-        if let observed = observedSectionPages[idx] {
-            return max(1, observed)
-        }
-        return max(1, Int((Double(max(Int64(1), sectionWeights[idx])) / bytesPerPage).rounded()))
+    let bytesPerPage = max(200.0, defaultBytesPerPage)
+    return sectionWeights.map { weight in
+        max(1, Int((Double(max(Int64(1), weight)) / bytesPerPage).rounded()))
     }
 }
 
@@ -139,9 +120,10 @@ func estimateWholeBookPagination(
     chapterPageTotal: Int,
     defaultBytesPerPage: Double = 1800.0
 ) -> WholeBookPagination {
+    _ = observedSectionPages
     let curTot = max(1, chapterPageTotal)
     let curPage = min(max(1, chapterPageCurrent), curTot)
-    if sectionWeights.isEmpty {
+    if sectionWeights.count <= 1 {
         let frac = curTot <= 1 ? 0.0 : min(1.0, max(0.0, Double(curPage - 1) / Double(curTot - 1)))
         return WholeBookPagination(
             pageCurrent: curPage,
@@ -151,15 +133,21 @@ func estimateWholeBookPagination(
         )
     }
     let sec = min(max(0, currentSection), sectionWeights.count - 1)
-    var merged = observedSectionPages
-    merged[sec] = curTot
     let estPages = estimateSectionPageCounts(
         sectionWeights: sectionWeights,
-        observedSectionPages: merged,
         defaultBytesPerPage: defaultBytesPerPage
     )
+    let secVirtualPages = max(1, estPages[sec])
+    let localVirtualPage: Int
+    if secVirtualPages <= 1 || curTot <= 1 {
+        localVirtualPage = 1
+    } else {
+        let ratio = Double(curPage - 1) / Double(curTot - 1)
+        let offset = min(secVirtualPages - 1, max(0, Int((ratio * Double(secVirtualPages - 1)).rounded())))
+        localVirtualPage = 1 + offset
+    }
     let pagesBefore = (0..<sec).reduce(0) { $0 + estPages[$1] }
-    let bookCurrent = max(1, pagesBefore + curPage)
+    let bookCurrent = max(1, pagesBefore + localVirtualPage)
     let bookTotal = max(bookCurrent, estPages.reduce(0, +))
     let remaining = max(0, bookTotal - bookCurrent)
     let overallFrac = bookTotal <= 1 ? 0.0 : min(1.0, max(0.0, Double(bookCurrent - 1) / Double(bookTotal - 1)))
@@ -177,11 +165,11 @@ func mapOverallFractionToSection(
     targetFraction: Double,
     defaultBytesPerPage: Double = 1800.0
 ) -> (sectionIndex: Int, localFraction: Double) {
+    _ = observedSectionPages
     let clamped = min(1.0, max(0.0, targetFraction))
     guard !sectionWeights.isEmpty else { return (0, clamped) }
     let estPages = estimateSectionPageCounts(
         sectionWeights: sectionWeights,
-        observedSectionPages: observedSectionPages,
         defaultBytesPerPage: defaultBytesPerPage
     )
     let totalPages = max(1, estPages.reduce(0, +))

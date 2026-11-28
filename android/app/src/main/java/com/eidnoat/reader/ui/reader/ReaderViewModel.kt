@@ -148,6 +148,11 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         0
                     }
+                    val reopenEst = if (!isPdf && _uiState.value.sectionWeights.isNotEmpty()) {
+                        estimateWholeBookPagination(_uiState.value.sectionWeights, emptyMap(), nextSec, 1, 1)
+                    } else {
+                        null
+                    }
                     _uiState.update {
                         it.copy(
                             isTablet = isTablet,
@@ -158,9 +163,15 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             pdfPageIndex = nextPdfPage,
                             chapterPageCurrent = if (progress == null) 1 else it.chapterPageCurrent,
                             chapterPageTotal = if (progress == null) 1 else it.chapterPageTotal,
-                            pageCurrent = if (isPdf) nextPdfPage + 1 else (progress?.pageCurrent?.toInt() ?: 1),
-                            pageTotal = if (isPdf) pdfTot else (progress?.pageTotal?.toInt() ?: 1),
-                            overallFraction = progress?.fraction ?: 0.0,
+                            pageCurrent = if (isPdf) {
+                                nextPdfPage + 1
+                            } else if (reopenEst != null) {
+                                (progress?.pageCurrent?.toInt() ?: reopenEst.pageCurrent).coerceIn(1, reopenEst.pageTotal)
+                            } else {
+                                progress?.pageCurrent?.toInt() ?: 1
+                            },
+                            pageTotal = if (isPdf) pdfTot else (reopenEst?.pageTotal ?: progress?.pageTotal?.toInt() ?: 1),
+                            overallFraction = progress?.fraction ?: reopenEst?.overallFraction ?: 0.0,
                             currentLocator = anchor ?: "page:$nextPdfPage",
                             pendingWebAnchor = anchor,
                             observedSectionPages = if (progress == null || it.settings != p.settings) emptyMap() else it.observedSectionPages,
@@ -519,8 +530,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             sectionWeights = state.sectionWeights,
             observedSectionPages = state.observedSectionPages,
             currentSection = nextSec,
-            chapterPageCurrent = estPageInNext,
-            chapterPageTotal = estPagesForNext,
+            chapterPageCurrent = if (dir < 0) maxOf(estPageInNext, 2) else 1,
+            chapterPageTotal = if (dir < 0) maxOf(estPagesForNext, 2) else maxOf(estPagesForNext, 1),
         )
         _uiState.update {
             it.copy(

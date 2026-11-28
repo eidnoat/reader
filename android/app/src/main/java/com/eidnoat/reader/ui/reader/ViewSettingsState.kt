@@ -336,33 +336,16 @@ data class WholeBookPagination(
 
 private fun estimateSectionPageCounts(
     sectionWeights: List<Long>,
-    observedSectionPages: Map<Int, Int>,
     defaultBytesPerPage: Double,
 ): List<Int> {
     if (sectionWeights.isEmpty()) return emptyList()
-    val validObserved = observedSectionPages.entries.filter { (idx, pages) ->
-        idx in sectionWeights.indices && pages > 0
-    }
-    val multiPage = validObserved.filter { it.value >= 2 }
-    val nonTiny = validObserved.filter { sectionWeights[it.key] >= defaultBytesPerPage }
-    val calibrationSource = when {
-        multiPage.isNotEmpty() -> multiPage
-        nonTiny.isNotEmpty() -> nonTiny
-        else -> emptyList()
-    }
-    val bytesPerPage = if (calibrationSource.isNotEmpty()) {
-        val totalW = calibrationSource.sumOf { sectionWeights[it.key].coerceAtLeast(1L) }.toDouble()
-        val totalP = calibrationSource.sumOf { it.value }.toDouble().coerceAtLeast(1.0)
-        maxOf(200.0, totalW / totalP)
-    } else {
-        maxOf(200.0, defaultBytesPerPage)
-    }
-    return sectionWeights.indices.map { idx ->
-        observedSectionPages[idx]?.coerceAtLeast(1)
-            ?: round(sectionWeights[idx].coerceAtLeast(1L) / bytesPerPage).toInt().coerceAtLeast(1)
+    val bytesPerPage = maxOf(200.0, defaultBytesPerPage)
+    return sectionWeights.map { weight ->
+        round(weight.coerceAtLeast(1L) / bytesPerPage).toInt().coerceAtLeast(1)
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 fun estimateWholeBookPagination(
     sectionWeights: List<Long>,
     observedSectionPages: Map<Int, Int>,
@@ -373,7 +356,7 @@ fun estimateWholeBookPagination(
 ): WholeBookPagination {
     val curTot = chapterPageTotal.coerceAtLeast(1)
     val curPage = chapterPageCurrent.coerceIn(1, curTot)
-    if (sectionWeights.isEmpty()) {
+    if (sectionWeights.size <= 1) {
         val frac = if (curTot <= 1) 0.0 else ((curPage - 1).toDouble() / (curTot - 1).toDouble()).coerceIn(0.0, 1.0)
         return WholeBookPagination(
             pageCurrent = curPage,
@@ -383,10 +366,16 @@ fun estimateWholeBookPagination(
         )
     }
     val sec = currentSection.coerceIn(0, sectionWeights.lastIndex)
-    val mergedObserved = observedSectionPages + (sec to curTot)
-    val estPages = estimateSectionPageCounts(sectionWeights, mergedObserved, defaultBytesPerPage)
+    val estPages = estimateSectionPageCounts(sectionWeights, defaultBytesPerPage)
+    val secVirtualPages = estPages[sec].coerceAtLeast(1)
+    val localVirtualPage = when {
+        secVirtualPages <= 1 || curTot <= 1 -> 1
+        else -> 1 + round(((curPage - 1).toDouble() / (curTot - 1).toDouble()) * (secVirtualPages - 1))
+            .toInt()
+            .coerceIn(0, secVirtualPages - 1)
+    }
     val pagesBefore = (0 until sec).sumOf { estPages[it] }
-    val bookCurrent = (pagesBefore + curPage).coerceAtLeast(1)
+    val bookCurrent = (pagesBefore + localVirtualPage).coerceAtLeast(1)
     val bookTotal = estPages.sum().coerceAtLeast(bookCurrent)
     val remaining = (bookTotal - bookCurrent).coerceAtLeast(0)
     val overallFrac = if (bookTotal <= 1) {
@@ -402,6 +391,7 @@ fun estimateWholeBookPagination(
     )
 }
 
+@Suppress("UNUSED_PARAMETER")
 fun mapOverallFractionToSection(
     sectionWeights: List<Long>,
     observedSectionPages: Map<Int, Int>,
@@ -410,7 +400,7 @@ fun mapOverallFractionToSection(
 ): Pair<Int, Double> {
     val clamped = targetFraction.coerceIn(0.0, 1.0)
     if (sectionWeights.isEmpty()) return 0 to clamped
-    val estPages = estimateSectionPageCounts(sectionWeights, observedSectionPages, defaultBytesPerPage)
+    val estPages = estimateSectionPageCounts(sectionWeights, defaultBytesPerPage)
     val totalPages = estPages.sum().coerceAtLeast(1)
     if (totalPages <= 1) return 0 to 0.0
     val targetPos = clamped * (totalPages - 1).toDouble()
