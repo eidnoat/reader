@@ -13,6 +13,16 @@ on:
         description: "Space-separated Android ABIs to build"
         required: false
         default: "arm64-v8a"
+      build_debug:
+        description: "Also build debug APK when fixed signing secrets are present"
+        required: false
+        type: boolean
+        default: false
+      force_rust_rebuild:
+        description: "Force Rust checks & FFI rebuild even on exact Cargo cache hit"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -20,122 +30,162 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "4"
 
 jobs:
-  rust-check:
-    name: Rust Format, Clippy & Tests
+  ci:
+    name: CI (Rust & Android Build)
     runs-on: ubuntu-latest
+    env:
+      ANDROID_ABIS: ${{ github.event.inputs.abis || 'arm64-v8a' }}
+      BUILD_DEBUG: ${{ github.event.inputs.build_debug || 'false' }}
+      FORCE_RUST_REBUILD: ${{ github.event.inputs.force_rust_rebuild || 'false' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Ensure base packages & Rust toolchain
+      - name: Ensure base packages, JDK 17, Rust & compute cache keys
+        id: env_setup
         run: |
           set -euo pipefail
           SUDO=""
           if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
             SUDO="sudo"
           fi
-          if ! command -v curl >/dev/null 2>&1 || ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1; then
-            $SUDO apt-get update
-            $SUDO apt-get install -y --no-install-recommends curl ca-certificates git build-essential pkg-config
+
+          NEED_APT=false
+          for bin in curl unzip tar xz git cc pkg-config python3; do
+            if ! command -v "$bin" >/dev/null 2>&1; then
+              NEED_APT=true
+              break
+            fi
+          done
+          if ! find /usr/lib/jvm -maxdepth 3 -path '*17*/bin/javac' 2>/dev/null | grep -q .; then
+            if ! javac -version 2>&1 | grep -q " 17\."; then
+              NEED_APT=true
+            fi
           fi
+          if [ "$NEED_APT" = "true" ]; then
+            export DEBIAN_FRONTEND=noninteractive
+            $SUDO apt-get update
+            $SUDO apt-get install -y --no-install-recommends \
+              curl unzip tar xz-utils ca-certificates git build-essential pkg-config python3 openjdk-17-jdk-headless
+          fi
+
           export PATH="$HOME/.cargo/bin:$PATH"
           if ! command -v rustup >/dev/null 2>&1; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
           fi
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          rustup default stable
           rustc --version
           cargo --version
 
-      - name: Cache Cargo registry and target
-        uses: actions/cache@v3
-        continue-on-error: true
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: rust-${{ runner.machine }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
-          restore-keys: |
-            rust-${{ runner.machine }}-
-
-      - name: Check formatting
-        run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
-          cargo fmt --all -- --check
-
-      - name: Run Clippy
-        run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
-          cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Run workspace unit & integration tests
-        run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
-          cargo test --workspace
-
-  android-build:
-    name: Android Rust + Compose Build
-    runs-on: ubuntu-latest
-    needs: [rust-check]
-    env:
-      ANDROID_ABIS: ${{ github.event.inputs.abis || 'arm64-v8a' }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Cache Cargo, NDK, SDK, Gradle & PDFium binaries
-        uses: actions/cache@v3
-        continue-on-error: true
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cargo/bin/cargo-ndk
-            ~/.android-sdk
-            ~/.gradle-dist
-            ~/.gradle/caches
-            target
-            android/app/src/main/jniLibs
-          key: android-${{ runner.machine }}-${{ hashFiles('Cargo.lock', 'android/gradle/libs.versions.toml', 'scripts/fetch-pdfium-android.sh') }}
-          restore-keys: |
-            android-${{ runner.machine }}-
-
-      - name: Install JDK 17, system tools, Rust Android targets & cargo-ndk
-        run: |
-          set -euo pipefail
-          SUDO=""
-          if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
-            SUDO="sudo"
-          fi
-          export DEBIAN_FRONTEND=noninteractive
-          $SUDO apt-get update
-          $SUDO apt-get install -y --no-install-recommends \
-            curl unzip tar xz-utils ca-certificates git build-essential pkg-config python3 openjdk-17-jdk-headless
-
-          export PATH="$HOME/.cargo/bin:$PATH"
-          if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
-          fi
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          INSTALLED_TARGETS="$(rustup target list --installed || true)"
           for abi in $ANDROID_ABIS; do
             case "$abi" in
-              arm64-v8a) rustup target add aarch64-linux-android ;;
-              armeabi-v7a) rustup target add armv7-linux-androideabi ;;
-              x86_64) rustup target add x86_64-linux-android ;;
+              arm64-v8a) TARGET="aarch64-linux-android" ;;
+              armeabi-v7a) TARGET="armv7-linux-androideabi" ;;
+              x86_64) TARGET="x86_64-linux-android" ;;
+              *)
+                echo "Unsupported ABI: $abi" >&2
+                exit 2
+                ;;
             esac
+            if ! printf '%s\n' "$INSTALLED_TARGETS" | grep -qx "$TARGET"; then
+              rustup target add "$TARGET"
+              INSTALLED_TARGETS="${INSTALLED_TARGETS}"$'\n'"${TARGET}"
+            fi
           done
+
+          git config --global --add safe.directory "$PWD" 2>/dev/null || true
+          ARCH="$(uname -m)"
+          RUSTC_VER="$(rustc -vV | sha256sum | cut -c1-12)"
+          ABIS_KEY="$(printf '%s' "$ANDROID_ABIS" | tr ' ' '_')"
+          RUST_HASH="$(git ls-files -z Cargo.toml Cargo.lock rust-toolchain.toml crates scripts/build-android-rust.sh | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)"
+          GRADLE_DEPS_HASH="$(git ls-files -z android/gradle/libs.versions.toml android/build.gradle.kts android/app/build.gradle.kts android/gradle.properties | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)"
+          ANDROID_SRC_HASH="$(git ls-files -z android/app/src android/app/proguard-rules.pro android/app/build.gradle.kts android/gradle/libs.versions.toml android/gradle.properties | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)"
+
+          {
+            echo "arch=$ARCH"
+            echo "rustc_ver=$RUSTC_VER"
+            echo "abis_key=$ABIS_KEY"
+            echo "rust_hash=$RUST_HASH"
+            echo "gradle_deps_hash=$GRADLE_DEPS_HASH"
+            echo "android_src_hash=$ANDROID_SRC_HASH"
+          } >> "$GITHUB_OUTPUT"
+
+          mkdir -p \
+            "$HOME/.cargo/registry/cache" \
+            "$HOME/.cargo/registry/index" \
+            "$HOME/.cargo/registry/src" \
+            "$HOME/.cargo/git/db" \
+            "$HOME/.reader-ffi-cache" \
+            "$HOME/.pdfium-cache" \
+            "$HOME/.gradle/caches/modules-2" \
+            "$HOME/.gradle/caches/8.13" \
+            "$HOME/.gradle/caches/build-cache-1"
+
+      - name: Cache static Android SDK, NDK, Gradle & PDFium tools
+        id: toolchain_cache
+        uses: actions/cache@v3
+        continue-on-error: true
+        with:
+          path: |
+            ~/.android-sdk
+            ~/.gradle-dist
+            ~/.cargo/bin/cargo-ndk
+            ~/.pdfium-cache
+          key: toolchain-v3-${{ steps.env_setup.outputs.arch }}-${{ steps.env_setup.outputs.abis_key }}-ndk27d-sdk35-gradle813-${{ hashFiles('scripts/fetch-pdfium-android.sh') }}
+
+      - name: Cache Cargo registry, target & Rust FFI outputs
+        id: cargo_cache
+        uses: actions/cache@v3
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/registry/src
+            ~/.cargo/git/db
+            target
+            ~/.reader-ffi-cache
+          key: cargo-v3-${{ steps.env_setup.outputs.arch }}-${{ steps.env_setup.outputs.rustc_ver }}-${{ steps.env_setup.outputs.abis_key }}-${{ steps.env_setup.outputs.rust_hash }}
+          restore-keys: |
+            cargo-v3-${{ steps.env_setup.outputs.arch }}-${{ steps.env_setup.outputs.rustc_ver }}-${{ steps.env_setup.outputs.abis_key }}-
+            cargo-v3-${{ steps.env_setup.outputs.arch }}-${{ steps.env_setup.outputs.rustc_ver }}-
+
+      - name: Cache Gradle dependencies
+        id: gradle_deps_cache
+        uses: actions/cache@v3
+        continue-on-error: true
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/8.13
+          key: gradle-deps-v3-${{ steps.env_setup.outputs.arch }}-${{ steps.env_setup.outputs.gradle_deps_hash }}
+          restore-keys: |
+            gradle-deps-v3-${{ steps.env_setup.outputs.arch }}-
+
+      - name: Cache Gradle task build cache
+        id: gradle_build_cache
+        uses: actions/cache@v3
+        continue-on-error: true
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-v3-${{ steps.env_setup.outputs.arch }}-${{ steps.env_setup.outputs.gradle_deps_hash }}-${{ steps.env_setup.outputs.android_src_hash }}
+          restore-keys: |
+            gradle-build-v3-${{ steps.env_setup.outputs.arch }}-${{ steps.env_setup.outputs.gradle_deps_hash }}-
+            gradle-build-v3-${{ steps.env_setup.outputs.arch }}-
+
+      - name: Setup Android SDK, NDK r27d, Gradle 8.13 & cargo-ndk
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
           if ! command -v cargo-ndk >/dev/null 2>&1; then
             cargo install cargo-ndk --locked
           fi
-          java -version
-          cargo ndk --version
 
-      - name: Setup Android SDK, NDK r27d & Gradle 8.13 (x86_64 or native aarch64)
-        run: |
-          set -euo pipefail
           HOST_ARCH="$(uname -m)"
           echo "Runner host arch: $HOST_ARCH"
 
@@ -149,24 +199,27 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
 
           SDK_ROOT="${ANDROID_HOME:-$HOME/.android-sdk}"
-          if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            mkdir -p "$SDK_ROOT/cmdline-tools"
-            TMP_ZIP="$(mktemp /tmp/cmdline-tools-XXXX.zip)"
-            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
-            unzip -q "$TMP_ZIP" -d "$SDK_ROOT/cmdline-tools"
-            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
-            rm -f "$TMP_ZIP"
-          fi
-          export ANDROID_HOME="$SDK_ROOT"
-          export ANDROID_SDK_ROOT="$SDK_ROOT"
-          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
-          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
-
           NDK_DIR="$SDK_ROOT/ndk/27.3.13750724"
           GRADLE_EXTRA_ARGS=""
 
+          ensure_sdkmanager() {
+            if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+              mkdir -p "$SDK_ROOT/cmdline-tools"
+              TMP_ZIP="$(mktemp /tmp/cmdline-tools-XXXX.zip)"
+              curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+              unzip -q "$TMP_ZIP" -d "$SDK_ROOT/cmdline-tools"
+              mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+              rm -f "$TMP_ZIP"
+            fi
+          }
+
+          if [ ! -d "$SDK_ROOT/platforms/android-35" ] || [ ! -d "$SDK_ROOT/build-tools/35.0.0" ]; then
+            ensure_sdkmanager
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+
           if [ "$HOST_ARCH" = "aarch64" ]; then
-            # Replace x86_64 native binaries inside build-tools/35.0.0 with static aarch64 binaries
             if ! "$SDK_ROOT/build-tools/35.0.0/aapt2" version >/dev/null 2>&1; then
               TMP_BT="$(mktemp -d /tmp/sdk-tools-arm64-XXXX)"
               curl -fsSL "https://github.com/lzhiyong/android-sdk-tools/releases/download/35.0.2/android-sdk-tools-static-aarch64.zip" -o "$TMP_BT/tools.zip"
@@ -194,7 +247,11 @@ jobs:
             fi
             "$PREBUILT_DIR/linux-x86_64/bin/clang" --version
           else
-            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "ndk;27.3.13750724"
+            if [ ! -d "$NDK_DIR/toolchains/llvm/prebuilt" ]; then
+              ensure_sdkmanager
+              yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+              "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "ndk;27.3.13750724"
+            fi
           fi
 
           GRADLE_DIR="$HOME/.gradle-dist/gradle-8.13"
@@ -218,13 +275,58 @@ jobs:
           echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - name: Fetch PDFium Android shared libraries
-        run: ./scripts/fetch-pdfium-android.sh
+          java -version
+          cargo ndk --version
 
-      - name: Build Rust FFI libraries and generate UniFFI Kotlin bindings
+      - name: Fetch PDFium Android shared libraries
+        run: PDFIUM_CACHE_DIR="$HOME/.pdfium-cache" ./scripts/fetch-pdfium-android.sh
+
+      - name: Rust format, Clippy, tests & FFI build
         env:
+          CARGO_CACHE_HIT: ${{ steps.cargo_cache.outputs.cache-hit }}
+          EXPECTED_RUST_HASH: ${{ steps.env_setup.outputs.rust_hash }}
           CARGO_PROFILE: release
-        run: ./scripts/build-android-rust.sh
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+
+          FFI_CACHE="$HOME/.reader-ffi-cache"
+          CAN_RESTORE=false
+          if [ "$CARGO_CACHE_HIT" = "true" ] && [ "$FORCE_RUST_REBUILD" != "true" ] && [ -f "$FFI_CACHE/verified.stamp" ]; then
+            if [ "$(cat "$FFI_CACHE/verified.stamp")" = "$EXPECTED_RUST_HASH" ] && [ -s "$FFI_CACHE/uniffi/reader_ffi/reader_ffi.kt" ]; then
+              CAN_RESTORE=true
+              for abi in $ANDROID_ABIS; do
+                if [ ! -s "$FFI_CACHE/jniLibs/$abi/libreader_ffi.so" ]; then
+                  CAN_RESTORE=false
+                  break
+                fi
+              done
+            fi
+          fi
+
+          if [ "$CAN_RESTORE" = "true" ]; then
+            echo "Exact Cargo & FFI cache hit ($EXPECTED_RUST_HASH); restoring verified libreader_ffi.so & UniFFI bindings."
+            for abi in $ANDROID_ABIS; do
+              mkdir -p "android/app/src/main/jniLibs/$abi"
+              cp -p "$FFI_CACHE/jniLibs/$abi/libreader_ffi.so" "android/app/src/main/jniLibs/$abi/libreader_ffi.so"
+            done
+            rm -rf android/app/src/main/java/uniffi
+            mkdir -p android/app/src/main/java/uniffi
+            cp -Rp "$FFI_CACHE/uniffi/." android/app/src/main/java/uniffi/
+          else
+            cargo clippy --workspace --all-targets -- -D warnings
+            cargo test --workspace
+            ./scripts/build-android-rust.sh
+
+            rm -rf "$FFI_CACHE"
+            mkdir -p "$FFI_CACHE/uniffi"
+            for abi in $ANDROID_ABIS; do
+              mkdir -p "$FFI_CACHE/jniLibs/$abi"
+              cp -p "android/app/src/main/jniLibs/$abi/libreader_ffi.so" "$FFI_CACHE/jniLibs/$abi/libreader_ffi.so"
+            done
+            cp -Rp android/app/src/main/java/uniffi/. "$FFI_CACHE/uniffi/"
+            printf '%s\n' "$EXPECTED_RUST_HASH" > "$FFI_CACHE/verified.stamp"
+          fi
 
       - name: Build, test, lint and verify Android APK(s)
         env:
@@ -242,22 +344,44 @@ jobs:
             read -r -a EXTRA_ARGS <<< "$GRADLE_EXTRA_ARGS"
           fi
 
+          cleanup_locks() {
+            find "$HOME/.gradle/caches" -name '*.lock' -delete 2>/dev/null || true
+          }
+          trap cleanup_locks EXIT
+
           if [ -n "${READER_KEYSTORE_BASE64:-}" ]; then
             KS_FILE="${RUNNER_TEMP:-/tmp}/reader.keystore"
             printf '%s' "$READER_KEYSTORE_BASE64" | base64 -d > "$KS_FILE"
             chmod 600 "$KS_FILE"
             export READER_KEYSTORE_PATH="$KS_FILE"
 
-            gradle --no-daemon -p android "${EXTRA_ARGS[@]}" testDebugUnitTest assembleDebug assembleRelease
-            gradle --no-daemon -p android "${EXTRA_ARGS[@]}" lintDebug || { grep -E "Error:|Warning:" -A2 android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt | grep -B1 -A2 "Error:" | head -80; exit 1; }
+            GRADLE_TASKS=(testDebugUnitTest lintDebug assembleRelease)
+            if [ "$BUILD_DEBUG" = "true" ]; then
+              GRADLE_TASKS+=(assembleDebug)
+            fi
 
-            DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+            if ! gradle --no-daemon --build-cache -p android "${EXTRA_ARGS[@]}" "${GRADLE_TASKS[@]}"; then
+              LINT_TXT="android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
+              if [ -f "$LINT_TXT" ]; then
+                grep -E "Error:|Warning:" -A2 "$LINT_TXT" | grep -B1 -A2 "Error:" | head -80 || true
+              fi
+              exit 1
+            fi
+
             RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
-            apksigner verify --print-certs "$DEBUG_APK"
             apksigner verify --print-certs "$RELEASE_APK"
+            APKS_TO_VERIFY=("$RELEASE_APK")
+            cp "$RELEASE_APK" artifacts_out/reader-release.apk
+
+            if [ "$BUILD_DEBUG" = "true" ]; then
+              DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+              apksigner verify --print-certs "$DEBUG_APK"
+              APKS_TO_VERIFY+=("$DEBUG_APK")
+              cp "$DEBUG_APK" artifacts_out/reader-debug.apk
+            fi
 
             if [ -n "${EXPECTED_CERT_SHA256:-}" ]; then
-              for apk in "$DEBUG_APK" "$RELEASE_APK"; do
+              for apk in "${APKS_TO_VERIFY[@]}"; do
                 ACTUAL="$(apksigner verify --print-certs "$apk" | awk '/Signer #1 certificate SHA-256 digest:/ {print toupper($NF)}' | head -n1)"
                 echo "APK $apk SHA-256: $ACTUAL"
                 if [ "$ACTUAL" != "$(printf '%s' "$EXPECTED_CERT_SHA256" | tr '[:lower:]' '[:upper:]')" ]; then
@@ -266,12 +390,15 @@ jobs:
                 fi
               done
             fi
-            cp "$DEBUG_APK" artifacts_out/reader-debug.apk
-            cp "$RELEASE_APK" artifacts_out/reader-release.apk
           else
             echo "::warning::Fixed signing secrets (READER_KEYSTORE_BASE64, READER_KEYSTORE_PASSWORD, READER_KEY_ALIAS, READER_KEY_PASSWORD) are not yet configured in Forgejo Settings -> Actions -> Secrets; building ephemeral debug APK only. Run ./scripts/init-keystore.sh --print-ci-env locally to configure fixed signing."
-            gradle --no-daemon -p android "${EXTRA_ARGS[@]}" -PallowEphemeralDebugKey=true testDebugUnitTest assembleDebug
-            gradle --no-daemon -p android "${EXTRA_ARGS[@]}" -PallowEphemeralDebugKey=true lintDebug || { grep -E "Error:|Warning:" -A2 android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt | grep -B1 -A2 "Error:" | head -80; exit 1; }
+            if ! gradle --no-daemon --build-cache -p android "${EXTRA_ARGS[@]}" -PallowEphemeralDebugKey=true testDebugUnitTest lintDebug assembleDebug; then
+              LINT_TXT="android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
+              if [ -f "$LINT_TXT" ]; then
+                grep -E "Error:|Warning:" -A2 "$LINT_TXT" | grep -B1 -A2 "Error:" | head -80 || true
+              fi
+              exit 1
+            fi
             cp android/app/build/outputs/apk/debug/app-debug.apk artifacts_out/reader-debug.apk
           fi
 

@@ -16,6 +16,14 @@ cd "$REPO_ROOT"
 
 mkdir -p "$JNI_OUT" "$KT_OUT"
 
+compute_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$@" | sha256sum | awk '{print $1}'
+  else
+    shasum -a 256 "$@" | shasum -a 256 | awk '{print $1}'
+  fi
+}
+
 PROFILE_ARGS=()
 if [[ "$PROFILE" == "release" ]]; then
   PROFILE_ARGS+=(--release)
@@ -44,16 +52,34 @@ if [[ ! -f "$HOST_SO" ]]; then
   exit 1
 fi
 
-echo "Generating UniFFI Kotlin bindings from $HOST_SO ..."
-rm -rf "$KT_OUT/uniffi"
-cargo run --features bindgen-cli -p reader-ffi --bin uniffi-bindgen -- \
-  generate --config "$REPO_ROOT/crates/reader-ffi/uniffi.toml" \
-  --no-format --library "$HOST_SO" --language kotlin --out-dir "$KT_OUT"
-
 GENERATED_KT="$KT_OUT/uniffi/reader_ffi/reader_ffi.kt"
-if [[ ! -s "$GENERATED_KT" ]]; then
-  echo "Error: UniFFI did not generate expected Kotlin bindings at $GENERATED_KT" >&2
-  exit 1
+STAMP_FILE="$KT_OUT/uniffi/.bindgen.sha256"
+CUR_STAMP="$(compute_sha256 "$HOST_SO" "$REPO_ROOT/crates/reader-ffi/uniffi.toml")"
+
+if [[ -s "$GENERATED_KT" && -f "$STAMP_FILE" && "$(cat "$STAMP_FILE")" == "$CUR_STAMP" ]]; then
+  echo "UniFFI bindings up to date (stamp match); skipping uniffi-bindgen."
+else
+  echo "Generating UniFFI Kotlin bindings from $HOST_SO ..."
+  TMP_KT="$(mktemp -d)"
+  trap 'rm -rf "$TMP_KT"' EXIT
+  cargo run --features bindgen-cli -p reader-ffi --bin uniffi-bindgen -- \
+    generate --config "$REPO_ROOT/crates/reader-ffi/uniffi.toml" \
+    --no-format --library "$HOST_SO" --language kotlin --out-dir "$TMP_KT"
+
+  TMP_GENERATED="$TMP_KT/uniffi/reader_ffi/reader_ffi.kt"
+  if [[ ! -s "$TMP_GENERATED" ]]; then
+    echo "Error: UniFFI did not generate expected Kotlin bindings at $TMP_GENERATED" >&2
+    exit 1
+  fi
+
+  if [[ -d "$KT_OUT/uniffi" ]] && diff -rq -x '.bindgen.sha256' "$TMP_KT/uniffi" "$KT_OUT/uniffi" >/dev/null 2>&1; then
+    echo "UniFFI Kotlin bindings unchanged; preserving existing mtime."
+  else
+    rm -rf "$KT_OUT/uniffi"
+    mkdir -p "$KT_OUT/uniffi"
+    cp -R "$TMP_KT/uniffi/." "$KT_OUT/uniffi/"
+  fi
+  printf '%s\n' "$CUR_STAMP" > "$STAMP_FILE"
 fi
 
 echo "Rust Android build and UniFFI binding generation complete."

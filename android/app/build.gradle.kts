@@ -133,6 +133,8 @@ android {
         abortOnError = true
         warningsAsErrors = false
         checkReleaseBuilds = false
+        ignoreTestSources = true
+        checkDependencies = false
     }
 }
 

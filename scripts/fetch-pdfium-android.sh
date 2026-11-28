@@ -6,6 +6,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 PDFIUM_TAG="${PDFIUM_RELEASE_TAG:-chromium/8179}"
 ABIS="${ANDROID_ABIS:-arm64-v8a armeabi-v7a x86_64}"
+CACHE_DIR="${PDFIUM_CACHE_DIR:-}"
 FORCE=false
 
 for arg in "$@"; do
@@ -42,6 +43,15 @@ for abi in $ABIS; do
     echo "PDFium already present for $abi: $DEST_FILE"
     continue
   fi
+  if [[ -n "$CACHE_DIR" && "$FORCE" != "true" ]]; then
+    CACHED_FILE="$CACHE_DIR/$TAG_URL_ENCODED/$abi/libpdfium.so"
+    if [[ -f "$CACHED_FILE" ]]; then
+      mkdir -p "$DEST_DIR"
+      cp -p "$CACHED_FILE" "$DEST_FILE"
+      echo "Restored cached PDFium ($PDFIUM_TAG) for $abi: $DEST_FILE ($(wc -c < "$DEST_FILE") bytes)"
+      continue
+    fi
+  fi
   ASSET="$(abi_to_asset "$abi")"
   URL="https://github.com/bblanchon/pdfium-binaries/releases/download/${TAG_URL_ENCODED}/${ASSET}"
   echo "Downloading PDFium ($PDFIUM_TAG) for $abi from $URL ..."
@@ -56,5 +66,9 @@ for abi in $ABIS; do
     exit 1
   fi
   cp "$FOUND_SO" "$DEST_FILE"
+  if [[ -n "$CACHE_DIR" ]]; then
+    mkdir -p "$CACHE_DIR/$TAG_URL_ENCODED/$abi"
+    cp -p "$DEST_FILE" "$CACHE_DIR/$TAG_URL_ENCODED/$abi/libpdfium.so"
+  fi
   echo "Installed $DEST_FILE ($(wc -c < "$DEST_FILE") bytes)"
 done
