@@ -22,6 +22,7 @@
   let stageEl = null;
   let clipEl = null;
   let contentEl = null;
+  let spineEl = null;
   let scrollHintEl = null;
   let currentCfg = null;
   let pageIndex = 0;
@@ -69,26 +70,51 @@
   let lastTtsNormIdx = 0;
   let lastTouchEndMs = 0;
   let lastWheelFlipMs = 0;
+  let lastAppliedConfigStr = "";
+  let macDragActive = false;
+  let macDragRawDx = 0;
+  let mouseDownX = 0;
+  let mouseDownY = 0;
+  let hadSelectionAtMouseDown = false;
+  let documentRevealed = false;
+  let revealTimerId = null;
 
   function effectiveAnim() {
     return currentCfg && currentCfg.pageTurnAnimation === "none" ? "none" : "push";
   }
 
-  function setContentTx(tx) {
-    currentContentTx = Math.round(tx);
+  function setContentTx(tx, snap) {
+    const val = snap ? Math.round(tx) : tx;
+    currentContentTx = val;
     if (contentEl) {
-      contentEl.style.transform = "translate3d(" + currentContentTx + "px, 0, 0)";
+      const px = snap ? val : Number(val.toFixed(2));
+      contentEl.style.transform = "translate3d(" + px + "px, 0, 0)";
     }
   }
 
   function revealDocument() {
+    if (revealTimerId !== null) {
+      clearTimeout(revealTimerId);
+      revealTimerId = null;
+    }
+    if (documentRevealed) {
+      if (document.body) document.body.style.opacity = "1";
+      return;
+    }
+    documentRevealed = true;
+    if (document.body) {
+      document.body.style.transition = "opacity 120ms ease-out";
+      document.body.style.opacity = "0";
+    }
     const boot = document.getElementById("reader-boot-style");
     if (boot && boot.parentNode) {
       boot.parentNode.removeChild(boot);
     }
-    if (document.body) {
-      document.body.style.opacity = "1";
-    }
+    requestAnimationFrame(() => {
+      if (document.body) {
+        document.body.style.opacity = "1";
+      }
+    });
   }
 
   function triggerChapterBoundary(dir) {
@@ -135,6 +161,9 @@
       clipEl.appendChild(contentEl);
       stageEl.appendChild(texEl);
       stageEl.appendChild(clipEl);
+      spineEl = document.createElement("div");
+      spineEl.id = "reader-spine";
+      stageEl.appendChild(spineEl);
       document.body.appendChild(stageEl);
     }
     if (!scrollHintEl) {
@@ -653,15 +682,49 @@
 
     let searchRoot = contentEl;
     const blocks = contentEl.querySelectorAll("p, h1, h2, h3, h4, h5, h6, li, blockquote");
-    for (const b of blocks) {
-      const br = b.getBoundingClientRect();
-      if (br.width === 0 && br.height === 0) continue;
-      const inView = isPaginated
-        ? br.right >= minLeft && br.left <= maxRight && br.bottom >= minTop && br.top <= maxBottom
-        : br.bottom >= 8 && br.top < window.innerHeight;
-      if (inView) {
-        searchRoot = b;
-        break;
+    let foundBlock = false;
+    if (isPaginated && blocks.length > 64) {
+      let lo = 0;
+      let hi = blocks.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        let probe = mid;
+        let r = blocks[probe].getBoundingClientRect();
+        while (probe < hi && r.width === 0 && r.height === 0) {
+          probe += 1;
+          r = blocks[probe].getBoundingClientRect();
+        }
+        if (r.width === 0 && r.height === 0) {
+          hi = mid;
+        } else if (r.right < minLeft) {
+          lo = probe + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      for (let i = Math.max(0, lo - 4); i < blocks.length; i++) {
+        const b = blocks[i];
+        const br = b.getBoundingClientRect();
+        if (br.width === 0 && br.height === 0) continue;
+        if (br.right >= minLeft && br.left <= maxRight && br.bottom >= minTop && br.top <= maxBottom) {
+          searchRoot = b;
+          foundBlock = true;
+          break;
+        }
+        if (br.left > maxRight + stridePx) break;
+      }
+    }
+    if (!foundBlock) {
+      for (const b of blocks) {
+        const br = b.getBoundingClientRect();
+        if (br.width === 0 && br.height === 0) continue;
+        const inView = isPaginated
+          ? br.right >= minLeft && br.left <= maxRight && br.bottom >= minTop && br.top <= maxBottom
+          : br.bottom >= 8 && br.top < window.innerHeight;
+        if (inView) {
+          searchRoot = b;
+          break;
+        }
       }
     }
 
@@ -886,10 +949,10 @@
   }
 
   function animateContentTo(fromTx, toTx, durationMs, onDone) {
-    const startTx = Math.round(fromTx);
+    const startTx = fromTx;
     const endTx = Math.round(toTx);
     if (Math.abs(endTx - startTx) <= 1 || durationMs <= 0) {
-      setContentTx(endTx);
+      setContentTx(endTx, true);
       onDone();
       if (pendingRelayout && !isPointerDown && currentCfg) {
         pendingRelayout = false;
@@ -905,7 +968,7 @@
         clearTimeout(animWatchdogId);
         animWatchdogId = null;
       }
-      setContentTx(endTx);
+      setContentTx(endTx, true);
       onDone();
       if (pendingRelayout && !isPointerDown && currentCfg) {
         pendingRelayout = false;
@@ -922,8 +985,8 @@
     const tick = (now) => {
       if (startTs === null) startTs = now;
       const t = Math.max(0, Math.min(1, (now - startTs) / duration));
-      const eased = 1 - Math.pow(1 - t, 3);
-      setContentTx(startTx + (endTx - startTx) * eased);
+      const eased = 1 - Math.pow(1 - t, 3.5);
+      setContentTx(startTx + (endTx - startTx) * eased, false);
       if (t < 1) {
         animRafId = requestAnimationFrame(tick);
       } else {
@@ -1024,7 +1087,10 @@
       contentEl.style.webkitColumnWidth = colWidthPx + "px";
       contentEl.style.columnGap = gapPx + "px";
       contentEl.style.webkitColumnGap = gapPx + "px";
-      setContentTx(0);
+      setContentTx(0, true);
+      if (spineEl) {
+        spineEl.style.display = activeCols === 2 ? "block" : "none";
+      }
 
       document.documentElement.style.setProperty("--reader-col-width", colWidthPx + "px");
       document.documentElement.style.setProperty("--reader-col-height", Math.max(80, exactClipH - 8) + "px");
@@ -1056,6 +1122,9 @@
     } else {
       activeCols = 1;
       contentLeftPx = 0;
+      if (spineEl) {
+        spineEl.style.display = "none";
+      }
       clipEl.style.position = "relative";
       clipEl.style.top = "";
       clipEl.style.bottom = "";
@@ -1090,13 +1159,14 @@
     if (clipEl) clipEl.scrollLeft = 0;
     if (stageEl) stageEl.scrollLeft = 0;
     window.scrollTo(0, 0);
-    pageIndex = Math.max(0, Math.min(pageIndex, pageTotal - 1));
-    setContentTx(-Math.round(pageIndex * stridePx));
+    pageIndex = Math.max(0, Math.min(pageTotal - 1, pageIndex));
+    setContentTx(-Math.round(pageIndex * stridePx), true);
     if (!silent) notifyPosition();
   }
 
   function turnPaginatedPage(dir) {
     cancelOngoingAnimation();
+    const animDur = winWidthPx >= 760 ? 250 : 210;
     const targetPage = pageIndex + dir;
     if (targetPage < 0 || targetPage >= pageTotal) {
       const canCross = dir < 0
@@ -1105,7 +1175,7 @@
       if (canCross && effectiveAnim() === "push") {
         const fromTx = currentContentTx;
         const toTx = -Math.round(targetPage * stridePx);
-        animateContentTo(fromTx, toTx, 210, () => {
+        animateContentTo(fromTx, toTx, animDur, () => {
           triggerChapterBoundary(dir);
         });
       } else {
@@ -1122,7 +1192,7 @@
 
     const fromTx = currentContentTx;
     const toTx = -Math.round(targetPage * stridePx);
-    animateContentTo(fromTx, toTx, 210, () => {
+    animateContentTo(fromTx, toTx, animDur, () => {
       pageIndex = targetPage;
       applyPageTransform(false);
     });
@@ -1150,6 +1220,9 @@
 
   function applySettingsInternal(configJson, preserveOffset, silent) {
     ensureStage();
+    if (typeof configJson === "string") {
+      lastAppliedConfigStr = configJson;
+    }
     const cfg = typeof configJson === "string" ? JSON.parse(configJson) : configJson;
     currentCfg = cfg;
 
@@ -1424,8 +1497,10 @@
   }
 
   function abortDragAndRestore() {
-    const wasHDrag = dragMode === "hscroll";
+    const wasHDrag = dragMode === "hscroll" || macDragActive;
     const orig = dragStartPage;
+    macDragActive = false;
+    macDragRawDx = 0;
     hideScrollHint();
     cancelOngoingAnimation();
     if (wasHDrag) {
@@ -1435,6 +1510,80 @@
       stageEl.style.transform = "";
     }
     resetDragState();
+  }
+
+  function applyHorizontalDragOffset(dx) {
+    if (effectiveAnim() !== "push") return;
+    const baseTx = -Math.round(pageIndex * stridePx);
+    const atPrevBookEdge = pageIndex <= 0 && dx > 0 && currentCfg.hasPrevChapter === false;
+    const atNextBookEdge = pageIndex >= pageTotal - 1 && dx < 0 && currentCfg.hasNextChapter === false;
+    if (atPrevBookEdge || atNextBookEdge) {
+      const damped = Math.tanh(dx / 140) * 64;
+      setContentTx(baseTx + damped, false);
+    } else {
+      const clampedDx = Math.max(-stridePx, Math.min(stridePx, dx));
+      setContentTx(baseTx + clampedDx, false);
+    }
+  }
+
+  function settleHorizontalDrag(dir, committed, hadHDrag, baseDur) {
+    if (dir === 0) {
+      applyPageTransform(true);
+      return;
+    }
+    const boundaryPage = pageIndex + dir;
+    if (boundaryPage < 0 || boundaryPage >= pageTotal) {
+      const canCross = dir < 0
+        ? (!currentCfg || currentCfg.hasPrevChapter !== false)
+        : (!currentCfg || currentCfg.hasNextChapter !== false);
+      if (!canCross) {
+        if (committed) {
+          triggerChapterBoundary(dir);
+        }
+        animateContentTo(currentContentTx, -pageIndex * stridePx, 160, () => {
+          applyPageTransform(true);
+        });
+        return;
+      }
+      if (effectiveAnim() === "push" && hadHDrag) {
+        const targetPage = committed ? boundaryPage : pageIndex;
+        const toTx = -Math.round(targetPage * stridePx);
+        const remainingFrac = Math.min(1, Math.abs(toTx - currentContentTx) / Math.max(1, stridePx));
+        const dur = Math.max(100, Math.min(baseDur + 10, Math.round(remainingFrac * baseDur)));
+        animateContentTo(currentContentTx, toTx, dur, () => {
+          if (committed) {
+            triggerChapterBoundary(dir);
+          } else {
+            applyPageTransform(true);
+          }
+        });
+        return;
+      }
+      if (committed) {
+        turnPaginatedPage(dir);
+      } else if (hadHDrag) {
+        applyPageTransform(true);
+      }
+      return;
+    }
+
+    if (effectiveAnim() === "push" && hadHDrag) {
+      const targetPage = committed ? pageIndex + dir : pageIndex;
+      const toTx = -Math.round(targetPage * stridePx);
+      const remainingFrac = Math.min(1, Math.abs(toTx - currentContentTx) / Math.max(1, stridePx));
+      const dur = Math.max(100, Math.min(baseDur + 10, Math.round(remainingFrac * baseDur)));
+      animateContentTo(currentContentTx, toTx, dur, () => {
+        pageIndex = targetPage;
+        applyPageTransform(!committed);
+      });
+      return;
+    }
+
+    if (committed) {
+      turnPaginatedPage(dir);
+    } else if (hadHDrag) {
+      applyPageTransform(true);
+    }
   }
 
   function findTouchById(touchList, id) {
@@ -1570,18 +1719,7 @@
       }
 
       dragRawDx = dx;
-      if (effectiveAnim() !== "push") return;
-
-      const baseTx = -Math.round(pageIndex * stridePx);
-      const atPrevBookEdge = pageIndex <= 0 && dx > 0 && currentCfg.hasPrevChapter === false;
-      const atNextBookEdge = pageIndex >= pageTotal - 1 && dx < 0 && currentCfg.hasNextChapter === false;
-      if (atPrevBookEdge || atNextBookEdge) {
-        const damped = Math.round(Math.tanh(dx / 140) * 64);
-        setContentTx(baseTx + damped);
-      } else {
-        const clampedDx = Math.max(-stridePx, Math.min(stridePx, dx));
-        setContentTx(baseTx + clampedDx);
-      }
+      applyHorizontalDragOffset(dx);
     }, { passive: true });
 
     document.addEventListener("touchend", (e) => {
@@ -1643,65 +1781,7 @@
           (directionalDist > stridePx * 0.22 ||
             (directionalVel > 0.35 && directionalDist > 16) ||
             (dt < 300 && directionalDist > 28 && directionalVel >= 0));
-
-        const boundaryPage = pageIndex + dir;
-        if (dir === 0) {
-          applyPageTransform(true);
-          return;
-        }
-
-        if (boundaryPage < 0 || boundaryPage >= pageTotal) {
-          const canCross = dir < 0
-            ? (!currentCfg || currentCfg.hasPrevChapter !== false)
-            : (!currentCfg || currentCfg.hasNextChapter !== false);
-          if (!canCross) {
-            if (committed) {
-              triggerChapterBoundary(dir);
-            }
-            animateContentTo(currentContentTx, -pageIndex * stridePx, 160, () => {
-              applyPageTransform(true);
-            });
-            return;
-          }
-          if (effectiveAnim() === "push" && hadHDrag) {
-            const targetPage = committed ? boundaryPage : pageIndex;
-            const toTx = -Math.round(targetPage * stridePx);
-            const remainingFrac = Math.min(1, Math.abs(toTx - currentContentTx) / Math.max(1, stridePx));
-            const dur = Math.max(100, Math.min(230, Math.round(remainingFrac * 220)));
-            animateContentTo(currentContentTx, toTx, dur, () => {
-              if (committed) {
-                triggerChapterBoundary(dir);
-              } else {
-                applyPageTransform(true);
-              }
-            });
-            return;
-          }
-          if (committed) {
-            turnPaginatedPage(dir);
-          } else if (hadHDrag) {
-            applyPageTransform(true);
-          }
-          return;
-        }
-
-        if (effectiveAnim() === "push" && hadHDrag) {
-          const targetPage = committed ? pageIndex + dir : pageIndex;
-          const toTx = -Math.round(targetPage * stridePx);
-          const remainingFrac = Math.min(1, Math.abs(toTx - currentContentTx) / Math.max(1, stridePx));
-          const dur = Math.max(100, Math.min(230, Math.round(remainingFrac * 220)));
-          animateContentTo(currentContentTx, toTx, dur, () => {
-            pageIndex = targetPage;
-            applyPageTransform(!committed);
-          });
-          return;
-        }
-
-        if (committed) {
-          turnPaginatedPage(dir);
-        } else if (hadHDrag) {
-          applyPageTransform(true);
-        }
+        settleHorizontalDrag(dir, committed, hadHDrag, winWidthPx >= 760 ? 240 : 220);
         return;
       }
 
@@ -1804,9 +1884,21 @@
     });
 
     // Desktop / mouse / trackpad interactions (macOS & iPad trackpad)
+    document.addEventListener("mousedown", (e) => {
+      mouseDownX = e.clientX;
+      mouseDownY = e.clientY;
+      hadSelectionAtMouseDown = hasNonEmptySelection();
+    });
+
     document.addEventListener("click", (e) => {
       if (Date.now() - lastTouchEndMs < 550) return;
       if (e.button !== undefined && e.button !== 0) return;
+      if (Math.hypot(e.clientX - mouseDownX, e.clientY - mouseDownY) > 8) return;
+      if (hadSelectionAtMouseDown) {
+        hadSelectionAtMouseDown = false;
+        window.ReaderBridge.clearSelection();
+        return;
+      }
       const target = e.target;
       if (target && target.closest && target.closest("a[href]")) return;
       if (hasNonEmptySelection()) return;
@@ -1911,6 +2003,10 @@
       hasDemotedTall = false;
       boundaryInFlight = false;
       pendingRelayout = false;
+      documentRevealed = false;
+      macDragActive = false;
+      macDragRawDx = 0;
+      lastAppliedConfigStr = "";
       cancelOngoingAnimation();
       ensureStage();
       const notes = typeof notesJson === "string" ? JSON.parse(notesJson || "[]") : (notesJson || []);
@@ -1933,6 +2029,9 @@
     },
 
     applySettings(configJson) {
+      if (typeof configJson === "string" && configJson === lastAppliedConfigStr) {
+        return;
+      }
       applySettingsInternal(configJson, currentCfg !== null, false);
     },
 
@@ -2064,9 +2163,49 @@
         turnPaginatedPage(dir >= 0 ? 1 : -1);
       }
     },
+
+    macTrackpadDrag(dx) {
+      if (!currentCfg || currentCfg.readingFlow !== "paginated" || currentCfg.writingMode === "vertical-rl") {
+        return;
+      }
+      if (!macDragActive) {
+        cancelOngoingAnimation();
+        macDragActive = true;
+        dragStartPage = pageIndex;
+      }
+      if (hasNonEmptySelection() && Math.abs(dx) > 24) {
+        window.ReaderBridge.clearSelection();
+      }
+      macDragRawDx = dx;
+      applyHorizontalDragOffset(dx);
+    },
+
+    macTrackpadEnd(velX, cancelled) {
+      if (!macDragActive) return;
+      const effectiveDx = macDragRawDx;
+      macDragActive = false;
+      macDragRawDx = 0;
+      if (!currentCfg || currentCfg.readingFlow !== "paginated" || currentCfg.writingMode === "vertical-rl") {
+        return;
+      }
+      if (cancelled) {
+        animateContentTo(currentContentTx, -Math.round(pageIndex * stridePx), 160, () => {
+          applyPageTransform(true);
+        });
+        return;
+      }
+      const dir = effectiveDx < 0 ? 1 : (effectiveDx > 0 ? -1 : 0);
+      const directionalDist = Math.abs(effectiveDx);
+      const directionalVel = dir > 0 ? -velX : velX;
+      const committed =
+        dir !== 0 &&
+        directionalVel >= -0.20 &&
+        (directionalDist > stridePx * 0.18 || (directionalVel > 0.30 && directionalDist > 20));
+      settleHorizontalDrag(dir, committed, true, winWidthPx >= 760 ? 240 : 210);
+    },
   };
 
-  setTimeout(revealDocument, 1200);
+  revealTimerId = setTimeout(revealDocument, 1200);
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => {
       ensureStage();

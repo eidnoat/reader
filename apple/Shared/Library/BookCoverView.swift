@@ -30,34 +30,36 @@ struct BookCoverView: View {
     @State private var loadedImage: Image?
 
     var body: some View {
-        ZStack {
-            if let loadedImage {
-                loadedImage
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                let palette = fallbackCoverPalettes[coverPaletteIndex(bookId: book.bookId, count: fallbackCoverPalettes.count)]
-                ZStack(alignment: .bottomLeading) {
-                    LinearGradient(
-                        colors: [palette.top, palette.bottom],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(book.title)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.white)
-                            .lineLimit(3)
-                        Text(book.author)
-                            .font(.system(size: 11))
-                            .foregroundColor(palette.accent)
-                            .lineLimit(1)
+        Color.clear
+            .aspectRatio(0.70, contentMode: .fit)
+            .overlay {
+                if let loadedImage {
+                    loadedImage
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    let palette = fallbackCoverPalettes[coverPaletteIndex(bookId: book.bookId, count: fallbackCoverPalettes.count)]
+                    ZStack(alignment: .bottomLeading) {
+                        LinearGradient(
+                            colors: [palette.top, palette.bottom],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(book.title)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(.white)
+                                .lineLimit(3)
+                            Text(book.author)
+                                .font(.system(size: 11))
+                                .foregroundColor(palette.accent)
+                                .lineLimit(1)
+                        }
+                        .padding(10)
                     }
-                    .padding(10)
                 }
             }
-
-            VStack {
+            .overlay(alignment: .top) {
                 HStack(alignment: .top) {
                     if book.hasFileOnRemote {
                         CloudStatusBadge(remoteOnly: !book.hasLocalFile)
@@ -66,14 +68,11 @@ struct BookCoverView: View {
                     FormatBadge(format: book.format)
                 }
                 .padding(6)
-                Spacer()
             }
-        }
-        .aspectRatio(0.70, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .task(id: book.coverPath) {
-            await loadCoverIfNeeded()
-        }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .task(id: book.coverPath) {
+                await loadCoverIfNeeded()
+            }
     }
 
     private func loadCoverIfNeeded() async {

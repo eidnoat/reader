@@ -7,8 +7,8 @@ import AppKit
 #endif
 
 struct ReaderView: View {
-    @Environment(\.colorScheme) private var systemColorScheme
     let initialBook: BookSummaryDto
+    let systemColorScheme: ColorScheme
     var onBack: () -> Void
 
     @StateObject private var vm = ReaderViewModel()
@@ -18,6 +18,11 @@ struct ReaderView: View {
     @State private var showTts = false
     @State private var showTtsExitConfirm = false
     @State private var showExportShare = false
+    #if os(macOS)
+    @State private var keyMonitor: Any? = nil
+    @State private var hoverLeftEdge = false
+    @State private var hoverRightEdge = false
+    #endif
 
     private var isPdf: Bool {
         (vm.book?.format ?? initialBook.format).caseInsensitiveCompare("PDF") == .orderedSame
@@ -96,8 +101,8 @@ struct ReaderView: View {
                             }
                             .font(.system(size: vm.settings.headerFooterFontSizeSp))
                             .foregroundColor(chromeColor)
-                            .padding(.horizontal, 24)
-                            .padding(.top, 8)
+                            .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
+                            .padding(.top, 4)
                             .padding(.bottom, 2)
                         }
 
@@ -254,8 +259,8 @@ struct ReaderView: View {
                             }
                             .font(.system(size: vm.settings.headerFooterFontSizeSp))
                             .foregroundColor(chromeColor)
-                            .padding(.horizontal, 24)
-                            .padding(.bottom, 8)
+                            .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
+                            .padding(.bottom, 4)
                             .padding(.top, 2)
                         }
                     }
@@ -357,6 +362,19 @@ struct ReaderView: View {
                         }
                     }
 
+                    #if os(macOS)
+                    if !vm.showHud && !vm.showSettings && !vm.hasTextSelection && vm.footnotePopup == nil {
+                        MacEdgePageButtons(
+                            fgColor: fgColor,
+                            bgColor: barBgColor,
+                            hoverLeft: $hoverLeftEdge,
+                            hoverRight: $hoverRightEdge,
+                            onPrev: { handlePrevKey(pdfStep: pdfTwoPage ? 2 : 1) },
+                            onNext: { handleNextKey(pdfStep: pdfTwoPage ? 2 : 1) }
+                        )
+                    }
+                    #endif
+
                     if let toast = vm.snackbarMessage {
                         VStack {
                             Spacer()
@@ -376,43 +394,44 @@ struct ReaderView: View {
                     }
                 }
             }
+            #if os(macOS)
+            .onAppear { vm.isPdfTwoPageSpread = pdfTwoPage }
+            .onChange(of: pdfTwoPage) { val in vm.isPdfTwoPageSpread = val }
+            #endif
         }
-        #if os(macOS)
-        .onKeyPress(.leftArrow) {
-            handlePrevKey()
-            return .handled
-        }
-        .onKeyPress(.rightArrow) {
-            handleNextKey()
-            return .handled
-        }
-        .onKeyPress(.pageUp) {
-            handlePrevKey()
-            return .handled
-        }
-        .onKeyPress(.pageDown) {
-            handleNextKey()
-            return .handled
-        }
-        .onKeyPress(.space) {
-            handleNextKey()
-            return .handled
-        }
-        .onKeyPress(.escape) {
-            vm.showHud = false
-            vm.showSettings = false
-            vm.footnotePopup = nil
-            return .handled
-        }
-        #endif
+        .preferredColorScheme(vm.settings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
         .onAppear {
             let liveTts = tts.state
             let activeSec = (liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil
             if activeSec != nil { tts.setAutoFollow(true) }
+            vm.isTtsPanelPresented = showTts
             vm.openBook(initialBook, isTablet: ReaderEngineHolder.isTabletLike, activeTtsSection: activeSec)
+            #if os(iOS)
+            UIApplication.shared.isIdleTimerDisabled = vm.settings.keepScreenOn
+            #elseif os(macOS)
+            hoverLeftEdge = false
+            hoverRightEdge = false
+            installKeyMonitorIfNeeded()
+            #endif
         }
         .onDisappear {
             vm.flushProgress()
+            #if os(iOS)
+            UIApplication.shared.isIdleTimerDisabled = false
+            #elseif os(macOS)
+            if let monitor = keyMonitor {
+                NSEvent.removeMonitor(monitor)
+                keyMonitor = nil
+            }
+            #endif
+        }
+        #if os(iOS)
+        .onChange(of: vm.settings.keepScreenOn) { keepOn in
+            UIApplication.shared.isIdleTimerDisabled = keepOn
+        }
+        #endif
+        .onChange(of: showTts) { presented in
+            vm.isTtsPanelPresented = presented
         }
         .onChange(of: tts.state) { newTts in
             syncWebTtsHighlight(newTts)
@@ -454,31 +473,32 @@ struct ReaderView: View {
             set: { if !$0 { vm.showSettings = false } }
         )) {
             let activeBook = vm.book ?? initialBook
-            NavigationStack {
-                ViewSettingsEditor(
-                    settings: vm.settings,
-                    customFonts: vm.customFonts,
-                    customTextures: vm.customTextures,
-                    isGlobalDefaultMode: false,
-                    isTablet: vm.isTablet,
-                    hasBookOverride: vm.hasBookOverride,
-                    isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
-                    isPdf: isPdf,
-                    txtEncoding: vm.txtEncoding,
-                    txtCustomRegex: vm.txtCustomRegex,
-                    pdfFitWidth: vm.pdfFitWidth,
-                    pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
-                    onUpdateSettings: { vm.updateSettings($0) },
-                    onResetToDefaults: { vm.resetToGlobalDefaults() },
-                    onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
-                    onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
-                    onTxtEncodingChange: { vm.setTxtEncoding($0) },
-                    onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
-                    onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
-                    onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
-                    onDismiss: { vm.showSettings = false }
-                )
-            }
+            ViewSettingsEditor(
+                settings: vm.settings,
+                customFonts: vm.customFonts,
+                customTextures: vm.customTextures,
+                isGlobalDefaultMode: false,
+                isTablet: vm.isTablet,
+                hasBookOverride: vm.hasBookOverride,
+                isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
+                isPdf: isPdf,
+                txtEncoding: vm.txtEncoding,
+                txtCustomRegex: vm.txtCustomRegex,
+                pdfFitWidth: vm.pdfFitWidth,
+                pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
+                onUpdateSettings: { vm.updateSettings($0) },
+                onResetToDefaults: { vm.resetToGlobalDefaults() },
+                onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
+                onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
+                onTxtEncodingChange: { vm.setTxtEncoding($0) },
+                onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
+                onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
+                onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
+                onDismiss: { vm.showSettings = false }
+            )
+            .background(AppTheme.background(systemColorScheme).ignoresSafeArea())
+            .presentationDetents([.fraction(0.62), .large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $vm.showToc) {
             ReaderTocSheet(
@@ -668,16 +688,160 @@ struct ReaderView: View {
         }
     }
 
-    private func handleNextKey() {
+    private func handleNextKey(pdfStep: Int = 1) {
         pauseAutoFollowIfTtsActive()
-        if isPdf { vm.nextPdfPage(step: 1) } else { webController.nextPage() }
+        let pdfMode = (vm.book?.format ?? initialBook.format).caseInsensitiveCompare("PDF") == .orderedSame
+        if pdfMode { vm.nextPdfPage(step: pdfStep) } else { webController.nextPage() }
     }
 
-    private func handlePrevKey() {
+    private func handlePrevKey(pdfStep: Int = 1) {
         pauseAutoFollowIfTtsActive()
-        if isPdf { vm.prevPdfPage(step: 1) } else { webController.prevPage() }
+        let pdfMode = (vm.book?.format ?? initialBook.format).caseInsensitiveCompare("PDF") == .orderedSame
+        if pdfMode { vm.prevPdfPage(step: pdfStep) } else { webController.prevPage() }
+    }
+
+    #if os(macOS)
+    private func installKeyMonitorIfNeeded() {
+        guard keyMonitor == nil else { return }
+        let model = vm
+        let controller = webController
+        let initialIsPdf = initialBook.format.caseInsensitiveCompare("PDF") == .orderedSame
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if model.showToc || model.showSearch || model.showNotes || model.isTtsPanelPresented
+                || model.pendingNoteEdit != nil || model.fullscreenImageUrl != nil
+                || model.pdfExtractedText != nil || model.exportedMarkdown != nil
+            {
+                return event
+            }
+            if event.window?.firstResponder is NSTextView {
+                return event
+            }
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if mods.contains(.command) || mods.contains(.control) || mods.contains(.option) {
+                return event
+            }
+
+            let isPdfBook = (model.book?.format.caseInsensitiveCompare("PDF") == .orderedSame) || initialIsPdf
+            let pdfStep = model.isPdfTwoPageSpread ? 2 : 1
+            let turnNext = {
+                if let activeId = model.book?.bookId,
+                   AppleTtsPlayer.shared.state.active,
+                   AppleTtsPlayer.shared.state.bookId == activeId,
+                   AppleTtsPlayer.shared.state.autoFollow
+                {
+                    AppleTtsPlayer.shared.setAutoFollow(false)
+                }
+                if isPdfBook { model.nextPdfPage(step: pdfStep) } else { controller.nextPage() }
+            }
+            let turnPrev = {
+                if let activeId = model.book?.bookId,
+                   AppleTtsPlayer.shared.state.active,
+                   AppleTtsPlayer.shared.state.bookId == activeId,
+                   AppleTtsPlayer.shared.state.autoFollow
+                {
+                    AppleTtsPlayer.shared.setAutoFollow(false)
+                }
+                if isPdfBook { model.prevPdfPage(step: pdfStep) } else { controller.prevPage() }
+            }
+
+            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            switch event.keyCode {
+            case 124, 125, 121: // Right, Down, PageDown
+                turnNext()
+                return nil
+            case 123, 126, 116: // Left, Up, PageUp
+                turnPrev()
+                return nil
+            case 49: // Space (Shift+Space -> previous page)
+                if mods.contains(.shift) {
+                    turnPrev()
+                } else {
+                    turnNext()
+                }
+                return nil
+            case 53: // Escape
+                if model.hasTextSelection {
+                    controller.clearSelection()
+                    return nil
+                }
+                if model.footnotePopup != nil {
+                    model.footnotePopup = nil
+                    return nil
+                }
+                if model.showSettings {
+                    model.showSettings = false
+                    return nil
+                }
+                if model.showHud {
+                    model.showHud = false
+                    return nil
+                }
+                return event
+            default:
+                if chars == "j" {
+                    turnNext()
+                    return nil
+                }
+                if chars == "k" {
+                    turnPrev()
+                    return nil
+                }
+                return event
+            }
+        }
+    }
+    #endif
+}
+
+#if os(macOS)
+private struct MacEdgePageButtons: View {
+    let fgColor: Color
+    let bgColor: Color
+    @Binding var hoverLeft: Bool
+    @Binding var hoverRight: Bool
+    var onPrev: () -> Void
+    var onNext: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            edgeStrip(systemName: "chevron.left", hovering: $hoverLeft, action: onPrev)
+            Spacer()
+            edgeStrip(systemName: "chevron.right", hovering: $hoverRight, action: onNext)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func edgeStrip(systemName: String, hovering: Binding<Bool>, action: @escaping () -> Void) -> some View {
+        ZStack {
+            Color.clear
+                .contentShape(Rectangle())
+            Button(action: action) {
+                Image(systemName: systemName)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(fgColor)
+                    .frame(width: 36, height: 56)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(bgColor.opacity(0.86))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(fgColor.opacity(0.16), lineWidth: 1)
+                            )
+                            .shadow(color: Color.black.opacity(0.14), radius: 6, y: 2)
+                    )
+            }
+            .buttonStyle(.plain)
+            .opacity(hovering.wrappedValue ? 0.88 : 0.0)
+            .animation(.easeInOut(duration: 0.16), value: hovering.wrappedValue)
+        }
+        .frame(width: 52, height: 140)
+        .onHover { over in
+            hovering.wrappedValue = over
+        }
     }
 }
+#endif
 
 private struct ReaderHudOverlayView: View {
     let book: BookSummaryDto
@@ -703,10 +867,12 @@ private struct ReaderHudOverlayView: View {
     var body: some View {
         VStack(spacing: 0) {
             // Top bar
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Button(action: onBack) {
                     Image(systemName: "chevron.left")
                         .font(.body.weight(.semibold))
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.string("reader_back_to_library"))
@@ -719,32 +885,44 @@ private struct ReaderHudOverlayView: View {
 
                 Button { vm.toggleBookmark() } label: {
                     Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                        .font(.system(size: 16))
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.string(isBookmarked ? "reader_hud_bookmark_remove" : "reader_hud_bookmark_add"))
 
                 Button { vm.showSearch = true } label: {
                     Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16))
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.string("reader_hud_search"))
 
                 Button(action: onOpenTts) {
                     Image(systemName: "speaker.wave.2")
+                        .font(.system(size: 16))
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.string("reader_hud_tts"))
 
                 Button { vm.showNotes = true } label: {
                     Image(systemName: "books.vertical")
+                        .font(.system(size: 16))
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.string("reader_hud_notes"))
             }
             .foregroundColor(barFgColor)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(barBgColor)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(barBgColor.ignoresSafeArea(edges: .top))
 
             Divider()
 
@@ -782,6 +960,9 @@ private struct ReaderHudOverlayView: View {
                 HStack(spacing: 10) {
                     Button(action: onPrevStep) {
                         Image(systemName: "chevron.left")
+                            .font(.system(size: 16))
+                            .frame(width: 34, height: 34)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
@@ -807,6 +988,9 @@ private struct ReaderHudOverlayView: View {
 
                     Button(action: onNextStep) {
                         Image(systemName: "chevron.right")
+                            .font(.system(size: 16))
+                            .frame(width: 34, height: 34)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -815,6 +999,9 @@ private struct ReaderHudOverlayView: View {
                     Spacer()
                     Button { vm.showToc = true } label: {
                         Image(systemName: "list.bullet")
+                            .font(.system(size: 17))
+                            .frame(width: 38, height: 36)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help(L10n.string("reader_hud_toc"))
@@ -824,12 +1011,18 @@ private struct ReaderHudOverlayView: View {
                     if isPdf {
                         Button { vm.extractCurrentPdfPageText() } label: {
                             Image(systemName: "doc.text.viewfinder")
+                                .font(.system(size: 17))
+                                .frame(width: 38, height: 36)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .help(L10n.string("reader_hud_extract_text"))
                     } else {
                         Button { vm.showNotes = true } label: {
                             Image(systemName: "bookmark")
+                                .font(.system(size: 17))
+                                .frame(width: 38, height: 36)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .help(L10n.string("reader_hud_notes_tab"))
@@ -839,18 +1032,22 @@ private struct ReaderHudOverlayView: View {
 
                     Button { vm.showSettings = true } label: {
                         Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 17))
+                            .frame(width: 38, height: 36)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help(L10n.string("reader_hud_settings"))
 
                     Spacer()
                 }
-                .padding(.top, 4)
+                .padding(.top, 2)
             }
             .foregroundColor(barFgColor)
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(barBgColor)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
+            .background(barBgColor.ignoresSafeArea(edges: .bottom))
         }
         .onAppear {
             dragFraction = vm.overallFraction

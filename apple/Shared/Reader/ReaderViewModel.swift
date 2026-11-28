@@ -78,6 +78,9 @@ final class ReaderViewModel: ObservableObject {
     @Published var snackbarMessage: String? = nil
     @Published var exportedMarkdown: String? = nil
 
+    var isTtsPanelPresented: Bool = false
+    var isPdfTwoPageSpread: Bool = false
+
     private var initializedBookId: String? = nil
     private var saveProgressTask: Task<Void, Never>? = nil
     private var searchTask: Task<Void, Never>? = nil
@@ -259,7 +262,7 @@ final class ReaderViewModel: ObservableObject {
             "writingMode": settings.writingMode,
             "hingeGapDp": 0,
         ]
-        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+        guard let data = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8)
         else { return "{}" }
         return json
@@ -296,7 +299,9 @@ final class ReaderViewModel: ObservableObject {
         guard book != nil else { return }
         let safeChapTotal = max(1, pageTot)
         let safeChapCur = min(max(1, pageCur), safeChapTotal)
-        observedSectionPages[sectionIndex] = safeChapTotal
+        if observedSectionPages[sectionIndex] != safeChapTotal {
+            observedSectionPages[sectionIndex] = safeChapTotal
+        }
         let est = estimateWholeBookPagination(
             sectionWeights: sectionWeights,
             observedSectionPages: observedSectionPages,
@@ -304,12 +309,20 @@ final class ReaderViewModel: ObservableObject {
             chapterPageCurrent: safeChapCur,
             chapterPageTotal: safeChapTotal
         )
-        chapterPageCurrent = safeChapCur
-        chapterPageTotal = safeChapTotal
-        pageCurrent = est.pageCurrent
-        pageTotal = est.pageTotal
-        overallFraction = est.overallFraction
-        currentLocator = locator
+        let changed = chapterPageCurrent != safeChapCur
+            || chapterPageTotal != safeChapTotal
+            || pageCurrent != est.pageCurrent
+            || pageTotal != est.pageTotal
+            || abs(overallFraction - est.overallFraction) > 1e-6
+            || currentLocator != locator
+        guard changed else { return }
+
+        if chapterPageCurrent != safeChapCur { chapterPageCurrent = safeChapCur }
+        if chapterPageTotal != safeChapTotal { chapterPageTotal = safeChapTotal }
+        if pageCurrent != est.pageCurrent { pageCurrent = est.pageCurrent }
+        if pageTotal != est.pageTotal { pageTotal = est.pageTotal }
+        if abs(overallFraction - est.overallFraction) > 1e-6 { overallFraction = est.overallFraction }
+        if currentLocator != locator { currentLocator = locator }
         scheduleProgressSave()
     }
 

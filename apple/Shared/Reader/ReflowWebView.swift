@@ -17,7 +17,7 @@ struct SelectionPayload: Equatable {
 @MainActor
 final class ReflowWebController: ObservableObject {
     weak var webView: WKWebView?
-    @Published var bridgeReady: Bool = false
+    var bridgeReady: Bool = false
     @Published var bridgeReadyTick: Int = 0
 
     func attach(_ webView: WKWebView) {
@@ -102,6 +102,15 @@ final class ReflowWebController: ObservableObject {
         eval("window.ReaderBridge && window.ReaderBridge.recoverInputState()")
     }
 
+    func macTrackpadDrag(dx: Double) {
+        eval("window.ReaderBridge && window.ReaderBridge.macTrackpadDrag(\(dx))")
+    }
+
+    func macTrackpadEnd(velocityX: Double, cancelled: Bool) {
+        let cancelFlag = cancelled ? "true" : "false"
+        eval("window.ReaderBridge && window.ReaderBridge.macTrackpadEnd(\(velocityX), \(cancelFlag))")
+    }
+
     func extractSelection(completion: @escaping (SelectionPayload?) -> Void) {
         guard let webView else {
             completion(nil)
@@ -140,7 +149,7 @@ final class ReflowWebController: ObservableObject {
         }
     }
 
-    private func encodeNotesJson(_ notes: [BookNoteDto]) -> String {
+    func encodeNotesJson(_ notes: [BookNoteDto]) -> String {
         let list: [[String: Any]] = notes.compactMap { n in
             guard n.locator.hasPrefix("range:") else { return nil }
             return [
@@ -150,7 +159,7 @@ final class ReflowWebController: ObservableObject {
                 "style": n.style,
             ]
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: list),
+        guard let data = try? JSONSerialization.data(withJSONObject: list, options: [.sortedKeys]),
               let str = String(data: data, encoding: .utf8)
         else { return "[]" }
         return str
@@ -172,7 +181,7 @@ private let readerLocalHost = "reader.local"
 
 final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
     private let lock = NSLock()
-    private var cancelledTasks = Set<ObjectIdentifier>()
+    private var activeTasks = Set<ObjectIdentifier>()
 
     var bookId: String = ""
     var bookTitle: String = ""
@@ -182,6 +191,10 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         let taskId = ObjectIdentifier(urlSchemeTask)
+        lock.lock()
+        activeTasks.insert(taskId)
+        lock.unlock()
+
         let currentBookId = bookId
         let currentBookTitle = bookTitle
         let currentChinese = chineseMode
@@ -200,18 +213,16 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                 fgHex: fgHex
             )
 
-            self.lock.lock()
-            let cancelled = self.cancelledTasks.contains(taskId)
-            if cancelled {
-                self.cancelledTasks.remove(taskId)
-            }
-            self.lock.unlock()
-            guard !cancelled else { return }
+            guard self.isActive(taskId) else { return }
 
             await MainActor.run {
-                guard !self.isCancelled(taskId), let url else { return }
+                guard self.consumeActive(taskId), let url else { return }
+                let isText = result.mimeType.hasPrefix("text/")
+                    || result.mimeType == "application/javascript"
+                    || result.mimeType == "application/xhtml+xml"
+                let contentType = isText ? "\(result.mimeType); charset=utf-8" : result.mimeType
                 let headers: [String: String] = [
-                    "Content-Type": "\(result.mimeType); charset=utf-8",
+                    "Content-Type": contentType,
                     "Content-Length": "\(result.data.count)",
                     "Cache-Control": "no-store",
                     "Access-Control-Allow-Origin": "*",
@@ -229,14 +240,20 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
         lock.lock()
-        cancelledTasks.insert(ObjectIdentifier(urlSchemeTask))
+        activeTasks.remove(ObjectIdentifier(urlSchemeTask))
         lock.unlock()
     }
 
-    private func isCancelled(_ taskId: ObjectIdentifier) -> Bool {
+    private func isActive(_ taskId: ObjectIdentifier) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return cancelledTasks.contains(taskId)
+        return activeTasks.contains(taskId)
+    }
+
+    private func consumeActive(_ taskId: ObjectIdentifier) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeTasks.remove(taskId) != nil
     }
 
     private func resolveRequest(
@@ -379,17 +396,119 @@ private final class ReaderPlatformWebView: WKWebView {
     }
 }
 #else
-private typealias ReaderPlatformWebView = WKWebView
+private final class ReaderMacWebView: WKWebView {
+    enum ScrollAxis {
+        case undecided
+        case horizontal
+        case vertical
+    }
+
+    var isPaginated: Bool = true
+    weak var webController: ReflowWebController?
+
+    private var gestureAxis: ScrollAxis = .undecided
+    private var accumX: CGFloat = 0
+    private var accumY: CGFloat = 0
+    private var verticalCommitted: Bool = false
+    private var lastDeltaTime: TimeInterval = 0
+    private var velocityX: CGFloat = 0
+    private var lastWheelFlipTime: TimeInterval = 0
+
+    override func scrollWheel(with event: NSEvent) {
+        guard isPaginated else {
+            super.scrollWheel(with: event)
+            return
+        }
+
+        if event.hasPreciseScrollingDeltas && (!event.phase.isEmpty || !event.momentumPhase.isEmpty) {
+            // Ignore OS momentum tail so a single swipe turns at most one page.
+            if !event.momentumPhase.isEmpty {
+                return
+            }
+
+            if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+                gestureAxis = .undecided
+                accumX = 0
+                accumY = 0
+                verticalCommitted = false
+                velocityX = 0
+                lastDeltaTime = event.timestamp
+            }
+
+            let isEnded = event.phase.contains(.ended) || event.phase.contains(.cancelled)
+            if !isEnded && (event.phase.contains(.changed) || event.phase.contains(.began)) {
+                let dx = event.scrollingDeltaX
+                let dy = event.scrollingDeltaY
+                if dx != 0 || dy != 0 {
+                    accumX += dx
+                    accumY += dy
+                    let dt = event.timestamp - lastDeltaTime
+                    if dt > 0.002 && dt < 0.12 {
+                        velocityX = dx / CGFloat(dt * 1000.0)
+                    }
+                    lastDeltaTime = event.timestamp
+
+                    if gestureAxis == .undecided && (abs(accumX) >= 6 || abs(accumY) >= 6) {
+                        gestureAxis = abs(accumX) >= abs(accumY) * 0.9 ? .horizontal : .vertical
+                    }
+
+                    if gestureAxis == .horizontal {
+                        webController?.macTrackpadDrag(dx: Double(accumX))
+                    } else if gestureAxis == .vertical && !verticalCommitted && abs(accumY) >= 48 {
+                        verticalCommitted = true
+                        if accumY < 0 {
+                            webController?.nextPage()
+                        } else {
+                            webController?.prevPage()
+                        }
+                    }
+                }
+            }
+
+            if isEnded {
+                if gestureAxis == .horizontal {
+                    webController?.macTrackpadEnd(
+                        velocityX: Double(velocityX),
+                        cancelled: event.phase.contains(.cancelled)
+                    )
+                }
+                gestureAxis = .undecided
+                accumX = 0
+                accumY = 0
+                verticalCommitted = false
+                velocityX = 0
+            }
+            return
+        }
+
+        let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+            ? event.scrollingDeltaX
+            : event.scrollingDeltaY
+        guard abs(delta) >= 0.5 else { return }
+        guard event.timestamp - lastWheelFlipTime >= 0.16 else { return }
+        lastWheelFlipTime = event.timestamp
+        if delta < 0 {
+            webController?.nextPage()
+        } else {
+            webController?.prevPage()
+        }
+    }
+}
 #endif
 
 final class ReflowWebCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     let controller: ReflowWebController
     let schemeHandler = ReaderSchemeHandler()
     var lastLoadedUrl: String?
+    var latestConfigJson: String = "{}"
     var lastAppliedConfig: String?
     var lastNotes: [BookNoteDto] = []
+    var latestNotesJson: String = "[]"
+    var lastRenderedNotesJson: String?
     var lastPendingAnchor: String?
     var lastPendingSearch: String?
+    var lastDispatchedAnchor: String?
+    var lastDispatchedSearch: String?
     var lastTtsSnippet: String?
     var lastTtsAutoFollow: Bool = true
 
@@ -409,6 +528,106 @@ final class ReflowWebCoordinator: NSObject, WKNavigationDelegate, WKScriptMessag
         self.controller = controller
     }
 
+    @MainActor
+    func syncAndApply(
+        webView wv: WKWebView,
+        bookId: String,
+        bookTitle: String,
+        chineseMode: String,
+        paletteBgHex: String,
+        paletteFgHex: String,
+        chapterUrlString: String,
+        bridgeConfigJson: String,
+        notes: [BookNoteDto],
+        pendingAnchor: String?,
+        pendingSearchQuery: String?,
+        activeTtsText: String?,
+        ttsAutoFollow: Bool,
+        onTap: @escaping (Float, Float) -> Void,
+        onChapterBoundary: @escaping (Int) -> Void,
+        onPositionChanged: @escaping (Int, Int, Double, String) -> Void,
+        onSelectionChanged: @escaping (Bool, Float, Float, Float) -> Void,
+        onHighlightTap: @escaping (String) -> Void,
+        onImageTap: @escaping (String) -> Void,
+        onFootnoteTap: @escaping (String, String, Float, Float, Float) -> Void,
+        onInternalLink: @escaping (String) -> Void,
+        onAnchorApplied: @escaping () -> Void,
+        onSearchHighlightApplied: @escaping () -> Void
+    ) {
+        schemeHandler.bookId = bookId
+        schemeHandler.bookTitle = bookTitle
+        schemeHandler.chineseMode = chineseMode
+        schemeHandler.paletteBgHex = paletteBgHex
+        schemeHandler.paletteFgHex = paletteFgHex
+
+        latestConfigJson = bridgeConfigJson
+        lastNotes = notes
+        latestNotesJson = controller.encodeNotesJson(notes)
+        lastPendingAnchor = pendingAnchor
+        lastPendingSearch = pendingSearchQuery
+        lastTtsSnippet = activeTtsText
+        lastTtsAutoFollow = ttsAutoFollow
+        self.onTap = onTap
+        self.onChapterBoundary = onChapterBoundary
+        self.onPositionChanged = onPositionChanged
+        self.onSelectionChanged = onSelectionChanged
+        self.onHighlightTap = onHighlightTap
+        self.onImageTap = onImageTap
+        self.onFootnoteTap = onFootnoteTap
+        self.onInternalLink = onInternalLink
+        self.onAnchorApplied = onAnchorApplied
+        self.onSearchHighlightApplied = onSearchHighlightApplied
+
+        if lastLoadedUrl != chapterUrlString, let url = URL(string: chapterUrlString) {
+            lastLoadedUrl = chapterUrlString
+            controller.bridgeReady = false
+            lastAppliedConfig = nil
+            lastRenderedNotesJson = nil
+            lastDispatchedAnchor = nil
+            lastDispatchedSearch = nil
+            wv.load(URLRequest(url: url))
+            return
+        }
+
+        guard controller.bridgeReady else { return }
+
+        if lastAppliedConfig != bridgeConfigJson {
+            lastAppliedConfig = bridgeConfigJson
+            controller.applySettingsJson(bridgeConfigJson)
+        }
+        if lastRenderedNotesJson != latestNotesJson {
+            lastRenderedNotesJson = latestNotesJson
+            controller.renderHighlights(notes)
+        }
+
+        if let q = pendingSearchQuery, !q.isEmpty {
+            let key = "\(q)|\(pendingAnchor ?? "")"
+            if lastDispatchedSearch != key {
+                lastDispatchedSearch = key
+                let near: Int = {
+                    if let a = pendingAnchor, a.hasPrefix("char:"), let n = Int(a.dropFirst(5)) { return n }
+                    return -1
+                }()
+                controller.scrollToSearchQuery(q, nearOffset: near)
+                DispatchQueue.main.async {
+                    onSearchHighlightApplied()
+                    onAnchorApplied()
+                }
+            }
+        } else if let anchor = pendingAnchor, !anchor.isEmpty {
+            if lastDispatchedAnchor != anchor {
+                lastDispatchedAnchor = anchor
+                controller.goToAnchor(anchor)
+                DispatchQueue.main.async {
+                    onAnchorApplied()
+                }
+            }
+        } else {
+            lastDispatchedAnchor = nil
+            lastDispatchedSearch = nil
+        }
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let dict = message.body as? [String: Any],
               let fn = dict["fn"] as? String
@@ -421,9 +640,16 @@ final class ReflowWebCoordinator: NSObject, WKNavigationDelegate, WKScriptMessag
             case "onTouchHeartbeat":
                 break
             case "onBridgeReady":
+                let cfg = self.latestConfigJson
+                let notes = self.lastNotes
+                let notesJson = self.latestNotesJson
+                self.lastAppliedConfig = cfg
+                self.lastRenderedNotesJson = notesJson
+                self.lastDispatchedAnchor = self.lastPendingAnchor
+                self.lastDispatchedSearch = self.lastPendingSearch
                 self.controller.initChapter(
-                    configJson: self.lastAppliedConfig ?? "{}",
-                    notes: self.lastNotes,
+                    configJson: cfg,
+                    notes: notes,
                     anchor: self.lastPendingAnchor,
                     searchQuery: self.lastPendingSearch,
                     ttsSnippet: self.lastTtsSnippet,
@@ -480,6 +706,8 @@ final class ReflowWebCoordinator: NSObject, WKNavigationDelegate, WKScriptMessag
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         controller.bridgeReady = false
+        lastDispatchedAnchor = nil
+        lastDispatchedSearch = nil
     }
 
     func webView(
@@ -617,74 +845,44 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
         wv.scrollView.backgroundColor = .clear
         wv.scrollView.bounces = false
         wv.scrollView.contentInsetAdjustmentBehavior = .never
+        wv.allowsBackForwardNavigationGestures = false
         wv.navigationDelegate = coord
         controller.attach(wv)
         return wv
     }
 
     func updateUIView(_ wv: WKWebView, context: Context) {
-        let coord = context.coordinator
-        syncCoordinator(coord)
         wv.scrollView.isScrollEnabled = !isPaginated
-
-        let urlChanged = coord.lastLoadedUrl != chapterUrlString
-        if urlChanged, let url = URL(string: chapterUrlString) {
-            coord.lastLoadedUrl = chapterUrlString
-            controller.bridgeReady = false
-            wv.load(URLRequest(url: url))
-            return
-        }
-
-        guard controller.bridgeReady else { return }
-        if coord.lastAppliedConfig != bridgeConfigJson {
-            coord.lastAppliedConfig = bridgeConfigJson
-            controller.applySettingsJson(bridgeConfigJson)
-        }
-        controller.renderHighlights(notes)
-        if let q = pendingSearchQuery, !q.isEmpty {
-            let near: Int = {
-                if let a = pendingAnchor, a.hasPrefix("char:"), let n = Int(a.dropFirst(5)) { return n }
-                return -1
-            }()
-            controller.scrollToSearchQuery(q, nearOffset: near)
-            onSearchHighlightApplied()
-            onAnchorApplied()
-        } else if let anchor = pendingAnchor, !anchor.isEmpty {
-            controller.goToAnchor(anchor)
-            onAnchorApplied()
-        }
+        context.coordinator.syncAndApply(
+            webView: wv,
+            bookId: bookId,
+            bookTitle: bookTitle,
+            chineseMode: chineseMode,
+            paletteBgHex: paletteBgHex,
+            paletteFgHex: paletteFgHex,
+            chapterUrlString: chapterUrlString,
+            bridgeConfigJson: bridgeConfigJson,
+            notes: notes,
+            pendingAnchor: pendingAnchor,
+            pendingSearchQuery: pendingSearchQuery,
+            activeTtsText: activeTtsText,
+            ttsAutoFollow: ttsAutoFollow,
+            onTap: onTap,
+            onChapterBoundary: onChapterBoundary,
+            onPositionChanged: onPositionChanged,
+            onSelectionChanged: onSelectionChanged,
+            onHighlightTap: onHighlightTap,
+            onImageTap: onImageTap,
+            onFootnoteTap: onFootnoteTap,
+            onInternalLink: onInternalLink,
+            onAnchorApplied: onAnchorApplied,
+            onSearchHighlightApplied: onSearchHighlightApplied
+        )
     }
 
     static func dismantleUIView(_ wv: WKWebView, coordinator: ReflowWebCoordinator) {
         wv.configuration.userContentController.removeScriptMessageHandler(forName: "readerBridge")
         coordinator.controller.detach(wv)
-    }
-
-    private func syncCoordinator(_ coord: ReflowWebCoordinator) {
-        coord.schemeHandler.bookId = bookId
-        coord.schemeHandler.bookTitle = bookTitle
-        coord.schemeHandler.chineseMode = chineseMode
-        coord.schemeHandler.paletteBgHex = paletteBgHex
-        coord.schemeHandler.paletteFgHex = paletteFgHex
-
-        if coord.lastLoadedUrl == nil {
-            coord.lastAppliedConfig = bridgeConfigJson
-        }
-        coord.lastNotes = notes
-        coord.lastPendingAnchor = pendingAnchor
-        coord.lastPendingSearch = pendingSearchQuery
-        coord.lastTtsSnippet = activeTtsText
-        coord.lastTtsAutoFollow = ttsAutoFollow
-        coord.onTap = onTap
-        coord.onChapterBoundary = onChapterBoundary
-        coord.onPositionChanged = onPositionChanged
-        coord.onSelectionChanged = onSelectionChanged
-        coord.onHighlightTap = onHighlightTap
-        coord.onImageTap = onImageTap
-        coord.onFootnoteTap = onFootnoteTap
-        coord.onInternalLink = onInternalLink
-        coord.onAnchorApplied = onAnchorApplied
-        coord.onSearchHighlightApplied = onSearchHighlightApplied
     }
 }
 #else
@@ -719,7 +917,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
         ReflowWebCoordinator(controller: controller)
     }
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> ReaderMacWebView {
         let coord = context.coordinator
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(coord.schemeHandler, forURLScheme: readerLocalScheme)
@@ -728,68 +926,47 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
         prefs.allowsContentJavaScript = true
         config.defaultWebpagePreferences = prefs
 
-        let wv = WKWebView(frame: .zero, configuration: config)
+        let wv = ReaderMacWebView(frame: .zero, configuration: config)
         wv.setValue(false, forKey: "drawsBackground")
+        wv.allowsBackForwardNavigationGestures = false
+        wv.isPaginated = isPaginated
+        wv.webController = controller
         wv.navigationDelegate = coord
         controller.attach(wv)
         return wv
     }
 
-    func updateNSView(_ wv: WKWebView, context: Context) {
-        let coord = context.coordinator
-        coord.schemeHandler.bookId = bookId
-        coord.schemeHandler.bookTitle = bookTitle
-        coord.schemeHandler.chineseMode = chineseMode
-        coord.schemeHandler.paletteBgHex = paletteBgHex
-        coord.schemeHandler.paletteFgHex = paletteFgHex
-        if coord.lastLoadedUrl == nil {
-            coord.lastAppliedConfig = bridgeConfigJson
-        }
-        coord.lastNotes = notes
-        coord.lastPendingAnchor = pendingAnchor
-        coord.lastPendingSearch = pendingSearchQuery
-        coord.lastTtsSnippet = activeTtsText
-        coord.lastTtsAutoFollow = ttsAutoFollow
-        coord.onTap = onTap
-        coord.onChapterBoundary = onChapterBoundary
-        coord.onPositionChanged = onPositionChanged
-        coord.onSelectionChanged = onSelectionChanged
-        coord.onHighlightTap = onHighlightTap
-        coord.onImageTap = onImageTap
-        coord.onFootnoteTap = onFootnoteTap
-        coord.onInternalLink = onInternalLink
-        coord.onAnchorApplied = onAnchorApplied
-        coord.onSearchHighlightApplied = onSearchHighlightApplied
-
-        let urlChanged = coord.lastLoadedUrl != chapterUrlString
-        if urlChanged, let url = URL(string: chapterUrlString) {
-            coord.lastLoadedUrl = chapterUrlString
-            controller.bridgeReady = false
-            wv.load(URLRequest(url: url))
-            return
-        }
-
-        guard controller.bridgeReady else { return }
-        if coord.lastAppliedConfig != bridgeConfigJson {
-            coord.lastAppliedConfig = bridgeConfigJson
-            controller.applySettingsJson(bridgeConfigJson)
-        }
-        controller.renderHighlights(notes)
-        if let q = pendingSearchQuery, !q.isEmpty {
-            let near: Int = {
-                if let a = pendingAnchor, a.hasPrefix("char:"), let n = Int(a.dropFirst(5)) { return n }
-                return -1
-            }()
-            controller.scrollToSearchQuery(q, nearOffset: near)
-            onSearchHighlightApplied()
-            onAnchorApplied()
-        } else if let anchor = pendingAnchor, !anchor.isEmpty {
-            controller.goToAnchor(anchor)
-            onAnchorApplied()
-        }
+    func updateNSView(_ wv: ReaderMacWebView, context: Context) {
+        wv.isPaginated = isPaginated
+        wv.webController = controller
+        context.coordinator.syncAndApply(
+            webView: wv,
+            bookId: bookId,
+            bookTitle: bookTitle,
+            chineseMode: chineseMode,
+            paletteBgHex: paletteBgHex,
+            paletteFgHex: paletteFgHex,
+            chapterUrlString: chapterUrlString,
+            bridgeConfigJson: bridgeConfigJson,
+            notes: notes,
+            pendingAnchor: pendingAnchor,
+            pendingSearchQuery: pendingSearchQuery,
+            activeTtsText: activeTtsText,
+            ttsAutoFollow: ttsAutoFollow,
+            onTap: onTap,
+            onChapterBoundary: onChapterBoundary,
+            onPositionChanged: onPositionChanged,
+            onSelectionChanged: onSelectionChanged,
+            onHighlightTap: onHighlightTap,
+            onImageTap: onImageTap,
+            onFootnoteTap: onFootnoteTap,
+            onInternalLink: onInternalLink,
+            onAnchorApplied: onAnchorApplied,
+            onSearchHighlightApplied: onSearchHighlightApplied
+        )
     }
 
-    static func dismantleNSView(_ wv: WKWebView, coordinator: ReflowWebCoordinator) {
+    static func dismantleNSView(_ wv: ReaderMacWebView, coordinator: ReflowWebCoordinator) {
         wv.configuration.userContentController.removeScriptMessageHandler(forName: "readerBridge")
         coordinator.controller.detach(wv)
     }

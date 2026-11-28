@@ -55,6 +55,19 @@ html, body {
   background-color: var(--reader-bg);
 }
 
+#reader-spine {
+  position: absolute;
+  top: var(--reader-margin-top, 12px);
+  bottom: var(--reader-margin-bottom, 12px);
+  left: 50%;
+  width: 1px;
+  pointer-events: none;
+  z-index: 2;
+  background-color: var(--reader-fg);
+  opacity: 0.08;
+  display: none;
+}
+
 #reader-clip {
   position: relative;
   z-index: 1;

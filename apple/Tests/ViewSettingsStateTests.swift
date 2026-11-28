@@ -64,4 +64,14 @@ final class ViewSettingsStateTests: XCTestCase {
         s.readingFlow = "scrolled"
         XCTAssertEqual(resolveEffectiveColumnCount(s, isTabletOrDesktop: true, isWideViewport: true), 1)
     }
+
+    @MainActor
+    func testBuildBridgeConfigJsonIsDeterministic() {
+        let vm = ReaderViewModel()
+        let first = vm.buildBridgeConfigJson(isWideViewport: true, isSystemDark: false)
+        for _ in 0..<25 {
+            let next = vm.buildBridgeConfigJson(isWideViewport: true, isSystemDark: false)
+            XCTAssertEqual(next, first)
+        }
+    }
 }

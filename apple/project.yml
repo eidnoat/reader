@@ -33,10 +33,10 @@ targets:
       - path: Generated/reader_ffi.swift
       - path: ../android/app/src/main/assets/reader_bridge
         type: folder
-    info:
-      path: iOS/Info.plist
     settings:
       base:
+        INFOPLIST_FILE: iOS/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
         PRODUCT_NAME: Reader
         PRODUCT_MODULE_NAME: Reader
         PRODUCT_BUNDLE_IDENTIFIER: com.eidnoat.reader.ios
@@ -79,12 +79,11 @@ targets:
       - path: Generated/reader_ffi.swift
       - path: ../android/app/src/main/assets/reader_bridge
         type: folder
-    info:
-      path: macOS/Info.plist
-    entitlements:
-      path: macOS/Reader.entitlements
     settings:
       base:
+        INFOPLIST_FILE: macOS/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        CODE_SIGN_ENTITLEMENTS: macOS/Reader.entitlements
         PRODUCT_NAME: Reader
         PRODUCT_MODULE_NAME: Reader
         PRODUCT_BUNDLE_IDENTIFIER: com.eidnoat.reader.macos

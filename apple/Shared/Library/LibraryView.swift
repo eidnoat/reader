@@ -25,9 +25,19 @@ struct LibraryView: View {
 
     @State private var isDropTargeted = false
 
+    private var isMacOS: Bool {
+        #if os(macOS)
+        return true
+        #else
+        return false
+        #endif
+    }
+
     private var gridColumns: [GridItem] {
-        let minCell: CGFloat = ReaderEngineHolder.isTabletLike ? 150 : 112
-        return [GridItem(.adaptive(minimum: minCell), spacing: 14, alignment: .top)]
+        let isTablet = ReaderEngineHolder.isTabletLike
+        let minCell: CGFloat = isTablet ? 150 : 104
+        let spacing: CGFloat = isTablet ? 14 : 12
+        return [GridItem(.adaptive(minimum: minCell), spacing: spacing, alignment: .top)]
     }
 
     var body: some View {
@@ -74,6 +84,7 @@ struct LibraryView: View {
                             }
                             .padding(.bottom, 20)
                         }
+                        .scrollDismissesKeyboard(.interactively)
                     } else {
                         ScrollView {
                             LazyVStack(spacing: 10) {
@@ -89,6 +100,7 @@ struct LibraryView: View {
                             }
                             .padding(.bottom, 20)
                         }
+                        .scrollDismissesKeyboard(.interactively)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -114,7 +126,7 @@ struct LibraryView: View {
                 }
             }
             .padding(.horizontal, pad)
-            .padding(.top, ReaderEngineHolder.isTabletLike ? 12 : 8)
+            .padding(.top, ReaderEngineHolder.isTabletLike ? 12 : 4)
 
             if let downloadingId = vm.downloadingBookId,
                let downloadingBook = vm.books.first(where: { $0.bookId == downloadingId })
@@ -234,6 +246,7 @@ struct LibraryView: View {
                 )
             )
             .textFieldStyle(.plain)
+            .font(.subheadline)
 
             if !vm.searchQuery.isEmpty {
                 Button {
@@ -246,8 +259,8 @@ struct LibraryView: View {
                 .accessibilityLabel(L10n.string("library_clear_search"))
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, isMacOS ? 8 : 10)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(AppTheme.surfaceLow(colorScheme))
@@ -258,14 +271,22 @@ struct LibraryView: View {
         )
     }
 
+    private func toolbarIcon(_ systemName: String) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: isMacOS ? 15 : 18, weight: .regular))
+            .frame(width: isMacOS ? 32 : 38, height: isMacOS ? 32 : 38)
+            .contentShape(Rectangle())
+    }
+
     private var toolbarActions: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: isMacOS ? 4 : 2) {
             Button {
                 vm.syncWebDav()
             } label: {
-                Image(systemName: "arrow.triangle.2.circlepath")
+                toolbarIcon("arrow.triangle.2.circlepath")
+                    .opacity(vm.isSyncing ? 0.45 : 1.0)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .disabled(vm.isSyncing)
             .help(L10n.string("library_quick_sync"))
 
@@ -295,7 +316,7 @@ struct LibraryView: View {
                     }
                 }
             } label: {
-                Image(systemName: vm.groupFilter != nil ? "folder.fill" : "folder")
+                toolbarIcon(vm.groupFilter != nil ? "folder.fill" : "folder")
             }
             .readerToolbarMenuStyle()
             .help(L10n.string("library_shelf_filter_desc"))
@@ -313,7 +334,7 @@ struct LibraryView: View {
                     }
                 }
             } label: {
-                Image(systemName: "arrow.up.arrow.down")
+                toolbarIcon("arrow.up.arrow.down")
             }
             .readerToolbarMenuStyle()
             .help(L10n.string("library_sort"))
@@ -321,9 +342,9 @@ struct LibraryView: View {
             Button {
                 vm.toggleViewMode()
             } label: {
-                Image(systemName: vm.isGridView ? "list.bullet" : "square.grid.2x2")
+                toolbarIcon(vm.isGridView ? "list.bullet" : "square.grid.2x2")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .help(L10n.string(vm.isGridView ? "library_view_list" : "library_view_grid"))
 
             // Far-right '...' menu: Add Books & Settings
@@ -339,8 +360,7 @@ struct LibraryView: View {
                     Label(L10n.string("nav_settings"), systemImage: "gearshape")
                 }
             } label: {
-                Image(systemName: "ellipsis")
-                    .padding(6)
+                toolbarIcon("ellipsis")
             }
             .readerToolbarMenuStyle()
             .help(L10n.string("library_more_actions"))
@@ -363,12 +383,17 @@ struct LibraryView: View {
                 .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
                 .multilineTextAlignment(.center)
             if !hasActiveFilter {
-                Button(L10n.string("library_empty_import_btn")) {
+                Button {
                     showFileImporter = true
+                } label: {
+                    Text(L10n.string("library_empty_import_btn"))
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 12)
+                        .background(Capsule(style: .continuous).fill(AppTheme.primary(colorScheme)))
+                        .foregroundColor(AppTheme.onPrimary(colorScheme))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(AppTheme.primary(colorScheme))
-                .foregroundColor(AppTheme.onPrimary(colorScheme))
+                .buttonStyle(.plain)
                 .padding(.top, 4)
             }
             Spacer()

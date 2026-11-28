@@ -38,6 +38,7 @@ struct ReaderRootView: View {
             case .reader(let book):
                 ReaderView(
                     initialBook: book,
+                    systemColorScheme: colorScheme,
                     onBack: {
                         route = .library
                         libraryVM.refreshLibrary(applyRemoteShelfState: true)

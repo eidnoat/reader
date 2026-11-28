@@ -78,7 +78,7 @@ struct WebDavSyncView: View {
                             labeledField(L10n.string("sync_password_label"), text: $vm.config.password, isSecure: true)
                             labeledField(L10n.string("sync_root_path_label"), text: $vm.config.rootPath, isSecure: false)
 
-                            HStack(spacing: 10) {
+                            FlowWrapLayout(spacing: 10) {
                                 Button(L10n.string("action_save")) {
                                     vm.save()
                                 }

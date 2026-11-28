@@ -101,6 +101,8 @@ jobs:
         run: |
           cd apple
           xcodegen generate
+          cd ..
+          git diff --exit-code apple/iOS/Info.plist apple/macOS/Info.plist apple/macOS/Reader.entitlements
 
       - name: Run macOS unit tests
         run: |
@@ -127,8 +129,21 @@ jobs:
       - name: Package & verify macOS .pkg installer
         run: |
           APP_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/' || echo 0.1.0)"
+          MAC_APP="apple/build/DerivedDataMac/Build/Products/Release/Reader.app"
+          APP_VERSION="$APP_VERSION" MAC_PLIST="$MAC_APP/Contents/Info.plist" python3 - <<'PY'
+          import os, plistlib
+          with open(os.environ["MAC_PLIST"], "rb") as f:
+              info = plistlib.load(f)
+          assert info.get("CFBundleShortVersionString") == os.environ["APP_VERSION"], f"Bad version: {info.get('CFBundleShortVersionString')}"
+          assert info.get("CFBundleDocumentTypes"), "Missing CFBundleDocumentTypes"
+          assert set(info.get("CFBundleLocalizations", [])) >= {"en", "zh-Hans"}, f"Bad localizations: {info.get('CFBundleLocalizations')}"
+          assert info.get("LSApplicationCategoryType") == "public.app-category.books"
+          assert info.get("NSAppTransportSecurity", {}).get("NSAllowsArbitraryLoads") is True
+          assert info.get("NSHighResolutionCapable") is True
+          print("Verified macOS Info.plist keys successfully.")
+          PY
           ./scripts/package-macos-pkg.sh \
-            "apple/build/DerivedDataMac/Build/Products/Release/Reader.app" \
+            "$MAC_APP" \
             "${APP_VERSION}" \
             "dist"
 
@@ -173,6 +188,21 @@ jobs:
           test -x "$IOS_APP/Reader"
           test -d "$IOS_APP/Frameworks/pdfium.framework"
           test -f "$IOS_APP/reader_bridge/bridge.js"
+          APP_VERSION="$APP_VERSION" IOS_PLIST="$IOS_APP/Info.plist" python3 - <<'PY'
+          import os, plistlib
+          with open(os.environ["IOS_PLIST"], "rb") as f:
+              info = plistlib.load(f)
+          assert info.get("CFBundleShortVersionString") == os.environ["APP_VERSION"], f"Bad version: {info.get('CFBundleShortVersionString')}"
+          launch = info.get("UILaunchScreen")
+          assert isinstance(launch, dict) and launch.get("UIColorName") == "LaunchBackground", f"Bad UILaunchScreen: {launch}"
+          assert "audio" in info.get("UIBackgroundModes", []), f"Missing background audio: {info.get('UIBackgroundModes')}"
+          assert info.get("CFBundleDocumentTypes"), "Missing CFBundleDocumentTypes"
+          assert set(info.get("CFBundleLocalizations", [])) >= {"en", "zh-Hans"}, f"Bad localizations: {info.get('CFBundleLocalizations')}"
+          assert info.get("NSAppTransportSecurity", {}).get("NSAllowsArbitraryLoads") is True
+          assert "UIInterfaceOrientationPortrait" in info.get("UISupportedInterfaceOrientations", [])
+          assert isinstance(info.get("UIApplicationSceneManifest"), dict)
+          print("Verified iOS Info.plist keys successfully.")
+          PY
 
           STAGE="$(mktemp -d)"
           mkdir -p "$STAGE/Payload" dist
