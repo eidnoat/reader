@@ -11,6 +11,7 @@
 
     <!-- Library -->
     <string name="library_import_book">Import Books</string>
+    <string name="library_add_books">Add Books</string>
     <string name="library_search_placeholder">Search title or author</string>
     <string name="library_clear_search">Clear search</string>
     <string name="library_quick_sync">Quick cloud sync</string>

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -35,8 +34,10 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.ViewAgenda
@@ -44,7 +45,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -95,6 +95,7 @@ fun LibraryScreen(
     incomingUri: Uri? = null,
     onIncomingUriConsumed: () -> Unit = {},
     onOpenBook: (BookSummaryDto) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     refreshSignal: Int = 0,
     viewModel: LibraryViewModel = viewModel(),
 ) {
@@ -158,62 +159,42 @@ fun LibraryScreen(
                     Spacer(Modifier.height(6.dp))
                 }
 
+                val renderToolbar: @Composable () -> Unit = {
+                    LibraryToolbarActions(
+                        isSyncing = state.isSyncing,
+                        isGridView = state.isGridView,
+                        sortMode = state.sortMode,
+                        groups = state.groups,
+                        selectedGroup = state.groupFilter,
+                        onSync = { viewModel.syncWebDav(context) },
+                        onGroupSelected = viewModel::onGroupFilterSelected,
+                        onSortSelected = viewModel::onSortModeChanged,
+                        onToggleViewMode = viewModel::toggleViewMode,
+                        onAddBooks = { importLauncher.launch(IMPORT_MIME_TYPES) },
+                        onOpenSettings = onOpenSettings,
+                    )
+                }
+
                 if (layoutClass.isTabletLike()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = state.groupFilter ?: stringResource(R.string.nav_library),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 180.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
                         LibrarySearchField(
                             query = state.searchQuery,
                             onQueryChange = viewModel::onSearchQueryChanged,
                             modifier = Modifier.weight(1f),
                         )
-                        LibraryToolbarActions(
-                            isSyncing = state.isSyncing,
-                            isGridView = state.isGridView,
-                            sortMode = state.sortMode,
-                            groups = state.groups,
-                            selectedGroup = state.groupFilter,
-                            onSync = { viewModel.syncWebDav(context) },
-                            onGroupSelected = viewModel::onGroupFilterSelected,
-                            onSortSelected = viewModel::onSortModeChanged,
-                            onToggleViewMode = viewModel::toggleViewMode,
-                        )
+                        renderToolbar()
                     }
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End,
                     ) {
-                        Text(
-                            text = state.groupFilter ?: stringResource(R.string.nav_library),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        LibraryToolbarActions(
-                            isSyncing = state.isSyncing,
-                            isGridView = state.isGridView,
-                            sortMode = state.sortMode,
-                            groups = state.groups,
-                            selectedGroup = state.groupFilter,
-                            onSync = { viewModel.syncWebDav(context) },
-                            onGroupSelected = viewModel::onGroupFilterSelected,
-                            onSortSelected = viewModel::onSortModeChanged,
-                            onToggleViewMode = viewModel::toggleViewMode,
-                        )
+                        renderToolbar()
                     }
                     Spacer(Modifier.height(6.dp))
                     LibrarySearchField(
@@ -234,7 +215,7 @@ fun LibraryScreen(
                 } else if (state.isGridView) {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
-                        contentPadding = PaddingValues(bottom = 88.dp),
+                        contentPadding = PaddingValues(bottom = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
@@ -250,7 +231,7 @@ fun LibraryScreen(
                     }
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(bottom = 88.dp),
+                        contentPadding = PaddingValues(bottom = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(state.books, key = { it.bookId }) { book ->
@@ -281,15 +262,6 @@ fun LibraryScreen(
                     modifier = Modifier.weight(0.35f),
                 )
             }
-        }
-
-        FloatingActionButton(
-            onClick = { importLauncher.launch(IMPORT_MIME_TYPES) },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp),
-        ) {
-            Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.library_import_book))
         }
 
         SnackbarHost(
@@ -380,9 +352,12 @@ private fun LibraryToolbarActions(
     onGroupSelected: (String?) -> Unit,
     onSortSelected: (String) -> Unit,
     onToggleViewMode: () -> Unit,
+    onAddBooks: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     var groupMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    var moreMenuExpanded by remember { mutableStateOf(false) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -498,6 +473,36 @@ private fun LibraryToolbarActions(
                     if (isGridView) R.string.library_view_list else R.string.library_view_grid,
                 ),
             )
+        }
+
+        Box {
+            IconButton(onClick = { moreMenuExpanded = true }) {
+                Icon(
+                    imageVector = Icons.Outlined.MoreHoriz,
+                    contentDescription = stringResource(R.string.library_more_actions),
+                )
+            }
+            DropdownMenu(
+                expanded = moreMenuExpanded,
+                onDismissRequest = { moreMenuExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.library_add_books)) },
+                    leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                    onClick = {
+                        moreMenuExpanded = false
+                        onAddBooks()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.nav_settings)) },
+                    leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+                    onClick = {
+                        moreMenuExpanded = false
+                        onOpenSettings()
+                    },
+                )
+            }
         }
     }
 }

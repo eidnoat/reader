@@ -8,15 +8,12 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,7 +24,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -43,14 +39,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.reader_ffi.BookSummaryDto
 
-enum class RootTab(
-    val labelRes: Int,
-    val icon: ImageVector,
-) {
-    Library(R.string.nav_library, Icons.Outlined.AutoStories),
-    Settings(R.string.nav_settings, Icons.Outlined.Settings),
-}
-
 enum class SettingsSubPage {
     Main,
     CloudSync,
@@ -64,7 +52,7 @@ fun ReaderRoot(
     onIncomingUriConsumed: () -> Unit = {},
     onRegisterVolumeKeyHandler: ((KeyEvent) -> Boolean) -> Unit = {},
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(RootTab.Library) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var settingsSubPage by rememberSaveable { mutableStateOf(SettingsSubPage.Main) }
     var activeBook by remember { mutableStateOf<BookSummaryDto?>(null) }
     var libraryRefreshSignal by remember { mutableIntStateOf(0) }
@@ -75,7 +63,7 @@ fun ReaderRoot(
     LaunchedEffect(incomingUri) {
         if (incomingUri != null) {
             activeBook = null
-            selectedTab = RootTab.Library
+            showSettings = false
             settingsSubPage = SettingsSubPage.Main
         }
     }
@@ -99,117 +87,102 @@ fun ReaderRoot(
         return
     }
 
-    if (selectedTab == RootTab.Settings && settingsSubPage != SettingsSubPage.Main) {
-        BackHandler {
+    val navigateBackFromSettings = {
+        if (settingsSubPage != SettingsSubPage.Main) {
             settingsSubPage = SettingsSubPage.Main
+        } else {
+            showSettings = false
         }
     }
 
-    NavigationSuiteScaffold(
-        navigationSuiteItems = {
-            RootTab.entries.forEach { tab ->
-                val isSelected = selectedTab == tab
-                item(
-                    selected = isSelected,
-                    onClick = {
-                        if (isSelected && tab == RootTab.Settings) {
-                            settingsSubPage = SettingsSubPage.Main
+    if (showSettings) {
+        BackHandler(onBack = navigateBackFromSettings)
+    }
+
+    Scaffold(
+        topBar = {
+            if (showSettings) {
+                val titleRes = when (settingsSubPage) {
+                    SettingsSubPage.CloudSync -> R.string.cloud_sync_title
+                    SettingsSubPage.DefaultReadingSettings -> R.string.default_reading_settings_title
+                    SettingsSubPage.Main -> R.string.nav_settings
+                }
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = navigateBackFromSettings) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = stringResource(R.string.action_back),
+                            )
                         }
-                        selectedTab = tab
                     },
-                    icon = { Icon(tab.icon, contentDescription = stringResource(tab.labelRes)) },
-                    label = {
+                    title = {
                         Text(
-                            text = stringResource(tab.labelRes),
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            stringResource(titleRes),
+                            fontWeight = FontWeight.SemiBold,
                         )
                     },
                 )
             }
         },
-    ) {
-        Scaffold(
-            topBar = {
-                if (selectedTab != RootTab.Library) {
-                    val titleRes = when (settingsSubPage) {
-                        SettingsSubPage.CloudSync -> R.string.cloud_sync_title
-                        SettingsSubPage.DefaultReadingSettings -> R.string.default_reading_settings_title
-                        SettingsSubPage.Main -> selectedTab.labelRes
-                    }
-                    TopAppBar(
-                        navigationIcon = {
-                            if (settingsSubPage != SettingsSubPage.Main) {
-                                IconButton(onClick = { settingsSubPage = SettingsSubPage.Main }) {
-                                    Icon(
-                                        Icons.AutoMirrored.Outlined.ArrowBack,
-                                        contentDescription = stringResource(R.string.action_back),
-                                    )
+    ) { innerPadding ->
+        val contentModifier = Modifier
+            .padding(innerPadding)
+            .consumeWindowInsets(innerPadding)
+        if (!showSettings) {
+            LibraryScreen(
+                modifier = contentModifier,
+                layoutClass = layoutClass,
+                incomingUri = incomingUri,
+                onIncomingUriConsumed = onIncomingUriConsumed,
+                onOpenBook = { b ->
+                    if (b.hasLocalFile) {
+                        activeBook = b
+                    } else if (b.hasFileOnRemote) {
+                        scope.launch {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.downloading_from_cloud),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            runCatching { WebDavActions.downloadBook(context, b.bookId) }
+                                .onSuccess {
+                                    libraryRefreshSignal += 1
+                                    activeBook = it
                                 }
-                            }
-                        },
-                        title = {
-                            Text(
-                                stringResource(titleRes),
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        },
-                    )
-                }
-            },
-        ) { innerPadding ->
-            val contentModifier = Modifier
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-            when (selectedTab) {
-                RootTab.Library -> LibraryScreen(
+                                .onFailure {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.download_failed_fmt, it.message.orEmpty()),
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                        }
+                    }
+                },
+                onOpenSettings = {
+                    settingsSubPage = SettingsSubPage.Main
+                    showSettings = true
+                },
+                refreshSignal = libraryRefreshSignal,
+            )
+        } else {
+            when (settingsSubPage) {
+                SettingsSubPage.Main -> SettingsScreen(
                     modifier = contentModifier,
                     layoutClass = layoutClass,
-                    incomingUri = incomingUri,
-                    onIncomingUriConsumed = onIncomingUriConsumed,
-                    onOpenBook = { b ->
-                        if (b.hasLocalFile) {
-                            activeBook = b
-                        } else if (b.hasFileOnRemote) {
-                            scope.launch {
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.downloading_from_cloud),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                                runCatching { WebDavActions.downloadBook(context, b.bookId) }
-                                    .onSuccess {
-                                        libraryRefreshSignal += 1
-                                        activeBook = it
-                                    }
-                                    .onFailure {
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(R.string.download_failed_fmt, it.message.orEmpty()),
-                                            Toast.LENGTH_LONG,
-                                        ).show()
-                                    }
-                            }
-                        }
-                    },
-                    refreshSignal = libraryRefreshSignal,
+                    onOpenCloudSync = { settingsSubPage = SettingsSubPage.CloudSync },
+                    onOpenDefaultReadingLayout = { settingsSubPage = SettingsSubPage.DefaultReadingSettings },
                 )
-                RootTab.Settings -> when (settingsSubPage) {
-                    SettingsSubPage.Main -> SettingsScreen(
-                        modifier = contentModifier,
-                        layoutClass = layoutClass,
-                        onOpenCloudSync = { settingsSubPage = SettingsSubPage.CloudSync },
-                        onOpenDefaultReadingLayout = { settingsSubPage = SettingsSubPage.DefaultReadingSettings },
-                    )
-                    SettingsSubPage.CloudSync -> WebDavScreen(
-                        modifier = contentModifier,
-                        layoutClass = layoutClass,
-                        onLibraryChanged = { libraryRefreshSignal += 1 },
-                    )
-                    SettingsSubPage.DefaultReadingSettings -> DefaultReadingLayoutScreen(
-                        modifier = contentModifier,
-                        layoutClass = layoutClass,
-                    )
-                }
+                SettingsSubPage.CloudSync -> WebDavScreen(
+                    modifier = contentModifier,
+                    layoutClass = layoutClass,
+                    onLibraryChanged = { libraryRefreshSignal += 1 },
+                )
+                SettingsSubPage.DefaultReadingSettings -> DefaultReadingLayoutScreen(
+                    modifier = contentModifier,
+                    layoutClass = layoutClass,
+                )
             }
         }
     }

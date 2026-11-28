@@ -11,6 +11,7 @@
 
     <!-- 书架 -->
     <string name="library_import_book">导入书籍</string>
+    <string name="library_add_books">添加书籍</string>
     <string name="library_search_placeholder">搜索书名或作者</string>
     <string name="library_clear_search">清空搜索</string>
     <string name="library_quick_sync">快速云同步</string>
