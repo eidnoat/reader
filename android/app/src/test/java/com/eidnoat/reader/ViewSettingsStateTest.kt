@@ -11,6 +11,7 @@ import com.eidnoat.reader.ui.reader.computeSelectionPillOffset
 import com.eidnoat.reader.ui.reader.estimateWholeBookPagination
 import com.eidnoat.reader.ui.reader.findCurrentTocIndex
 import com.eidnoat.reader.ui.reader.mapOverallFractionToSection
+import com.eidnoat.reader.ui.reader.buildPdfNightInvertMatrixValues
 import com.eidnoat.reader.ui.reader.resolveEffectiveColumnCount
 import com.eidnoat.reader.ui.reader.resolveReaderPalette
 import org.junit.Assert.assertEquals
@@ -288,5 +289,54 @@ class ViewSettingsStateTest {
         )
         assertEquals(1000 - 480 - 16, x2)
         assertEquals(1440 - 220 - 12, y2)
+    }
+
+    @Test
+    fun pdfNightInvertMatrixMapsWhitePaperToStatusBarBgAndBlackInkToFg() {
+        val darkGray = buildPdfNightInvertMatrixValues(
+            bgR = 0x1D / 255f,
+            bgG = 0x1F / 255f,
+            bgB = 0x21 / 255f,
+            fgR = 0xD4 / 255f,
+            fgG = 0xD7 / 255f,
+            fgB = 0xDC / 255f,
+        )
+        assertEquals(20, darkGray.size)
+        assertEquals(29f, darkGray[0] * 255f + darkGray[4], 1e-3f)
+        assertEquals(31f, darkGray[6] * 255f + darkGray[9], 1e-3f)
+        assertEquals(33f, darkGray[12] * 255f + darkGray[14], 1e-3f)
+        assertEquals(212f, darkGray[4], 1e-3f)
+        assertEquals(215f, darkGray[9], 1e-3f)
+        assertEquals(220f, darkGray[14], 1e-3f)
+        assertEquals(1f, darkGray[18], 1e-5f)
+        assertEquals(0f, darkGray[19], 1e-5f)
+
+        val oled = buildPdfNightInvertMatrixValues(
+            bgR = 0f,
+            bgG = 0f,
+            bgB = 0f,
+            fgR = 0xC8 / 255f,
+            fgG = 0xCC / 255f,
+            fgB = 0xD1 / 255f,
+        )
+        assertEquals(0f, oled[0] * 255f + oled[4], 1e-3f)
+        assertEquals(0f, oled[6] * 255f + oled[9], 1e-3f)
+        assertEquals(0f, oled[12] * 255f + oled[14], 1e-3f)
+        assertEquals(200f, oled[4], 1e-3f)
+        assertEquals(204f, oled[9], 1e-3f)
+        assertEquals(209f, oled[14], 1e-3f)
+
+        val lowContrast = buildPdfNightInvertMatrixValues(
+            bgR = 0x1D / 255f,
+            bgG = 0x1F / 255f,
+            bgB = 0x21 / 255f,
+            fgR = 0x1D / 255f,
+            fgG = 0x1F / 255f,
+            fgB = 0x21 / 255f,
+        )
+        assertEquals(29f, lowContrast[0] * 255f + lowContrast[4], 1e-3f)
+        assertEquals(31f, lowContrast[6] * 255f + lowContrast[9], 1e-3f)
+        assertEquals(33f, lowContrast[12] * 255f + lowContrast[14], 1e-3f)
+        assertTrue(lowContrast[4] > 180f && lowContrast[9] > 180f && lowContrast[14] > 180f)
     }
 }

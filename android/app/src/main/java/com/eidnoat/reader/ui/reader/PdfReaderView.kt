@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -65,16 +66,43 @@ import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val NIGHT_SOFT_INVERT_FILTER = ColorFilter.colorMatrix(
-    ColorMatrix(
-        floatArrayOf(
-            -0.90f, 0f, 0f, 0f, 238f,
-            0f, -0.90f, 0f, 0f, 232f,
-            0f, 0f, -0.90f, 0f, 224f,
-            0f, 0f, 0f, 1f, 0f,
-        ),
-    ),
-)
+private const val FALLBACK_DARK_FG_R = 0xD4 / 255f
+private const val FALLBACK_DARK_FG_G = 0xD7 / 255f
+private const val FALLBACK_DARK_FG_B = 0xDC / 255f
+
+/**
+ * Maps PDF paper white (255,255,255) to the active dark palette background so PDF pages
+ * blend seamlessly with the status bar, while mapping black ink (0,0,0) to dark foreground text.
+ */
+fun buildPdfNightInvertMatrixValues(
+    bgR: Float,
+    bgG: Float,
+    bgB: Float,
+    fgR: Float,
+    fgG: Float,
+    fgB: Float,
+): FloatArray {
+    val br = bgR.coerceIn(0f, 1f)
+    val bg = bgG.coerceIn(0f, 1f)
+    val bb = bgB.coerceIn(0f, 1f)
+    val rawFr = fgR.coerceIn(0f, 1f)
+    val rawFg = fgG.coerceIn(0f, 1f)
+    val rawFb = fgB.coerceIn(0f, 1f)
+
+    val bgLum = 0.2126f * br + 0.7152f * bg + 0.0722f * bb
+    val fgLum = 0.2126f * rawFr + 0.7152f * rawFg + 0.0722f * rawFb
+    val useFallbackFg = fgLum <= bgLum + 0.15f
+    val fr = if (useFallbackFg) FALLBACK_DARK_FG_R else rawFr
+    val fg = if (useFallbackFg) FALLBACK_DARK_FG_G else rawFg
+    val fb = if (useFallbackFg) FALLBACK_DARK_FG_B else rawFb
+
+    return floatArrayOf(
+        br - fr, 0f, 0f, 0f, fr * 255f,
+        0f, bg - fg, 0f, 0f, fg * 255f,
+        0f, 0f, bb - fb, 0f, fb * 255f,
+        0f, 0f, 0f, 1f, 0f,
+    )
+}
 
 data class PdfSpread(
     val leftPage: Int,
@@ -117,6 +145,8 @@ fun PdfReaderView(
     keepCoverSolo: Boolean,
     fitWidth: Boolean,
     isDarkInvert: Boolean,
+    darkBgColor: Color = Color(0xFF1D1F21),
+    darkFgColor: Color = Color(0xFFD4D7DC),
     highlightQuery: String?,
     onPageSelected: (Int) -> Unit,
     onPrevPage: () -> Unit = {},
@@ -131,13 +161,31 @@ fun PdfReaderView(
     var offset by remember(bookId) { mutableStateOf(Offset.Zero) }
     val latestCurrentPage by rememberUpdatedState(currentPage)
 
-    val colorFilter = if (isDarkInvert) NIGHT_SOFT_INVERT_FILTER else null
-    val containerBg = if (isDarkInvert) Color(0xFF141414) else Color(0xFFE9E4DC)
+    val colorFilter = remember(isDarkInvert, darkBgColor, darkFgColor) {
+        if (isDarkInvert) {
+            ColorFilter.colorMatrix(
+                ColorMatrix(
+                    buildPdfNightInvertMatrixValues(
+                        bgR = darkBgColor.red,
+                        bgG = darkBgColor.green,
+                        bgB = darkBgColor.blue,
+                        fgR = darkFgColor.red,
+                        fgG = darkFgColor.green,
+                        fgB = darkFgColor.blue,
+                    ),
+                ),
+            )
+        } else {
+            null
+        }
+    }
+    val containerBg = if (isDarkInvert) darkBgColor else Color(0xFFE9E4DC)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(containerBg),
+            .background(containerBg)
+            .clipToBounds(),
     ) {
         val density = LocalDensity.current
         val viewportWidthPx = with(density) { maxWidth.roundToPx() }.coerceAtLeast(360)

@@ -564,6 +564,8 @@ fun ReaderScreen(
                                 keepCoverSolo = state.pdfKeepCoverSpread,
                                 fitWidth = state.pdfFitWidth,
                                 isDarkInvert = palette.isDark,
+                                darkBgColor = bgColor,
+                                darkFgColor = fgColor,
                                 highlightQuery = state.pendingSearchQuery,
                                 onPageSelected = viewModel::onPdfPageChanged,
                                 onPrevPage = {
