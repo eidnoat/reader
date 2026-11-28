@@ -4,9 +4,11 @@ import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.reader.BUILTIN_THEME_PRESETS
 import com.eidnoat.reader.ui.reader.CustomThemeItem
 import com.eidnoat.reader.ui.reader.NativeJsCallbacks
+import com.eidnoat.reader.ui.reader.PaginationCacheCodec
 import com.eidnoat.reader.ui.reader.TocRef
 import com.eidnoat.reader.ui.reader.ViewSettingsState
 import com.eidnoat.reader.ui.reader.computeFootnotePopoverOffset
+import com.eidnoat.reader.ui.reader.computePaginationLayoutKey
 import com.eidnoat.reader.ui.reader.computeSelectionPillOffset
 import com.eidnoat.reader.ui.reader.estimateWholeBookPagination
 import com.eidnoat.reader.ui.reader.findCurrentTocIndex
