@@ -56,7 +56,7 @@ for abi in $ABIS; do
   URL="https://github.com/bblanchon/pdfium-binaries/releases/download/${TAG_URL_ENCODED}/${ASSET}"
   echo "Downloading PDFium ($PDFIUM_TAG) for $abi from $URL ..."
   ARCHIVE="$TMP_DIR/$ASSET"
-  curl -fsSL --retry 3 --retry-delay 2 "$URL" -o "$ARCHIVE"
+  curl -fSL --connect-timeout 20 --speed-time 30 --speed-limit 1024 --retry 4 --retry-delay 2 "$URL" -o "$ARCHIVE"
   EXTRACT_DIR="$TMP_DIR/extract-$abi"
   mkdir -p "$EXTRACT_DIR" "$DEST_DIR"
   tar -xzf "$ARCHIVE" -C "$EXTRACT_DIR"

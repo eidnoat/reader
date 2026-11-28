@@ -137,6 +137,9 @@ jobs:
             ~/.cargo/bin/cargo-ndk
             ~/.pdfium-cache
           key: toolchain-v3-${{ steps.env_setup.outputs.arch }}-${{ steps.env_setup.outputs.abis_key }}-ndk27d-sdk35-gradle813-${{ hashFiles('scripts/fetch-pdfium-android.sh') }}
+          restore-keys: |
+            toolchain-v3-${{ steps.env_setup.outputs.arch }}-${{ steps.env_setup.outputs.abis_key }}-
+            toolchain-v3-${{ steps.env_setup.outputs.arch }}-
 
       - name: Cache Cargo registry, target & Rust FFI outputs
         id: cargo_cache
@@ -202,11 +205,19 @@ jobs:
           NDK_DIR="$SDK_ROOT/ndk/27.3.13750724"
           GRADLE_EXTRA_ARGS=""
 
+          download_file() {
+            local url="$1"
+            local dest="$2"
+            echo "Downloading $url ..."
+            curl -fsSL --connect-timeout 20 --speed-time 45 --speed-limit 512 --retry 5 --retry-delay 5 "$url" -o "$dest"
+            echo "Downloaded $(basename "$dest") ($(wc -c < "$dest") bytes)"
+          }
+
           ensure_sdkmanager() {
             if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
               mkdir -p "$SDK_ROOT/cmdline-tools"
               TMP_ZIP="$(mktemp /tmp/cmdline-tools-XXXX.zip)"
-              curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+              download_file "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" "$TMP_ZIP"
               unzip -q "$TMP_ZIP" -d "$SDK_ROOT/cmdline-tools"
               mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
               rm -f "$TMP_ZIP"
@@ -215,6 +226,7 @@ jobs:
 
           if [ ! -d "$SDK_ROOT/platforms/android-35" ] || [ ! -d "$SDK_ROOT/build-tools/35.0.0" ]; then
             ensure_sdkmanager
+            echo "Installing Android SDK platform 35 & build-tools 35.0.0 ..."
             yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
             "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
           fi
@@ -222,7 +234,7 @@ jobs:
           if [ "$HOST_ARCH" = "aarch64" ]; then
             if ! "$SDK_ROOT/build-tools/35.0.0/aapt2" version >/dev/null 2>&1; then
               TMP_BT="$(mktemp -d /tmp/sdk-tools-arm64-XXXX)"
-              curl -fsSL "https://github.com/lzhiyong/android-sdk-tools/releases/download/35.0.2/android-sdk-tools-static-aarch64.zip" -o "$TMP_BT/tools.zip"
+              download_file "https://github.com/lzhiyong/android-sdk-tools/releases/download/35.0.2/android-sdk-tools-static-aarch64.zip" "$TMP_BT/tools.zip"
               unzip -q "$TMP_BT/tools.zip" -d "$TMP_BT/unpacked"
               AAPT2_SRC="$(find "$TMP_BT/unpacked" -type f -name aapt2 | head -n 1)"
               BT_SRC_DIR="$(dirname "$AAPT2_SRC")"
@@ -236,7 +248,8 @@ jobs:
             if [ ! -d "$NDK_DIR/toolchains/llvm/prebuilt" ]; then
               mkdir -p "$NDK_DIR"
               TMP_NDK="$(mktemp /tmp/ndk-arm64-XXXX.tar.xz)"
-              curl -fsSL "https://github.com/HomuHomu833/android-ndk-custom/releases/download/r27/android-ndk-r27d-aarch64-linux-gnu.tar.xz" -o "$TMP_NDK"
+              download_file "https://github.com/HomuHomu833/android-ndk-custom/releases/download/r27/android-ndk-r27d-aarch64-linux-gnu.tar.xz" "$TMP_NDK"
+              echo "Extracting NDK r27d ..."
               tar -xJf "$TMP_NDK" -C "$NDK_DIR" --strip-components=1
               rm -f "$TMP_NDK"
             fi
@@ -249,6 +262,7 @@ jobs:
           else
             if [ ! -d "$NDK_DIR/toolchains/llvm/prebuilt" ]; then
               ensure_sdkmanager
+              echo "Installing Android SDK platform-tools & NDK r27d ..."
               yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
               "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "ndk;27.3.13750724"
             fi
@@ -258,7 +272,7 @@ jobs:
           if [ ! -x "$GRADLE_DIR/bin/gradle" ]; then
             mkdir -p "$HOME/.gradle-dist"
             TMP_GR="$(mktemp /tmp/gradle-XXXX.zip)"
-            curl -fsSL "https://services.gradle.org/distributions/gradle-8.13-bin.zip" -o "$TMP_GR"
+            download_file "https://services.gradle.org/distributions/gradle-8.13-bin.zip" "$TMP_GR"
             unzip -q "$TMP_GR" -d "$HOME/.gradle-dist"
             rm -f "$TMP_GR"
           fi
