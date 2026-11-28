@@ -215,7 +215,7 @@ final class ReflowWebController: ObservableObject {
         return str
     }
 
-    private func jsQuote(_ str: String) -> String {
+    func jsQuote(_ str: String) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: [str]),
               var s = String(data: data, encoding: .utf8),
               s.count >= 2
@@ -333,6 +333,14 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                    let data = try? Data(contentsOf: bundleUrl)
                 {
                     return (200, "application/javascript", data)
+                }
+                return (404, "text/plain", Data())
+            }
+            if path == "/bridge/measure.html" {
+                if let bundleUrl = Bundle.main.url(forResource: "measure", withExtension: "html", subdirectory: "reader_bridge"),
+                   let data = try? Data(contentsOf: bundleUrl)
+                {
+                    return (200, "text/html", data)
                 }
                 return (404, "text/plain", Data())
             }
@@ -710,6 +718,19 @@ private final class SlotScriptMessageProxy: NSObject, WKScriptMessageHandler {
 }
 
 @MainActor
+private final class MeasurerScriptMessageProxy: NSObject, WKScriptMessageHandler {
+    weak var coordinator: ReflowWebPagerCoordinator?
+
+    init(coordinator: ReflowWebPagerCoordinator) {
+        self.coordinator = coordinator
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        coordinator?.handleMeasurerMessage(message)
+    }
+}
+
+@MainActor
 final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     let controller: ReflowWebController
     let schemeHandler = ReaderSchemeHandler()
@@ -726,6 +747,13 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private var prevSlot: WebViewSlot!
     private var activeSlot: WebViewSlot!
     private var nextSlot: WebViewSlot!
+    private var measurerWebView: WKWebView?
+    private var measurerLoaded: Bool = false
+    private var measurerReady: Bool = false
+    private var activePaginationLayoutKey: String = ""
+    private var paginationJobCounter: Int = 0
+    private var pendingMeasureWorkItem: DispatchWorkItem?
+    private var queuedMeasureJob: (jobId: Int, layoutKey: String, urlsJson: String)?
     private var destroyed: Bool = false
 
     // Dynamic state synced from SwiftUI
@@ -762,6 +790,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private var onInternalLink: (String) -> Void = { _ in }
     private var onAnchorApplied: () -> Void = {}
     private var onSearchHighlightApplied: () -> Void = {}
+    private var onExactPaginationPending: (String) -> Void = { _ in }
+    private var onExactPaginationReady: (String, [Int]) -> Void = { _, _ in }
 
     // Cross-chapter drag & animation state
     private var isDraggingBoundary: Bool = false
@@ -804,15 +834,44 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
 
     private func setupSlotsIfNeeded() {
         guard activeSlot == nil, let container = containerView else { return }
+        let measurer = createMeasurerWebView()
+        measurerWebView = measurer
         prevSlot = createSlot()
         nextSlot = createSlot()
         activeSlot = createSlot()
+        container.addSubview(measurer)
         container.addSubview(prevSlot.webView)
         container.addSubview(nextSlot.webView)
         container.addSubview(activeSlot.webView)
         controller.attachPager(self)
         controller.attach(activeSlot.webView)
         setIdleLayout()
+    }
+
+    private func createMeasurerWebView() -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(schemeHandler, forURLScheme: readerLocalScheme)
+        let prefs = WKWebpagePreferences()
+        prefs.allowsContentJavaScript = true
+        config.defaultWebpagePreferences = prefs
+        let proxy = MeasurerScriptMessageProxy(coordinator: self)
+        config.userContentController.add(proxy, name: "readerMeasurer")
+
+        let wv = WKWebView(frame: containerView?.bounds ?? .zero, configuration: config)
+        wv.allowsBackForwardNavigationGestures = false
+        wv.navigationDelegate = self
+        #if os(iOS)
+        wv.alpha = 0
+        wv.isUserInteractionEnabled = false
+        wv.accessibilityElementsHidden = true
+        wv.scrollView.isScrollEnabled = false
+        wv.scrollView.bounces = false
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
+        #else
+        wv.alphaValue = 0
+        wv.setValue(false, forKey: "drawsBackground")
+        #endif
+        return wv
     }
 
     private func createSlot() -> WebViewSlot {
@@ -887,6 +946,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         }
         if !isAnimatingTransition && !isDraggingBoundary {
             let b = container.bounds
+            measurerWebView?.frame = b
             for slot in allSlots() {
                 #if os(iOS)
                 slot.webView.transform = .identity
@@ -895,6 +955,9 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                 slot.webView.frame = b
                 #endif
             }
+        }
+        if sizeChanged && container.bounds.width > 0 && container.bounds.height > 0 {
+            refreshExactPaginationIfNeeded()
         }
     }
 
@@ -928,7 +991,9 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         onFootnoteTap: @escaping (String, String, Float, Float, Float) -> Void,
         onInternalLink: @escaping (String) -> Void,
         onAnchorApplied: @escaping () -> Void,
-        onSearchHighlightApplied: @escaping () -> Void
+        onSearchHighlightApplied: @escaping () -> Void,
+        onExactPaginationPending: @escaping (String) -> Void,
+        onExactPaginationReady: @escaping (String, [Int]) -> Void
     ) {
         guard !destroyed, activeSlot != nil else { return }
 
@@ -965,6 +1030,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         self.onInternalLink = onInternalLink
         self.onAnchorApplied = onAnchorApplied
         self.onSearchHighlightApplied = onSearchHighlightApplied
+        self.onExactPaginationPending = onExactPaginationPending
+        self.onExactPaginationReady = onExactPaginationReady
 
         schemeHandler.bookId = bookId
         schemeHandler.bookTitle = bookTitle
@@ -1075,6 +1142,127 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             unloadSlot(nextSlot)
         } else if activeSlot.isReady {
             ensureAdjacentPreloaded()
+        }
+
+        refreshExactPaginationIfNeeded()
+    }
+
+    private func refreshExactPaginationIfNeeded() {
+        guard !destroyed,
+              let bounds = containerView?.bounds,
+              bounds.width > 0,
+              bounds.height > 0,
+              totalSections > 1
+        else { return }
+
+        let viewportW = max(300, Int(floor(bounds.width)))
+        let viewportH = max(200, Int(floor(bounds.height)))
+        let layoutKey = computePaginationLayoutKey(
+            bookId: bookId,
+            contentRevision: contentRevision,
+            chineseConversion: chineseMode,
+            viewportWidthPx: viewportW,
+            viewportHeightPx: viewportH,
+            bridgeConfigJson: configJson
+        )
+        guard layoutKey != activePaginationLayoutKey else { return }
+        activePaginationLayoutKey = layoutKey
+
+        pendingMeasureWorkItem?.cancel()
+        pendingMeasureWorkItem = nil
+        queuedMeasureJob = nil
+        if measurerReady, let mwv = measurerWebView {
+            controller.evalOn(mwv, "window.ReaderMeasurer && window.ReaderMeasurer.cancel()")
+        }
+
+        if let cached = PaginationCacheStore.load(bookId: bookId, layoutKey: layoutKey, expectedSections: totalSections) {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.destroyed, self.activePaginationLayoutKey == layoutKey else { return }
+                self.onExactPaginationReady(layoutKey, cached)
+            }
+            return
+        }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.destroyed, self.activePaginationLayoutKey == layoutKey else { return }
+            self.onExactPaginationPending(layoutKey)
+        }
+
+        paginationJobCounter += 1
+        let jobId = paginationJobCounter
+        let expectedSections = totalSections
+        let urls: [String] = (0..<expectedSections).compactMap { sec in
+            buildAppleChapterUrl(
+                bookId: bookId,
+                format: format,
+                sectionIndex: sec,
+                epubSpine: epubSpine,
+                totalSections: expectedSections,
+                chineseMode: chineseMode,
+                contentRevision: contentRevision
+            )
+        }
+        guard urls.count == expectedSections,
+              let urlsData = try? JSONSerialization.data(withJSONObject: urls),
+              let urlsJson = String(data: urlsData, encoding: .utf8)
+        else { return }
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.destroyed, self.activePaginationLayoutKey == layoutKey else { return }
+            self.pendingMeasureWorkItem = nil
+            self.queuedMeasureJob = (jobId: jobId, layoutKey: layoutKey, urlsJson: urlsJson)
+            if !self.measurerLoaded {
+                self.measurerLoaded = true
+                if let url = URL(string: "\(readerLocalScheme)://\(readerLocalHost)/bridge/measure.html") {
+                    self.measurerWebView?.load(URLRequest(url: url))
+                }
+            } else if self.measurerReady {
+                self.dispatchQueuedMeasureIfReady()
+            }
+        }
+        pendingMeasureWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+    }
+
+    private func dispatchQueuedMeasureIfReady() {
+        guard !destroyed, measurerReady, let mwv = measurerWebView, let job = queuedMeasureJob else { return }
+        queuedMeasureJob = nil
+        guard job.layoutKey == activePaginationLayoutKey else { return }
+        let qLayout = controller.jsQuote(job.layoutKey)
+        let qFormat = controller.jsQuote(format)
+        let qCfg = controller.jsQuote(configJson)
+        let qUrls = controller.jsQuote(job.urlsJson)
+        controller.evalOn(
+            mwv,
+            "window.ReaderMeasurer && window.ReaderMeasurer.start(\(job.jobId), \(qLayout), \(qFormat), \(qCfg), \(qUrls))"
+        )
+    }
+
+    fileprivate func handleMeasurerMessage(_ message: WKScriptMessage) {
+        guard !destroyed,
+              let dict = message.body as? [String: Any],
+              let fn = dict["fn"] as? String
+        else { return }
+        let args = dict["args"] as? [Any] ?? []
+        switch fn {
+        case "onMeasurerReady":
+            measurerReady = true
+            dispatchQueuedMeasureIfReady()
+        case "onBookPaginationMeasured":
+            let jobId = (args.count > 0 ? (args[0] as? NSNumber)?.intValue : nil) ?? 0
+            let layoutKey = (args.count > 1 ? args[1] as? String : nil) ?? ""
+            let pagesJson = (args.count > 2 ? args[2] as? String : nil) ?? "[]"
+            guard layoutKey == activePaginationLayoutKey,
+                  jobId == paginationJobCounter,
+                  let data = pagesJson.data(using: .utf8),
+                  let rawArr = (try? JSONSerialization.jsonObject(with: data)) as? [Any]
+            else { return }
+            let pages = rawArr.map { max(1, ($0 as? NSNumber)?.intValue ?? 1) }
+            guard pages.count == totalSections else { return }
+            PaginationCacheStore.save(bookId: bookId, layoutKey: layoutKey, pages: pages)
+            onExactPaginationReady(layoutKey, pages)
+        default:
+            break
         }
     }
 
@@ -1829,8 +2017,18 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     func destroyAll() {
         guard !destroyed else { return }
         destroyed = true
+        pendingMeasureWorkItem?.cancel()
+        pendingMeasureWorkItem = nil
+        queuedMeasureJob = nil
         cancelTransitionOnly()
         controller.detachAll()
+        if let mwv = measurerWebView {
+            mwv.stopLoading()
+            mwv.navigationDelegate = nil
+            mwv.configuration.userContentController.removeScriptMessageHandler(forName: "readerMeasurer")
+            mwv.removeFromSuperview()
+            measurerWebView = nil
+        }
         for slot in allSlots() {
             slot.webView.stopLoading()
             slot.webView.navigationDelegate = nil
@@ -1879,6 +2077,8 @@ struct ReflowWebView: View {
     var onInternalLink: (String) -> Void
     var onAnchorApplied: () -> Void
     var onSearchHighlightApplied: () -> Void
+    var onExactPaginationPending: (String) -> Void = { _ in }
+    var onExactPaginationReady: (String, [Int]) -> Void = { _, _ in }
 
     var body: some View {
         PlatformReflowWebViewRepresentable(
@@ -1912,7 +2112,9 @@ struct ReflowWebView: View {
             onFootnoteTap: onFootnoteTap,
             onInternalLink: onInternalLink,
             onAnchorApplied: onAnchorApplied,
-            onSearchHighlightApplied: onSearchHighlightApplied
+            onSearchHighlightApplied: onSearchHighlightApplied,
+            onExactPaginationPending: onExactPaginationPending,
+            onExactPaginationReady: onExactPaginationReady
         )
     }
 }
@@ -1951,6 +2153,8 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
     var onInternalLink: (String) -> Void
     var onAnchorApplied: () -> Void
     var onSearchHighlightApplied: () -> Void
+    var onExactPaginationPending: (String) -> Void
+    var onExactPaginationReady: (String, [Int]) -> Void
 
     func makeCoordinator() -> ReflowWebPagerCoordinator {
         ReflowWebPagerCoordinator(controller: controller)
@@ -1993,7 +2197,9 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
             onFootnoteTap: onFootnoteTap,
             onInternalLink: onInternalLink,
             onAnchorApplied: onAnchorApplied,
-            onSearchHighlightApplied: onSearchHighlightApplied
+            onSearchHighlightApplied: onSearchHighlightApplied,
+            onExactPaginationPending: onExactPaginationPending,
+            onExactPaginationReady: onExactPaginationReady
         )
     }
 
@@ -2035,6 +2241,8 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     var onInternalLink: (String) -> Void
     var onAnchorApplied: () -> Void
     var onSearchHighlightApplied: () -> Void
+    var onExactPaginationPending: (String) -> Void
+    var onExactPaginationReady: (String, [Int]) -> Void
 
     func makeCoordinator() -> ReflowWebPagerCoordinator {
         ReflowWebPagerCoordinator(controller: controller)
@@ -2077,7 +2285,9 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
             onFootnoteTap: onFootnoteTap,
             onInternalLink: onInternalLink,
             onAnchorApplied: onAnchorApplied,
-            onSearchHighlightApplied: onSearchHighlightApplied
+            onSearchHighlightApplied: onSearchHighlightApplied,
+            onExactPaginationPending: onExactPaginationPending,
+            onExactPaginationReady: onExactPaginationReady
         )
     }
 

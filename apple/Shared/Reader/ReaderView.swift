@@ -211,6 +211,12 @@ struct ReaderView: View {
                                     },
                                     onSearchHighlightApplied: {
                                         vm.pendingSearchQuery = nil
+                                    },
+                                    onExactPaginationPending: { layoutKey in
+                                        vm.onExactPaginationPending(layoutKey)
+                                    },
+                                    onExactPaginationReady: { layoutKey, pages in
+                                        vm.onExactPaginationReady(layoutKey: layoutKey, pages: pages)
                                     }
                                 )
                             }
@@ -270,7 +276,15 @@ struct ReaderView: View {
                             let leftText: String = isPdf
                                 ? L10n.format("reader_remaining_pages_fmt", max(0, vm.pageTotal - vm.pageCurrent))
                                 : L10n.format("reader_chapter_remaining_pages_fmt", max(0, vm.chapterPageTotal - vm.chapterPageCurrent))
-                            let rightText = vm.pageTotal > 0 ? "\(vm.pageCurrent) / \(vm.pageTotal)" : ""
+                            let rightText: String = {
+                                if isPdf {
+                                    return vm.pageTotal > 0 ? "\(vm.pageCurrent) / \(vm.pageTotal)" : ""
+                                }
+                                if vm.isExactPaginationReady && vm.pageTotal > 0 {
+                                    return "\(vm.pageCurrent) / \(vm.pageTotal)"
+                                }
+                                return "…"
+                            }()
 
                             HStack {
                                 Text(leftText).lineLimit(1)

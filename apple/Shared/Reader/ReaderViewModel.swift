@@ -29,6 +29,9 @@ final class ReaderViewModel: ObservableObject {
     @Published var epubSpine: [String] = []
     @Published var sectionWeights: [Int64] = []
     @Published var observedSectionPages: [Int: Int] = [:]
+    @Published var exactSectionPages: [Int]? = nil
+    var exactPaginationLayoutKey: String? = nil
+    @Published var isExactPaginationReady: Bool = false
     @Published var notes: [BookNoteDto] = []
     @Published var customFonts: [CustomAssetDto] = []
     @Published var customTextures: [CustomAssetDto] = []
@@ -109,8 +112,16 @@ final class ReaderViewModel: ObservableObject {
                     return min(max(0, raw), max(0, pdfTot - 1))
                 }()
 
+                let currentExact: [Int]? = (!isPdf && self.settings == parsedSettings) ? self.exactSectionPages : nil
                 let reopenEst: WholeBookPagination? = (!isPdf && !self.sectionWeights.isEmpty)
-                    ? estimateWholeBookPagination(sectionWeights: self.sectionWeights, observedSectionPages: [:], currentSection: nextSec, chapterPageCurrent: 1, chapterPageTotal: 1)
+                    ? estimateWholeBookPagination(
+                        sectionWeights: self.sectionWeights,
+                        observedSectionPages: [:],
+                        currentSection: nextSec,
+                        chapterPageCurrent: 1,
+                        chapterPageTotal: 1,
+                        exactSectionPages: currentExact
+                    )
                     : nil
 
                 self.hasBookOverride = hasOverride
@@ -121,16 +132,18 @@ final class ReaderViewModel: ObservableObject {
                 self.notes = refreshedNotes
                 self.sectionIndex = nextSec
                 self.pdfPageIndex = nextPdfPage
+                self.exactSectionPages = isPdf ? nil : currentExact
+                self.isExactPaginationReady = isPdf || secTotal <= 1 || currentExact != nil
                 if isPdf {
                     self.pageCurrent = nextPdfPage + 1
                     self.pageTotal = pdfTot
-                } else if let reopenEst {
-                    let savedCur = Int(progress?.pageCurrent ?? UInt32(reopenEst.pageCurrent))
-                    self.pageCurrent = min(max(1, savedCur), reopenEst.pageTotal)
+                } else if let currentExact, let reopenEst {
+                    _ = currentExact
+                    self.pageCurrent = reopenEst.pageCurrent
                     self.pageTotal = reopenEst.pageTotal
                 } else {
-                    self.pageCurrent = Int(progress?.pageCurrent ?? 1)
-                    self.pageTotal = Int(progress?.pageTotal ?? 1)
+                    self.pageCurrent = 1
+                    self.pageTotal = 0
                 }
                 self.overallFraction = progress?.fraction ?? reopenEst?.overallFraction ?? 0.0
                 self.currentLocator = anchor ?? "page:\(nextPdfPage)"
@@ -178,8 +191,8 @@ final class ReaderViewModel: ObservableObject {
                 let initialEst = (!isPdf && !weights.isEmpty)
                     ? estimateWholeBookPagination(sectionWeights: weights, observedSectionPages: [:], currentSection: clampedSec, chapterPageCurrent: 1, chapterPageTotal: 1)
                     : nil
-                let initialPageCur = isPdf ? (pdfPage + 1) : (initialEst?.pageCurrent ?? Int(progress?.pageCurrent ?? 1))
-                let initialPageTot = isPdf ? pdfTotal : (initialEst?.pageTotal ?? Int(progress?.pageTotal ?? freshBook.pageCount ?? 1))
+                let initialPageCur = isPdf ? (pdfPage + 1) : 1
+                let initialPageTot = isPdf ? pdfTotal : 0
                 let initialFraction: Double = {
                     if isPdf {
                         return pdfTotal <= 1 ? 0.0 : Double(pdfPage) / Double(pdfTotal - 1)
@@ -197,6 +210,9 @@ final class ReaderViewModel: ObservableObject {
                 self.epubSpine = spine
                 self.sectionWeights = weights
                 self.observedSectionPages = [:]
+                self.exactSectionPages = nil
+                self.exactPaginationLayoutKey = nil
+                self.isExactPaginationReady = isPdf || totalSections <= 1
                 self.notes = notes
                 self.customFonts = fonts
                 self.customTextures = textures
@@ -309,32 +325,97 @@ final class ReaderViewModel: ObservableObject {
         }
     }
 
+    func onExactPaginationPending(_ layoutKey: String) {
+        guard let book else { return }
+        if book.format.caseInsensitiveCompare("PDF") == .orderedSame { return }
+        let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
+        guard secTotal > 1 else { return }
+        exactSectionPages = nil
+        exactPaginationLayoutKey = layoutKey
+        isExactPaginationReady = false
+    }
+
+    func onExactPaginationReady(layoutKey: String, pages: [Int]) {
+        guard let book else { return }
+        if book.format.caseInsensitiveCompare("PDF") == .orderedSame || pages.isEmpty { return }
+        let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
+        guard pages.count == secTotal else { return }
+        let clampedSec = min(max(0, sectionIndex), pages.count - 1)
+        let est = estimateWholeBookPagination(
+            sectionWeights: sectionWeights,
+            observedSectionPages: observedSectionPages,
+            currentSection: clampedSec,
+            chapterPageCurrent: chapterPageCurrent,
+            chapterPageTotal: chapterPageTotal,
+            exactSectionPages: pages
+        )
+        exactSectionPages = pages
+        exactPaginationLayoutKey = layoutKey
+        isExactPaginationReady = true
+        pageCurrent = est.pageCurrent
+        pageTotal = est.pageTotal
+        overallFraction = est.overallFraction
+        scheduleProgressSave()
+    }
+
+    private func reconcileExactSectionPages(
+        bookId: String,
+        sectionIndex: Int,
+        observedSectionTotal: Int,
+        expectedSections: Int
+    ) -> [Int]? {
+        guard var existing = exactSectionPages, existing.count == expectedSections else { return nil }
+        guard sectionIndex >= 0 && sectionIndex < existing.count else { return existing }
+        let safeTotal = max(1, observedSectionTotal)
+        if existing[sectionIndex] == safeTotal { return existing }
+        existing[sectionIndex] = safeTotal
+        exactSectionPages = existing
+        if let key = exactPaginationLayoutKey, !key.isEmpty {
+            PaginationCacheStore.save(bookId: bookId, layoutKey: key, pages: existing)
+        }
+        return existing
+    }
+
     func onWebPositionChanged(pageCur: Int, pageTot: Int, chapterFraction: Double, locator: String) {
-        guard book != nil else { return }
+        guard let book else { return }
         let safeChapTotal = max(1, pageTot)
         let safeChapCur = min(max(1, pageCur), safeChapTotal)
         if observedSectionPages[sectionIndex] != safeChapTotal {
             observedSectionPages[sectionIndex] = safeChapTotal
         }
+        let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
+        let isSingleSection = secTotal <= 1
+        let reconciledExact = reconcileExactSectionPages(
+            bookId: book.bookId,
+            sectionIndex: sectionIndex,
+            observedSectionTotal: safeChapTotal,
+            expectedSections: secTotal
+        )
+        let hasExact = isSingleSection || reconciledExact != nil
         let est = estimateWholeBookPagination(
             sectionWeights: sectionWeights,
             observedSectionPages: observedSectionPages,
             currentSection: sectionIndex,
             chapterPageCurrent: safeChapCur,
-            chapterPageTotal: safeChapTotal
+            chapterPageTotal: safeChapTotal,
+            exactSectionPages: reconciledExact
         )
+        let nextPageCur = hasExact ? est.pageCurrent : pageCurrent
+        let nextPageTot = hasExact ? est.pageTotal : pageTotal
         let changed = chapterPageCurrent != safeChapCur
             || chapterPageTotal != safeChapTotal
-            || pageCurrent != est.pageCurrent
-            || pageTotal != est.pageTotal
+            || isExactPaginationReady != hasExact
+            || pageCurrent != nextPageCur
+            || pageTotal != nextPageTot
             || abs(overallFraction - est.overallFraction) > 1e-6
             || currentLocator != locator
         guard changed else { return }
 
         if chapterPageCurrent != safeChapCur { chapterPageCurrent = safeChapCur }
         if chapterPageTotal != safeChapTotal { chapterPageTotal = safeChapTotal }
-        if pageCurrent != est.pageCurrent { pageCurrent = est.pageCurrent }
-        if pageTotal != est.pageTotal { pageTotal = est.pageTotal }
+        if isExactPaginationReady != hasExact { isExactPaginationReady = hasExact }
+        if pageCurrent != nextPageCur { pageCurrent = nextPageCur }
+        if pageTotal != nextPageTot { pageTotal = nextPageTot }
         if abs(overallFraction - est.overallFraction) > 1e-6 { overallFraction = est.overallFraction }
         if currentLocator != locator { currentLocator = locator }
         scheduleProgressSave()
@@ -353,18 +434,30 @@ final class ReaderViewModel: ObservableObject {
         let safeChapTotal = max(1, pageTot)
         let safeChapCur = min(max(1, pageCur), safeChapTotal)
         observedSectionPages[clampedSec] = safeChapTotal
+        let isSingleSection = secTotal <= 1
+        let reconciledExact = reconcileExactSectionPages(
+            bookId: book.bookId,
+            sectionIndex: clampedSec,
+            observedSectionTotal: safeChapTotal,
+            expectedSections: secTotal
+        )
+        let hasExact = isSingleSection || reconciledExact != nil
         let est = estimateWholeBookPagination(
             sectionWeights: sectionWeights,
             observedSectionPages: observedSectionPages,
             currentSection: clampedSec,
             chapterPageCurrent: safeChapCur,
-            chapterPageTotal: safeChapTotal
+            chapterPageTotal: safeChapTotal,
+            exactSectionPages: reconciledExact
         )
         sectionIndex = clampedSec
         chapterPageCurrent = safeChapCur
         chapterPageTotal = safeChapTotal
-        pageCurrent = est.pageCurrent
-        pageTotal = est.pageTotal
+        isExactPaginationReady = hasExact
+        if hasExact {
+            pageCurrent = est.pageCurrent
+            pageTotal = est.pageTotal
+        }
         overallFraction = est.overallFraction
         currentLocator = locator.isEmpty ? "char:0" : locator
         pendingWebAnchor = nil
@@ -386,21 +479,26 @@ final class ReaderViewModel: ObservableObject {
             snackbarMessage = L10n.string("reader_last_chapter")
             return
         }
-        let estPagesForNext = observedSectionPages[nextSec] ?? 1
+        let exactForNext = (exactSectionPages != nil && nextSec < exactSectionPages!.count) ? exactSectionPages![nextSec] : nil
+        let estPagesForNext = exactForNext ?? observedSectionPages[nextSec] ?? 1
         let estPageInNext = dir < 0 ? estPagesForNext : 1
         let est = estimateWholeBookPagination(
             sectionWeights: sectionWeights,
             observedSectionPages: observedSectionPages,
             currentSection: nextSec,
-            chapterPageCurrent: dir < 0 ? max(estPageInNext, 2) : 1,
-            chapterPageTotal: dir < 0 ? max(estPagesForNext, 2) : max(estPagesForNext, 1)
+            chapterPageCurrent: dir < 0 ? estPageInNext : 1,
+            chapterPageTotal: estPagesForNext,
+            exactSectionPages: exactSectionPages
         )
+        let hasExact = secTotal <= 1 || exactSectionPages != nil
         sectionIndex = nextSec
         pendingWebAnchor = dir < 0 ? "__LAST__" : "char:0"
         chapterPageCurrent = estPageInNext
         chapterPageTotal = estPagesForNext
-        pageCurrent = est.pageCurrent
-        pageTotal = est.pageTotal
+        if hasExact {
+            pageCurrent = est.pageCurrent
+            pageTotal = est.pageTotal
+        }
         overallFraction = est.overallFraction
         hasTextSelection = false
         footnotePopup = nil
@@ -442,20 +540,26 @@ final class ReaderViewModel: ObservableObject {
         let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
         let clamped = min(max(0, targetSection), max(0, secTotal - 1))
         if clamped == sectionIndex { return }
-        let chapPages = observedSectionPages[clamped] ?? 1
+        let chapPages = (exactSectionPages != nil && clamped < exactSectionPages!.count)
+            ? exactSectionPages![clamped]
+            : (observedSectionPages[clamped] ?? 1)
         let est = estimateWholeBookPagination(
             sectionWeights: sectionWeights,
             observedSectionPages: observedSectionPages,
             currentSection: clamped,
             chapterPageCurrent: 1,
-            chapterPageTotal: chapPages
+            chapterPageTotal: chapPages,
+            exactSectionPages: exactSectionPages
         )
+        let hasExact = secTotal <= 1 || exactSectionPages != nil
         sectionIndex = clamped
         pendingWebAnchor = pendingAnchor
         chapterPageCurrent = 1
         chapterPageTotal = chapPages
-        pageCurrent = est.pageCurrent
-        pageTotal = est.pageTotal
+        if hasExact {
+            pageCurrent = est.pageCurrent
+            pageTotal = est.pageTotal
+        }
         overallFraction = est.overallFraction
         hasTextSelection = false
         footnotePopup = nil
@@ -553,7 +657,8 @@ final class ReaderViewModel: ObservableObject {
             let (targetSec, localFrac) = mapOverallFractionToSection(
                 sectionWeights: sectionWeights,
                 observedSectionPages: observedSectionPages,
-                targetFraction: clamped
+                targetFraction: clamped,
+                exactSectionPages: exactSectionPages
             )
             if targetSec == sectionIndex {
                 webController.goToFraction(localFrac)
@@ -757,6 +862,9 @@ final class ReaderViewModel: ObservableObject {
                 if let newBook { self.book = newBook }
                 self.sectionWeights = weights
                 self.observedSectionPages = [:]
+                self.exactSectionPages = nil
+                self.exactPaginationLayoutKey = nil
+                self.isExactPaginationReady = newToc.count <= 1
                 self.txtEncoding = encodingName
                 self.sectionIndex = min(self.sectionIndex, max(0, newToc.count - 1))
                 self.contentRevision += 1
@@ -781,6 +889,9 @@ final class ReaderViewModel: ObservableObject {
                 if let newBook { self.book = newBook }
                 self.sectionWeights = weights
                 self.observedSectionPages = [:]
+                self.exactSectionPages = nil
+                self.exactPaginationLayoutKey = nil
+                self.isExactPaginationReady = newToc.count <= 1
                 self.txtCustomRegex = finalRegex
                 self.sectionIndex = 0
                 self.pendingWebAnchor = "char:0"

@@ -251,6 +251,81 @@ class ViewSettingsStateTest {
     }
 
     @Test
+    fun exactSectionPagesIncrementStrictlyByOneOnEveryPageTurnAndDifferPerDevice() {
+        val weights = listOf(600L, 18_000L, 18_000L, 36_000L)
+        // Same book measured on phone (narrow, 1 column) vs tablet/desktop (wide, 2 columns)
+        val phoneExact = listOf(1, 18, 12, 35) // total = 66
+        val tabletExact = listOf(1, 7, 5, 14) // total = 27
+
+        var expectedPhonePage = 1
+        for (sec in phoneExact.indices) {
+            for (p in 1..phoneExact[sec]) {
+                val est = estimateWholeBookPagination(
+                    sectionWeights = weights,
+                    observedSectionPages = emptyMap(),
+                    currentSection = sec,
+                    chapterPageCurrent = p,
+                    chapterPageTotal = phoneExact[sec],
+                    exactSectionPages = phoneExact,
+                )
+                assertEquals(66, est.pageTotal)
+                assertEquals(expectedPhonePage, est.pageCurrent)
+                expectedPhonePage++
+            }
+        }
+
+        val tabletMid = estimateWholeBookPagination(
+            sectionWeights = weights,
+            observedSectionPages = emptyMap(),
+            currentSection = 2,
+            chapterPageCurrent = 3,
+            chapterPageTotal = 5,
+            exactSectionPages = tabletExact,
+        )
+        assertEquals(27, tabletMid.pageTotal)
+        assertEquals(1 + 7 + 3, tabletMid.pageCurrent)
+
+        val (seekSec, localFrac) = mapOverallFractionToSection(
+            sectionWeights = weights,
+            observedSectionPages = emptyMap(),
+            targetFraction = tabletMid.overallFraction,
+            exactSectionPages = tabletExact,
+        )
+        assertEquals(2, seekSec)
+        assertEquals(2.0 / 4.0, localFrac, 1e-6)
+    }
+
+    @Test
+    fun paginationLayoutKeyIgnoresThemeColorsAndChangesOnTypographyOrViewport() {
+        val lightCfg = """{"bgHex":"#F6EFE1","fgHex":"#3A2E21","fontSizeSp":19,"lineHeight":1.6,"effectiveColumns":1,"hasNextChapter":true}"""
+        val darkCfg = """{"bgHex":"#1D1F21","fgHex":"#D4D7DC","fontSizeSp":19,"lineHeight":1.6,"effectiveColumns":1,"hasNextChapter":false}"""
+        val biggerFontCfg = """{"bgHex":"#F6EFE1","fgHex":"#3A2E21","fontSizeSp":22,"lineHeight":1.6,"effectiveColumns":1,"hasNextChapter":true}"""
+
+        val kLight = computePaginationLayoutKey("b1", 0, "none", 390, 780, lightCfg)
+        val kDark = computePaginationLayoutKey("b1", 0, "none", 390, 780, darkCfg)
+        val kBigger = computePaginationLayoutKey("b1", 0, "none", 390, 780, biggerFontCfg)
+        val kWide = computePaginationLayoutKey("b1", 0, "none", 1024, 780, lightCfg)
+
+        assertEquals(kLight, kDark)
+        assertTrue(kLight != kBigger)
+        assertTrue(kLight != kWide)
+    }
+
+    @Test
+    fun paginationCacheCodecRoundTripsAndEnforcesLruLimit() {
+        var map = LinkedHashMap<String, List<Int>>()
+        for (i in 1..6) {
+            map = PaginationCacheCodec.putLru(map, "layout-$i", listOf(1, i * 2, i * 3))
+        }
+        val encoded = PaginationCacheCodec.encode(map)
+        val decoded = PaginationCacheCodec.decode(encoded)
+        assertEquals(4, decoded.size)
+        assertEquals(null, decoded["layout-1"])
+        assertEquals(null, decoded["layout-2"])
+        assertEquals(listOf(1, 12, 18), decoded["layout-6"])
+    }
+
+    @Test
     fun positionsSelectionPillAboveOrBelowAndClampsToViewportEdges() {
         // Normal middle selection: placed centered above selection
         val (xMid, yMid) = computeSelectionPillOffset(

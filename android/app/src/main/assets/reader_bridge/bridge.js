@@ -2254,18 +2254,138 @@
         (directionalDist > stridePx * 0.18 || (directionalVel > 0.30 && directionalDist > 20));
       settleHorizontalDrag(dir, committed, true, winWidthPx >= 760 ? 240 : 210);
     },
+
+    async applyMeasureHostConfig(configJson) {
+      ensureStage();
+      applySettingsInternal(configJson, false, true);
+      if (currentCfg && currentCfg.customFontId && document.fonts && document.fonts.ready) {
+        await Promise.race([
+          document.fonts.ready.catch(() => {}),
+          new Promise((r) => setTimeout(r, 350)),
+        ]);
+      }
+    },
+
+    measureHostHtml(innerHtml) {
+      ensureStage();
+      hasDemotedTall = false;
+      if (contentEl) {
+        contentEl.innerHTML = innerHtml || "";
+      }
+      recalcLayout(false, true);
+      return Math.max(1, pageTotal);
+    },
+
+    clearMeasureHostContent() {
+      if (contentEl) {
+        contentEl.innerHTML = "";
+      }
+    },
   };
 
-  revealTimerId = setTimeout(revealDocument, 1200);
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => {
+  function isMeasureIframeMode() {
+    try {
+      return window.self !== window.top && /[?&]measure=1(?:&|$)/.test(window.location.search || "");
+    } catch (_) {
+      return /[?&]measure=1(?:&|$)/.test(window.location.search || "");
+    }
+  }
+
+  function isMeasureHostMode() {
+    try {
+      const scripts = document.getElementsByTagName("script");
+      for (let i = 0; i < scripts.length; i++) {
+        if ((scripts[i].src || "").indexOf("measureHost=1") >= 0) return true;
+      }
+    } catch (_) {}
+    return /[?&]measureHost=1(?:&|$)/.test(window.location.search || "");
+  }
+
+  function getQueryParam(name) {
+    try {
+      const q = (window.location.search || "").replace(/^\?/, "").split("&");
+      for (let i = 0; i < q.length; i++) {
+        const kv = q[i].split("=");
+        if (kv[0] === name) return decodeURIComponent(kv.slice(1).join("=") || "");
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  async function runMeasureForParent(configJson) {
+    ensureStage();
+    applySettingsInternal(configJson, false, true);
+    let waited = false;
+    if (currentCfg && currentCfg.customFontId && document.fonts && document.fonts.ready) {
+      waited = true;
+      await Promise.race([
+        document.fonts.ready.catch(() => {}),
+        new Promise((r) => setTimeout(r, 350)),
+      ]);
+    }
+    const imgs = contentEl ? Array.from(contentEl.querySelectorAll("img")) : [];
+    const pendingImgs = imgs.filter((img) => !img.complete);
+    if (pendingImgs.length > 0) {
+      waited = true;
+      await Promise.race([
+        Promise.all(
+          pendingImgs.map(
+            (img) =>
+              new Promise((resolve) => {
+                img.addEventListener("load", resolve, { once: true });
+                img.addEventListener("error", resolve, { once: true });
+                if (typeof img.decode === "function") {
+                  img.decode().then(resolve, resolve);
+                }
+              })
+          )
+        ),
+        new Promise((r) => setTimeout(r, 400)),
+      ]);
+    }
+    if (waited) {
+      recalcLayout(false, true);
+    }
+    return Math.max(1, pageTotal);
+  }
+
+  if (isMeasureIframeMode()) {
+    const mToken = getQueryParam("mToken");
+    window.addEventListener("message", async (ev) => {
+      const data = ev && ev.data;
+      if (!data || data.type !== "reader-measure-run" || data.token !== mToken) return;
+      let pages = 1;
+      try {
+        pages = await runMeasureForParent(data.configJson);
+      } catch (_) {
+        pages = Math.max(1, pageTotal || 1);
+      }
+      try {
+        window.parent.postMessage({ type: "reader-measure-result", token: mToken, pageTotal: pages }, "*");
+      } catch (_) {}
+    });
+    const notifyParentReady = () => {
+      try {
+        window.parent.postMessage({ type: "reader-measure-ready", token: mToken }, "*");
+      } catch (_) {}
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", notifyParentReady);
+    } else {
+      notifyParentReady();
+    }
+  } else if (!isMeasureHostMode()) {
+    revealTimerId = setTimeout(revealDocument, 1200);
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", () => {
+        ensureStage();
+        setupListeners();
+        callNative("onBridgeReady");
+      });
+    } else {
       ensureStage();
       setupListeners();
       callNative("onBridgeReady");
-    });
-  } else {
-    ensureStage();
-    setupListeners();
-    callNative("onBridgeReady");
+    }
   }
 })();

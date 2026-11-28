@@ -466,6 +466,23 @@ class NativeJsCallbacks(
     }
 }
 
+@Keep
+private class NativeMeasurerCallbacks(
+    private val mainHandler: Handler,
+    private val onReadyCallback: () -> Unit,
+    private val onMeasuredCallback: (Int, String, String) -> Unit,
+) {
+    @JavascriptInterface
+    fun onMeasurerReady() {
+        mainHandler.post(onReadyCallback)
+    }
+
+    @JavascriptInterface
+    fun onBookPaginationMeasured(jobId: Int, layoutKey: String, pagesJson: String) {
+        mainHandler.post { onMeasuredCallback(jobId, layoutKey, pagesJson) }
+    }
+}
+
 private val HEX_COLOR_REGEX = Regex("""^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$""")
 
 private fun safeCssHex(raw: String, fallback: String): String =
@@ -559,6 +576,10 @@ private fun interceptLocalRequest(
             path == "/bridge/bridge.js" -> {
                 val bytes = appCtx.assets.open("reader_bridge/bridge.js").use { it.readBytes() }
                 localResponse("application/javascript", bytes)
+            }
+            path == "/bridge/measure.html" -> {
+                val bytes = appCtx.assets.open("reader_bridge/measure.html").use { it.readBytes() }
+                localResponse("text/html", bytes)
             }
             path.startsWith("/assets/font/") || path.startsWith("/assets/texture/") -> {
                 val assetId = path.substringAfterLast('/')
@@ -899,10 +920,19 @@ internal class ReflowPagerContainer(
     private var onFootnoteTap: (String, String, Float, Float, Float) -> Unit = { _, _, _, _, _ -> }
     private var onInternalLink: (String) -> Unit = {}
     private var onRequestReload: () -> Unit = {}
+    private var onExactPaginationPending: (String) -> Unit = {}
+    private var onExactPaginationReady: (String, List<Int>) -> Unit = { _, _ -> }
 
     private var prevSlot: WebViewSlot
     private var activeSlot: WebViewSlot
     private var nextSlot: WebViewSlot
+    private var measurerWebView: WebView
+    private var measurerLoaded: Boolean = false
+    private var measurerReady: Boolean = false
+    private var activePaginationLayoutKey: String = ""
+    private var paginationJobCounter: Int = 0
+    private var pendingMeasureRunnable: Runnable? = null
+    private var queuedMeasureJob: Triple<Int, String, String>? = null // (jobId, layoutKey, urlsJson)
     private var destroyed = false
 
     // Cross-chapter drag & animation state
@@ -925,15 +955,68 @@ internal class ReflowPagerContainer(
     init {
         clipChildren = true
         clipToPadding = true
+        measurerWebView = createMeasurerWebView()
         prevSlot = createSlot()
         nextSlot = createSlot()
         activeSlot = createSlot()
+        addView(measurerWebView)
         addView(prevSlot.webView)
         addView(nextSlot.webView)
         addView(activeSlot.webView)
         controller.attachPager(this)
         controller.attach(activeSlot.webView)
         setIdleLayout()
+    }
+
+    private fun createMeasurerWebView(): WebView = WebView(context).apply {
+        layoutParams = LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        alpha = 0f
+        isFocusable = false
+        isFocusableInTouchMode = false
+        isClickable = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        isVerticalScrollBarEnabled = false
+        isHorizontalScrollBarEnabled = false
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = false
+            allowFileAccess = false
+            allowContentAccess = false
+            builtInZoomControls = false
+            displayZoomControls = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            textZoom = 100
+        }
+        addJavascriptInterface(
+            NativeMeasurerCallbacks(
+                mainHandler = mainHandler,
+                onReadyCallback = {
+                    if (destroyed) return@NativeMeasurerCallbacks
+                    measurerReady = true
+                    dispatchQueuedMeasureIfReady()
+                },
+                onMeasuredCallback = { jobId, layoutKey, pagesJson ->
+                    handleBookPaginationMeasured(jobId, layoutKey, pagesJson)
+                },
+            ),
+            "AndroidReaderMeasurer",
+        )
+        webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest,
+            ): WebResourceResponse? = interceptLocalRequest(
+                context = context,
+                request = request,
+                bookId = bookId,
+                bookTitle = bookTitle,
+                chineseModeProvider = { chineseConversion },
+                paletteProvider = { bgHex to fgHex },
+            )
+        }
     }
 
     private fun createSlot(): WebViewSlot {
@@ -1164,6 +1247,8 @@ internal class ReflowPagerContainer(
         onFootnoteTap: (String, String, Float, Float, Float) -> Unit,
         onInternalLink: (String) -> Unit,
         onRequestReload: () -> Unit,
+        onExactPaginationPending: (String) -> Unit,
+        onExactPaginationReady: (String, List<Int>) -> Unit,
     ) {
         if (destroyed) return
         val wasPaginated = this.isHorizontalPaginated
@@ -1196,6 +1281,8 @@ internal class ReflowPagerContainer(
         this.onFootnoteTap = onFootnoteTap
         this.onInternalLink = onInternalLink
         this.onRequestReload = onRequestReload
+        this.onExactPaginationPending = onExactPaginationPending
+        this.onExactPaginationReady = onExactPaginationReady
 
         if (bgChanged) {
             val bgInt = parseAndroidHexColor(bgHex, Color.TRANSPARENT)
@@ -1266,6 +1353,98 @@ internal class ReflowPagerContainer(
         } else if (activeSlot.isReady) {
             ensureAdjacentPreloaded()
         }
+
+        refreshExactPaginationIfNeeded()
+    }
+
+    private fun refreshExactPaginationIfNeeded() {
+        if (destroyed || width <= 0 || height <= 0 || totalSections <= 1) return
+        val viewportW = (width / density).toInt().coerceAtLeast(300)
+        val viewportH = (height / density).toInt().coerceAtLeast(200)
+        val layoutKey = computePaginationLayoutKey(
+            bookId = bookId,
+            contentRevision = contentRevision,
+            chineseConversion = chineseConversion,
+            viewportWidthPx = viewportW,
+            viewportHeightPx = viewportH,
+            bridgeConfigJson = configJson,
+        )
+        if (layoutKey == activePaginationLayoutKey) return
+        activePaginationLayoutKey = layoutKey
+
+        pendingMeasureRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingMeasureRunnable = null
+        queuedMeasureJob = null
+        if (measurerReady) {
+            measurerWebView.evaluateJavascript("window.ReaderMeasurer && window.ReaderMeasurer.cancel()", null)
+        }
+
+        val cached = PaginationCacheStore.load(context, bookId, layoutKey, totalSections)
+        if (cached != null) {
+            onExactPaginationReady(layoutKey, cached)
+            return
+        }
+
+        onExactPaginationPending(layoutKey)
+        val jobId = ++paginationJobCounter
+        val expectedSections = totalSections
+        val urls = (0 until expectedSections).mapNotNull { sec ->
+            buildChapterUrl(
+                bookId = bookId,
+                format = format,
+                sectionIndex = sec,
+                epubSpine = epubSpine,
+                totalSections = expectedSections,
+                chineseConversion = chineseConversion,
+                contentRevision = contentRevision,
+            )
+        }
+        if (urls.size != expectedSections) return
+        val urlsJson = JSONArray(urls).toString()
+
+        val runnable = Runnable {
+            pendingMeasureRunnable = null
+            if (destroyed || layoutKey != activePaginationLayoutKey) return@Runnable
+            queuedMeasureJob = Triple(jobId, layoutKey, urlsJson)
+            if (!measurerLoaded) {
+                measurerLoaded = true
+                measurerWebView.loadUrl("https://$LOCAL_HOST/bridge/measure.html")
+            } else if (measurerReady) {
+                dispatchQueuedMeasureIfReady()
+            }
+        }
+        pendingMeasureRunnable = runnable
+        mainHandler.postDelayed(runnable, 180L)
+    }
+
+    private fun dispatchQueuedMeasureIfReady() {
+        if (destroyed || !measurerReady) return
+        val job = queuedMeasureJob ?: return
+        val (jobId, layoutKey, urlsJson) = job
+        if (layoutKey != activePaginationLayoutKey) {
+            queuedMeasureJob = null
+            return
+        }
+        queuedMeasureJob = null
+        val qLayout = JSONObject.quote(layoutKey)
+        val qFormat = JSONObject.quote(format)
+        val qCfg = JSONObject.quote(configJson)
+        val qUrls = JSONObject.quote(urlsJson)
+        measurerWebView.evaluateJavascript(
+            "window.ReaderMeasurer && window.ReaderMeasurer.start($jobId, $qLayout, $qFormat, $qCfg, $qUrls)",
+            null,
+        )
+    }
+
+    private fun handleBookPaginationMeasured(jobId: Int, layoutKey: String, pagesJson: String) {
+        if (destroyed || layoutKey != activePaginationLayoutKey || jobId != paginationJobCounter) return
+        val pages = runCatching {
+            val arr = JSONArray(pagesJson)
+            List(arr.length()) { i -> arr.optInt(i, 1).coerceAtLeast(1) }
+        }.getOrNull() ?: return
+        if (pages.size != totalSections) return
+        PaginationCacheStore.save(context, bookId, layoutKey, pages)
+        onExactPaginationReady(layoutKey, pages)
     }
 
     private fun loadSlot(slot: WebViewSlot, sectionIndex: Int, url: String, isActive: Boolean) {
@@ -1579,6 +1758,9 @@ internal class ReflowPagerContainer(
                 pointerDown = false
                 setIdleLayout()
             }
+            if (w > 0 && h > 0) {
+                refreshExactPaginationIfNeeded()
+            }
         }
     }
 
@@ -1773,8 +1955,17 @@ internal class ReflowPagerContainer(
         destroyed = true
         pendingPreloadRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingPreloadRunnable = null
+        pendingMeasureRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingMeasureRunnable = null
+        queuedMeasureJob = null
         cancelTransitionOnly()
         controller.detach()
+        runCatching {
+            measurerWebView.stopLoading()
+            measurerWebView.removeJavascriptInterface("AndroidReaderMeasurer")
+            removeView(measurerWebView)
+            measurerWebView.destroy()
+        }
         allSlots().forEach { slot ->
             runCatching {
                 slot.webView.stopLoading()
@@ -1822,6 +2013,8 @@ fun ReflowReaderView(
     onFootnoteTap: (String, String, Float, Float, Float) -> Unit,
     onInternalLink: (String) -> Unit,
     onRequestReload: () -> Unit = {},
+    onExactPaginationPending: (String) -> Unit = {},
+    onExactPaginationReady: (String, List<Int>) -> Unit = { _, _ -> },
 ) {
     val latestOnTap by rememberUpdatedState(onTap)
     val latestOnBoundary by rememberUpdatedState(onChapterBoundary)
@@ -1835,6 +2028,8 @@ fun ReflowReaderView(
     val latestOnAnchorApplied by rememberUpdatedState(onAnchorApplied)
     val latestOnSearchApplied by rememberUpdatedState(onSearchHighlightApplied)
     val latestOnRequestReload by rememberUpdatedState(onRequestReload)
+    val latestOnExactPaginationPending by rememberUpdatedState(onExactPaginationPending)
+    val latestOnExactPaginationReady by rememberUpdatedState(onExactPaginationReady)
 
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val pagerContainerHolder = remember { arrayOfNulls<ReflowPagerContainer>(1) }
@@ -1931,6 +2126,8 @@ fun ReflowReaderView(
                 onFootnoteTap = latestOnFootnoteTap,
                 onInternalLink = latestOnInternalLink,
                 onRequestReload = latestOnRequestReload,
+                onExactPaginationPending = latestOnExactPaginationPending,
+                onExactPaginationReady = latestOnExactPaginationReady,
             )
         },
     )

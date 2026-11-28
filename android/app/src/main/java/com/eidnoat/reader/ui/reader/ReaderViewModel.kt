@@ -52,6 +52,9 @@ data class ReaderUiState(
     val epubSpine: List<String> = emptyList(),
     val sectionWeights: List<Long> = emptyList(),
     val observedSectionPages: Map<Int, Int> = emptyMap(),
+    val exactSectionPages: List<Int>? = null,
+    val exactPaginationLayoutKey: String? = null,
+    val isExactPaginationReady: Boolean = false,
     val notes: List<BookNoteDto> = emptyList(),
     val customFonts: List<CustomAssetDto> = emptyList(),
     val customTextures: List<CustomAssetDto> = emptyList(),
@@ -148,8 +151,20 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         0
                     }
+                    val currentExact = if (!isPdf && _uiState.value.settings == p.settings) {
+                        _uiState.value.exactSectionPages
+                    } else {
+                        null
+                    }
                     val reopenEst = if (!isPdf && _uiState.value.sectionWeights.isNotEmpty()) {
-                        estimateWholeBookPagination(_uiState.value.sectionWeights, emptyMap(), nextSec, 1, 1)
+                        estimateWholeBookPagination(
+                            sectionWeights = _uiState.value.sectionWeights,
+                            observedSectionPages = emptyMap(),
+                            currentSection = nextSec,
+                            chapterPageCurrent = 1,
+                            chapterPageTotal = 1,
+                            exactSectionPages = currentExact,
+                        )
                     } else {
                         null
                     }
@@ -165,16 +180,24 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             chapterPageTotal = if (progress == null) 1 else it.chapterPageTotal,
                             pageCurrent = if (isPdf) {
                                 nextPdfPage + 1
-                            } else if (reopenEst != null) {
-                                (progress?.pageCurrent?.toInt() ?: reopenEst.pageCurrent).coerceIn(1, reopenEst.pageTotal)
+                            } else if (currentExact != null && reopenEst != null) {
+                                reopenEst.pageCurrent
                             } else {
-                                progress?.pageCurrent?.toInt() ?: 1
+                                1
                             },
-                            pageTotal = if (isPdf) pdfTot else (reopenEst?.pageTotal ?: progress?.pageTotal?.toInt() ?: 1),
+                            pageTotal = if (isPdf) {
+                                pdfTot
+                            } else if (currentExact != null && reopenEst != null) {
+                                reopenEst.pageTotal
+                            } else {
+                                0
+                            },
                             overallFraction = progress?.fraction ?: reopenEst?.overallFraction ?: 0.0,
                             currentLocator = anchor ?: "page:$nextPdfPage",
                             pendingWebAnchor = anchor,
                             observedSectionPages = if (progress == null || it.settings != p.settings) emptyMap() else it.observedSectionPages,
+                            exactSectionPages = if (isPdf) null else currentExact,
+                            isExactPaginationReady = isPdf || secTotal <= 1 || currentExact != null,
                             undoSnapshot = if (progress == null) null else it.undoSnapshot,
                         )
                     }
@@ -267,8 +290,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         null
                     }
-                    val initialPageCur = if (isPdf) pdfPage + 1 else (initialEst?.pageCurrent ?: p.progressPageCur)
-                    val initialPageTot = if (isPdf) pdfTotal else (initialEst?.pageTotal ?: p.progressPageTotal)
+                    val initialPageCur = if (isPdf) pdfPage + 1 else 1
+                    val initialPageTot = if (isPdf) pdfTotal else 0
                     val initialFraction = when {
                         isPdf -> if (pdfTotal <= 1) 0.0 else pdfPage.toDouble() / (pdfTotal - 1).toDouble()
                         liveTtsSec != null && initialEst != null -> initialEst.overallFraction
@@ -283,6 +306,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             epubSpine = p.epubSpine,
                             sectionWeights = p.sectionWeights,
                             observedSectionPages = emptyMap(),
+                            exactSectionPages = null,
+                            exactPaginationLayoutKey = null,
+                            isExactPaginationReady = isPdf || totalSections <= 1,
                             notes = p.notes,
                             customFonts = p.fonts,
                             customTextures = p.textures,
@@ -436,26 +462,83 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun onExactPaginationPending(layoutKey: String) {
+        _uiState.update { state ->
+            val isPdf = state.book?.format.equals("PDF", ignoreCase = true)
+            if (isPdf || state.sectionWeights.size <= 1) {
+                state
+            } else {
+                state.copy(
+                    exactSectionPages = null,
+                    exactPaginationLayoutKey = layoutKey,
+                    isExactPaginationReady = false,
+                )
+            }
+        }
+    }
+
+    fun onExactPaginationReady(layoutKey: String, pages: List<Int>) {
+        val state = _uiState.value
+        val book = state.book ?: return
+        if (book.format.equals("PDF", ignoreCase = true) || pages.isEmpty()) return
+        val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
+        if (pages.size != secTotal) return
+        val clampedSec = state.sectionIndex.coerceIn(0, pages.lastIndex)
+        val est = estimateWholeBookPagination(
+            sectionWeights = state.sectionWeights,
+            observedSectionPages = state.observedSectionPages,
+            currentSection = clampedSec,
+            chapterPageCurrent = state.chapterPageCurrent,
+            chapterPageTotal = state.chapterPageTotal,
+            exactSectionPages = pages,
+        )
+        _uiState.update {
+            it.copy(
+                exactSectionPages = pages,
+                exactPaginationLayoutKey = layoutKey,
+                isExactPaginationReady = true,
+                pageCurrent = est.pageCurrent,
+                pageTotal = est.pageTotal,
+                overallFraction = est.overallFraction,
+            )
+        }
+        scheduleProgressSave()
+    }
+
     fun onWebPositionChanged(pageCur: Int, pageTot: Int, chapterFraction: Double, locator: String) {
         val state = _uiState.value
-        if (state.book == null) return
+        val book = state.book ?: return
         val safeChapTotal = pageTot.coerceAtLeast(1)
         val safeChapCur = pageCur.coerceIn(1, safeChapTotal)
         val updatedObserved = state.observedSectionPages + (state.sectionIndex to safeChapTotal)
+        val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
+        val isSingleSection = secTotal <= 1
+        val reconciledExact = reconcileExactSectionPages(
+            bookId = book.bookId,
+            layoutKey = state.exactPaginationLayoutKey,
+            existing = state.exactSectionPages,
+            sectionIndex = state.sectionIndex,
+            observedSectionTotal = safeChapTotal,
+            expectedSections = secTotal,
+        )
+        val hasExact = isSingleSection || reconciledExact != null
         val est = estimateWholeBookPagination(
             sectionWeights = state.sectionWeights,
             observedSectionPages = updatedObserved,
             currentSection = state.sectionIndex,
             chapterPageCurrent = safeChapCur,
             chapterPageTotal = safeChapTotal,
+            exactSectionPages = reconciledExact,
         )
         _uiState.update {
             it.copy(
                 observedSectionPages = updatedObserved,
+                exactSectionPages = reconciledExact,
+                isExactPaginationReady = hasExact,
                 chapterPageCurrent = safeChapCur,
                 chapterPageTotal = safeChapTotal,
-                pageCurrent = est.pageCurrent,
-                pageTotal = est.pageTotal,
+                pageCurrent = if (hasExact) est.pageCurrent else it.pageCurrent,
+                pageTotal = if (hasExact) est.pageTotal else it.pageTotal,
                 overallFraction = est.overallFraction,
                 currentLocator = locator,
             )
@@ -477,21 +560,34 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val safeChapTotal = pageTot.coerceAtLeast(1)
         val safeChapCur = pageCur.coerceIn(1, safeChapTotal)
         val updatedObserved = state.observedSectionPages + (clampedSec to safeChapTotal)
+        val isSingleSection = secTotal <= 1
+        val reconciledExact = reconcileExactSectionPages(
+            bookId = book.bookId,
+            layoutKey = state.exactPaginationLayoutKey,
+            existing = state.exactSectionPages,
+            sectionIndex = clampedSec,
+            observedSectionTotal = safeChapTotal,
+            expectedSections = secTotal,
+        )
+        val hasExact = isSingleSection || reconciledExact != null
         val est = estimateWholeBookPagination(
             sectionWeights = state.sectionWeights,
             observedSectionPages = updatedObserved,
             currentSection = clampedSec,
             chapterPageCurrent = safeChapCur,
             chapterPageTotal = safeChapTotal,
+            exactSectionPages = reconciledExact,
         )
         _uiState.update {
             it.copy(
                 sectionIndex = clampedSec,
                 observedSectionPages = updatedObserved,
+                exactSectionPages = reconciledExact,
+                isExactPaginationReady = hasExact,
                 chapterPageCurrent = safeChapCur,
                 chapterPageTotal = safeChapTotal,
-                pageCurrent = est.pageCurrent,
-                pageTotal = est.pageTotal,
+                pageCurrent = if (hasExact) est.pageCurrent else it.pageCurrent,
+                pageTotal = if (hasExact) est.pageTotal else it.pageTotal,
                 overallFraction = est.overallFraction,
                 currentLocator = locator.ifBlank { "char:0" },
                 pendingWebAnchor = null,
@@ -501,6 +597,25 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         scheduleProgressSave()
+    }
+
+    private fun reconcileExactSectionPages(
+        bookId: String,
+        layoutKey: String?,
+        existing: List<Int>?,
+        sectionIndex: Int,
+        observedSectionTotal: Int,
+        expectedSections: Int,
+    ): List<Int>? {
+        if (existing == null || existing.size != expectedSections) return null
+        if (sectionIndex !in existing.indices) return existing
+        if (existing[sectionIndex] == observedSectionTotal) return existing
+        val updated = existing.toMutableList()
+        updated[sectionIndex] = observedSectionTotal.coerceAtLeast(1)
+        if (!layoutKey.isNullOrBlank()) {
+            PaginationCacheStore.save(getApplication(), bookId, layoutKey, updated)
+        }
+        return updated
     }
 
     fun onWebAnchorApplied() {
@@ -524,23 +639,26 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             _uiState.update { it.copy(snackbarMessage = str(R.string.reader_last_chapter)) }
             return
         }
-        val estPagesForNext = state.observedSectionPages[nextSec] ?: 1
+        val exactForNext = state.exactSectionPages?.getOrNull(nextSec)
+        val estPagesForNext = exactForNext ?: state.observedSectionPages[nextSec] ?: 1
         val estPageInNext = if (dir < 0) estPagesForNext else 1
         val est = estimateWholeBookPagination(
             sectionWeights = state.sectionWeights,
             observedSectionPages = state.observedSectionPages,
             currentSection = nextSec,
-            chapterPageCurrent = if (dir < 0) maxOf(estPageInNext, 2) else 1,
-            chapterPageTotal = if (dir < 0) maxOf(estPagesForNext, 2) else maxOf(estPagesForNext, 1),
+            chapterPageCurrent = if (dir < 0) estPageInNext else 1,
+            chapterPageTotal = estPagesForNext,
+            exactSectionPages = state.exactSectionPages,
         )
+        val hasExact = secTotal <= 1 || state.exactSectionPages != null
         _uiState.update {
             it.copy(
                 sectionIndex = nextSec,
                 pendingWebAnchor = if (dir < 0) "__LAST__" else "char:0",
                 chapterPageCurrent = estPageInNext,
                 chapterPageTotal = estPagesForNext,
-                pageCurrent = est.pageCurrent,
-                pageTotal = est.pageTotal,
+                pageCurrent = if (hasExact) est.pageCurrent else it.pageCurrent,
+                pageTotal = if (hasExact) est.pageTotal else it.pageTotal,
                 overallFraction = est.overallFraction,
                 hasTextSelection = false,
                 footnotePopup = null,
@@ -636,22 +754,24 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
         val clamped = targetSection.coerceIn(0, (secTotal - 1).coerceAtLeast(0))
         if (clamped == state.sectionIndex) return
-        val chapPages = state.observedSectionPages[clamped] ?: 1
+        val chapPages = state.exactSectionPages?.getOrNull(clamped) ?: state.observedSectionPages[clamped] ?: 1
         val est = estimateWholeBookPagination(
             sectionWeights = state.sectionWeights,
             observedSectionPages = state.observedSectionPages,
             currentSection = clamped,
             chapterPageCurrent = 1,
             chapterPageTotal = chapPages,
+            exactSectionPages = state.exactSectionPages,
         )
+        val hasExact = secTotal <= 1 || state.exactSectionPages != null
         _uiState.update {
             it.copy(
                 sectionIndex = clamped,
                 pendingWebAnchor = pendingAnchor,
                 chapterPageCurrent = 1,
                 chapterPageTotal = chapPages,
-                pageCurrent = est.pageCurrent,
-                pageTotal = est.pageTotal,
+                pageCurrent = if (hasExact) est.pageCurrent else it.pageCurrent,
+                pageTotal = if (hasExact) est.pageTotal else it.pageTotal,
                 overallFraction = est.overallFraction,
                 hasTextSelection = false,
                 footnotePopup = null,
@@ -743,6 +863,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 sectionWeights = state.sectionWeights,
                 observedSectionPages = state.observedSectionPages,
                 targetFraction = clamped,
+                exactSectionPages = state.exactSectionPages,
             )
             if (targetSec == state.sectionIndex) {
                 webController.goToFraction(localFrac)
@@ -998,6 +1119,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         book = book ?: it.book,
                         sectionWeights = weights,
                         observedSectionPages = emptyMap(),
+                        exactSectionPages = null,
+                        exactPaginationLayoutKey = null,
+                        isExactPaginationReady = toc.size <= 1,
                         txtEncoding = encodingName,
                         sectionIndex = it.sectionIndex.coerceIn(0, (toc.size - 1).coerceAtLeast(0)),
                         contentRevision = it.contentRevision + 1,
@@ -1034,6 +1158,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         book = book ?: it.book,
                         sectionWeights = weights,
                         observedSectionPages = emptyMap(),
+                        exactSectionPages = null,
+                        exactPaginationLayoutKey = null,
+                        isExactPaginationReady = toc.size <= 1,
                         txtCustomRegex = clean,
                         sectionIndex = 0,
                         pendingWebAnchor = "char:0",

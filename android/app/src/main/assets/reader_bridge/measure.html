@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<title>Reader Pagination Measurer</title>
+<link rel="stylesheet" href="./bridge.css"/>
+<style>
+  html, body {
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  .reader-measure-frame {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    border: 0;
+    margin: 0;
+    padding: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<script src="./bridge.js?measureHost=1"></script>
+<script>
+(function () {
+  "use strict";
+
+  let activeJobId = 0;
+  let tokenCounter = 0;
+  const activeFrames = new Set();
+  const pendingResolvers = new Map();
+
+  function callMeasurerNative(fn, ...args) {
+    try {
+      if (window.AndroidReaderMeasurer && typeof window.AndroidReaderMeasurer[fn] === "function") {
+        window.AndroidReaderMeasurer[fn](...args);
+      } else if (
+        window.webkit &&
+        window.webkit.messageHandlers &&
+        window.webkit.messageHandlers.readerMeasurer
+      ) {
+        window.webkit.messageHandlers.readerMeasurer.postMessage({ fn, args });
+      }
+    } catch (_) {}
+  }
+
+  window.addEventListener("message", function (ev) {
+    const data = ev && ev.data;
+    if (!data || typeof data !== "object") return;
+    const token = data.token;
+    if (!token || !pendingResolvers.has(token)) return;
+    const entry = pendingResolvers.get(token);
+    if (data.type === "reader-measure-ready") {
+      if (entry.readySent) return;
+      entry.readySent = true;
+      try {
+        if (entry.iframe && entry.iframe.contentWindow) {
+          entry.iframe.contentWindow.postMessage(
+            { type: "reader-measure-run", token: token, configJson: entry.configJson },
+            "*"
+          );
+        }
+      } catch (_) {
+        entry.finish(1);
+      }
+    } else if (data.type === "reader-measure-result") {
+      const pages = Math.max(1, Number(data.pageTotal) || 1);
+      entry.finish(pages);
+    }
+  });
+
+  function clearAllFrames() {
+    for (const entry of pendingResolvers.values()) {
+      clearTimeout(entry.timer);
+    }
+    pendingResolvers.clear();
+    for (const frame of activeFrames) {
+      try {
+        frame.src = "about:blank";
+        if (frame.parentNode) frame.parentNode.removeChild(frame);
+      } catch (_) {}
+    }
+    activeFrames.clear();
+  }
+
+  function appendQueryParam(url, kv) {
+    return url + (url.indexOf("?") >= 0 ? "&" : "?") + kv;
+  }
+
+  function measureUrlViaIframe(iframe, url, configJson, jobId) {
+    return new Promise(function (resolve) {
+      if (activeJobId !== jobId) {
+        resolve(1);
+        return;
+      }
+      const token = "m_" + jobId + "_" + (++tokenCounter);
+      let done = false;
+      const finish = function (pages) {
+        if (done) return;
+        done = true;
+        clearTimeout(entry.timer);
+        pendingResolvers.delete(token);
+        resolve(Math.max(1, Math.round(pages) || 1));
+      };
+      const entry = {
+        iframe: iframe,
+        configJson: configJson,
+        readySent: false,
+        finish: finish,
+        timer: setTimeout(function () {
+          finish(1);
+        }, 2500),
+      };
+      pendingResolvers.set(token, entry);
+      iframe.src = appendQueryParam(url, "measure=1&mToken=" + encodeURIComponent(token));
+    });
+  }
+
+  function extractBodyInnerHtml(rawHtml) {
+    const bodyMatch = rawHtml.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+    const inner = bodyMatch ? bodyMatch[1] : rawHtml;
+    return inner.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  }
+
+  async function measureTxtFast(jobId, configJson, urls) {
+    const bridge = window.ReaderBridge;
+    if (!bridge || typeof bridge.applyMeasureHostConfig !== "function") {
+      return measureWithIframePool(jobId, configJson, urls);
+    }
+    await bridge.applyMeasureHostConfig(configJson);
+    if (activeJobId !== jobId) return null;
+
+    const results = new Array(urls.length).fill(1);
+    let fallbackIframe = null;
+    for (let i = 0; i < urls.length; i++) {
+      if (activeJobId !== jobId) {
+        if (fallbackIframe) {
+          try {
+            fallbackIframe.src = "about:blank";
+            if (fallbackIframe.parentNode) fallbackIframe.parentNode.removeChild(fallbackIframe);
+          } catch (_) {}
+          activeFrames.delete(fallbackIframe);
+        }
+        return null;
+      }
+      try {
+        const resp = await fetch(urls[i], { cache: "no-store" });
+        if (!resp.ok) throw new Error("http " + resp.status);
+        const text = await resp.text();
+        if (activeJobId !== jobId) return null;
+        const bodyHtml = extractBodyInnerHtml(text);
+        results[i] = Math.max(1, bridge.measureHostHtml(bodyHtml) || 1);
+      } catch (_) {
+        if (!fallbackIframe) {
+          fallbackIframe = document.createElement("iframe");
+          fallbackIframe.className = "reader-measure-frame";
+          document.body.appendChild(fallbackIframe);
+          activeFrames.add(fallbackIframe);
+        }
+        results[i] = await measureUrlViaIframe(fallbackIframe, urls[i], configJson, jobId);
+      }
+      if ((i + 1) % 10 === 0) {
+        await new Promise(function (r) { setTimeout(r, 0); });
+      }
+    }
+    if (fallbackIframe) {
+      try {
+        fallbackIframe.src = "about:blank";
+        if (fallbackIframe.parentNode) fallbackIframe.parentNode.removeChild(fallbackIframe);
+      } catch (_) {}
+      activeFrames.delete(fallbackIframe);
+    }
+    try {
+      bridge.clearMeasureHostContent();
+    } catch (_) {}
+    return activeJobId === jobId ? results : null;
+  }
+
+  async function measureWithIframePool(jobId, configJson, urls) {
+    const results = new Array(urls.length).fill(1);
+    const poolSize = Math.min(2, Math.max(1, urls.length));
+    let cursor = 0;
+    const workers = [];
+
+    for (let w = 0; w < poolSize; w++) {
+      const iframe = document.createElement("iframe");
+      iframe.className = "reader-measure-frame";
+      document.body.appendChild(iframe);
+      activeFrames.add(iframe);
+
+      workers.push(
+        (async function () {
+          while (activeJobId === jobId) {
+            const idx = cursor++;
+            if (idx >= urls.length) break;
+            results[idx] = await measureUrlViaIframe(iframe, urls[idx], configJson, jobId);
+          }
+          try {
+            iframe.src = "about:blank";
+            if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+          } catch (_) {}
+          activeFrames.delete(iframe);
+        })()
+      );
+    }
+
+    await Promise.all(workers);
+    return activeJobId === jobId ? results : null;
+  }
+
+  window.ReaderMeasurer = {
+    cancel: function () {
+      activeJobId += 1;
+      clearAllFrames();
+      try {
+        if (window.ReaderBridge && typeof window.ReaderBridge.clearMeasureHostContent === "function") {
+          window.ReaderBridge.clearMeasureHostContent();
+        }
+      } catch (_) {}
+    },
+
+    start: async function (jobId, layoutKey, format, configJson, urlsJson) {
+      const numericJobId = Number(jobId) || (activeJobId + 1);
+      activeJobId = numericJobId;
+      clearAllFrames();
+
+      let urls = [];
+      try {
+        urls = JSON.parse(urlsJson);
+      } catch (_) {
+        urls = [];
+      }
+      if (!Array.isArray(urls) || urls.length === 0) {
+        return;
+      }
+
+      const isTxt = String(format || "").toUpperCase() === "TXT";
+      const pages = isTxt
+        ? await measureTxtFast(numericJobId, configJson, urls)
+        : await measureWithIframePool(numericJobId, configJson, urls);
+
+      if (pages && activeJobId === numericJobId) {
+        callMeasurerNative(
+          "onBookPaginationMeasured",
+          numericJobId,
+          String(layoutKey || ""),
+          JSON.stringify(pages)
+        );
+      }
+    },
+  };
+
+  function notifyReady() {
+    callMeasurerNative("onMeasurerReady");
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", notifyReady);
+  } else {
+    notifyReady();
+  }
+})();
+</script>
+</body>
+</html>

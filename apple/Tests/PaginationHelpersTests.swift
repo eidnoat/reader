@@ -35,6 +35,76 @@ final class PaginationHelpersTests: XCTestCase {
         XCTAssertEqual(ch3End.pageCurrent, 41)
     }
 
+    func testExactSectionPagesIncrementByOnePerTurnAndVaryByDeviceLayout() {
+        let weights: [Int64] = [600, 18_000, 18_000, 36_000]
+        let phoneExact = [1, 18, 12, 35] // 66 pages
+        let macExact = [1, 7, 5, 14] // 27 pages
+
+        var expected = 1
+        for sec in phoneExact.indices {
+            for p in 1...phoneExact[sec] {
+                let est = estimateWholeBookPagination(
+                    sectionWeights: weights,
+                    observedSectionPages: [:],
+                    currentSection: sec,
+                    chapterPageCurrent: p,
+                    chapterPageTotal: phoneExact[sec],
+                    exactSectionPages: phoneExact
+                )
+                XCTAssertEqual(est.pageTotal, 66)
+                XCTAssertEqual(est.pageCurrent, expected)
+                expected += 1
+            }
+        }
+
+        let macMid = estimateWholeBookPagination(
+            sectionWeights: weights,
+            observedSectionPages: [:],
+            currentSection: 2,
+            chapterPageCurrent: 3,
+            chapterPageTotal: 5,
+            exactSectionPages: macExact
+        )
+        XCTAssertEqual(macMid.pageTotal, 27)
+        XCTAssertEqual(macMid.pageCurrent, 11)
+
+        let mapped = mapOverallFractionToSection(
+            sectionWeights: weights,
+            observedSectionPages: [:],
+            targetFraction: macMid.overallFraction,
+            exactSectionPages: macExact
+        )
+        XCTAssertEqual(mapped.sectionIndex, 2)
+        XCTAssertEqual(mapped.localFraction, 0.5, accuracy: 1e-6)
+    }
+
+    func testPaginationLayoutKeyIgnoresThemeColorsAndChangesOnLayout() {
+        let lightCfg = #"{"bgHex":"#F6EFE1","fgHex":"#3A2E21","fontSizeSp":19,"lineHeight":1.6,"effectiveColumns":1,"hasNextChapter":true}"#
+        let darkCfg = #"{"bgHex":"#1D1F21","fgHex":"#D4D7DC","fontSizeSp":19,"lineHeight":1.6,"effectiveColumns":1,"hasNextChapter":false}"#
+        let biggerCfg = #"{"bgHex":"#F6EFE1","fgHex":"#3A2E21","fontSizeSp":22,"lineHeight":1.6,"effectiveColumns":1,"hasNextChapter":true}"#
+
+        let kLight = computePaginationLayoutKey(bookId: "b1", contentRevision: 0, chineseConversion: "none", viewportWidthPx: 390, viewportHeightPx: 780, bridgeConfigJson: lightCfg)
+        let kDark = computePaginationLayoutKey(bookId: "b1", contentRevision: 0, chineseConversion: "none", viewportWidthPx: 390, viewportHeightPx: 780, bridgeConfigJson: darkCfg)
+        let kBigger = computePaginationLayoutKey(bookId: "b1", contentRevision: 0, chineseConversion: "none", viewportWidthPx: 390, viewportHeightPx: 780, bridgeConfigJson: biggerCfg)
+        let kWide = computePaginationLayoutKey(bookId: "b1", contentRevision: 0, chineseConversion: "none", viewportWidthPx: 1024, viewportHeightPx: 780, bridgeConfigJson: lightCfg)
+
+        XCTAssertEqual(kLight, kDark)
+        XCTAssertNotEqual(kLight, kBigger)
+        XCTAssertNotEqual(kLight, kWide)
+    }
+
+    func testPaginationCacheCodecRoundTripAndLru() {
+        var entries: [PaginationCacheEntry] = []
+        for i in 1...6 {
+            entries = PaginationCacheCodec.putLru(existing: entries, layoutKey: "layout-\(i)", pages: [1, i * 2, i * 3])
+        }
+        let data = PaginationCacheCodec.encode(entries)!
+        let decoded = PaginationCacheCodec.decode(data)
+        XCTAssertEqual(decoded.count, 4)
+        XCTAssertNil(decoded.first(where: { $0.k == "layout-1" }))
+        XCTAssertEqual(decoded.first(where: { $0.k == "layout-6" })?.p, [1, 12, 18])
+    }
+
     func testMapOverallFractionToSection() {
         let weights: [Int64] = [1800, 1800, 1800, 1800]
         let resStart = mapOverallFractionToSection(sectionWeights: weights, observedSectionPages: [:], targetFraction: 0.0)

@@ -627,6 +627,8 @@ fun ReaderScreen(
                                 onFootnoteTap = viewModel::showFootnote,
                                 onInternalLink = { href -> viewModel.jumpToEpubHref(href, webController) },
                                 onRequestReload = viewModel::reloadCurrentSectionAtLocator,
+                                onExactPaginationPending = viewModel::onExactPaginationPending,
+                                onExactPaginationReady = viewModel::onExactPaginationReady,
                             )
                         }
 
@@ -758,10 +760,11 @@ fun ReaderScreen(
                             val chapterRemaining = (state.chapterPageTotal - state.chapterPageCurrent).coerceAtLeast(0)
                             stringResource(R.string.reader_chapter_remaining_pages_fmt, chapterRemaining)
                         }
-                        val rightFooterText = if (state.pageTotal > 0) {
-                            "${state.pageCurrent} / ${state.pageTotal}"
-                        } else {
-                            ""
+                        val rightFooterText = when {
+                            isPdf && state.pageTotal > 0 -> "${state.pageCurrent} / ${state.pageTotal}"
+                            !isPdf && state.isExactPaginationReady && state.pageTotal > 0 -> "${state.pageCurrent} / ${state.pageTotal}"
+                            !isPdf -> "…"
+                            else -> ""
                         }
                         Row(
                             modifier = Modifier

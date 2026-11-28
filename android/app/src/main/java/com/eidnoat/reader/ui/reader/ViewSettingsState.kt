@@ -334,6 +334,64 @@ data class WholeBookPagination(
     val overallFraction: Double,
 )
 
+private val PAGINATION_LAYOUT_CONFIG_KEYS = listOf(
+    "columnGapDp",
+    "customFontFamily",
+    "customFontId",
+    "effectiveColumns",
+    "fontFamily",
+    "fontSizeSp",
+    "fontWeight",
+    "hingeGapDp",
+    "hyphenation",
+    "isTxt",
+    "letterSpacingPx",
+    "lineHeight",
+    "marginBottomDp",
+    "marginLeftDp",
+    "marginRightDp",
+    "marginTopDp",
+    "maxLineWidthDp",
+    "overrideBookFont",
+    "overrideBookLayout",
+    "paragraphSpacingEm",
+    "readingFlow",
+    "textAlignment",
+    "textIndentEm",
+    "writingMode",
+)
+
+fun computePaginationLayoutKey(
+    bookId: String,
+    contentRevision: Int,
+    chineseConversion: String,
+    viewportWidthPx: Int,
+    viewportHeightPx: Int,
+    bridgeConfigJson: String,
+): String {
+    val cfg = parseMiniJsonObject(bridgeConfigJson)
+    val sb = StringBuilder(256)
+    sb.append("v1|book=").append(bookId)
+    sb.append("|rev=").append(contentRevision)
+    sb.append("|conv=").append(chineseConversion)
+    sb.append("|vw=").append(viewportWidthPx.coerceAtLeast(300))
+    sb.append("|vh=").append(viewportHeightPx.coerceAtLeast(200))
+    for (key in PAGINATION_LAYOUT_CONFIG_KEYS) {
+        sb.append('|').append(key).append('=')
+        when (val v = cfg[key]) {
+            is Number -> {
+                val d = v.toDouble()
+                if (d == d.toLong().toDouble()) sb.append(d.toLong()) else sb.append("%.3f".format(java.util.Locale.US, d))
+            }
+            is Boolean -> sb.append(v)
+            is String -> sb.append(v)
+            null -> sb.append("")
+            else -> sb.append(v.toString())
+        }
+    }
+    return sb.toString()
+}
+
 private fun estimateSectionPageCounts(
     sectionWeights: List<Long>,
     defaultBytesPerPage: Double,
@@ -353,9 +411,32 @@ fun estimateWholeBookPagination(
     chapterPageCurrent: Int,
     chapterPageTotal: Int,
     defaultBytesPerPage: Double = 1800.0,
+    exactSectionPages: List<Int>? = null,
 ): WholeBookPagination {
     val curTot = chapterPageTotal.coerceAtLeast(1)
     val curPage = chapterPageCurrent.coerceIn(1, curTot)
+    if (!exactSectionPages.isNullOrEmpty() &&
+        (sectionWeights.isEmpty() || exactSectionPages.size == sectionWeights.size)
+    ) {
+        val sec = currentSection.coerceIn(0, exactSectionPages.lastIndex)
+        val secPages = exactSectionPages[sec].coerceAtLeast(1)
+        val clampedCur = chapterPageCurrent.coerceIn(1, secPages)
+        val pagesBefore = (0 until sec).sumOf { exactSectionPages[it].coerceAtLeast(1) }
+        val bookCurrent = (pagesBefore + clampedCur).coerceAtLeast(1)
+        val bookTotal = exactSectionPages.sumOf { it.coerceAtLeast(1) }.coerceAtLeast(bookCurrent)
+        val remaining = (bookTotal - bookCurrent).coerceAtLeast(0)
+        val overallFrac = if (bookTotal <= 1) {
+            0.0
+        } else {
+            ((bookCurrent - 1).toDouble() / (bookTotal - 1).toDouble()).coerceIn(0.0, 1.0)
+        }
+        return WholeBookPagination(
+            pageCurrent = bookCurrent,
+            pageTotal = bookTotal,
+            remainingPages = remaining,
+            overallFraction = overallFrac,
+        )
+    }
     if (sectionWeights.size <= 1) {
         val frac = if (curTot <= 1) 0.0 else ((curPage - 1).toDouble() / (curTot - 1).toDouble()).coerceIn(0.0, 1.0)
         return WholeBookPagination(
@@ -397,25 +478,31 @@ fun mapOverallFractionToSection(
     observedSectionPages: Map<Int, Int>,
     targetFraction: Double,
     defaultBytesPerPage: Double = 1800.0,
+    exactSectionPages: List<Int>? = null,
 ): Pair<Int, Double> {
     val clamped = targetFraction.coerceIn(0.0, 1.0)
-    if (sectionWeights.isEmpty()) return 0 to clamped
-    val estPages = estimateSectionPageCounts(sectionWeights, defaultBytesPerPage)
-    val totalPages = estPages.sum().coerceAtLeast(1)
+    val pageCounts = when {
+        !exactSectionPages.isNullOrEmpty() &&
+            (sectionWeights.isEmpty() || exactSectionPages.size == sectionWeights.size) ->
+            exactSectionPages.map { it.coerceAtLeast(1) }
+        sectionWeights.isNotEmpty() -> estimateSectionPageCounts(sectionWeights, defaultBytesPerPage)
+        else -> return 0 to clamped
+    }
+    val totalPages = pageCounts.sum().coerceAtLeast(1)
     if (totalPages <= 1) return 0 to 0.0
     val targetPos = clamped * (totalPages - 1).toDouble()
     var acc = 0
-    for (idx in estPages.indices) {
-        val count = estPages[idx].coerceAtLeast(1)
+    for (idx in pageCounts.indices) {
+        val count = pageCounts[idx].coerceAtLeast(1)
         val end = acc + count
-        if (targetPos < end.toDouble() || idx == estPages.lastIndex) {
+        if (targetPos < end.toDouble() || idx == pageCounts.lastIndex) {
             val localOffset = (targetPos - acc.toDouble()).coerceIn(0.0, (count - 1).coerceAtLeast(0).toDouble())
             val localFrac = if (count <= 1) 0.0 else (localOffset / (count - 1).toDouble()).coerceIn(0.0, 1.0)
             return idx to localFrac
         }
         acc = end
     }
-    return sectionWeights.lastIndex to 1.0
+    return pageCounts.lastIndex to 1.0
 }
 
 fun computeSelectionPillOffset(
@@ -544,6 +631,9 @@ private fun Map<String, Any?>.flt(key: String, default: Float): Float =
 
 private fun Map<String, Any?>.bool(key: String, default: Boolean): Boolean =
     (this[key] as? Boolean) ?: default
+
+internal fun parseMiniJsonObject(src: String): Map<String, Any?> =
+    runCatching { MiniJsonParser(src).parseObject() }.getOrDefault(emptyMap())
 
 private class MiniJsonParser(private val src: String) {
     private var idx = 0

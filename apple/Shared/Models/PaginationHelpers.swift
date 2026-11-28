@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct TocRef: Equatable {
@@ -101,6 +102,164 @@ func findCurrentTocIndex(
     return best
 }
 
+private let paginationLayoutConfigKeys: [String] = [
+    "columnGapDp",
+    "customFontFamily",
+    "customFontId",
+    "effectiveColumns",
+    "fontFamily",
+    "fontSizeSp",
+    "fontWeight",
+    "hingeGapDp",
+    "hyphenation",
+    "isTxt",
+    "letterSpacingPx",
+    "lineHeight",
+    "marginBottomDp",
+    "marginLeftDp",
+    "marginRightDp",
+    "marginTopDp",
+    "maxLineWidthDp",
+    "overrideBookFont",
+    "overrideBookLayout",
+    "paragraphSpacingEm",
+    "readingFlow",
+    "textAlignment",
+    "textIndentEm",
+    "writingMode",
+]
+
+func computePaginationLayoutKey(
+    bookId: String,
+    contentRevision: Int,
+    chineseConversion: String,
+    viewportWidthPx: Int,
+    viewportHeightPx: Int,
+    bridgeConfigJson: String
+) -> String {
+    let cfg: [String: Any] = {
+        guard let data = bridgeConfigJson.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return [:] }
+        return obj
+    }()
+    var parts: [String] = [
+        "v1",
+        "book=\(bookId)",
+        "rev=\(contentRevision)",
+        "conv=\(chineseConversion)",
+        "vw=\(max(300, viewportWidthPx))",
+        "vh=\(max(200, viewportHeightPx))",
+    ]
+    for key in paginationLayoutConfigKeys {
+        let valStr: String
+        if let raw = cfg[key] {
+            if let num = raw as? NSNumber {
+                if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                    valStr = num.boolValue ? "true" : "false"
+                } else {
+                    let d = num.doubleValue
+                    if d == Double(Int64(d)) {
+                        valStr = "\(Int64(d))"
+                    } else {
+                        valStr = String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), d)
+                    }
+                }
+            } else if let str = raw as? String {
+                valStr = str
+            } else {
+                valStr = "\(raw)"
+            }
+        } else {
+            valStr = ""
+        }
+        parts.append("\(key)=\(valStr)")
+    }
+    return parts.joined(separator: "|")
+}
+
+struct PaginationCacheEntry: Codable, Equatable {
+    var k: String
+    var p: [Int]
+}
+
+enum PaginationCacheCodec {
+    static let maxEntriesPerBook = 4
+
+    static func encode(_ entries: [PaginationCacheEntry]) -> Data? {
+        let sanitized = entries.suffix(maxEntriesPerBook).map {
+            PaginationCacheEntry(k: $0.k, p: $0.p.map { max(1, $0) })
+        }
+        return try? JSONEncoder().encode(Array(sanitized))
+    }
+
+    static func decode(_ data: Data) -> [PaginationCacheEntry] {
+        guard let decoded = try? JSONDecoder().decode([PaginationCacheEntry].self, from: data) else {
+            return []
+        }
+        return decoded.compactMap { entry in
+            guard !entry.k.isEmpty, !entry.p.isEmpty else { return nil }
+            return PaginationCacheEntry(k: entry.k, p: entry.p.map { max(1, $0) })
+        }
+    }
+
+    static func putLru(
+        existing: [PaginationCacheEntry],
+        layoutKey: String,
+        pages: [Int]
+    ) -> [PaginationCacheEntry] {
+        var next = existing.filter { $0.k != layoutKey }
+        next.append(PaginationCacheEntry(k: layoutKey, p: pages.map { max(1, $0) }))
+        if next.count > maxEntriesPerBook {
+            next = Array(next.suffix(maxEntriesPerBook))
+        }
+        return next
+    }
+}
+
+enum PaginationCacheStore {
+    private static let lock = NSLock()
+
+    private static func cacheFileUrl(bookId: String) -> URL? {
+        guard let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = cachesDir.appendingPathComponent("pagination_cache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let digest = SHA256.hash(data: Data(bookId.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined().prefix(32)
+        return dir.appendingPathComponent("\(hex).json")
+    }
+
+    static func load(bookId: String, layoutKey: String, expectedSections: Int) -> [Int]? {
+        guard !bookId.isEmpty, !layoutKey.isEmpty, expectedSections > 0 else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let url = cacheFileUrl(bookId: bookId),
+              let data = try? Data(contentsOf: url)
+        else { return nil }
+        let entries = PaginationCacheCodec.decode(data)
+        guard let match = entries.first(where: { $0.k == layoutKey }),
+              match.p.count == expectedSections
+        else { return nil }
+        return match.p
+    }
+
+    static func save(bookId: String, layoutKey: String, pages: [Int]) {
+        guard !bookId.isEmpty, !layoutKey.isEmpty, !pages.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let url = cacheFileUrl(bookId: bookId) else { return }
+        let existing: [PaginationCacheEntry] = {
+            guard let data = try? Data(contentsOf: url) else { return [] }
+            return PaginationCacheCodec.decode(data)
+        }()
+        let updated = PaginationCacheCodec.putLru(existing: existing, layoutKey: layoutKey, pages: pages)
+        guard let encoded = PaginationCacheCodec.encode(updated) else { return }
+        try? encoded.write(to: url, options: .atomic)
+    }
+}
+
 private func estimateSectionPageCounts(
     sectionWeights: [Int64],
     defaultBytesPerPage: Double
@@ -118,11 +277,31 @@ func estimateWholeBookPagination(
     currentSection: Int,
     chapterPageCurrent: Int,
     chapterPageTotal: Int,
-    defaultBytesPerPage: Double = 1800.0
+    defaultBytesPerPage: Double = 1800.0,
+    exactSectionPages: [Int]? = nil
 ) -> WholeBookPagination {
     _ = observedSectionPages
     let curTot = max(1, chapterPageTotal)
     let curPage = min(max(1, chapterPageCurrent), curTot)
+    if let exact = exactSectionPages,
+       !exact.isEmpty,
+       sectionWeights.isEmpty || exact.count == sectionWeights.count
+    {
+        let sec = min(max(0, currentSection), exact.count - 1)
+        let secPages = max(1, exact[sec])
+        let clampedCur = min(max(1, chapterPageCurrent), secPages)
+        let pagesBefore = (0..<sec).reduce(0) { $0 + max(1, exact[$1]) }
+        let bookCurrent = max(1, pagesBefore + clampedCur)
+        let bookTotal = max(bookCurrent, exact.reduce(0) { $0 + max(1, $1) })
+        let remaining = max(0, bookTotal - bookCurrent)
+        let overallFrac = bookTotal <= 1 ? 0.0 : min(1.0, max(0.0, Double(bookCurrent - 1) / Double(bookTotal - 1)))
+        return WholeBookPagination(
+            pageCurrent: bookCurrent,
+            pageTotal: bookTotal,
+            remainingPages: remaining,
+            overallFraction: overallFrac
+        )
+    }
     if sectionWeights.count <= 1 {
         let frac = curTot <= 1 ? 0.0 : min(1.0, max(0.0, Double(curPage - 1) / Double(curTot - 1)))
         return WholeBookPagination(
@@ -163,30 +342,40 @@ func mapOverallFractionToSection(
     sectionWeights: [Int64],
     observedSectionPages: [Int: Int],
     targetFraction: Double,
-    defaultBytesPerPage: Double = 1800.0
+    defaultBytesPerPage: Double = 1800.0,
+    exactSectionPages: [Int]? = nil
 ) -> (sectionIndex: Int, localFraction: Double) {
     _ = observedSectionPages
     let clamped = min(1.0, max(0.0, targetFraction))
-    guard !sectionWeights.isEmpty else { return (0, clamped) }
-    let estPages = estimateSectionPageCounts(
-        sectionWeights: sectionWeights,
-        defaultBytesPerPage: defaultBytesPerPage
-    )
-    let totalPages = max(1, estPages.reduce(0, +))
+    let pageCounts: [Int]
+    if let exact = exactSectionPages,
+       !exact.isEmpty,
+       sectionWeights.isEmpty || exact.count == sectionWeights.count
+    {
+        pageCounts = exact.map { max(1, $0) }
+    } else if !sectionWeights.isEmpty {
+        pageCounts = estimateSectionPageCounts(
+            sectionWeights: sectionWeights,
+            defaultBytesPerPage: defaultBytesPerPage
+        )
+    } else {
+        return (0, clamped)
+    }
+    let totalPages = max(1, pageCounts.reduce(0, +))
     guard totalPages > 1 else { return (0, 0.0) }
     let targetPos = clamped * Double(totalPages - 1)
     var acc = 0
-    for idx in estPages.indices {
-        let count = max(1, estPages[idx])
+    for idx in pageCounts.indices {
+        let count = max(1, pageCounts[idx])
         let end = acc + count
-        if targetPos < Double(end) || idx == estPages.count - 1 {
+        if targetPos < Double(end) || idx == pageCounts.count - 1 {
             let localOffset = min(Double(max(0, count - 1)), max(0.0, targetPos - Double(acc)))
             let localFrac = count <= 1 ? 0.0 : min(1.0, max(0.0, localOffset / Double(count - 1)))
             return (idx, localFrac)
         }
         acc = end
     }
-    return (sectionWeights.count - 1, 1.0)
+    return (pageCounts.count - 1, 1.0)
 }
 
 func buildPdfSpreads(pageCount: Int, twoPage: Bool, keepCoverSingle: Bool) -> [PdfSpread] {
