@@ -4,10 +4,14 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Open book cover & pages silhouette + notched bottom-right bookmark within the 66dp safe zone -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M25.2,38.2 C29.5,31.0 44.5,29.5 52.6,37.8 L52.6,75.2 C44.5,68.8 31.2,70.2 26.8,75.0 C25.8,76.0 25.2,75.3 25.2,74.0 Z" />
+        android:pathData="M29.2,33.5 C36.5,31.2 46.8,31.8 53.3,36.8 L53.3,70.2 C46.8,65.2 36.5,64.8 29.2,67.0 Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M82.8,38.2 C78.5,31.0 63.5,29.5 55.4,37.8 L55.4,75.2 C63.5,68.8 76.8,70.2 81.2,75.0 C82.2,76.0 82.8,75.3 82.8,74.0 Z" />
+        android:pathData="M78.8,33.5 C71.5,31.2 61.2,31.8 54.7,36.8 L54.7,70.2 C61.2,65.2 71.5,64.8 78.8,67.0 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M59.4,66.2 L63.6,66.2 L63.6,76.8 L61.5,74.4 L59.4,76.8 Z" />
 </vector>
