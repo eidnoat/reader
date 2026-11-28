@@ -126,21 +126,23 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 refreshed.onSuccess { p ->
                     val isPdf = book.format.equals("PDF", ignoreCase = true)
                     val secTotal = sectionCountFor(book, _uiState.value.epubSpine, _uiState.value.toc)
+                    val progress = p.progress
                     val nextSec = when {
                         isPdf -> 0
                         resolvedTtsSec != null -> resolvedTtsSec
-                        else -> (p.progress?.sectionIndex?.toInt() ?: _uiState.value.sectionIndex)
-                            .coerceIn(0, (secTotal - 1).coerceAtLeast(0))
+                        progress != null -> progress.sectionIndex.toInt().coerceIn(0, (secTotal - 1).coerceAtLeast(0))
+                        else -> 0
                     }
                     val anchor = when {
                         isPdf -> null
                         resolvedTtsSec != null -> "char:0"
-                        else -> p.progress?.locator ?: _uiState.value.currentLocator.ifBlank { "char:0" }
+                        progress != null -> progress.locator.ifBlank { "char:0" }
+                        else -> "char:0"
                     }
                     val pdfTot = _uiState.value.pdfPageCount.coerceAtLeast(1)
                     val nextPdfPage = if (isPdf) {
-                        (resolvedTtsSec ?: p.progress?.locator?.removePrefix("page:")?.toIntOrNull()
-                            ?: _uiState.value.pdfPageIndex).coerceIn(0, (pdfTot - 1).coerceAtLeast(0))
+                        (resolvedTtsSec ?: progress?.locator?.removePrefix("page:")?.toIntOrNull() ?: 0)
+                            .coerceIn(0, (pdfTot - 1).coerceAtLeast(0))
                     } else {
                         0
                     }
@@ -152,12 +154,15 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             notes = p.notes,
                             sectionIndex = nextSec,
                             pdfPageIndex = nextPdfPage,
-                            pageCurrent = if (isPdf) nextPdfPage + 1 else (p.progress?.pageCurrent?.toInt() ?: it.pageCurrent),
-                            pageTotal = if (isPdf) pdfTot else (p.progress?.pageTotal?.toInt() ?: it.pageTotal),
-                            overallFraction = p.progress?.fraction ?: it.overallFraction,
+                            chapterPageCurrent = if (progress == null) 1 else it.chapterPageCurrent,
+                            chapterPageTotal = if (progress == null) 1 else it.chapterPageTotal,
+                            pageCurrent = if (isPdf) nextPdfPage + 1 else (progress?.pageCurrent?.toInt() ?: 1),
+                            pageTotal = if (isPdf) pdfTot else (progress?.pageTotal?.toInt() ?: 1),
+                            overallFraction = progress?.fraction ?: 0.0,
                             currentLocator = anchor ?: "page:$nextPdfPage",
                             pendingWebAnchor = anchor,
-                            observedSectionPages = if (it.settings != p.settings) emptyMap() else it.observedSectionPages,
+                            observedSectionPages = if (progress == null || it.settings != p.settings) emptyMap() else it.observedSectionPages,
+                            undoSnapshot = if (progress == null) null else it.undoSnapshot,
                         )
                     }
                 }
@@ -342,9 +347,12 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val palette = resolveReaderPalette(s, isSystemDark = isSystemDark)
         val isTxt = state.book?.format.equals("TXT", ignoreCase = true)
         val effCols = resolveEffectiveColumnCount(s, layoutClass, isLandscape, hingeGapDp)
+        val totalSections = state.book?.let { sectionCountFor(it, state.epubSpine, state.toc) } ?: 1
         val customFont = s.customFontId?.let { id -> state.customFonts.firstOrNull { it.assetId == id } }
         return org.json.JSONObject().apply {
             put("isTxt", isTxt)
+            put("hasPrevChapter", state.sectionIndex > 0)
+            put("hasNextChapter", state.sectionIndex + 1 < totalSections)
             put("bgHex", palette.bgHex)
             put("fgHex", palette.fgHex)
             put("accentHex", palette.accentHex)
@@ -1155,6 +1163,19 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissFullscreenImage() {
         _uiState.update { it.copy(fullscreenImageUrl = null) }
+    }
+
+    fun reloadCurrentSectionAtLocator() {
+        _uiState.update {
+            if (it.book == null) {
+                it
+            } else {
+                it.copy(
+                    pendingWebAnchor = it.currentLocator.ifBlank { "char:0" },
+                    contentRevision = it.contentRevision + 1,
+                )
+            }
+        }
     }
 
     fun clearSnackbar() {

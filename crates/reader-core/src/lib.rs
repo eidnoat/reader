@@ -252,14 +252,26 @@ impl AppCore {
 
         let now = now_epoch_ms();
         let existing = self.storage.get_book(&book_id)?;
+        let was_deleted = existing.as_ref().is_some_and(|b| b.deleted_at.is_some());
+        if was_deleted {
+            self.storage.purge_book_data(&book_id)?;
+        }
+        let had_pending_cloud_delete = reader_sync::list_pending_cloud_deletes(&self.storage)
+            .map(|ids| ids.iter().any(|id| id == &book_id))
+            .unwrap_or(false);
+        let active_existing = existing.as_ref().filter(|b| b.deleted_at.is_none());
         let meta_updated_at = existing
             .as_ref()
             .map(|b| now.max(b.meta_updated_at + 1))
             .unwrap_or(now);
-        let has_file_on_remote = match existing.as_ref() {
-            Some(b) if b.deleted_at.is_none() => b.has_file_on_remote,
-            _ => false,
+        let status_updated_at = match existing.as_ref() {
+            Some(b) if b.deleted_at.is_none() => b.status_updated_at,
+            Some(b) => now.max(b.status_updated_at + 1),
+            None => now,
         };
+        let has_file_on_remote = active_existing
+            .map(|b| b.has_file_on_remote)
+            .unwrap_or(false);
         let book = Book {
             book_id: book_id.clone(),
             format,
@@ -273,28 +285,24 @@ impl AppCore {
             local_path: Some(dest_path.to_string_lossy().into_owned()),
             cover_path,
             cover_sha256,
-            reading_status: existing
-                .as_ref()
+            reading_status: active_existing
                 .map(|b| b.reading_status)
                 .unwrap_or(ReadingStatus::Unread),
-            group_name: existing.as_ref().and_then(|b| b.group_name.clone()),
-            progress_fraction: existing
-                .as_ref()
-                .map(|b| b.progress_fraction)
-                .unwrap_or(0.0),
+            group_name: active_existing.and_then(|b| b.group_name.clone()),
+            progress_fraction: active_existing.map(|b| b.progress_fraction).unwrap_or(0.0),
             has_file_on_remote,
-            created_at: existing.as_ref().map(|b| b.created_at).unwrap_or(now),
+            created_at: active_existing.map(|b| b.created_at).unwrap_or(now),
             updated_at: now,
             meta_updated_at,
-            status_updated_at: existing
-                .as_ref()
-                .map(|b| b.status_updated_at)
-                .unwrap_or(now),
+            status_updated_at,
             deleted_at: None,
         };
         // Persist parent row in `books` before inserting foreign-keyed `txt_meta` / `txt_chapters`.
         self.storage.upsert_book(&book)?;
-        let _ = reader_sync::remove_pending_cloud_delete(&self.storage, &book_id);
+        if had_pending_cloud_delete {
+            let _ = reader_sync::remove_pending_cloud_delete(&self.storage, &book_id);
+            let _ = reader_sync::add_pending_cloud_state_reset(&self.storage, &book_id);
+        }
         if let Some((encoding, chapters)) = pending_txt {
             self.storage
                 .save_txt_index(&book_id, &encoding, None, &chapters)?;
@@ -384,10 +392,10 @@ impl AppCore {
                 if let Some(cover) = book.cover_path {
                     let _ = std::fs::remove_file(cover);
                 }
-                self.storage.clear_book_fts(book_id)?;
-                self.storage.clear_book_view_settings(book_id)?;
             }
         }
+        self.storage.purge_book_data(book_id)?;
+        let _ = reader_sync::remove_pending_cloud_state_reset(&self.storage, book_id);
         self.storage
             .soft_delete_book(book_id, now_epoch_ms(), delete_local_file, delete_cloud)?;
         if delete_cloud {
@@ -717,15 +725,19 @@ impl AppCore {
             updated_at: now,
             device_id,
         };
+        let Some(book) = self.storage.get_book(book_id)? else {
+            return Ok(progress);
+        };
+        if book.deleted_at.is_some() {
+            return Ok(progress);
+        }
         self.storage.upsert_progress(&progress)?;
-        if let Some(book) = self.storage.get_book(book_id)? {
-            if clamped_fraction >= 0.995 && book.reading_status != ReadingStatus::Finished {
-                self.storage
-                    .update_book_reading_status(book_id, ReadingStatus::Finished, now)?;
-            } else if book.reading_status == ReadingStatus::Unread && clamped_fraction > 0.005 {
-                self.storage
-                    .update_book_reading_status(book_id, ReadingStatus::Reading, now)?;
-            }
+        if clamped_fraction >= 0.995 && book.reading_status != ReadingStatus::Finished {
+            self.storage
+                .update_book_reading_status(book_id, ReadingStatus::Finished, now)?;
+        } else if book.reading_status == ReadingStatus::Unread && clamped_fraction > 0.005 {
+            self.storage
+                .update_book_reading_status(book_id, ReadingStatus::Reading, now)?;
         }
         Ok(progress)
     }
@@ -1418,6 +1430,84 @@ mod tests {
         assert_eq!((bytes, count), (0, 0));
         let cleared = core.clear_tts_cache().unwrap();
         assert_eq!(cleared, 0);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_and_reimport_resets_progress_notes_and_metadata() {
+        let root = test_root("delete_reimport");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+
+        let txt_src = root.join("reimport_sample.txt");
+        std::fs::write(
+            &txt_src,
+            "第一章 开始\n第一段测试正文内容足够长以供记录阅读进度与笔记。\n",
+        )
+        .unwrap();
+
+        let original = core.import_book(&txt_src, "reimport_sample.txt").unwrap();
+        core.update_book_meta(
+            &original.book_id,
+            "自定义标题".to_string(),
+            "自定义作者".to_string(),
+            Some("小说".to_string()),
+            ReadingStatus::Reading,
+        )
+        .unwrap();
+        core.save_progress(&original.book_id, 0, "char:18".to_string(), 0.75, 3, 4)
+            .unwrap();
+        core.upsert_note(BookNote {
+            note_id: String::new(),
+            book_id: original.book_id.clone(),
+            note_type: reader_model::NoteType::Note,
+            section_index: 0,
+            locator: "range:0:6".to_string(),
+            quote_text: Some("第一段".to_string()),
+            note_text: Some("测试笔记".to_string()),
+            color: "yellow".to_string(),
+            style: reader_model::HighlightStyle::Highlight,
+            created_at: 0,
+            updated_at: 0,
+            deleted_at: None,
+        })
+        .unwrap();
+        core.save_view_settings(
+            &format!("book:{}", original.book_id),
+            &ViewSettings::default_for_phone(),
+        )
+        .unwrap();
+
+        // Delete locally + queue cloud delete.
+        core.delete_book(&original.book_id, true, true).unwrap();
+        assert!(core.get_book(&original.book_id).unwrap().is_none());
+        assert!(core.get_progress(&original.book_id).unwrap().is_none());
+        assert!(core.list_notes(&original.book_id).unwrap().is_empty());
+        assert!(!core.has_book_view_settings(&original.book_id).unwrap());
+
+        // Late save_progress flush after deletion must be a no-op.
+        let _ = core
+            .save_progress(&original.book_id, 0, "char:20".to_string(), 0.9, 4, 4)
+            .unwrap();
+        assert!(core.get_progress(&original.book_id).unwrap().is_none());
+
+        // Re-import the exact same file: all progress, status, group, notes, and per-book settings start clean.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let reimported = core.import_book(&txt_src, "reimport_sample.txt").unwrap();
+        assert_eq!(reimported.book_id, original.book_id);
+        assert_eq!(reimported.reading_status, ReadingStatus::Unread);
+        assert!(reimported.group_name.is_none());
+        assert_eq!(reimported.progress_fraction, 0.0);
+        assert!(reimported.created_at > original.created_at);
+        assert!(core.get_progress(&reimported.book_id).unwrap().is_none());
+        assert!(core.list_notes(&reimported.book_id).unwrap().is_empty());
+        assert!(!core.has_book_view_settings(&reimported.book_id).unwrap());
+        assert_eq!(
+            reader_sync::list_pending_cloud_state_resets(&core.storage).unwrap(),
+            vec![reimported.book_id.clone()]
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

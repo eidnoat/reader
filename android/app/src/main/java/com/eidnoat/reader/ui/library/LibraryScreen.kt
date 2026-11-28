@@ -126,8 +126,11 @@ fun LibraryScreen(
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        viewModel.clearSnackbar()
+        try {
+            snackbarHostState.showSnackbar(msg)
+        } finally {
+            viewModel.clearSnackbar()
+        }
     }
 
     val splitPreviewBook = if (layoutClass == DeviceLayoutClass.TabletExpanded) state.previewBook else null

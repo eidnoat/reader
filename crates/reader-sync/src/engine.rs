@@ -133,6 +133,7 @@ fn resolve_path(data_dir: &Path, p: &str) -> PathBuf {
 const LOG_KEY: &str = "webdav.log";
 const LOG_MAX: usize = 50;
 const PENDING_CLOUD_DELETES_KEY: &str = "webdav.pending_cloud_deletes";
+const PENDING_CLOUD_STATE_RESETS_KEY: &str = "webdav.pending_cloud_state_resets";
 
 fn now_epoch_ms() -> i64 {
     std::time::SystemTime::now()
@@ -141,31 +142,55 @@ fn now_epoch_ms() -> i64 {
         .unwrap_or(0)
 }
 
-pub fn list_pending_cloud_deletes(storage: &Storage) -> ReaderResult<Vec<String>> {
-    let raw = storage.get_sync_kv(PENDING_CLOUD_DELETES_KEY)?;
+fn list_kv_id_list(storage: &Storage, key: &str) -> ReaderResult<Vec<String>> {
+    let raw = storage.get_sync_kv(key)?;
     let Some(json) = raw.filter(|s| !s.trim().is_empty()) else {
         return Ok(Vec::new());
     };
     Ok(serde_json::from_str(&json).unwrap_or_default())
 }
 
-pub fn add_pending_cloud_delete(storage: &Storage, book_id: &str) -> ReaderResult<()> {
-    let mut ids = list_pending_cloud_deletes(storage)?;
+fn add_kv_id(storage: &Storage, key: &str, book_id: &str) -> ReaderResult<()> {
+    let mut ids = list_kv_id_list(storage, key)?;
     if !ids.iter().any(|x| x == book_id) {
         ids.push(book_id.to_string());
-        storage.set_sync_kv(PENDING_CLOUD_DELETES_KEY, &serde_json::to_string(&ids)?)?;
+        storage.set_sync_kv(key, &serde_json::to_string(&ids)?)?;
     }
     Ok(())
 }
 
-pub fn remove_pending_cloud_delete(storage: &Storage, book_id: &str) -> ReaderResult<()> {
-    let mut ids = list_pending_cloud_deletes(storage)?;
+fn remove_kv_id(storage: &Storage, key: &str, book_id: &str) -> ReaderResult<()> {
+    let mut ids = list_kv_id_list(storage, key)?;
     let before = ids.len();
     ids.retain(|x| x != book_id);
     if ids.len() != before {
-        storage.set_sync_kv(PENDING_CLOUD_DELETES_KEY, &serde_json::to_string(&ids)?)?;
+        storage.set_sync_kv(key, &serde_json::to_string(&ids)?)?;
     }
     Ok(())
+}
+
+pub fn list_pending_cloud_deletes(storage: &Storage) -> ReaderResult<Vec<String>> {
+    list_kv_id_list(storage, PENDING_CLOUD_DELETES_KEY)
+}
+
+pub fn add_pending_cloud_delete(storage: &Storage, book_id: &str) -> ReaderResult<()> {
+    add_kv_id(storage, PENDING_CLOUD_DELETES_KEY, book_id)
+}
+
+pub fn remove_pending_cloud_delete(storage: &Storage, book_id: &str) -> ReaderResult<()> {
+    remove_kv_id(storage, PENDING_CLOUD_DELETES_KEY, book_id)
+}
+
+pub fn list_pending_cloud_state_resets(storage: &Storage) -> ReaderResult<Vec<String>> {
+    list_kv_id_list(storage, PENDING_CLOUD_STATE_RESETS_KEY)
+}
+
+pub fn add_pending_cloud_state_reset(storage: &Storage, book_id: &str) -> ReaderResult<()> {
+    add_kv_id(storage, PENDING_CLOUD_STATE_RESETS_KEY, book_id)
+}
+
+pub fn remove_pending_cloud_state_reset(storage: &Storage, book_id: &str) -> ReaderResult<()> {
+    remove_kv_id(storage, PENDING_CLOUD_STATE_RESETS_KEY, book_id)
 }
 
 pub fn append_log(storage: &Storage, line: &str) {
@@ -264,8 +289,7 @@ fn cleanup_local_book_files(storage: &Storage, data_dir: &Path, book: &Book) {
     if let Some(cp) = book.cover_path.as_deref() {
         let _ = std::fs::remove_file(resolve_path(data_dir, cp));
     }
-    let _ = storage.clear_book_fts(&book.book_id);
-    let _ = storage.clear_book_view_settings(&book.book_id);
+    let _ = storage.purge_book_data(&book.book_id);
 }
 
 fn parse_remote_index(bytes: &[u8]) -> ReaderResult<RemoteIndex> {
@@ -312,6 +336,9 @@ pub fn delete_remote_book(
             let now = now_epoch_ms();
             entry.deleted_at = Some(now);
             entry.meta_updated_at = now.max(entry.meta_updated_at + 1);
+            entry.status_updated_at = now.max(entry.status_updated_at + 1);
+            entry.reading_status = ReadingStatus::Unread;
+            entry.group_name = None;
             entry.has_file = false;
             entry.cover_sha256 = None;
             client.mkcol_all(&base)?;
@@ -320,6 +347,7 @@ pub fn delete_remote_book(
     }
 
     remove_pending_cloud_delete(storage, book_id)?;
+    let _ = remove_pending_cloud_state_reset(storage, book_id);
     Ok(())
 }
 
@@ -422,6 +450,9 @@ pub fn sync_all(
     let mut index_dirty = !had_remote_index;
     let mut pending_deletes: HashSet<String> =
         list_pending_cloud_deletes(storage)?.into_iter().collect();
+    let mut pending_state_resets: HashSet<String> = list_pending_cloud_state_resets(storage)?
+        .into_iter()
+        .collect();
 
     let locals = storage.list_books(&LibraryQuery {
         include_deleted: true,
@@ -446,6 +477,9 @@ pub fn sync_all(
                     if pending_deletes.remove(id) {
                         let _ = remove_pending_cloud_delete(storage, id);
                     }
+                    if pending_state_resets.remove(id) {
+                        let _ = remove_pending_cloud_state_reset(storage, id);
+                    }
                     continue;
                 }
                 index.books.push(entry_from_book(&local, false, None));
@@ -463,6 +497,10 @@ pub fn sync_all(
                                 updated.deleted_at = local.deleted_at;
                                 updated.meta_updated_at =
                                     local.meta_updated_at.max(remote.meta_updated_at + 1);
+                                updated.status_updated_at =
+                                    local.status_updated_at.max(remote.status_updated_at + 1);
+                                updated.reading_status = ReadingStatus::Unread;
+                                updated.group_name = None;
                                 updated.has_file = false;
                                 updated.cover_sha256 = None;
                                 index.books[pos] = updated;
@@ -470,6 +508,9 @@ pub fn sync_all(
                                 out.result.metadata_updated += 1;
                                 pending_deletes.remove(id);
                                 let _ = remove_pending_cloud_delete(storage, id);
+                                if pending_state_resets.remove(id) {
+                                    let _ = remove_pending_cloud_state_reset(storage, id);
+                                }
                             }
                             Err(err) => out.result.failures.push(format!("{}: {err}", local.title)),
                         }
@@ -481,9 +522,13 @@ pub fn sync_all(
                             cleanup_local_book_files(storage, data_dir, &b);
                             b.deleted_at = remote.deleted_at;
                             b.meta_updated_at = local.meta_updated_at.max(remote.meta_updated_at);
+                            b.reading_status = ReadingStatus::Unread;
+                            b.group_name = None;
+                            b.progress_fraction = 0.0;
                             b.has_file_on_remote = false;
                             b.local_path = None;
                             b.cover_path = None;
+                            b.cover_sha256 = None;
                             storage.upsert_book(&b)?;
                             storage.soft_delete_book(
                                 &b.book_id,
@@ -704,10 +749,27 @@ pub fn sync_all(
         .count() as u32;
 
     // ---- per-book state ----
-    if cfg.sync_progress || cfg.sync_notes {
-        for b in local_map.values().filter(|b| b.deleted_at.is_none()) {
-            if let Err(err) = sync_state(storage, cfg, &client, &base, b, &mut out) {
+    for b in local_map.values().filter(|b| b.deleted_at.is_none()) {
+        let reset_remote_state = pending_state_resets.contains(&b.book_id);
+        if cfg.sync_progress || cfg.sync_notes {
+            if let Err(err) = sync_state(
+                storage,
+                cfg,
+                &client,
+                &base,
+                b,
+                reset_remote_state,
+                &mut out,
+            ) {
                 out.result.failures.push(format!("{}: {err}", b.title));
+            }
+        } else if reset_remote_state {
+            let state_path = format!("{}/state.json", book_dir(&base, &b.book_id));
+            match client.delete(&state_path) {
+                Ok(()) => {
+                    let _ = remove_pending_cloud_state_reset(storage, &b.book_id);
+                }
+                Err(err) => out.result.failures.push(format!("{}: {err}", b.title)),
             }
         }
     }
@@ -734,13 +796,19 @@ fn sync_state(
     client: &WebDavClient,
     base: &str,
     book: &Book,
+    reset_remote_state: bool,
     out: &mut SyncOutcome,
 ) -> ReaderResult<()> {
     let dir = book_dir(base, &book.book_id);
     let path = format!("{dir}/state.json");
-    let remote: Option<RemoteState> = match client.get_opt(&path)? {
-        Some(b) => Some(parse_remote_state(&book.book_id, &b)?),
-        None => None,
+    let remote: Option<RemoteState> = if reset_remote_state {
+        client.delete(&path)?;
+        None
+    } else {
+        match client.get_opt(&path)? {
+            Some(b) => Some(parse_remote_state(&book.book_id, &b)?),
+            None => None,
+        }
     };
     let had_remote = remote.is_some();
     let remote = remote.unwrap_or_default();
@@ -788,6 +856,7 @@ fn sync_state(
                                     had_remote,
                                     upload,
                                     downloaded,
+                                    reset_remote_state,
                                     out,
                                 );
                             }
@@ -829,6 +898,7 @@ fn sync_state(
         had_remote,
         upload,
         downloaded,
+        reset_remote_state,
         out,
     )
 }
@@ -845,6 +915,7 @@ fn finish_notes(
     had_remote: bool,
     mut upload: bool,
     mut downloaded: bool,
+    reset_remote_state: bool,
     out: &mut SyncOutcome,
 ) -> ReaderResult<()> {
     let mut notes_for_remote = remote.notes.clone();
@@ -877,6 +948,9 @@ fn finish_notes(
         };
         client.put(path, serde_json::to_vec(&state)?)?;
         out.result.states_uploaded += 1;
+    }
+    if reset_remote_state {
+        let _ = remove_pending_cloud_state_reset(storage, &book.book_id);
     }
     Ok(())
 }

@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
+import com.eidnoat.reader.tts.TtsPlayer
 import com.eidnoat.reader.ui.webdav.WebDavActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -336,6 +337,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         deleteCloudFile: Boolean,
     ) {
         val appContext = context.applicationContext
+        if (TtsPlayer.state.value.bookId == book.bookId) {
+            TtsPlayer.stop(appContext)
+        }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {

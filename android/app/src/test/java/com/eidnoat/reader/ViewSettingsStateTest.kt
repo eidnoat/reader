@@ -129,6 +129,7 @@ class ViewSettingsStateTest {
         var fnTopY = 0f
         var fnBottomY = 0f
         var linkHref = ""
+        var touchHeartbeats = 0
 
         val cb = NativeJsCallbacks(
             dispatch = { it() },
@@ -157,6 +158,7 @@ class ViewSettingsStateTest {
                 fnBottomY = nb
             },
             onInternalLinkCallback = { linkHref = it },
+            onTouchHeartbeatCallback = { touchHeartbeats += 1 },
         )
 
         cb.onBridgeReady()
@@ -168,6 +170,7 @@ class ViewSettingsStateTest {
         cb.onImageTap("https://reader.local/a.png")
         cb.onFootnoteTap("fn", "detail", 0.35, 0.40, 0.44)
         cb.onInternalLink("ch2.xhtml#s1")
+        cb.onTouchHeartbeat()
 
         assertEquals(1, readyCount)
         assertEquals(0.5f, tapped.first, 1e-4f)
@@ -189,6 +192,7 @@ class ViewSettingsStateTest {
         assertEquals(0.40f, fnTopY, 1e-4f)
         assertEquals(0.44f, fnBottomY, 1e-4f)
         assertEquals("ch2.xhtml#s1", linkHref)
+        assertEquals(1, touchHeartbeats)
     }
 
     @Test

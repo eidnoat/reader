@@ -459,3 +459,70 @@ fn corrupt_index_errors_and_sync_books_false_skips_remote_only() {
     assert!(reader_sync::sync_all(&a, &ca, &dir_a).is_err());
     assert!(reader_sync::delete_remote_book(&a, &ca, "bk_x").is_err());
 }
+
+#[test]
+fn delete_local_and_cloud_then_reimport_does_not_restore_old_progress() {
+    let url = start_server();
+    let dir_a = tmp("reimp_a");
+    let file_a = dir_a.join("reimp.txt");
+    std::fs::write(&file_a, b"Chapter 1\nHello reimport test content.").unwrap();
+
+    let a = Storage::open_in_memory().unwrap();
+    let initial = book("bk_reimp", file_a.to_str().unwrap());
+    a.upsert_book(&initial).unwrap();
+    a.upsert_progress(&progress("bk_reimp", 0.72, 1000, "A"))
+        .unwrap();
+
+    let ca = cfg(&url, "A", ConflictPolicy::Silent);
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+
+    // Online local+cloud delete + purge, then re-import same book_id cleanly -> must stay at 0.0 even after sync.
+    a.purge_book_data("bk_reimp").unwrap();
+    a.soft_delete_book("bk_reimp", 1100, true, true).unwrap();
+    reader_sync::delete_remote_book(&a, &ca, "bk_reimp").unwrap();
+
+    let t_base = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+        + 10_000;
+    let mut reimported = book("bk_reimp", file_a.to_str().unwrap());
+    reimported.created_at = t_base;
+    reimported.updated_at = t_base;
+    reimported.meta_updated_at = t_base;
+    reimported.status_updated_at = t_base;
+    a.upsert_book(&reimported).unwrap();
+
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert!(a.get_progress("bk_reimp").unwrap().is_none());
+    let b_after_online = a.get_book("bk_reimp").unwrap().unwrap();
+    assert_eq!(b_after_online.progress_fraction, 0.0);
+    assert_eq!(b_after_online.reading_status, ReadingStatus::Unread);
+
+    // Offline queued cloud delete -> immediate re-import before sync -> pending cloud state reset prevents resurrecting old remote state.json.
+    a.upsert_progress(&progress("bk_reimp", 0.85, t_base + 100, "A"))
+        .unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    a.purge_book_data("bk_reimp").unwrap();
+    a.soft_delete_book("bk_reimp", t_base + 200, true, true)
+        .unwrap();
+    reader_sync::add_pending_cloud_delete(&a, "bk_reimp").unwrap();
+
+    let mut reimported2 = book("bk_reimp", file_a.to_str().unwrap());
+    reimported2.created_at = t_base + 300;
+    reimported2.updated_at = t_base + 300;
+    reimported2.meta_updated_at = t_base + 300;
+    reimported2.status_updated_at = t_base + 300;
+    a.upsert_book(&reimported2).unwrap();
+    reader_sync::remove_pending_cloud_delete(&a, "bk_reimp").unwrap();
+    reader_sync::add_pending_cloud_state_reset(&a, "bk_reimp").unwrap();
+
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert!(a.get_progress("bk_reimp").unwrap().is_none());
+    assert!(reader_sync::list_pending_cloud_state_resets(&a)
+        .unwrap()
+        .is_empty());
+    let b_after_offline = a.get_book("bk_reimp").unwrap().unwrap();
+    assert_eq!(b_after_offline.progress_fraction, 0.0);
+    assert_eq!(b_after_offline.reading_status, ReadingStatus::Unread);
+}

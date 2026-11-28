@@ -87,6 +87,9 @@
     boundaryTimerId = setTimeout(() => {
       boundaryInFlight = false;
       boundaryTimerId = null;
+      if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
+        applyPageTransform(true);
+      }
     }, 600);
     callNative("onChapterBoundary", dir);
   }
@@ -864,8 +867,8 @@
     document.documentElement.style.setProperty("--reader-font-size", fontSizePx + "px");
     document.documentElement.style.setProperty("--reader-line-height", lineHeightPx + "px");
 
-    const mTop = Math.max(4, Math.round(currentCfg.marginTopDp ?? 12));
-    const mBottom = Math.max(4, Math.round(currentCfg.marginBottomDp ?? 12));
+    const mTop = Math.max(0, Math.round(currentCfg.marginTopDp ?? 12));
+    const mBottom = Math.max(0, Math.round(currentCfg.marginBottomDp ?? 12));
     const mLeftBase = Math.max(8, Math.round(currentCfg.marginLeftDp ?? 18));
     const mRightBase = Math.max(8, Math.round(currentCfg.marginRightDp ?? 18));
     const maxW = Math.max(320, Math.round(currentCfg.maxLineWidthDp || 680));
@@ -895,12 +898,8 @@
       const leftPx = Math.max(0, Math.floor((winW - exactClipW) / 2));
       const rightPx = Math.max(0, winW - exactClipW - leftPx);
 
-      const rawAvailH = Math.max(120, winH - mTop - mBottom);
-      const snapLines = !!(currentCfg.isTxt || currentCfg.overrideBookLayout);
-      const exactClipH = snapLines
-        ? Math.max(lineHeightPx, Math.floor(rawAvailH / lineHeightPx) * lineHeightPx)
-        : rawAvailH;
-      const topPx = Math.max(0, mTop + Math.floor((rawAvailH - exactClipH) / 2));
+      const exactClipH = Math.max(120, winH - mTop - mBottom);
+      const topPx = mTop;
 
       clipLeftPx = leftPx;
       clipTopPx = topPx;
@@ -912,9 +911,11 @@
       clipEl.scrollLeft = 0;
 
       const useFullBleedClip = activeCols === 1 || gapPx >= Math.max(leftPx, rightPx);
+      const clipBandTop = Math.max(0, topPx - 4);
+      const clipBandH = Math.min(winH - clipBandTop, exactClipH + 8);
       clipEl.style.position = "absolute";
-      clipEl.style.top = "0px";
-      clipEl.style.height = winH + "px";
+      clipEl.style.top = clipBandTop + "px";
+      clipEl.style.height = clipBandH + "px";
       if (useFullBleedClip) {
         clipEl.style.left = "0px";
         clipEl.style.width = winW + "px";
@@ -928,7 +929,7 @@
       clipEl.style.bottom = "";
 
       contentEl.style.left = contentLeftPx + "px";
-      contentEl.style.top = topPx + "px";
+      contentEl.style.top = (topPx - clipBandTop) + "px";
       contentEl.style.width = exactClipW + "px";
       contentEl.style.height = exactClipH + "px";
       contentEl.style.padding = "0";
@@ -1013,12 +1014,19 @@
   function turnPaginatedPage(dir) {
     cancelOngoingAnimation();
     const targetPage = pageIndex + dir;
-    if (targetPage < 0) {
-      triggerChapterBoundary(-1);
-      return;
-    }
-    if (targetPage >= pageTotal) {
-      triggerChapterBoundary(1);
+    if (targetPage < 0 || targetPage >= pageTotal) {
+      const canCross = dir < 0
+        ? (!currentCfg || currentCfg.hasPrevChapter !== false)
+        : (!currentCfg || currentCfg.hasNextChapter !== false);
+      if (canCross && effectiveAnim() === "push") {
+        const fromTx = currentContentTx;
+        const toTx = -Math.round(targetPage * stridePx);
+        animateContentTo(fromTx, toTx, 210, () => {
+          triggerChapterBoundary(dir);
+        });
+      } else {
+        triggerChapterBoundary(dir);
+      }
       return;
     }
 
@@ -1335,24 +1343,29 @@
 
   function setupListeners() {
     document.addEventListener("touchstart", (e) => {
-      if (e.touches.length !== 1) {
-        abortDragAndRestore();
-        return;
-      }
-      if (isPointerDown) {
+      callNative("onTouchHeartbeat");
+      const now = Date.now();
+      if (e.touches.length > 1) {
+        if (e.changedTouches.length !== 1 || (isPointerDown && now - lastMoveTime <= 1200)) {
+          abortDragAndRestore();
+          return;
+        }
+        resetDragState();
+      } else if (isPointerDown) {
         abortDragAndRestore();
       }
       cancelOngoingAnimation();
       hideScrollHint();
 
-      const t = e.touches[0];
+      const t = e.touches.length > 1 ? e.changedTouches[0] : e.touches[0];
+      if (!t) return;
       activeTouchId = t.identifier;
       hadSelectionAtTouchStart = hasNonEmptySelection();
       touchStartX = t.clientX;
       touchStartY = t.clientY;
-      touchStartTime = Date.now();
+      touchStartTime = now;
       lastMoveX = t.clientX;
-      lastMoveTime = touchStartTime;
+      lastMoveTime = now;
       dragVelocity = 0;
       dragRawDx = 0;
       dragStartPage = pageIndex;
@@ -1363,12 +1376,16 @@
     }, { passive: true });
 
     document.addEventListener("touchmove", (e) => {
-      if (!isPointerDown || e.touches.length !== 1 || !currentCfg) {
-        if (e.touches.length > 1) abortDragAndRestore();
+      if (!isPointerDown || !currentCfg) return;
+      if (e.touches.length > 1 && e.changedTouches.length > 1) {
+        abortDragAndRestore();
         return;
       }
       const touch = findTouchById(e.touches, activeTouchId);
-      if (!touch) return;
+      if (!touch) {
+        if (Date.now() - lastMoveTime > 3000) abortDragAndRestore();
+        return;
+      }
 
       const curX = touch.clientX;
       const curY = touch.clientY;
@@ -1451,9 +1468,9 @@
       if (effectiveAnim() !== "push") return;
 
       const baseTx = -Math.round(pageIndex * stridePx);
-      const atPrevEdge = pageIndex <= 0 && dx > 0;
-      const atNextEdge = pageIndex >= pageTotal - 1 && dx < 0;
-      if (atPrevEdge || atNextEdge) {
+      const atPrevBookEdge = pageIndex <= 0 && dx > 0 && currentCfg.hasPrevChapter === false;
+      const atNextBookEdge = pageIndex >= pageTotal - 1 && dx < 0 && currentCfg.hasNextChapter === false;
+      if (atPrevBookEdge || atNextBookEdge) {
         const damped = Math.round(Math.tanh(dx / 140) * 64);
         setContentTx(baseTx + damped);
       } else {
@@ -1528,13 +1545,36 @@
         }
 
         if (boundaryPage < 0 || boundaryPage >= pageTotal) {
-          if (committed && (directionalDist > 48 || directionalVel > 0.45)) {
-            applyPageTransform(true);
-            triggerChapterBoundary(dir);
-          } else {
+          const canCross = dir < 0
+            ? (!currentCfg || currentCfg.hasPrevChapter !== false)
+            : (!currentCfg || currentCfg.hasNextChapter !== false);
+          if (!canCross) {
+            if (committed) {
+              triggerChapterBoundary(dir);
+            }
             animateContentTo(currentContentTx, -pageIndex * stridePx, 160, () => {
               applyPageTransform(true);
             });
+            return;
+          }
+          if (effectiveAnim() === "push" && hadHDrag) {
+            const targetPage = committed ? boundaryPage : pageIndex;
+            const toTx = -Math.round(targetPage * stridePx);
+            const remainingFrac = Math.min(1, Math.abs(toTx - currentContentTx) / Math.max(1, stridePx));
+            const dur = Math.max(100, Math.min(230, Math.round(remainingFrac * 220)));
+            animateContentTo(currentContentTx, toTx, dur, () => {
+              if (committed) {
+                triggerChapterBoundary(dir);
+              } else {
+                applyPageTransform(true);
+              }
+            });
+            return;
+          }
+          if (committed) {
+            turnPaginatedPage(dir);
+          } else if (hadHDrag) {
+            applyPageTransform(true);
           }
           return;
         }
@@ -1587,6 +1627,7 @@
     }, { passive: true });
 
     document.addEventListener("touchcancel", abortDragAndRestore, { passive: true });
+    document.addEventListener("pointercancel", abortDragAndRestore, { passive: true });
     window.addEventListener("blur", abortDragAndRestore);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden || !document.hidden) abortDragAndRestore();
@@ -1844,10 +1885,21 @@
     },
 
     recoverInputState() {
+      if (boundaryTimerId !== null) {
+        clearTimeout(boundaryTimerId);
+        boundaryTimerId = null;
+      }
+      boundaryInFlight = false;
       abortDragAndRestore();
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
         window.scrollTo(0, 0);
         applyPageTransform(true);
+      }
+    },
+
+    handleNativeFallbackSwipe(dir) {
+      if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
+        turnPaginatedPage(dir >= 0 ? 1 : -1);
       }
     },
   };

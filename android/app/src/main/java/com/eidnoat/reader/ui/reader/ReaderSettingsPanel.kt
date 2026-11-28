@@ -764,24 +764,24 @@ private fun LayoutTab(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = false,
-                onClick = { onUpdateSettings { it.copy(marginTopDp = 16, marginBottomDp = 16, marginLeftDp = 12, marginRightDp = 12) } },
+                onClick = { onUpdateSettings { it.copy(marginTopDp = 4, marginBottomDp = 8, marginLeftDp = 12, marginRightDp = 12) } },
                 label = { Text(stringResource(R.string.settings_margin_compact)) },
             )
             FilterChip(
                 selected = false,
-                onClick = { onUpdateSettings { it.copy(marginTopDp = 28, marginBottomDp = 24, marginLeftDp = 18, marginRightDp = 18) } },
+                onClick = { onUpdateSettings { it.copy(marginTopDp = 12, marginBottomDp = 14, marginLeftDp = 18, marginRightDp = 18) } },
                 label = { Text(stringResource(R.string.settings_margin_standard)) },
             )
             FilterChip(
                 selected = false,
-                onClick = { onUpdateSettings { it.copy(marginTopDp = 44, marginBottomDp = 36, marginLeftDp = 34, marginRightDp = 34) } },
+                onClick = { onUpdateSettings { it.copy(marginTopDp = 28, marginBottomDp = 24, marginLeftDp = 32, marginRightDp = 32) } },
                 label = { Text(stringResource(R.string.settings_margin_wide)) },
             )
         }
-        LabeledSlider(stringResource(R.string.settings_margin_top), "${s.marginTopDp} dp", s.marginTopDp.toFloat(), 8f..72f) { v ->
+        LabeledSlider(stringResource(R.string.settings_margin_top), "${s.marginTopDp} dp", s.marginTopDp.toFloat(), 0f..72f) { v ->
             onUpdateSettings { it.copy(marginTopDp = v.roundToInt()) }
         }
-        LabeledSlider(stringResource(R.string.settings_margin_bottom), "${s.marginBottomDp} dp", s.marginBottomDp.toFloat(), 8f..72f) { v ->
+        LabeledSlider(stringResource(R.string.settings_margin_bottom), "${s.marginBottomDp} dp", s.marginBottomDp.toFloat(), 0f..72f) { v ->
             onUpdateSettings { it.copy(marginBottomDp = v.roundToInt()) }
         }
         LabeledSlider(stringResource(R.string.settings_margin_left), "${s.marginLeftDp} dp", s.marginLeftDp.toFloat(), 8f..72f) { v ->

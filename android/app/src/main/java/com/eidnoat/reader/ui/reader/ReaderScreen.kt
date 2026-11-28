@@ -1,10 +1,12 @@
 package com.eidnoat.reader.ui.reader
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.os.Build
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -123,7 +125,7 @@ fun ReaderScreen(
     layoutClass: DeviceLayoutClass,
     onRegisterVolumeKeyHandler: ((KeyEvent) -> Boolean) -> Unit,
     onBack: () -> Unit,
-    viewModel: ReaderViewModel = viewModel(key = book.bookId),
+    viewModel: ReaderViewModel = viewModel(key = "${book.bookId}:${book.createdAt}"),
 ) {
     val state by viewModel.uiState.collectAsState()
     val ttsState by TtsPlayer.state.collectAsState()
@@ -133,7 +135,7 @@ fun ReaderScreen(
     val isSystemDark = isSystemInDarkTheme()
     val isLandscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
     val hingeGapDp = rememberFoldableHingeGapDp()
-    val webController = remember(book.bookId) { ReflowWebController() }
+    val webController = remember(book.bookId, book.createdAt) { ReflowWebController() }
     val snackbarHostState = remember { SnackbarHostState() }
     val isPdf = book.format.equals("PDF", ignoreCase = true)
 
@@ -144,7 +146,7 @@ fun ReaderScreen(
     val density = LocalDensity.current
 
     val isTablet = layoutClass.isTabletLike()
-    val initialSettings = remember(book.bookId, isTablet) {
+    val initialSettings = remember(book.bookId, book.createdAt, isTablet) {
         runCatching {
             ViewSettingsState.fromJson(ReaderCoreHolder.engine().getViewSettingsJson(isTablet, book.bookId))
         }.getOrNull()
@@ -233,7 +235,7 @@ fun ReaderScreen(
         null
     }
 
-    LaunchedEffect(book.bookId, layoutClass) {
+    LaunchedEffect(book.bookId, book.createdAt, layoutClass) {
         val liveTts = TtsPlayer.state.value
         val activeTtsSec = if (liveTts.active && liveTts.bookId == book.bookId) {
             TtsPlayer.setAutoFollow(true)
@@ -273,11 +275,11 @@ fun ReaderScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestIsLoading by rememberUpdatedState(state.isLoading)
     val latestSectionIdx by rememberUpdatedState(if (isPdf) state.pdfPageIndex else state.sectionIndex)
-    DisposableEffect(lifecycleOwner, book.bookId, isPdf) {
+    DisposableEffect(lifecycleOwner, book.bookId, book.createdAt, isPdf) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME && !latestIsLoading) {
                 if (!isPdf && webController.bridgeReady) {
-                    webController.recoverInputState()
+                    webController.recoverFromScreenshot(forcePauseResume = false)
                 }
                 val liveTts = TtsPlayer.state.value
                 if (liveTts.active && liveTts.bookId == book.bookId) {
@@ -294,10 +296,38 @@ fun ReaderScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    DisposableEffect(book.bookId, book.createdAt, isPdf, view) {
+        val activity = context.findActivity()
+        if (!isPdf && activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val delayedRecover = Runnable {
+                if (webController.bridgeReady) {
+                    webController.recoverFromScreenshot(forcePauseResume = false)
+                }
+            }
+            val callback = Activity.ScreenCaptureCallback {
+                if (webController.bridgeReady) {
+                    webController.recoverFromScreenshot(forcePauseResume = true)
+                    view.removeCallbacks(delayedRecover)
+                    view.postDelayed(delayedRecover, 450L)
+                }
+            }
+            runCatching { activity.registerScreenCaptureCallback(activity.mainExecutor, callback) }
+            onDispose {
+                view.removeCallbacks(delayedRecover)
+                runCatching { activity.unregisterScreenCaptureCallback(callback) }
+            }
+        } else {
+            onDispose {}
+        }
+    }
+
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        viewModel.clearSnackbar()
+        try {
+            snackbarHostState.showSnackbar(msg)
+        } finally {
+            viewModel.clearSnackbar()
+        }
     }
 
     LaunchedEffect(state.exportedMarkdown) {
@@ -332,7 +362,7 @@ fun ReaderScreen(
         onDispose { view.keepScreenOn = false }
     }
 
-    DisposableEffect(book.bookId, isSystemDark) {
+    DisposableEffect(book.bookId, book.createdAt, isSystemDark) {
         val activity = context.findActivity()
         onDispose {
             viewModel.flushProgress()
@@ -404,6 +434,10 @@ fun ReaderScreen(
         state.settings,
         state.customFonts,
         state.book?.format,
+        state.sectionIndex,
+        state.epubSpine.size,
+        state.toc.size,
+        state.book?.pageCount,
         layoutClass,
         isLandscape,
         hingeGapDp,
@@ -473,7 +507,7 @@ fun ReaderScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 4.dp),
+                                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 0.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -481,6 +515,7 @@ fun ReaderScreen(
                                 text = book.title,
                                 color = chromeColor,
                                 fontSize = state.settings.headerFooterFontSizeSp.sp,
+                                lineHeight = (state.settings.headerFooterFontSizeSp * 1.2f).sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -491,6 +526,7 @@ fun ReaderScreen(
                                     text = activeChap,
                                     color = chromeColor,
                                     fontSize = state.settings.headerFooterFontSizeSp.sp,
+                                    lineHeight = (state.settings.headerFooterFontSizeSp * 1.2f).sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -566,6 +602,7 @@ fun ReaderScreen(
                                 onImageTap = viewModel::showFullscreenImage,
                                 onFootnoteTap = viewModel::showFootnote,
                                 onInternalLink = { href -> viewModel.jumpToEpubHref(href, webController) },
+                                onRequestReload = viewModel::reloadCurrentSectionAtLocator,
                             )
                         }
 
@@ -705,7 +742,7 @@ fun ReaderScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 10.dp),
+                                .padding(start = 24.dp, end = 24.dp, top = 0.dp, bottom = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -713,6 +750,7 @@ fun ReaderScreen(
                                 text = leftFooterText,
                                 color = chromeColor,
                                 fontSize = state.settings.headerFooterFontSizeSp.sp,
+                                lineHeight = (state.settings.headerFooterFontSizeSp * 1.2f).sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -722,6 +760,7 @@ fun ReaderScreen(
                                     text = rightFooterText,
                                     color = chromeColor,
                                     fontSize = state.settings.headerFooterFontSizeSp.sp,
+                                    lineHeight = (state.settings.headerFooterFontSizeSp * 1.2f).sp,
                                     maxLines = 1,
                                 )
                             }

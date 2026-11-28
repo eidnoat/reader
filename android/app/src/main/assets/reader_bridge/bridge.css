@@ -307,17 +307,26 @@ body.is-txt #reader-content p,
 body.override-layout #reader-content p {
   margin-top: 0 !important;
   margin-bottom: var(--reader-para-spacing) !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
   text-indent: var(--reader-indent) !important;
 }
 
 body.override-layout #reader-content div,
 body.override-layout #reader-content section,
 body.override-layout #reader-content article {
+  margin-top: 0 !important;
   margin-left: 0 !important;
   margin-right: 0 !important;
+  padding-top: 0 !important;
   padding-left: 0 !important;
   padding-right: 0 !important;
   max-width: none !important;
+}
+
+body.override-layout #reader-content > :first-child {
+  margin-top: 0 !important;
+  padding-top: 0 !important;
 }
 
 body.override-font #reader-content,

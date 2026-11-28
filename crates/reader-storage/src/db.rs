@@ -91,6 +91,7 @@ impl Storage {
                 group_name = excluded.group_name,
                 progress_fraction = excluded.progress_fraction,
                 has_file_on_remote = excluded.has_file_on_remote,
+                created_at = excluded.created_at,
                 updated_at = excluded.updated_at,
                 meta_updated_at = excluded.meta_updated_at,
                 status_updated_at = excluded.status_updated_at,
@@ -794,10 +795,10 @@ impl Storage {
         let conn = self.lock()?;
         let sql = match (clear_local_path, bump_meta_timestamp) {
             (true, true) => {
-                "UPDATE books SET deleted_at = ?2, updated_at = ?2, local_path = NULL, cover_path = NULL, meta_updated_at = MAX(meta_updated_at + 1, ?2), has_file_on_remote = 0 WHERE book_id = ?1"
+                "UPDATE books SET deleted_at = ?2, updated_at = ?2, local_path = NULL, cover_path = NULL, cover_sha256 = NULL, meta_updated_at = MAX(meta_updated_at + 1, ?2), has_file_on_remote = 0 WHERE book_id = ?1"
             }
             (true, false) => {
-                "UPDATE books SET deleted_at = ?2, updated_at = ?2, local_path = NULL, cover_path = NULL WHERE book_id = ?1"
+                "UPDATE books SET deleted_at = ?2, updated_at = ?2, local_path = NULL, cover_path = NULL, cover_sha256 = NULL WHERE book_id = ?1"
             }
             (false, true) => {
                 "UPDATE books SET deleted_at = ?2, updated_at = ?2, meta_updated_at = MAX(meta_updated_at + 1, ?2), has_file_on_remote = 0 WHERE book_id = ?1"
@@ -807,6 +808,46 @@ impl Storage {
             }
         };
         conn.execute(sql, params![book_id, now_ms])
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn purge_book_data(&self, book_id: &str) -> ReaderResult<()> {
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM book_progress WHERE book_id = ?1",
+            params![book_id],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM book_notes WHERE book_id = ?1",
+            params![book_id],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute("DELETE FROM txt_meta WHERE book_id = ?1", params![book_id])
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM txt_chapters WHERE book_id = ?1",
+            params![book_id],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute("DELETE FROM book_fts WHERE book_id = ?1", params![book_id])
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let book_scope = format!("book:{book_id}");
+        tx.execute(
+            "DELETE FROM view_settings WHERE scope = ?1",
+            params![book_scope],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            "UPDATE books SET progress_fraction = 0.0, reading_status = 'unread', group_name = NULL, cover_sha256 = NULL WHERE book_id = ?1",
+            params![book_id],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.commit()
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         Ok(())
     }
@@ -1175,5 +1216,58 @@ mod tests {
         assert!(after_cloud.local_path.is_none());
         assert_eq!(after_cloud.meta_updated_at, 1001);
         assert!(!after_cloud.has_file_on_remote);
+    }
+
+    #[test]
+    fn purge_book_data_clears_progress_notes_fts_settings_and_resets_book_fields() {
+        let db = Storage::open_in_memory().unwrap();
+        let mut b = sample_book("b_purge");
+        b.cover_sha256 = Some("cov_sha".into());
+        db.upsert_book(&b).unwrap();
+        db.upsert_progress(&BookProgress {
+            book_id: "b_purge".into(),
+            section_index: 3,
+            locator: "char:450".into(),
+            fraction: 0.65,
+            page_current: 12,
+            page_total: 20,
+            updated_at: 500,
+            device_id: "dev".into(),
+        })
+        .unwrap();
+        db.upsert_note(&BookNote {
+            note_id: "n_purge".into(),
+            book_id: "b_purge".into(),
+            note_type: NoteType::Note,
+            section_index: 1,
+            locator: "range:1:5".into(),
+            quote_text: Some("quote".into()),
+            note_text: Some("note".into()),
+            color: "yellow".into(),
+            style: HighlightStyle::Highlight,
+            created_at: 100,
+            updated_at: 100,
+            deleted_at: None,
+        })
+        .unwrap();
+        db.index_fts_section("b_purge", 0, "purgeable keyword")
+            .unwrap();
+        db.save_view_settings("book:b_purge", &ViewSettings::default_for_phone(), 100)
+            .unwrap();
+
+        db.purge_book_data("b_purge").unwrap();
+
+        assert!(db.get_progress("b_purge").unwrap().is_none());
+        assert!(db.list_notes("b_purge", true).unwrap().is_empty());
+        assert!(db
+            .search_book_fts("b_purge", "purgeable")
+            .unwrap()
+            .is_empty());
+        assert!(!db.has_book_view_settings("b_purge").unwrap());
+        let cleaned = db.get_book("b_purge").unwrap().unwrap();
+        assert_eq!(cleaned.progress_fraction, 0.0);
+        assert_eq!(cleaned.reading_status, ReadingStatus::Unread);
+        assert!(cleaned.group_name.is_none());
+        assert!(cleaned.cover_sha256.is_none());
     }
 }

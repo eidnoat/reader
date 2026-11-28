@@ -3,14 +3,18 @@ package com.eidnoat.reader.ui.reader
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Point
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.MotionEvent
+import android.view.ScrollCaptureTarget
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -21,6 +25,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.PopupMenu
 import androidx.annotation.Keep
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +46,8 @@ import org.json.JSONTokener
 import uniffi.reader_ffi.BookNoteDto
 import java.io.ByteArrayInputStream
 import java.lang.ref.WeakReference
+import java.util.function.Consumer
+import kotlin.math.abs
 
 private const val LOCAL_HOST = "reader.local"
 
@@ -172,6 +179,15 @@ class ReflowWebController {
         eval("window.ReaderBridge && window.ReaderBridge.recoverInputState()")
     }
 
+    fun recoverFromScreenshot(forcePauseResume: Boolean = false) {
+        val wv = webViewRef?.get() ?: return
+        if (wv is ReaderWebView) {
+            wv.recoverFromScreenshot(forcePauseResume = forcePauseResume)
+        } else {
+            recoverInputState()
+        }
+    }
+
     fun getVisibleAnchorSnippet(onResult: (String) -> Unit) {
         val wv = webViewRef?.get() ?: return onResult("")
         wv.evaluateJavascript("window.ReaderBridge ? window.ReaderBridge.getVisibleAnchorSnippet() : ''") { raw ->
@@ -200,6 +216,7 @@ class NativeJsCallbacks(
     private val onImageTapCallback: (String) -> Unit,
     private val onFootnoteTapCallback: (String, String, Float, Float, Float) -> Unit,
     private val onInternalLinkCallback: (String) -> Unit,
+    private val onTouchHeartbeatCallback: () -> Unit = {},
 ) {
     constructor(
         mainHandler: Handler,
@@ -212,6 +229,7 @@ class NativeJsCallbacks(
         onImageTapCallback: (String) -> Unit,
         onFootnoteTapCallback: (String, String, Float, Float, Float) -> Unit,
         onInternalLinkCallback: (String) -> Unit,
+        onTouchHeartbeatCallback: () -> Unit = {},
     ) : this(
         dispatch = { block -> mainHandler.post(block) },
         onReadyCallback = onReadyCallback,
@@ -223,7 +241,13 @@ class NativeJsCallbacks(
         onImageTapCallback = onImageTapCallback,
         onFootnoteTapCallback = onFootnoteTapCallback,
         onInternalLinkCallback = onInternalLinkCallback,
+        onTouchHeartbeatCallback = onTouchHeartbeatCallback,
     )
+
+    @JavascriptInterface
+    fun onTouchHeartbeat() {
+        onTouchHeartbeatCallback()
+    }
 
     @JavascriptInterface
     fun onBridgeReady() {
@@ -438,27 +462,177 @@ private fun interceptLocalRequest(
 
 /** Suppresses the Android floating selection ActionMode menu and prevents screenshot/scroll-capture freezes. */
 private class ReaderWebView(context: Context) : WebView(context) {
+    @Volatile
+    private var lastJsTouchHeartbeatMs: Long = 0L
+    var bridgeReadyProvider: () -> Boolean = { false }
+    var onFallbackTap: (Float, Float) -> Unit = { _, _ -> }
+    var onRequestReload: () -> Unit = {}
+
+    private var pointerStreamActive = false
+    private var suppressUntilStreamEnds = false
+    private var missedJsTouchCount = 0
+    private var gestureValidSinglePointer = false
+    private var gestureDownTimeMs = 0L
+    private var gestureDownX = 0f
+    private var gestureDownY = 0f
+
     init {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             scrollCaptureHint = View.SCROLL_CAPTURE_HINT_EXCLUDE
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
+    override fun onScrollCaptureSearch(
+        localVisibleRect: Rect,
+        windowOffset: Point,
+        targets: Consumer<ScrollCaptureTarget>,
+    ) {
+        // Deliberately do not register any ScrollCaptureTarget so OEM long-screenshot hooks leave WebView alone.
+    }
+
+    fun markJsTouchHeartbeat() {
+        lastJsTouchHeartbeatMs = SystemClock.uptimeMillis()
+        missedJsTouchCount = 0
+    }
+
+    private fun dispatchSyntheticCancel() {
+        if (!pointerStreamActive) return
+        val now = SystemClock.uptimeMillis()
+        val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        runCatching { super.onTouchEvent(cancel) }
+        cancel.recycle()
+        pointerStreamActive = false
+    }
+
+    fun recoverFromScreenshot(forcePauseResume: Boolean = false) {
+        post {
+            suppressUntilStreamEnds = false
+            gestureValidSinglePointer = false
+            dispatchSyntheticCancel()
+            parent?.requestDisallowInterceptTouchEvent(false)
+            if (forcePauseResume) {
+                onPause()
+            }
+            onResume()
+            resumeTimers()
+            invalidate()
+            evaluateJavascript("window.ReaderBridge && window.ReaderBridge.recoverInputState()", null)
+        }
+    }
+
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         if (hasWindowFocus) {
-            onResume()
-            resumeTimers()
+            recoverFromScreenshot(forcePauseResume = false)
+        } else {
+            evaluateJavascript("window.ReaderBridge && window.ReaderBridge.recoverInputState()", null)
         }
-        evaluateJavascript("window.ReaderBridge && window.ReaderBridge.recoverInputState()", null)
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_CANCEL || event.pointerCount >= 3) {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            if (pointerStreamActive) {
+                dispatchSyntheticCancel()
+            }
+            suppressUntilStreamEnds = false
+            pointerStreamActive = true
+            gestureValidSinglePointer = true
+            gestureDownTimeMs = event.eventTime
+            gestureDownX = event.x
+            gestureDownY = event.y
+            return super.onTouchEvent(event)
+        }
+
+        if (suppressUntilStreamEnds) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                suppressUntilStreamEnds = false
+                pointerStreamActive = false
+            }
+            return true
+        }
+
+        if (action == MotionEvent.ACTION_POINTER_DOWN || event.pointerCount >= 2) {
+            suppressUntilStreamEnds = true
+            gestureValidSinglePointer = false
+            dispatchSyntheticCancel()
             post {
                 evaluateJavascript("window.ReaderBridge && window.ReaderBridge.recoverInputState()", null)
             }
+            return true
         }
+
+        if (action == MotionEvent.ACTION_CANCEL) {
+            pointerStreamActive = false
+            gestureValidSinglePointer = false
+            val handled = super.onTouchEvent(event)
+            post {
+                evaluateJavascript("window.ReaderBridge && window.ReaderBridge.recoverInputState()", null)
+            }
+            return handled
+        }
+
+        if (action == MotionEvent.ACTION_UP) {
+            pointerStreamActive = false
+            val wasValid = gestureValidSinglePointer
+            gestureValidSinglePointer = false
+            val gDown = gestureDownTimeMs
+            val dx = event.x - gestureDownX
+            val dy = event.y - gestureDownY
+            val dt = event.eventTime - gDown
+            val upX = event.x
+            val upY = event.y
+            val handled = super.onTouchEvent(event)
+
+            if (wasValid && bridgeReadyProvider()) {
+                val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                postDelayed(
+                    {
+                        if (!bridgeReadyProvider()) return@postDelayed
+                        if (lastJsTouchHeartbeatMs >= gDown - 20L) return@postDelayed
+
+                        val isHorizontalSwipe =
+                            abs(dx) > 36f * density &&
+                                abs(dx) > abs(dy) * 1.15f &&
+                                dt in 25L..1600L
+                        val isTap =
+                            abs(dx) < 14f * density &&
+                                abs(dy) < 14f * density &&
+                                dt in 30L..400L &&
+                                width > 0 &&
+                                height > 0
+
+                        if (!isHorizontalSwipe && !isTap) return@postDelayed
+
+                        missedJsTouchCount += 1
+                        if (isHorizontalSwipe) {
+                            val dir = if (dx < 0f) 1 else -1
+                            evaluateJavascript(
+                                "window.ReaderBridge && window.ReaderBridge.handleNativeFallbackSwipe($dir)",
+                                null,
+                            )
+                        } else {
+                            onFallbackTap(
+                                (upX / width.toFloat()).coerceIn(0f, 1f),
+                                (upY / height.toFloat()).coerceIn(0f, 1f),
+                            )
+                        }
+
+                        if (missedJsTouchCount >= 2) {
+                            missedJsTouchCount = 0
+                            onRequestReload()
+                        } else {
+                            recoverFromScreenshot(forcePauseResume = true)
+                        }
+                    },
+                    60L,
+                )
+            }
+            return handled
+        }
+
         return super.onTouchEvent(event)
     }
 
@@ -538,6 +712,7 @@ fun ReflowReaderView(
     onImageTap: (String) -> Unit,
     onFootnoteTap: (String, String, Float, Float, Float) -> Unit,
     onInternalLink: (String) -> Unit,
+    onRequestReload: () -> Unit = {},
 ) {
     val latestConv by rememberUpdatedState(chineseConversion)
     val latestBgHex by rememberUpdatedState(bgHex)
@@ -559,6 +734,7 @@ fun ReflowReaderView(
     val latestOnInternalLink by rememberUpdatedState(onInternalLink)
     val latestOnAnchorApplied by rememberUpdatedState(onAnchorApplied)
     val latestOnSearchApplied by rememberUpdatedState(onSearchHighlightApplied)
+    val latestOnRequestReload by rememberUpdatedState(onRequestReload)
 
     var lastLoadedKey by remember { mutableStateOf("") }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -572,8 +748,8 @@ fun ReflowReaderView(
         }
     }
 
-    LaunchedEffect(configJson) {
-        if (controller.bridgeReady) {
+    LaunchedEffect(configJson, targetUrl) {
+        if (controller.bridgeReady && lastLoadedKey == targetUrl) {
             controller.applySettingsJson(configJson)
         }
     }
@@ -607,6 +783,9 @@ fun ReflowReaderView(
                 setBackgroundColor(parseAndroidHexColor(bgHex, Color.TRANSPARENT))
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
+                bridgeReadyProvider = { controller.bridgeReady }
+                onFallbackTap = { nx, ny -> latestOnTap(nx, ny) }
+                onRequestReload = { latestOnRequestReload() }
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = false
@@ -647,6 +826,7 @@ fun ReflowReaderView(
                     onImageTapCallback = { src -> latestOnImageTap(src) },
                     onFootnoteTapCallback = { lbl, txt, nx, nt, nb -> latestOnFootnoteTap(lbl, txt, nx, nt, nb) },
                     onInternalLinkCallback = { href -> latestOnInternalLink(href) },
+                    onTouchHeartbeatCallback = { markJsTouchHeartbeat() },
                 )
                 addJavascriptInterface(bridgeObj, "AndroidReaderBridge")
                 webViewClient = object : WebViewClient() {
