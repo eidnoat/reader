@@ -38,6 +38,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           key: apple-rust-v1
+          save-if: "true"
 
       - name: Install XcodeGen
         run: |
@@ -54,7 +55,8 @@ jobs:
           cargo test --workspace
 
       - name: Restore PDFium cache
-        uses: actions/cache@v4
+        id: pdfium-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             .cache/pdfium-apple
@@ -65,8 +67,35 @@ jobs:
           PDFIUM_CACHE_DIR: ${{ github.workspace }}/.cache/pdfium-apple
         run: ./scripts/fetch-pdfium-apple.sh
 
+      - name: Save PDFium cache
+        if: steps.pdfium-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .cache/pdfium-apple
+          key: apple-pdfium-chromium-8179-v1
+
+      - name: Restore Rust FFI XCFramework cache
+        id: rust-ffi-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            apple/Frameworks/ReaderFFI.xcframework
+            apple/Generated
+          key: apple-rust-ffi-v1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/*.rs', 'crates/**/Cargo.toml', 'crates/reader-ffi/uniffi.toml', 'scripts/build-apple-rust.sh') }}
+
       - name: Build Rust FFI XCFramework & UniFFI Swift bindings
+        if: steps.rust-ffi-cache.outputs.cache-hit != 'true'
         run: ./scripts/build-apple-rust.sh
+
+      - name: Save Rust FFI XCFramework cache
+        if: steps.rust-ffi-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            apple/Frameworks/ReaderFFI.xcframework
+            apple/Generated
+          key: apple-rust-ffi-v1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/*.rs', 'crates/**/Cargo.toml', 'crates/reader-ffi/uniffi.toml', 'scripts/build-apple-rust.sh') }}
 
       - name: Generate Xcode project via XcodeGen
         run: |
@@ -80,8 +109,7 @@ jobs:
             -scheme Reader-macOS \
             -destination 'platform=macOS' \
             CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_REQUIRED=NO
 
       - name: Build macOS Release Universal app
         run: |
@@ -94,8 +122,7 @@ jobs:
             ARCHS="arm64 x86_64" \
             ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_REQUIRED=NO
 
       - name: Package & verify macOS .pkg installer
         run: |
@@ -126,7 +153,8 @@ jobs:
             -project apple/Reader.xcodeproj \
             -scheme Reader-iOS \
             -destination "platform=iOS Simulator,id=${SIM_ID}" \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO
 
       - name: Build iOS Release app & package unsigned .ipa
         run: |

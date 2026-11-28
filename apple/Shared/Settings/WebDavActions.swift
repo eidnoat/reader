@@ -1,10 +1,34 @@
 import Foundation
 
+private actor BackgroundSyncCoalescer {
+    private var running = false
+    private var pending = false
+
+    func trigger(onSynced: (@Sendable () -> Void)? = nil) {
+        pending = true
+        guard !running else { return }
+        running = true
+        Task.detached(priority: .utility) {
+            await self.drain(onSynced: onSynced)
+        }
+    }
+
+    private func drain(onSynced: (@Sendable () -> Void)?) async {
+        defer { running = false }
+        while pending {
+            pending = false
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            _ = await WebDavActions.syncIfEnabled()
+        }
+        if let onSynced {
+            await MainActor.run { onSynced() }
+        }
+    }
+}
+
 /// Glue between the Rust WebDAV sync engine and the Keychain-backed credential store.
 enum WebDavActions {
-    private static let lock = NSLock()
-    private static var syncRunning = false
-    private static var syncPending = false
+    private static let coalescer = BackgroundSyncCoalescer()
 
     static func loadConfig() async throws -> WebDavConfigDto {
         var cfg = try await ReaderEngineHolder.shared.engine().loadWebdavSettings()
@@ -51,34 +75,9 @@ enum WebDavActions {
     }
 
     /// Debounced, coalesced background sync after local edits (progress, bookmarks, notes, shelf, covers).
-    static func triggerBackgroundSync(onSynced: (() -> Void)? = nil) {
-        lock.lock()
-        syncPending = true
-        if syncRunning {
-            lock.unlock()
-            return
-        }
-        syncRunning = true
-        lock.unlock()
-
-        Task.detached(priority: .utility) {
-            defer {
-                lock.lock()
-                syncRunning = false
-                lock.unlock()
-            }
-            while true {
-                lock.lock()
-                let pending = syncPending
-                syncPending = false
-                lock.unlock()
-                if !pending { break }
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                _ = await syncIfEnabled()
-            }
-            if let onSynced {
-                await MainActor.run { onSynced() }
-            }
+    static func triggerBackgroundSync(onSynced: (@Sendable () -> Void)? = nil) {
+        Task {
+            await coalescer.trigger(onSynced: onSynced)
         }
     }
 }

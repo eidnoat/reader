@@ -31,39 +31,39 @@ enum AppTheme {
     static let darkOnSurfaceVariant = Color(hex: "#A8A8A8")
     static let darkOutlineVariant = Color(hex: "#2E2E2E")
 
-    static func background(for scheme: ColorScheme) -> Color {
+    static func background(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? darkBackground : lightBackground
     }
 
-    static func surface(for scheme: ColorScheme) -> Color {
+    static func surface(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? darkSurface : lightSurface
     }
 
-    static func surfaceLow(for scheme: ColorScheme) -> Color {
+    static func surfaceLow(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? darkSurfaceLow : lightSurfaceLow
     }
 
-    static func surfaceHigh(for scheme: ColorScheme) -> Color {
+    static func surfaceHigh(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? darkSurfaceHigh : lightSurfaceHigh
     }
 
-    static func primary(for scheme: ColorScheme) -> Color {
+    static func primary(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? darkPrimary : lightPrimary
     }
 
-    static func onPrimary(for scheme: ColorScheme) -> Color {
+    static func onPrimary(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? darkOnPrimary : lightOnPrimary
     }
 
-    static func onSurface(for scheme: ColorScheme) -> Color {
+    static func onSurface(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? darkOnSurface : lightOnSurface
     }
 
-    static func onSurfaceVariant(for scheme: ColorScheme) -> Color {
+    static func onSurfaceVariant(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? darkOnSurfaceVariant : lightOnSurfaceVariant
     }
 
-    static func outlineVariant(for scheme: ColorScheme) -> Color {
+    static func outlineVariant(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? darkOutlineVariant : lightOutlineVariant
     }
 }
