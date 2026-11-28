@@ -173,7 +173,9 @@ object TtsPlayer {
             }
 
             val oldestKeptSection = (entry.sectionIndex - 2).coerceAtLeast(0)
-            sentencesBySection.keys.removeIf { it < oldestKeptSection }
+            for (k in sentencesBySection.keys) {
+                if (k < oldestKeptSection) sentencesBySection.remove(k)
+            }
 
             val p = playerFlow.value
             if (p != null && p.currentMediaItemIndex > 24) {
@@ -427,10 +429,10 @@ object TtsPlayer {
             }
             val sentences = sentencesRes.getOrNull()
             if (sentences == null) {
-                val errMsg = sentencesRes.exceptionOrNull()?.message
-                lastError = errMsg ?: app.getString(R.string.tts_playback_failed)
+                val errMsg = sentencesRes.exceptionOrNull()?.message ?: app.getString(R.string.tts_playback_failed)
+                lastError = errMsg
                 if (++sectionLoadFailures >= 3 || totalSections == null) {
-                    if (firstEnqueued) break@outer else error(lastError)
+                    if (firstEnqueued) break@outer else error(errMsg)
                 }
                 section += 1
                 continue
@@ -473,21 +475,21 @@ object TtsPlayer {
                 if (!currentCoroutineContext().isActive) return
                 renewWakeLock(app)
 
-                var audio: uniffi.reader_ffi.TtsAudioArtifactDto? = null
+                var audioPath: String? = null
                 var attemptErr: String? = null
                 for (attempt in 0..SYNTH_RETRY_BACKOFF_MS.size) {
                     if (!currentCoroutineContext().isActive) return
                     val synthRes = withContext(Dispatchers.IO) {
                         runCatching { engine.ttsSynthesize(text, s.voiceId, s.lang, 1.0) }
                     }
-                    audio = synthRes.getOrNull()
-                    if (audio != null) break
+                    audioPath = synthRes.getOrNull()?.audioPath
+                    if (audioPath != null) break
                     attemptErr = synthRes.exceptionOrNull()?.message ?: app.getString(R.string.tts_synth_failed)
                     val waitMs = SYNTH_RETRY_BACKOFF_MS.getOrNull(attempt) ?: break
                     delay(waitMs)
                 }
 
-                if (audio == null) {
+                if (audioPath == null) {
                     lastError = attemptErr ?: app.getString(R.string.tts_synth_failed)
                     _state.update { it.copy(error = lastError) }
                     if (++failures >= MAX_CONSECUTIVE_FAILURES) break@outer
@@ -497,7 +499,7 @@ object TtsPlayer {
 
                 val item = MediaItem.Builder()
                     .setMediaId(encodeTtsMediaId(section, index, sentences.size))
-                    .setUri(Uri.fromFile(File(audio.audioPath)))
+                    .setUri(Uri.fromFile(File(audioPath)))
                     .setMediaMetadata(
                         MediaMetadata.Builder().setTitle(text).setArtist(bookTitle).build(),
                     )
