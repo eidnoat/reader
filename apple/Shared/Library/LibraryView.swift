@@ -297,7 +297,7 @@ struct LibraryView: View {
             } label: {
                 Image(systemName: vm.groupFilter != nil ? "folder.fill" : "folder")
             }
-            .menuStyle(.borderlessButton)
+            .readerToolbarMenuStyle()
             .help(L10n.string("library_shelf_filter_desc"))
 
             Menu {
@@ -315,7 +315,7 @@ struct LibraryView: View {
             } label: {
                 Image(systemName: "arrow.up.arrow.down")
             }
-            .menuStyle(.borderlessButton)
+            .readerToolbarMenuStyle()
             .help(L10n.string("library_sort"))
 
             Button {
@@ -342,7 +342,7 @@ struct LibraryView: View {
                 Image(systemName: "ellipsis")
                     .padding(6)
             }
-            .menuStyle(.borderlessButton)
+            .readerToolbarMenuStyle()
             .help(L10n.string("library_more_actions"))
         }
         .foregroundColor(AppTheme.onSurface(colorScheme))
@@ -460,7 +460,7 @@ private struct BookGridCell: View {
                 .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
                 .padding(6)
         }
-        .menuStyle(.borderlessButton)
+        .readerToolbarMenuStyle()
     }
 
     @ViewBuilder
@@ -523,7 +523,7 @@ private struct BookListRow: View {
                     .padding(8)
                     .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
             }
-            .menuStyle(.borderlessButton)
+            .readerToolbarMenuStyle()
         }
         .padding(10)
         .background(
@@ -532,5 +532,16 @@ private struct BookListRow: View {
         )
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func readerToolbarMenuStyle() -> some View {
+        #if os(macOS)
+        self.menuStyle(.borderlessButton)
+        #else
+        self
+        #endif
     }
 }

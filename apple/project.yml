@@ -124,7 +124,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.eidnoat.reader.ios.tests
         GENERATE_INFOPLIST_FILE: "YES"
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Reader.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Reader"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Reader.app/Reader"
         BUNDLE_LOADER: "$(TEST_HOST)"
     dependencies:
       - target: Reader-iOS

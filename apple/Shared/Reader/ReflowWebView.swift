@@ -170,7 +170,7 @@ final class ReflowWebController: ObservableObject {
 private let readerLocalScheme = "reader"
 private let readerLocalHost = "reader.local"
 
-private final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
+final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
     private let lock = NSLock()
     private var cancelledTasks = Set<ObjectIdentifier>()
 
