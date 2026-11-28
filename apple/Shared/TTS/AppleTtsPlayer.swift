@@ -365,11 +365,7 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                let origin = chapterSleepOriginSection,
                sec != origin
             {
-                userPaused = true
-                chapterSleepOriginSection = nil
-                state.playing = false
-                state.sleepMode = "off"
-                state.sleepRemainingSec = nil
+                stop()
                 return
             }
 
@@ -553,7 +549,9 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let session = AVAudioSession.sharedInstance()
         do {
             if active {
-                try session.setCategory(.playback, mode: .spokenAudio, options: [.allowBluetooth, .allowBluetoothA2DP])
+                // `.playback` automatically routes to speaker, wired headphones, and Bluetooth A2DP;
+                // passing `.allowBluetooth` with `.playback` throws paramErr (-50) on iOS.
+                try session.setCategory(.playback, mode: .spokenAudio, options: [])
                 try session.setActive(true)
             } else {
                 try session.setActive(false, options: .notifyOthersOnDeactivation)
@@ -593,6 +591,28 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     }
                 @unknown default:
                     break
+                }
+            }
+        }
+
+        // Pause playback when headphones/Bluetooth audio output disconnects (matching Android becoming-noisy).
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self,
+                  let info = notification.userInfo,
+                  let reasonVal = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  let reason = AVAudioSession.RouteChangeReason(rawValue: reasonVal),
+                  reason == .oldDeviceUnavailable
+            else { return }
+            Task { @MainActor in
+                if self.state.active && self.state.playing {
+                    self.userPaused = true
+                    self.audioPlayer?.pause()
+                    self.state.playing = false
+                    self.updateNowPlaying()
                 }
             }
         }

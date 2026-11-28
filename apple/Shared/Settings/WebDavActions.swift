@@ -3,25 +3,35 @@ import Foundation
 private actor BackgroundSyncCoalescer {
     private var running = false
     private var pending = false
+    private var callbacks: [@MainActor @Sendable () -> Void] = []
 
-    func trigger(onSynced: (@Sendable () -> Void)? = nil) {
+    func trigger(onSynced: (@MainActor @Sendable () -> Void)? = nil) {
         pending = true
+        if let onSynced {
+            callbacks.append(onSynced)
+        }
         guard !running else { return }
         running = true
         Task.detached(priority: .utility) {
-            await self.drain(onSynced: onSynced)
+            await self.drain()
         }
     }
 
-    private func drain(onSynced: (@Sendable () -> Void)?) async {
+    private func drain() async {
         defer { running = false }
         while pending {
             pending = false
             try? await Task.sleep(nanoseconds: 500_000_000)
             _ = await WebDavActions.syncIfEnabled()
         }
-        if let onSynced {
-            await MainActor.run { onSynced() }
+        let pendingCallbacks = callbacks
+        callbacks.removeAll()
+        if !pendingCallbacks.isEmpty {
+            await MainActor.run {
+                for cb in pendingCallbacks {
+                    cb()
+                }
+            }
         }
     }
 }
@@ -75,7 +85,7 @@ enum WebDavActions {
     }
 
     /// Debounced, coalesced background sync after local edits (progress, bookmarks, notes, shelf, covers).
-    static func triggerBackgroundSync(onSynced: (@Sendable () -> Void)? = nil) {
+    static func triggerBackgroundSync(onSynced: (@MainActor @Sendable () -> Void)? = nil) {
         Task {
             await coalescer.trigger(onSynced: onSynced)
         }

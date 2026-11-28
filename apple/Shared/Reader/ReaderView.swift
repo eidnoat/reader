@@ -10,7 +10,9 @@ struct ReaderView: View {
     let initialBook: BookSummaryDto
     let systemColorScheme: ColorScheme
     var onBack: () -> Void
+    var onLibraryRefreshNeeded: @MainActor @Sendable () -> Void = {}
 
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var vm = ReaderViewModel()
     @StateObject private var webController = ReflowWebController()
     @ObservedObject private var tts = AppleTtsPlayer.shared
@@ -18,6 +20,7 @@ struct ReaderView: View {
     @State private var showTts = false
     @State private var showTtsExitConfirm = false
     @State private var showExportShare = false
+    @State private var isWideViewport: Bool = ReaderEngineHolder.isTabletLike
     #if os(macOS)
     @State private var keyMonitor: Any? = nil
     @State private var hoverLeftEdge = false
@@ -68,8 +71,9 @@ struct ReaderView: View {
         let surfaceHighColor = Color.lerp(bgColor, fgColor, fraction: palette.isDark ? 0.13 : 0.08)
 
         GeometryReader { geo in
-            let isWideViewport = geo.size.width >= 760
-            let pdfTwoPage = isPdf && ReaderEngineHolder.isTabletLike && isWideViewport && vm.settings.readingFlow != "scrolled"
+            let wide = geo.size.width >= 760
+            let dockSettings = ReaderEngineHolder.isTabletLike && wide
+            let pdfTwoPage = isPdf && ReaderEngineHolder.isTabletLike && wide && vm.settings.readingFlow != "scrolled"
 
             ZStack {
                 bgColor.ignoresSafeArea()
@@ -83,7 +87,7 @@ struct ReaderView: View {
                             .font(.body)
                             .foregroundColor(fgColor)
                         Button(L10n.string("reader_back_to_library")) {
-                            vm.flushProgress()
+                            vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
                             onBack()
                         }
                         .buttonStyle(.borderedProminent)
@@ -117,6 +121,8 @@ struct ReaderView: View {
                                     isScrolled: vm.settings.readingFlow == "scrolled",
                                     fitWidth: vm.pdfFitWidth,
                                     isDarkTheme: palette.isDark,
+                                    darkBgHex: palette.bgHex,
+                                    darkFgHex: palette.fgHex,
                                     highlightQuery: vm.pendingSearchQuery,
                                     onPageSelected: { vm.onPdfPageChanged($0) },
                                     onNextPage: {
@@ -135,6 +141,9 @@ struct ReaderView: View {
                                 let activeTtsText: String? = (tts.state.active && tts.state.bookId == book.bookId && tts.state.section == vm.sectionIndex && !tts.state.currentText.isEmpty)
                                     ? tts.state.currentText
                                     : nil
+                                let totalSections: Int = book.format.caseInsensitiveCompare("EPUB") == .orderedSame
+                                    ? max(1, vm.epubSpine.count)
+                                    : max(1, Int(book.pageCount ?? UInt32(vm.toc.count)))
 
                                 ReflowWebView(
                                     bookId: book.bookId,
@@ -142,21 +151,24 @@ struct ReaderView: View {
                                     format: book.format,
                                     sectionIndex: vm.sectionIndex,
                                     epubSpine: vm.epubSpine,
+                                    totalSections: totalSections,
                                     contentRevision: vm.contentRevision,
                                     chineseMode: vm.settings.chineseConversion,
                                     paletteBgHex: palette.bgHex,
                                     paletteFgHex: palette.fgHex,
                                     bridgeConfigJson: vm.buildBridgeConfigJson(
-                                        isWideViewport: isWideViewport,
+                                        isWideViewport: wide,
                                         isSystemDark: systemColorScheme == .dark
                                     ),
-                                    notes: vm.notes.filter { Int($0.sectionIndex) == vm.sectionIndex },
+                                    notes: vm.notes,
                                     pendingAnchor: vm.pendingWebAnchor,
                                     pendingSearchQuery: vm.pendingSearchQuery,
                                     readingFlow: vm.settings.readingFlow,
                                     writingMode: vm.settings.writingMode,
                                     activeTtsText: activeTtsText,
                                     ttsAutoFollow: tts.state.autoFollow,
+                                    hasTextSelection: vm.hasTextSelection,
+                                    animatePageTurn: vm.settings.pageTurnAnimation != "none",
                                     controller: webController,
                                     onTap: { nx, ny in
                                         handleReaderTap(normX: nx, normY: ny, pdfTwoPage: false)
@@ -164,6 +176,16 @@ struct ReaderView: View {
                                     onChapterBoundary: { dir in
                                         pauseAutoFollowIfTtsActive()
                                         vm.onChapterBoundary(dir)
+                                    },
+                                    onSeamlessChapterTransition: { newSec, cur, tot, frac, loc in
+                                        pauseAutoFollowIfTtsActive()
+                                        vm.onSeamlessChapterTransition(
+                                            newSectionIndex: newSec,
+                                            pageCur: cur,
+                                            pageTot: tot,
+                                            chapterFraction: frac,
+                                            locator: loc
+                                        )
                                     },
                                     onPositionChanged: { cur, tot, frac, loc in
                                         vm.onWebPositionChanged(pageCur: cur, pageTot: tot, chapterFraction: frac, locator: loc)
@@ -326,7 +348,7 @@ struct ReaderView: View {
                     }
 
                     // Docked Settings on Wide Tablet / macOS
-                    if vm.showSettings && ReaderEngineHolder.isTabletLike && isWideViewport {
+                    if vm.showSettings && dockSettings {
                         HStack {
                             Color.black.opacity(0.01)
                                 .contentShape(Rectangle())
@@ -394,8 +416,16 @@ struct ReaderView: View {
                     }
                 }
             }
+            .onAppear {
+                isWideViewport = wide
+                #if os(macOS)
+                vm.isPdfTwoPageSpread = pdfTwoPage
+                #endif
+            }
+            .onChange(of: wide) { val in
+                isWideViewport = val
+            }
             #if os(macOS)
-            .onAppear { vm.isPdfTwoPageSpread = pdfTwoPage }
             .onChange(of: pdfTwoPage) { val in vm.isPdfTwoPageSpread = val }
             #endif
         }
@@ -415,7 +445,7 @@ struct ReaderView: View {
             #endif
         }
         .onDisappear {
-            vm.flushProgress()
+            vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
             #if os(iOS)
             UIApplication.shared.isIdleTimerDisabled = false
             #elseif os(macOS)
@@ -430,6 +460,11 @@ struct ReaderView: View {
             UIApplication.shared.isIdleTimerDisabled = keepOn
         }
         #endif
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                syncWebTtsHighlight(tts.state)
+            }
+        }
         .onChange(of: showTts) { presented in
             vm.isTtsPanelPresented = presented
         }
@@ -469,7 +504,7 @@ struct ReaderView: View {
             )
         }
         .sheet(isPresented: Binding(
-            get: { vm.showSettings && !ReaderEngineHolder.isTabletLike },
+            get: { vm.showSettings && !(ReaderEngineHolder.isTabletLike && isWideViewport) },
             set: { if !$0 { vm.showSettings = false } }
         )) {
             let activeBook = vm.book ?? initialBook
@@ -496,7 +531,7 @@ struct ReaderView: View {
                 onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
                 onDismiss: { vm.showSettings = false }
             )
-            .background(AppTheme.background(systemColorScheme).ignoresSafeArea())
+            .background(barBgColor.ignoresSafeArea())
             .presentationDetents([.fraction(0.62), .large])
             .presentationDragIndicator(.visible)
         }
@@ -606,7 +641,7 @@ struct ReaderView: View {
         .alert(L10n.string("tts_exit_confirm_title"), isPresented: $showTtsExitConfirm) {
             Button(L10n.string("tts_exit_confirm_action"), role: .destructive) {
                 tts.stop()
-                vm.flushProgress()
+                vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
                 onBack()
             }
             Button(L10n.string("action_cancel"), role: .cancel) {}
@@ -620,7 +655,7 @@ struct ReaderView: View {
         if tts.state.active && tts.state.bookId == activeBookId {
             showTtsExitConfirm = true
         } else {
-            vm.flushProgress()
+            vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
             onBack()
         }
     }
@@ -648,6 +683,11 @@ struct ReaderView: View {
     }
 
     private func handleReaderTap(normX: Float, normY: Float, pdfTwoPage: Bool) {
+        if vm.hasTextSelection {
+            webController.clearSelection()
+            vm.hasTextSelection = false
+            return
+        }
         if vm.footnotePopup != nil {
             vm.footnotePopup = nil
             return
@@ -663,23 +703,27 @@ struct ReaderView: View {
         let step = pdfTwoPage ? 2 : 1
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
-            pauseAutoFollowIfTtsActive()
-            if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-        case "swapped":
-            if normX < 0.30 {
+            if normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65 {
+                vm.showHud = true
+            } else {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else if normX > 0.70 {
+            }
+        case "swapped":
+            if normX < 0.33 {
+                pauseAutoFollowIfTtsActive()
+                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
+            } else if normX > 0.67 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
             } else {
                 vm.showHud = true
             }
         default:
-            if normX < 0.30 {
+            if normX < 0.33 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else if normX > 0.70 {
+            } else if normX > 0.67 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             } else {

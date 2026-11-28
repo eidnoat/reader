@@ -109,6 +109,10 @@ final class ReaderViewModel: ObservableObject {
                     return min(max(0, raw), max(0, pdfTot - 1))
                 }()
 
+                let reopenEst: WholeBookPagination? = (!isPdf && !self.sectionWeights.isEmpty)
+                    ? estimateWholeBookPagination(sectionWeights: self.sectionWeights, observedSectionPages: [:], currentSection: nextSec, chapterPageCurrent: 1, chapterPageTotal: 1)
+                    : nil
+
                 self.hasBookOverride = hasOverride
                 if self.settings != parsedSettings {
                     self.observedSectionPages = [:]
@@ -117,9 +121,18 @@ final class ReaderViewModel: ObservableObject {
                 self.notes = refreshedNotes
                 self.sectionIndex = nextSec
                 self.pdfPageIndex = nextPdfPage
-                self.pageCurrent = isPdf ? (nextPdfPage + 1) : Int(progress?.pageCurrent ?? 1)
-                self.pageTotal = isPdf ? pdfTot : Int(progress?.pageTotal ?? 1)
-                self.overallFraction = progress?.fraction ?? 0.0
+                if isPdf {
+                    self.pageCurrent = nextPdfPage + 1
+                    self.pageTotal = pdfTot
+                } else if let reopenEst {
+                    let savedCur = Int(progress?.pageCurrent ?? UInt32(reopenEst.pageCurrent))
+                    self.pageCurrent = min(max(1, savedCur), reopenEst.pageTotal)
+                    self.pageTotal = reopenEst.pageTotal
+                } else {
+                    self.pageCurrent = Int(progress?.pageCurrent ?? 1)
+                    self.pageTotal = Int(progress?.pageTotal ?? 1)
+                }
+                self.overallFraction = progress?.fraction ?? reopenEst?.overallFraction ?? 0.0
                 self.currentLocator = anchor ?? "page:\(nextPdfPage)"
                 self.pendingWebAnchor = anchor
             }
@@ -254,6 +267,7 @@ final class ReaderViewModel: ObservableObject {
             "marginRightDp": settings.marginRightDp,
             "readingFlow": settings.readingFlow,
             "pageTurnAnimation": settings.pageTurnAnimation == "none" ? "none" : "push",
+            "nativeChapterPager": true,
             "scrollNextHint": L10n.string("reader_scroll_next_chapter_hint"),
             "scrollPrevHint": L10n.string("reader_scroll_prev_chapter_hint"),
             "effectiveColumns": effCols,
@@ -323,6 +337,40 @@ final class ReaderViewModel: ObservableObject {
         if pageTotal != est.pageTotal { pageTotal = est.pageTotal }
         if abs(overallFraction - est.overallFraction) > 1e-6 { overallFraction = est.overallFraction }
         if currentLocator != locator { currentLocator = locator }
+        scheduleProgressSave()
+    }
+
+    func onSeamlessChapterTransition(
+        newSectionIndex: Int,
+        pageCur: Int,
+        pageTot: Int,
+        chapterFraction: Double,
+        locator: String
+    ) {
+        guard let book else { return }
+        let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
+        let clampedSec = min(max(0, newSectionIndex), max(0, secTotal - 1))
+        let safeChapTotal = max(1, pageTot)
+        let safeChapCur = min(max(1, pageCur), safeChapTotal)
+        observedSectionPages[clampedSec] = safeChapTotal
+        let est = estimateWholeBookPagination(
+            sectionWeights: sectionWeights,
+            observedSectionPages: observedSectionPages,
+            currentSection: clampedSec,
+            chapterPageCurrent: safeChapCur,
+            chapterPageTotal: safeChapTotal
+        )
+        sectionIndex = clampedSec
+        chapterPageCurrent = safeChapCur
+        chapterPageTotal = safeChapTotal
+        pageCurrent = est.pageCurrent
+        pageTotal = est.pageTotal
+        overallFraction = est.overallFraction
+        currentLocator = locator.isEmpty ? "char:0" : locator
+        pendingWebAnchor = nil
+        pendingSearchQuery = nil
+        hasTextSelection = false
+        footnotePopup = nil
         scheduleProgressSave()
     }
 
@@ -818,9 +866,14 @@ final class ReaderViewModel: ObservableObject {
         footnotePopup = FootnotePopupState(title: title, body: body, anchorX: normX, anchorTopY: normTop, anchorBottomY: normBottom)
     }
 
-    func flushProgress() {
+    func flushProgress(onSaved: (@MainActor @Sendable () -> Void)? = nil, onSynced: (@MainActor @Sendable () -> Void)? = nil) {
         saveProgressTask?.cancel()
-        guard let book else { return }
+        guard let book else {
+            if let onSaved {
+                Task { @MainActor in onSaved() }
+            }
+            return
+        }
         let isPdf = book.format.caseInsensitiveCompare("PDF") == .orderedSame
         let secIdx = UInt32(max(0, isPdf ? 0 : sectionIndex))
         let loc = currentLocator
@@ -836,7 +889,10 @@ final class ReaderViewModel: ObservableObject {
                 pageCurrent: cur,
                 pageTotal: tot
             )
-            WebDavActions.triggerBackgroundSync()
+            if let onSaved {
+                await MainActor.run { onSaved() }
+            }
+            WebDavActions.triggerBackgroundSync(onSynced: onSynced)
         }
     }
 

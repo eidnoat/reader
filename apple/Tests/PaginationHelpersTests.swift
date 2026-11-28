@@ -70,4 +70,73 @@ final class PaginationHelpersTests: XCTestCase {
         XCTAssertEqual(paired[0].leftPage, 0)
         XCTAssertEqual(paired[0].rightPage, 1)
     }
+
+    func testShouldCommitHorizontalPageTurnMatchesBridgeThresholds() {
+        XCTAssertTrue(
+            shouldCommitHorizontalPageTurn(dir: 1, totalDxPt: -120, velocityPtPerMs: -0.05, widthPt: 400, durationMs: 350)
+        )
+        XCTAssertTrue(
+            shouldCommitHorizontalPageTurn(dir: 1, totalDxPt: -24, velocityPtPerMs: -0.5, widthPt: 400, durationMs: 120)
+        )
+        XCTAssertFalse(
+            shouldCommitHorizontalPageTurn(dir: 1, totalDxPt: -140, velocityPtPerMs: 0.4, widthPt: 400, durationMs: 180)
+        )
+        XCTAssertFalse(
+            shouldCommitHorizontalPageTurn(dir: -1, totalDxPt: 18, velocityPtPerMs: 0.05, widthPt: 400, durationMs: 420)
+        )
+    }
+
+    func testComputePageTurnDurationSecScalesAndClamps() {
+        XCTAssertEqual(computePageTurnDurationSec(widthPt: 400, remainingFraction: 1.0, isTap: true), 0.21, accuracy: 0.001)
+        XCTAssertEqual(computePageTurnDurationSec(widthPt: 820, remainingFraction: 1.0, isTap: true), 0.25, accuracy: 0.001)
+        XCTAssertEqual(computePageTurnDurationSec(widthPt: 400, remainingFraction: 0.1, isTap: false), 0.10, accuracy: 0.001)
+        XCTAssertEqual(computePageTurnDurationSec(widthPt: 820, remainingFraction: 1.0, isTap: false), 0.24, accuracy: 0.001)
+    }
+
+    func testPatchBridgeConfigChapterFlagsUpdatesOnlyTargetFlags() {
+        let base = #"{"fontSizeSp":19,"hasNextChapter":true,"hasPrevChapter":false,"nativeChapterPager":true}"#
+        let patched = patchBridgeConfigChapterFlags(baseJson: base, hasPrev: true, hasNext: false)
+        XCTAssertTrue(patched.contains(#""hasPrevChapter":true"#))
+        XCTAssertTrue(patched.contains(#""hasNextChapter":false"#))
+        XCTAssertTrue(patched.contains(#""nativeChapterPager":true"#))
+    }
+
+    func testBuildAppleChapterUrlHandlesTxtEpubAndOutOfRange() {
+        XCTAssertNil(
+            buildAppleChapterUrl(
+                bookId: "b1", format: "TXT", sectionIndex: -1, epubSpine: [], totalSections: 3, chineseMode: "none", contentRevision: 0
+            )
+        )
+        XCTAssertNil(
+            buildAppleChapterUrl(
+                bookId: "b1", format: "TXT", sectionIndex: 3, epubSpine: [], totalSections: 3, chineseMode: "none", contentRevision: 0
+            )
+        )
+        XCTAssertEqual(
+            buildAppleChapterUrl(
+                bookId: "b1", format: "TXT", sectionIndex: 1, epubSpine: [], totalSections: 3, chineseMode: "s2t", contentRevision: 2
+            ),
+            "reader://reader.local/book/b1/txt/1.html?v=2-s2t"
+        )
+        XCTAssertEqual(
+            buildAppleChapterUrl(
+                bookId: "b2", format: "EPUB", sectionIndex: 0, epubSpine: ["OEBPS/ch 1.xhtml"], totalSections: 2, chineseMode: "none", contentRevision: 0
+            ),
+            "reader://reader.local/book/b2/epub/OEBPS/ch%201.xhtml?reader_frame=1&v=0-none"
+        )
+    }
+
+    func testBuildPdfNightInvertTransformMapsPaperToThemeBackground() {
+        let bg = parseRgbHex("#1D1F21")!
+        let fg = parseRgbHex("#D4D7DC")!
+        let xf = buildPdfNightInvertTransform(bgR: bg.r, bgG: bg.g, bgB: bg.b, fgR: fg.r, fgG: fg.g, fgB: fg.b)
+        // White paper (1,1,1) -> dark bg
+        XCTAssertEqual(xf.scaleR * 1.0 + xf.biasR, bg.r, accuracy: 0.002)
+        XCTAssertEqual(xf.scaleG * 1.0 + xf.biasG, bg.g, accuracy: 0.002)
+        XCTAssertEqual(xf.scaleB * 1.0 + xf.biasB, bg.b, accuracy: 0.002)
+        // Black ink (0,0,0) -> dark fg
+        XCTAssertEqual(xf.scaleR * 0.0 + xf.biasR, fg.r, accuracy: 0.002)
+        XCTAssertEqual(xf.scaleG * 0.0 + xf.biasG, fg.g, accuracy: 0.002)
+        XCTAssertEqual(xf.scaleB * 0.0 + xf.biasB, fg.b, accuracy: 0.002)
+    }
 }

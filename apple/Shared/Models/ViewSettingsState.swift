@@ -76,9 +76,12 @@ struct ViewSettingsState: Codable, Equatable {
     static func defaultForTablet() -> ViewSettingsState {
         var s = ViewSettingsState()
         s.columnMode = "auto"
-        s.marginLeftDp = 32
-        s.marginRightDp = 32
-        s.maxLineWidthDp = 760
+        s.marginTopDp = 16
+        s.marginBottomDp = 16
+        s.marginLeftDp = 28
+        s.marginRightDp = 28
+        s.columnGapDp = 44
+        s.maxLineWidthDp = 680
         return s
     }
 

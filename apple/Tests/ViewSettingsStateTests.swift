@@ -73,5 +73,16 @@ final class ViewSettingsStateTests: XCTestCase {
             let next = vm.buildBridgeConfigJson(isWideViewport: true, isSystemDark: false)
             XCTAssertEqual(next, first)
         }
+        XCTAssertTrue(first.contains(#""nativeChapterPager":true"#))
+    }
+
+    func testTabletDefaultsMatchRustAndAndroid() {
+        let t = ViewSettingsState.defaultForTablet()
+        XCTAssertEqual(t.marginTopDp, 16)
+        XCTAssertEqual(t.marginBottomDp, 16)
+        XCTAssertEqual(t.marginLeftDp, 28)
+        XCTAssertEqual(t.marginRightDp, 28)
+        XCTAssertEqual(t.columnGapDp, 44)
+        XCTAssertEqual(t.maxLineWidthDp, 680)
     }
 }

@@ -207,3 +207,133 @@ func buildPdfSpreads(pageCount: Int, twoPage: Bool, keepCoverSingle: Bool) -> [P
     }
     return spreads
 }
+
+func shouldCommitHorizontalPageTurn(
+    dir: Int,
+    totalDxPt: Double,
+    velocityPtPerMs: Double,
+    widthPt: Double,
+    durationMs: Double
+) -> Bool {
+    guard dir != 0 else { return false }
+    let directionalDist = dir > 0 ? -totalDxPt : totalDxPt
+    let directionalVel = dir > 0 ? -velocityPtPerMs : velocityPtPerMs
+    let notReversing = directionalVel >= -0.25
+    guard notReversing else { return false }
+    return directionalDist > widthPt * 0.22
+        || (directionalVel > 0.35 && directionalDist > 16.0)
+        || (durationMs < 300.0 && directionalDist > 28.0 && directionalVel >= 0.0)
+}
+
+func computePageTurnDurationSec(
+    widthPt: Double,
+    remainingFraction: Double,
+    isTap: Bool
+) -> TimeInterval {
+    if isTap {
+        return widthPt >= 760.0 ? 0.25 : 0.21
+    }
+    let baseDur = widthPt >= 760.0 ? 240.0 : 220.0
+    let clampedFrac = min(1.0, max(0.0, remainingFraction))
+    let ms = min(baseDur + 10.0, max(100.0, (clampedFrac * baseDur).rounded()))
+    return ms / 1000.0
+}
+
+func patchBridgeConfigChapterFlags(
+    baseJson: String,
+    hasPrev: Bool,
+    hasNext: Bool
+) -> String {
+    guard let data = baseJson.data(using: .utf8),
+          var dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    else {
+        return baseJson
+    }
+    dict["hasPrevChapter"] = hasPrev
+    dict["hasNextChapter"] = hasNext
+    guard let outData = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]),
+          let outStr = String(data: outData, encoding: .utf8)
+    else {
+        return baseJson
+    }
+    return outStr
+}
+
+func buildAppleChapterUrl(
+    bookId: String,
+    format: String,
+    sectionIndex: Int,
+    epubSpine: [String],
+    totalSections: Int,
+    chineseMode: String,
+    contentRevision: Int
+) -> String? {
+    guard sectionIndex >= 0 && sectionIndex < totalSections else { return nil }
+    let baseUrl: String
+    if format.caseInsensitiveCompare("EPUB") == .orderedSame {
+        guard sectionIndex < epubSpine.count else { return nil }
+        let rawHref = epubSpine[sectionIndex]
+        let encoded = rawHref.split(separator: "/").map {
+            String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0)
+        }.joined(separator: "/")
+        baseUrl = "reader://reader.local/book/\(bookId)/epub/\(encoded)?reader_frame=1"
+    } else {
+        baseUrl = "reader://reader.local/book/\(bookId)/txt/\(sectionIndex).html"
+    }
+    return "\(baseUrl)\(baseUrl.contains("?") ? "&" : "?")v=\(contentRevision)-\(chineseMode)"
+}
+
+struct PdfNightInvertTransform: Equatable {
+    var scaleR: Float
+    var scaleG: Float
+    var scaleB: Float
+    var biasR: Float
+    var biasG: Float
+    var biasB: Float
+}
+
+func parseRgbHex(_ hex: String) -> (r: Float, g: Float, b: Float)? {
+    let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+    guard cleaned.count == 6 || cleaned.count == 8,
+          let value = UInt64(cleaned, radix: 16)
+    else { return nil }
+    let r = Float((value >> 16) & 0xFF) / 255.0
+    let g = Float((value >> 8) & 0xFF) / 255.0
+    let b = Float(value & 0xFF) / 255.0
+    return (r, g, b)
+}
+
+/// Maps PDF paper white (1,1,1) to the active dark theme background so PDF pages blend
+/// seamlessly with the status bar/chrome, and black ink (0,0,0) to dark foreground text.
+func buildPdfNightInvertTransform(
+    bgR: Float,
+    bgG: Float,
+    bgB: Float,
+    fgR: Float,
+    fgG: Float,
+    fgB: Float
+) -> PdfNightInvertTransform {
+    let br = min(1.0, max(0.0, bgR))
+    let bg = min(1.0, max(0.0, bgG))
+    let bb = min(1.0, max(0.0, bgB))
+    let rawFr = min(1.0, max(0.0, fgR))
+    let rawFg = min(1.0, max(0.0, fgG))
+    let rawFb = min(1.0, max(0.0, fgB))
+
+    let bgLum = 0.2126 * br + 0.7152 * bg + 0.0722 * bb
+    let fgLum = 0.2126 * rawFr + 0.7152 * rawFg + 0.0722 * rawFb
+    let useFallback = fgLum <= bgLum + 0.15
+    let fr: Float = useFallback ? (Float(0xD4) / 255.0) : rawFr
+    let fg: Float = useFallback ? (Float(0xD7) / 255.0) : rawFg
+    let fb: Float = useFallback ? (Float(0xDC) / 255.0) : rawFb
+
+    return PdfNightInvertTransform(
+        scaleR: br - fr,
+        scaleG: bg - fg,
+        scaleB: bb - fb,
+        biasR: fr,
+        biasG: fg,
+        biasB: fb
+    )
+}

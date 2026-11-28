@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 import SwiftUI
 import WebKit
 
@@ -17,11 +18,16 @@ struct SelectionPayload: Equatable {
 @MainActor
 final class ReflowWebController: ObservableObject {
     weak var webView: WKWebView?
+    weak var pager: ReflowWebPagerCoordinator?
     var bridgeReady: Bool = false
     @Published var bridgeReadyTick: Int = 0
 
     func attach(_ webView: WKWebView) {
         self.webView = webView
+    }
+
+    func attachPager(_ pager: ReflowWebPagerCoordinator) {
+        self.pager = pager
     }
 
     func detach(_ webView: WKWebView) {
@@ -31,11 +37,19 @@ final class ReflowWebController: ObservableObject {
         }
     }
 
+    func detachAll() {
+        self.webView = nil
+        self.pager = nil
+        self.bridgeReady = false
+    }
+
     func nextPage() {
+        if let pager, pager.requestPageTurn(1) { return }
         eval("window.ReaderBridge && window.ReaderBridge.nextPage()")
     }
 
     func prevPage() {
+        if let pager, pager.requestPageTurn(-1) { return }
         eval("window.ReaderBridge && window.ReaderBridge.prevPage()")
     }
 
@@ -60,23 +74,54 @@ final class ReflowWebController: ObservableObject {
         ttsSnippet: String? = nil,
         ttsAutoFollow: Bool = true
     ) {
+        guard let webView else { return }
+        initChapterOn(
+            webView,
+            configJson: configJson,
+            notes: notes,
+            anchor: anchor,
+            searchQuery: searchQuery,
+            ttsSnippet: ttsSnippet,
+            ttsAutoFollow: ttsAutoFollow
+        )
+    }
+
+    func initChapterOn(
+        _ webView: WKWebView,
+        configJson: String,
+        notes: [BookNoteDto],
+        anchor: String?,
+        searchQuery: String?,
+        ttsSnippet: String? = nil,
+        ttsAutoFollow: Bool = true
+    ) {
         let qCfg = jsQuote(configJson)
         let qNotes = jsQuote(encodeNotesJson(notes))
         let qAnchor = jsQuote(anchor ?? "")
         let qSearch = jsQuote(searchQuery ?? "")
         let qTts = jsQuote(ttsSnippet ?? "")
         let follow = ttsAutoFollow ? "true" : "false"
-        eval("window.ReaderBridge && window.ReaderBridge.initChapter(\(qCfg), \(qNotes), \(qAnchor), \(qSearch), \(qTts), \(follow))")
+        evalOn(webView, "window.ReaderBridge && window.ReaderBridge.initChapter(\(qCfg), \(qNotes), \(qAnchor), \(qSearch), \(qTts), \(follow))")
     }
 
     func applySettingsJson(_ configJson: String) {
+        guard let webView else { return }
+        applySettingsJsonOn(webView, configJson: configJson)
+    }
+
+    func applySettingsJsonOn(_ webView: WKWebView, configJson: String) {
         let q = jsQuote(configJson)
-        eval("window.ReaderBridge && window.ReaderBridge.applySettings(\(q))")
+        evalOn(webView, "window.ReaderBridge && window.ReaderBridge.applySettings(\(q))")
     }
 
     func renderHighlights(_ notes: [BookNoteDto]) {
+        guard let webView else { return }
+        renderHighlightsOn(webView, notes: notes)
+    }
+
+    func renderHighlightsOn(_ webView: WKWebView, notes: [BookNoteDto]) {
         let q = jsQuote(encodeNotesJson(notes))
-        eval("window.ReaderBridge && window.ReaderBridge.renderHighlights(\(q))")
+        evalOn(webView, "window.ReaderBridge && window.ReaderBridge.renderHighlights(\(q))")
     }
 
     func scrollToSearchQuery(_ query: String, nearOffset: Int = -1) {
@@ -143,10 +188,15 @@ final class ReflowWebController: ObservableObject {
         }
     }
 
-    private func eval(_ script: String) {
+    func evalOn(_ webView: WKWebView, _ script: String) {
         DispatchQueue.main.async { [weak webView] in
             webView?.evaluateJavaScript(script, completionHandler: nil)
         }
+    }
+
+    private func eval(_ script: String) {
+        guard let webView else { return }
+        evalOn(webView, script)
     }
 
     func encodeNotesJson(_ notes: [BookNoteDto]) -> String {
@@ -389,13 +439,88 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
 }
 
 #if os(iOS)
+private func platformThemeColor(hex: String) -> UIColor {
+    let rgb = parseRgbHex(hex) ?? (Float(0xF6) / 255.0, Float(0xEF) / 255.0, Float(0xE1) / 255.0)
+    return UIColor(red: CGFloat(rgb.r), green: CGFloat(rgb.g), blue: CGFloat(rgb.b), alpha: 1.0)
+}
+
 private final class ReaderPlatformWebView: WKWebView {
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         // Suppress system floating Callout menu so custom SelectionActionPill handles highlight/note/copy.
         return false
     }
 }
+
+private typealias PlatformSlotWebView = ReaderPlatformWebView
+
+@MainActor
+private final class DisplayLinkProxy: NSObject {
+    weak var owner: ReflowWebPagerCoordinator?
+
+    init(owner: ReflowWebPagerCoordinator) {
+        self.owner = owner
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        owner?.stepTransitionAnimation()
+    }
+}
+
+@MainActor
+final class ReflowPagerUIView: UIView, UIGestureRecognizerDelegate {
+    weak var coordinator: ReflowWebPagerCoordinator?
+    private lazy var boundaryPanGesture: UIPanGestureRecognizer = {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleBoundaryPan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
+        pan.delaysTouchesBegan = false
+        pan.delaysTouchesEnded = false
+        pan.delegate = self
+        return pan
+    }()
+
+    private var lastBoundsSize: CGSize = .zero
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        addGestureRecognizer(boundaryPanGesture)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let sizeChanged = bounds.size != lastBoundsSize
+        lastBoundsSize = bounds.size
+        coordinator?.handleContainerLayout(sizeChanged: sizeChanged)
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === boundaryPanGesture else { return true }
+        return coordinator?.canBeginIosBoundaryPan(boundaryPanGesture, in: self) ?? false
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        gestureRecognizer === boundaryPanGesture
+    }
+
+    @objc private func handleBoundaryPan(_ pan: UIPanGestureRecognizer) {
+        coordinator?.handleIosBoundaryPan(pan, in: self)
+    }
+}
 #else
+private func platformThemeColor(hex: String) -> NSColor {
+    let rgb = parseRgbHex(hex) ?? (Float(0xF6) / 255.0, Float(0xEF) / 255.0, Float(0xE1) / 255.0)
+    return NSColor(srgbRed: CGFloat(rgb.r), green: CGFloat(rgb.g), blue: CGFloat(rgb.b), alpha: 1.0)
+}
+
 private final class ReaderMacWebView: WKWebView {
     enum ScrollAxis {
         case undecided
@@ -405,11 +530,13 @@ private final class ReaderMacWebView: WKWebView {
 
     var isPaginated: Bool = true
     weak var webController: ReflowWebController?
+    weak var pagerCoordinator: ReflowWebPagerCoordinator?
 
     private var gestureAxis: ScrollAxis = .undecided
     private var accumX: CGFloat = 0
     private var accumY: CGFloat = 0
     private var verticalCommitted: Bool = false
+    private var pagerClaimedHorizontal: Bool = false
     private var lastDeltaTime: TimeInterval = 0
     private var velocityX: CGFloat = 0
     private var lastWheelFlipTime: TimeInterval = 0
@@ -431,6 +558,7 @@ private final class ReaderMacWebView: WKWebView {
                 accumX = 0
                 accumY = 0
                 verticalCommitted = false
+                pagerClaimedHorizontal = false
                 velocityX = 0
                 lastDeltaTime = event.timestamp
             }
@@ -453,7 +581,21 @@ private final class ReaderMacWebView: WKWebView {
                     }
 
                     if gestureAxis == .horizontal {
-                        webController?.macTrackpadDrag(dx: Double(accumX))
+                        if pagerClaimedHorizontal {
+                            _ = pagerCoordinator?.handleMacHorizontalTrackpadDrag(
+                                accumX: accumX,
+                                velocityX: velocityX,
+                                timestamp: event.timestamp
+                            )
+                        } else if pagerCoordinator?.handleMacHorizontalTrackpadDrag(
+                            accumX: accumX,
+                            velocityX: velocityX,
+                            timestamp: event.timestamp
+                        ) == true {
+                            pagerClaimedHorizontal = true
+                        } else {
+                            webController?.macTrackpadDrag(dx: Double(accumX))
+                        }
                     } else if gestureAxis == .vertical && !verticalCommitted && abs(accumY) >= 48 {
                         verticalCommitted = true
                         if accumY < 0 {
@@ -467,15 +609,25 @@ private final class ReaderMacWebView: WKWebView {
 
             if isEnded {
                 if gestureAxis == .horizontal {
-                    webController?.macTrackpadEnd(
-                        velocityX: Double(velocityX),
-                        cancelled: event.phase.contains(.cancelled)
-                    )
+                    if pagerClaimedHorizontal {
+                        pagerCoordinator?.handleMacHorizontalTrackpadEnd(
+                            accumX: accumX,
+                            velocityX: velocityX,
+                            cancelled: event.phase.contains(.cancelled),
+                            timestamp: event.timestamp
+                        )
+                    } else {
+                        webController?.macTrackpadEnd(
+                            velocityX: Double(velocityX),
+                            cancelled: event.phase.contains(.cancelled)
+                        )
+                    }
                 }
                 gestureAxis = .undecided
                 accumX = 0
                 accumY = 0
                 verticalCommitted = false
+                pagerClaimedHorizontal = false
                 velocityX = 0
             }
             return
@@ -494,57 +646,281 @@ private final class ReaderMacWebView: WKWebView {
         }
     }
 }
+
+private typealias PlatformSlotWebView = ReaderMacWebView
+
+@MainActor
+final class ReflowPagerNSView: NSView {
+    weak var coordinator: ReflowWebPagerCoordinator?
+    private var lastBoundsSize: CGSize = .zero
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        let sizeChanged = bounds.size != lastBoundsSize
+        lastBoundsSize = bounds.size
+        coordinator?.handleContainerLayout(sizeChanged: sizeChanged)
+    }
+}
 #endif
 
-final class ReflowWebCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+@MainActor
+fileprivate final class WebViewSlot {
+    let webView: PlatformSlotWebView
+    var sectionIndex: Int = -1
+    var loadedUrl: String = ""
+    var isReady: Bool = false
+    var pageCur: Int = 1
+    var pageTotal: Int = 1
+    var fraction: Double = 0.0
+    var locator: String = "char:0"
+    var initialAnchor: String = "char:0"
+    var appliedConfig: String = ""
+    var appliedNotesJson: String = ""
+
+    init(webView: PlatformSlotWebView) {
+        self.webView = webView
+    }
+}
+
+@MainActor
+private final class SlotScriptMessageProxy: NSObject, WKScriptMessageHandler {
+    weak var coordinator: ReflowWebPagerCoordinator?
+    weak var slot: WebViewSlot?
+
+    init(coordinator: ReflowWebPagerCoordinator, slot: WebViewSlot) {
+        self.coordinator = coordinator
+        self.slot = slot
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let coordinator, let slot else { return }
+        coordinator.handleScriptMessage(from: slot, message: message)
+    }
+}
+
+@MainActor
+final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     let controller: ReflowWebController
     let schemeHandler = ReaderSchemeHandler()
-    var lastLoadedUrl: String?
-    var latestConfigJson: String = "{}"
-    var lastAppliedConfig: String?
-    var lastNotes: [BookNoteDto] = []
-    var latestNotesJson: String = "[]"
-    var lastRenderedNotesJson: String?
-    var lastPendingAnchor: String?
-    var lastPendingSearch: String?
-    var lastDispatchedAnchor: String?
-    var lastDispatchedSearch: String?
-    var lastTtsSnippet: String?
-    var lastTtsAutoFollow: Bool = true
 
-    var onBridgeReady: () -> Void = {}
-    var onTap: (Float, Float) -> Void = { _, _ in }
-    var onChapterBoundary: (Int) -> Void = { _ in }
-    var onPositionChanged: (Int, Int, Double, String) -> Void = { _, _, _, _ in }
-    var onSelectionChanged: (Bool, Float, Float, Float) -> Void = { _, _, _, _ in }
-    var onHighlightTap: (String) -> Void = { _ in }
-    var onImageTap: (String) -> Void = { _ in }
-    var onFootnoteTap: (String, String, Float, Float, Float) -> Void = { _, _, _, _, _ in }
-    var onInternalLink: (String) -> Void = { _ in }
-    var onAnchorApplied: () -> Void = {}
-    var onSearchHighlightApplied: () -> Void = {}
+    #if os(iOS)
+    weak var containerView: ReflowPagerUIView?
+    private var displayLink: CADisplayLink?
+    private var displayLinkProxy: DisplayLinkProxy?
+    #else
+    weak var containerView: ReflowPagerNSView?
+    private var animationTimer: Timer?
+    #endif
+
+    private var prevSlot: WebViewSlot!
+    private var activeSlot: WebViewSlot!
+    private var nextSlot: WebViewSlot!
+    private var destroyed: Bool = false
+
+    // Dynamic state synced from SwiftUI
+    private var bookId: String = ""
+    private var bookTitle: String = ""
+    private var format: String = "EPUB"
+    private var epubSpine: [String] = []
+    private var totalSections: Int = 1
+    private var chineseMode: String = "none"
+    private var contentRevision: Int = 0
+    private var bgHex: String = "#F6EFE1"
+    private var fgHex: String = "#3A2E21"
+    private var configJson: String = "{}"
+    private var notes: [BookNoteDto] = []
+    private var pendingAnchor: String? = nil
+    private var pendingSearchQuery: String? = nil
+    private var lastDispatchedAnchor: String? = nil
+    private var lastDispatchedSearch: String? = nil
+    private var activeTtsText: String? = nil
+    private var ttsAutoFollow: Bool = true
+    private var hasTextSelection: Bool = false
+    private var isHorizontalPaginated: Bool = true
+    private var animatePageTurn: Bool = true
+
+    // Callbacks pushed from SwiftUI
+    private var onTap: (Float, Float) -> Void = { _, _ in }
+    private var onChapterBoundary: (Int) -> Void = { _ in }
+    private var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Void = { _, _, _, _, _ in }
+    private var onPositionChanged: (Int, Int, Double, String) -> Void = { _, _, _, _ in }
+    private var onSelectionChanged: (Bool, Float, Float, Float) -> Void = { _, _, _, _ in }
+    private var onHighlightTap: (String) -> Void = { _ in }
+    private var onImageTap: (String) -> Void = { _ in }
+    private var onFootnoteTap: (String, String, Float, Float, Float) -> Void = { _, _, _, _, _ in }
+    private var onInternalLink: (String) -> Void = { _ in }
+    private var onAnchorApplied: () -> Void = {}
+    private var onSearchHighlightApplied: () -> Void = {}
+
+    // Cross-chapter drag & animation state
+    private var isDraggingBoundary: Bool = false
+    private var dragDir: Int = 0
+    private var dragStartTime: TimeInterval = 0
+    private var currentTransitionTx: CGFloat = 0
+
+    private var isAnimatingTransition: Bool = false
+    private var animDir: Int = 0
+    private var animCommitted: Bool = false
+    private var animFromTx: CGFloat = 0
+    private var animToTx: CGFloat = 0
+    private var animStartTime: TimeInterval = 0
+    private var animDuration: TimeInterval = 0
+    private var preloadScheduled: Bool = false
 
     init(controller: ReflowWebController) {
         self.controller = controller
+        super.init()
     }
 
-    @MainActor
-    func syncAndApply(
-        webView wv: WKWebView,
+    #if os(iOS)
+    func attachContainer(_ container: ReflowPagerUIView, initialBgHex: String) {
+        self.containerView = container
+        self.bgHex = initialBgHex
+        container.coordinator = self
+        container.backgroundColor = platformThemeColor(hex: initialBgHex)
+        setupSlotsIfNeeded()
+    }
+    #else
+    func attachContainer(_ container: ReflowPagerNSView, initialBgHex: String) {
+        self.containerView = container
+        self.bgHex = initialBgHex
+        container.coordinator = self
+        container.wantsLayer = true
+        container.layer?.backgroundColor = platformThemeColor(hex: initialBgHex).cgColor
+        setupSlotsIfNeeded()
+    }
+    #endif
+
+    private func setupSlotsIfNeeded() {
+        guard activeSlot == nil, let container = containerView else { return }
+        prevSlot = createSlot()
+        nextSlot = createSlot()
+        activeSlot = createSlot()
+        container.addSubview(prevSlot.webView)
+        container.addSubview(nextSlot.webView)
+        container.addSubview(activeSlot.webView)
+        controller.attachPager(self)
+        controller.attach(activeSlot.webView)
+        setIdleLayout()
+    }
+
+    private func createSlot() -> WebViewSlot {
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(schemeHandler, forURLScheme: readerLocalScheme)
+        let prefs = WKWebpagePreferences()
+        prefs.allowsContentJavaScript = true
+        config.defaultWebpagePreferences = prefs
+
+        let wv = PlatformSlotWebView(frame: containerView?.bounds ?? .zero, configuration: config)
+        wv.allowsBackForwardNavigationGestures = false
+        wv.navigationDelegate = self
+
+        #if os(iOS)
+        let bg = platformThemeColor(hex: bgHex)
+        wv.isOpaque = true
+        wv.backgroundColor = bg
+        wv.scrollView.backgroundColor = bg
+        wv.scrollView.bounces = false
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
+        wv.scrollView.isScrollEnabled = !isHorizontalPaginated
+        #else
+        let bg = platformThemeColor(hex: bgHex)
+        wv.setValue(false, forKey: "drawsBackground")
+        wv.wantsLayer = true
+        wv.layer?.backgroundColor = bg.cgColor
+        wv.isPaginated = isHorizontalPaginated
+        wv.webController = controller
+        wv.pagerCoordinator = self
+        #endif
+
+        let slot = WebViewSlot(webView: wv)
+        let proxy = SlotScriptMessageProxy(coordinator: self, slot: slot)
+        config.userContentController.add(proxy, name: "readerBridge")
+        return slot
+    }
+
+    private func allSlots() -> [WebViewSlot] {
+        guard prevSlot != nil, activeSlot != nil, nextSlot != nil else { return [] }
+        return [prevSlot, activeSlot, nextSlot]
+    }
+
+    private func slotForWebView(_ webView: WKWebView) -> WebViewSlot? {
+        allSlots().first { $0.webView === webView }
+    }
+
+    private func notesForSection(_ sec: Int) -> [BookNoteDto] {
+        notes.filter { Int($0.sectionIndex) == sec }
+    }
+
+    private func configForSection(_ sec: Int) -> String {
+        patchBridgeConfigChapterFlags(
+            baseJson: configJson,
+            hasPrev: sec > 0,
+            hasNext: sec + 1 < totalSections
+        )
+    }
+
+    private func containerWidth() -> CGFloat {
+        max(1, containerView?.bounds.width ?? 0)
+    }
+
+    func handleContainerLayout(sizeChanged: Bool) {
+        guard !destroyed, let container = containerView, activeSlot != nil else { return }
+        if sizeChanged {
+            if isAnimatingTransition {
+                finishTransitionImmediately()
+            } else if isDraggingBoundary {
+                isDraggingBoundary = false
+                setIdleLayout()
+            }
+        }
+        if !isAnimatingTransition && !isDraggingBoundary {
+            let b = container.bounds
+            for slot in allSlots() {
+                #if os(iOS)
+                slot.webView.transform = .identity
+                slot.webView.frame = b
+                #else
+                slot.webView.frame = b
+                #endif
+            }
+        }
+    }
+
+    func syncFromSwiftUI(
         bookId: String,
         bookTitle: String,
+        format: String,
+        sectionIndex: Int,
+        epubSpine: [String],
+        totalSections: Int,
         chineseMode: String,
+        contentRevision: Int,
         paletteBgHex: String,
         paletteFgHex: String,
-        chapterUrlString: String,
         bridgeConfigJson: String,
         notes: [BookNoteDto],
         pendingAnchor: String?,
         pendingSearchQuery: String?,
         activeTtsText: String?,
         ttsAutoFollow: Bool,
+        hasTextSelection: Bool,
+        isHorizontalPaginated: Bool,
+        animatePageTurn: Bool,
         onTap: @escaping (Float, Float) -> Void,
         onChapterBoundary: @escaping (Int) -> Void,
+        onSeamlessChapterTransition: @escaping (Int, Int, Int, Double, String) -> Void,
         onPositionChanged: @escaping (Int, Int, Double, String) -> Void,
         onSelectionChanged: @escaping (Bool, Float, Float, Float) -> Void,
         onHighlightTap: @escaping (String) -> Void,
@@ -554,21 +930,33 @@ final class ReflowWebCoordinator: NSObject, WKNavigationDelegate, WKScriptMessag
         onAnchorApplied: @escaping () -> Void,
         onSearchHighlightApplied: @escaping () -> Void
     ) {
-        schemeHandler.bookId = bookId
-        schemeHandler.bookTitle = bookTitle
-        schemeHandler.chineseMode = chineseMode
-        schemeHandler.paletteBgHex = paletteBgHex
-        schemeHandler.paletteFgHex = paletteFgHex
+        guard !destroyed, activeSlot != nil else { return }
 
-        latestConfigJson = bridgeConfigJson
-        lastNotes = notes
-        latestNotesJson = controller.encodeNotesJson(notes)
-        lastPendingAnchor = pendingAnchor
-        lastPendingSearch = pendingSearchQuery
-        lastTtsSnippet = activeTtsText
-        lastTtsAutoFollow = ttsAutoFollow
+        let wasPaginated = self.isHorizontalPaginated
+        let bgChanged = self.bgHex != paletteBgHex
+
+        self.bookId = bookId
+        self.bookTitle = bookTitle
+        self.format = format
+        self.epubSpine = epubSpine
+        self.totalSections = max(1, totalSections)
+        self.chineseMode = chineseMode
+        self.contentRevision = contentRevision
+        self.bgHex = paletteBgHex
+        self.fgHex = paletteFgHex
+        self.configJson = bridgeConfigJson
+        self.notes = notes
+        self.pendingAnchor = pendingAnchor
+        self.pendingSearchQuery = pendingSearchQuery
+        self.activeTtsText = activeTtsText
+        self.ttsAutoFollow = ttsAutoFollow
+        self.hasTextSelection = hasTextSelection
+        self.isHorizontalPaginated = isHorizontalPaginated
+        self.animatePageTurn = animatePageTurn
+
         self.onTap = onTap
         self.onChapterBoundary = onChapterBoundary
+        self.onSeamlessChapterTransition = onSeamlessChapterTransition
         self.onPositionChanged = onPositionChanged
         self.onSelectionChanged = onSelectionChanged
         self.onHighlightTap = onHighlightTap
@@ -578,136 +966,850 @@ final class ReflowWebCoordinator: NSObject, WKNavigationDelegate, WKScriptMessag
         self.onAnchorApplied = onAnchorApplied
         self.onSearchHighlightApplied = onSearchHighlightApplied
 
-        if lastLoadedUrl != chapterUrlString, let url = URL(string: chapterUrlString) {
-            lastLoadedUrl = chapterUrlString
-            controller.bridgeReady = false
-            lastAppliedConfig = nil
-            lastRenderedNotesJson = nil
-            lastDispatchedAnchor = nil
-            lastDispatchedSearch = nil
-            wv.load(URLRequest(url: url))
-            return
+        schemeHandler.bookId = bookId
+        schemeHandler.bookTitle = bookTitle
+        schemeHandler.chineseMode = chineseMode
+        schemeHandler.paletteBgHex = paletteBgHex
+        schemeHandler.paletteFgHex = paletteFgHex
+
+        if bgChanged {
+            applyThemeBackground(hex: paletteBgHex)
+        }
+        for slot in allSlots() {
+            #if os(iOS)
+            slot.webView.scrollView.isScrollEnabled = !isHorizontalPaginated
+            #else
+            slot.webView.isPaginated = isHorizontalPaginated
+            #endif
         }
 
-        guard controller.bridgeReady else { return }
+        let targetUrl = buildAppleChapterUrl(
+            bookId: bookId,
+            format: format,
+            sectionIndex: sectionIndex,
+            epubSpine: epubSpine,
+            totalSections: self.totalSections,
+            chineseMode: chineseMode,
+            contentRevision: contentRevision
+        )
 
-        if lastAppliedConfig != bridgeConfigJson {
-            lastAppliedConfig = bridgeConfigJson
-            controller.applySettingsJson(bridgeConfigJson)
-        }
-        if lastRenderedNotesJson != latestNotesJson {
-            lastRenderedNotesJson = latestNotesJson
-            controller.renderHighlights(notes)
-        }
+        if let targetUrl, activeSlot.sectionIndex != sectionIndex || activeSlot.loadedUrl != targetUrl {
+            cancelTransitionOnly()
+            let canPromoteNext = isHorizontalPaginated
+                && nextSlot.sectionIndex == sectionIndex
+                && nextSlot.loadedUrl == targetUrl
+                && nextSlot.isReady
+                && (pendingAnchor == nil || pendingAnchor == "" || pendingAnchor == "char:0")
+                && (pendingSearchQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            let canPromotePrev = isHorizontalPaginated
+                && prevSlot.sectionIndex == sectionIndex
+                && prevSlot.loadedUrl == targetUrl
+                && prevSlot.isReady
+                && pendingAnchor == "__LAST__"
+                && (pendingSearchQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
 
-        if let q = pendingSearchQuery, !q.isEmpty {
-            let key = "\(q)|\(pendingAnchor ?? "")"
-            if lastDispatchedSearch != key {
-                lastDispatchedSearch = key
-                let near: Int = {
-                    if let a = pendingAnchor, a.hasPrefix("char:"), let n = Int(a.dropFirst(5)) { return n }
-                    return -1
-                }()
-                controller.scrollToSearchQuery(q, nearOffset: near)
-                DispatchQueue.main.async {
-                    onSearchHighlightApplied()
-                    onAnchorApplied()
-                }
+            if canPromoteNext {
+                promoteSlotFromExternal(1)
+            } else if canPromotePrev {
+                promoteSlotFromExternal(-1)
+            } else {
+                activeSlot.initialAnchor = (pendingAnchor?.isEmpty == false) ? pendingAnchor! : "char:0"
+                lastDispatchedAnchor = nil
+                lastDispatchedSearch = nil
+                loadSlot(activeSlot, sectionIndex: sectionIndex, urlString: targetUrl, isActive: true)
+                setIdleLayout()
             }
-        } else if let anchor = pendingAnchor, !anchor.isEmpty {
-            if lastDispatchedAnchor != anchor {
-                lastDispatchedAnchor = anchor
-                controller.goToAnchor(anchor)
-                DispatchQueue.main.async {
-                    onAnchorApplied()
-                }
+        }
+
+        // Propagate updated view settings & section notes to all ready slots.
+        for slot in allSlots() where slot.isReady && slot.sectionIndex >= 0 {
+            let slotConfig = configForSection(slot.sectionIndex)
+            if slot.appliedConfig != slotConfig {
+                slot.appliedConfig = slotConfig
+                controller.applySettingsJsonOn(slot.webView, configJson: slotConfig)
             }
-        } else {
-            lastDispatchedAnchor = nil
-            lastDispatchedSearch = nil
+            let slotNotes = notesForSection(slot.sectionIndex)
+            let notesJson = controller.encodeNotesJson(slotNotes)
+            if slot.appliedNotesJson != notesJson {
+                slot.appliedNotesJson = notesJson
+                controller.renderHighlightsOn(slot.webView, notes: slotNotes)
+            }
+        }
+
+        // Handle same-chapter anchor / search jumps when activeSlot is already ready.
+        if activeSlot.isReady {
+            if let q = pendingSearchQuery, !q.isEmpty {
+                let key = "\(q)|\(pendingAnchor ?? "")"
+                if lastDispatchedSearch != key {
+                    lastDispatchedSearch = key
+                    let near: Int = {
+                        if let a = pendingAnchor, a.hasPrefix("char:"), let n = Int(a.dropFirst(5)) { return n }
+                        return -1
+                    }()
+                    controller.scrollToSearchQuery(q, nearOffset: near)
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onSearchHighlightApplied()
+                        self?.onAnchorApplied()
+                    }
+                }
+            } else if let anchor = pendingAnchor, !anchor.isEmpty {
+                if lastDispatchedAnchor != anchor {
+                    lastDispatchedAnchor = anchor
+                    controller.goToAnchor(anchor)
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onAnchorApplied()
+                    }
+                }
+            } else {
+                lastDispatchedAnchor = nil
+                lastDispatchedSearch = nil
+            }
+        }
+
+        if !isHorizontalPaginated {
+            if wasPaginated {
+                cancelTransitionOnly()
+                setIdleLayout()
+            }
+            unloadSlot(prevSlot)
+            unloadSlot(nextSlot)
+        } else if activeSlot.isReady {
+            ensureAdjacentPreloaded()
         }
     }
 
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let dict = message.body as? [String: Any],
+    private func applyThemeBackground(hex: String) {
+        #if os(iOS)
+        let color = platformThemeColor(hex: hex)
+        containerView?.backgroundColor = color
+        for slot in allSlots() {
+            slot.webView.backgroundColor = color
+            slot.webView.scrollView.backgroundColor = color
+        }
+        #else
+        let cg = platformThemeColor(hex: hex).cgColor
+        containerView?.layer?.backgroundColor = cg
+        for slot in allSlots() {
+            slot.webView.layer?.backgroundColor = cg
+        }
+        #endif
+    }
+
+    private func loadSlot(_ slot: WebViewSlot, sectionIndex: Int, urlString: String, isActive: Bool) {
+        guard let url = URL(string: urlString) else { return }
+        slot.sectionIndex = sectionIndex
+        slot.loadedUrl = urlString
+        slot.isReady = false
+        slot.pageCur = 1
+        slot.pageTotal = 1
+        slot.fraction = 0.0
+        slot.locator = slot.initialAnchor == "__LAST__" ? "__LAST__" : "char:0"
+        slot.appliedConfig = ""
+        slot.appliedNotesJson = ""
+        if isActive {
+            controller.bridgeReady = false
+        }
+        slot.webView.load(URLRequest(url: url))
+    }
+
+    private func unloadSlot(_ slot: WebViewSlot) {
+        guard !slot.loadedUrl.isEmpty || slot.sectionIndex >= 0 else { return }
+        slot.sectionIndex = -1
+        slot.loadedUrl = ""
+        slot.isReady = false
+        slot.appliedConfig = ""
+        slot.appliedNotesJson = ""
+        if let blank = URL(string: "about:blank") {
+            slot.webView.load(URLRequest(url: blank))
+        }
+    }
+
+    private func scheduleAdjacentPreload() {
+        guard !preloadScheduled else { return }
+        preloadScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.preloadScheduled = false
+            if !self.destroyed && self.isHorizontalPaginated && self.activeSlot.isReady {
+                self.ensureAdjacentPreloaded()
+            }
+        }
+    }
+
+    private func ensureAdjacentPreloaded() {
+        guard !destroyed, isHorizontalPaginated, activeSlot.sectionIndex >= 0 else { return }
+
+        let nextSec = activeSlot.sectionIndex + 1
+        if let nextUrl = buildAppleChapterUrl(
+            bookId: bookId,
+            format: format,
+            sectionIndex: nextSec,
+            epubSpine: epubSpine,
+            totalSections: totalSections,
+            chineseMode: chineseMode,
+            contentRevision: contentRevision
+        ) {
+            if nextSlot.sectionIndex != nextSec || nextSlot.loadedUrl != nextUrl {
+                nextSlot.initialAnchor = "char:0"
+                loadSlot(nextSlot, sectionIndex: nextSec, urlString: nextUrl, isActive: false)
+            }
+        } else {
+            unloadSlot(nextSlot)
+        }
+
+        let prevSec = activeSlot.sectionIndex - 1
+        if let prevUrl = buildAppleChapterUrl(
+            bookId: bookId,
+            format: format,
+            sectionIndex: prevSec,
+            epubSpine: epubSpine,
+            totalSections: totalSections,
+            chineseMode: chineseMode,
+            contentRevision: contentRevision
+        ) {
+            if prevSlot.sectionIndex != prevSec || prevSlot.loadedUrl != prevUrl {
+                prevSlot.initialAnchor = "__LAST__"
+                loadSlot(prevSlot, sectionIndex: prevSec, urlString: prevUrl, isActive: false)
+            }
+        } else {
+            unloadSlot(prevSlot)
+        }
+    }
+
+    // MARK: - Slot Layout & Transitions
+
+    private func bringSlotToFront(_ slot: WebViewSlot) {
+        guard let container = containerView else { return }
+        #if os(iOS)
+        container.bringSubviewToFront(slot.webView)
+        #else
+        if slot.webView.superview === container {
+            container.addSubview(slot.webView, positioned: .above, relativeTo: nil)
+        }
+        #endif
+    }
+
+    private func setSlotTranslation(_ slot: WebViewSlot, tx: CGFloat) {
+        #if os(iOS)
+        slot.webView.transform = tx == 0 ? .identity : CGAffineTransform(translationX: tx, y: 0)
+        #else
+        let b = containerView?.bounds ?? slot.webView.bounds
+        slot.webView.frame = CGRect(x: tx, y: 0, width: b.width, height: b.height)
+        #endif
+    }
+
+    private func setIdleLayout() {
+        currentTransitionTx = 0
+        let b = containerView?.bounds ?? .zero
+        for slot in allSlots() {
+            #if os(iOS)
+            slot.webView.transform = .identity
+            slot.webView.frame = b
+            slot.webView.isUserInteractionEnabled = (slot === activeSlot)
+            slot.webView.accessibilityElementsHidden = (slot !== activeSlot)
+            #else
+            slot.webView.frame = b
+            #endif
+        }
+        bringSlotToFront(activeSlot)
+    }
+
+    private func prepareTransitionStack(dir: Int) {
+        let adj = dir > 0 ? nextSlot! : prevSlot!
+        let other = dir > 0 ? prevSlot! : nextSlot!
+        let targetSec = activeSlot.sectionIndex + dir
+        if let targetUrl = buildAppleChapterUrl(
+            bookId: bookId,
+            format: format,
+            sectionIndex: targetSec,
+            epubSpine: epubSpine,
+            totalSections: totalSections,
+            chineseMode: chineseMode,
+            contentRevision: contentRevision
+        ), adj.sectionIndex != targetSec || adj.loadedUrl != targetUrl {
+            adj.initialAnchor = dir < 0 ? "__LAST__" : "char:0"
+            loadSlot(adj, sectionIndex: targetSec, urlString: targetUrl, isActive: false)
+        }
+        setSlotTranslation(other, tx: 0)
+        bringSlotToFront(adj)
+        bringSlotToFront(activeSlot)
+    }
+
+    private func updateTransitionTranslations(dir: Int, tx: CGFloat) {
+        let w = containerWidth()
+        currentTransitionTx = tx
+        setSlotTranslation(activeSlot, tx: tx)
+        let adj = dir > 0 ? nextSlot! : prevSlot!
+        setSlotTranslation(adj, tx: (dir > 0 ? w : -w) + tx)
+    }
+
+    private func stopAnimationTimer() {
+        isAnimatingTransition = false
+        #if os(iOS)
+        displayLink?.invalidate()
+        displayLink = nil
+        displayLinkProxy = nil
+        #else
+        animationTimer?.invalidate()
+        animationTimer = nil
+        #endif
+    }
+
+    private func cancelTransitionOnly() {
+        stopAnimationTimer()
+        isDraggingBoundary = false
+        currentTransitionTx = 0
+    }
+
+    private func finishTransitionImmediately() {
+        guard isAnimatingTransition else { return }
+        let dir = animDir
+        let committed = animCommitted
+        stopAnimationTimer()
+        if committed {
+            commitSlotSwap(dir: dir)
+        } else {
+            setIdleLayout()
+        }
+    }
+
+    func requestPageTurn(_ dir: Int) -> Bool {
+        guard !destroyed, isHorizontalPaginated, activeSlot != nil, activeSlot.isReady else { return false }
+        if isAnimatingTransition {
+            finishTransitionImmediately()
+        }
+        let atBoundary = dir > 0
+            ? (activeSlot.pageCur >= activeSlot.pageTotal)
+            : (activeSlot.pageCur <= 1)
+        guard atBoundary else { return false }
+        let targetSec = activeSlot.sectionIndex + dir
+        if targetSec < 0 || targetSec >= totalSections {
+            onChapterBoundary(dir)
+            return true
+        }
+        animateTurnToAdjacent(dir: dir)
+        return true
+    }
+
+    private func animateTurnToAdjacent(dir: Int) {
+        let targetSec = activeSlot.sectionIndex + dir
+        if targetSec < 0 || targetSec >= totalSections {
+            onChapterBoundary(dir)
+            return
+        }
+        if isAnimatingTransition {
+            finishTransitionImmediately()
+        }
+        let w = containerView?.bounds.width ?? 0
+        if !animatePageTurn || w <= 0 {
+            prepareTransitionStack(dir: dir)
+            commitSlotSwap(dir: dir)
+            return
+        }
+        prepareTransitionStack(dir: dir)
+        updateTransitionTranslations(dir: dir, tx: 0)
+        animateSettleTransition(dir: dir, committed: true, fromTx: 0, isTap: true)
+    }
+
+    private func animateSettleTransition(dir: Int, committed: Bool, fromTx: CGFloat, isTap: Bool) {
+        cancelTransitionOnly()
+        let w = containerWidth()
+        let toTx: CGFloat = committed ? (-CGFloat(dir) * w) : 0
+        let remainingFrac = min(1.0, Double(abs(toTx - fromTx) / w))
+        let dur = computePageTurnDurationSec(
+            widthPt: Double(w),
+            remainingFraction: remainingFrac,
+            isTap: isTap
+        )
+        if abs(toTx - fromTx) <= 1.0 || dur <= 0 {
+            if committed {
+                commitSlotSwap(dir: dir)
+            } else {
+                setIdleLayout()
+            }
+            return
+        }
+
+        isAnimatingTransition = true
+        animDir = dir
+        animCommitted = committed
+        animFromTx = fromTx
+        animToTx = toTx
+        animStartTime = CACurrentMediaTime()
+        animDuration = dur
+
+        #if os(iOS)
+        let proxy = DisplayLinkProxy(owner: self)
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLinkProxy = proxy
+        displayLink = link
+        #else
+        let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
+            guard let coordinator = self else { return }
+            Task { @MainActor in
+                coordinator.stepTransitionAnimation()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        animationTimer = timer
+        #endif
+    }
+
+    func stepTransitionAnimation() {
+        guard !destroyed, isAnimatingTransition else {
+            stopAnimationTimer()
+            return
+        }
+        let elapsed = CACurrentMediaTime() - animStartTime
+        let t = min(1.0, max(0.0, elapsed / max(0.001, animDuration)))
+        let eased = 1.0 - pow(1.0 - t, 3.5)
+        let tx = animFromTx + (animToTx - animFromTx) * CGFloat(eased)
+        updateTransitionTranslations(dir: animDir, tx: tx)
+
+        if t >= 1.0 {
+            let dir = animDir
+            let committed = animCommitted
+            stopAnimationTimer()
+            if committed {
+                commitSlotSwap(dir: dir)
+            } else {
+                setIdleLayout()
+            }
+        }
+    }
+
+    private func rotateSlots(dir: Int) {
+        let oldPrev = prevSlot!
+        let oldActive = activeSlot!
+        let oldNext = nextSlot!
+
+        if dir > 0 {
+            prevSlot = oldActive
+            activeSlot = oldNext
+            nextSlot = oldPrev
+
+            oldActive.initialAnchor = "__LAST__"
+            oldActive.pageCur = oldActive.pageTotal
+            oldActive.fraction = oldActive.pageTotal <= 1 ? 0.0 : 1.0
+            if oldActive.isReady {
+                controller.evalOn(
+                    oldActive.webView,
+                    "window.ReaderBridge && window.ReaderBridge.prepareForBackgroundSlot(true)"
+                )
+            }
+        } else {
+            nextSlot = oldActive
+            activeSlot = oldPrev
+            prevSlot = oldNext
+
+            oldActive.initialAnchor = "char:0"
+            oldActive.pageCur = 1
+            oldActive.fraction = 0.0
+            if oldActive.isReady {
+                controller.evalOn(
+                    oldActive.webView,
+                    "window.ReaderBridge && window.ReaderBridge.prepareForBackgroundSlot(false)"
+                )
+            }
+        }
+
+        if activeSlot.isReady {
+            controller.evalOn(
+                activeSlot.webView,
+                "window.ReaderBridge && window.ReaderBridge.setPinnedToLast(false)"
+            )
+        }
+
+        setIdleLayout()
+        controller.attach(activeSlot.webView)
+        controller.bridgeReady = activeSlot.isReady
+        if activeSlot.isReady {
+            controller.bridgeReadyTick &+= 1
+        }
+    }
+
+    private func commitSlotSwap(dir: Int) {
+        rotateSlots(dir: dir)
+        let promoted = activeSlot!
+        onSeamlessChapterTransition(
+            promoted.sectionIndex,
+            promoted.pageCur,
+            promoted.pageTotal,
+            promoted.fraction,
+            promoted.locator
+        )
+        if promoted.isReady {
+            scheduleAdjacentPreload()
+        }
+    }
+
+    private func promoteSlotFromExternal(_ dir: Int) {
+        rotateSlots(dir: dir)
+        let promoted = activeSlot!
+        let shouldClearAnchor = !(pendingAnchor?.isEmpty ?? true)
+        let shouldClearSearch = !(pendingSearchQuery?.isEmpty ?? true)
+        pendingAnchor = nil
+        pendingSearchQuery = nil
+        lastDispatchedAnchor = nil
+        lastDispatchedSearch = nil
+        let cur = promoted.pageCur
+        let tot = promoted.pageTotal
+        let frac = promoted.fraction
+        let loc = promoted.locator
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.destroyed else { return }
+            if shouldClearAnchor { self.onAnchorApplied() }
+            if shouldClearSearch { self.onSearchHighlightApplied() }
+            self.onPositionChanged(cur, tot, frac, loc)
+        }
+        scheduleAdjacentPreload()
+    }
+
+    // MARK: - iOS Boundary Pan Gesture
+
+    #if os(iOS)
+    func canBeginIosBoundaryPan(_ pan: UIPanGestureRecognizer, in view: UIView) -> Bool {
+        guard !destroyed,
+              isHorizontalPaginated,
+              animatePageTurn,
+              !hasTextSelection,
+              activeSlot != nil,
+              activeSlot.isReady,
+              view.bounds.width > 0
+        else { return false }
+
+        let t = pan.translation(in: view)
+        let v = pan.velocity(in: view)
+        let dx = abs(t.x) >= 1 ? t.x : v.x
+        let dy = abs(t.x) >= 1 ? t.y : v.y
+        guard abs(dx) > 0.5, abs(dx) > abs(dy) * 1.15 else { return false }
+
+        let dir = dx < 0 ? 1 : -1
+        let atBoundary = dir > 0
+            ? (activeSlot.pageCur >= activeSlot.pageTotal)
+            : (activeSlot.pageCur <= 1)
+        let hasAdjacent = dir > 0
+            ? (activeSlot.sectionIndex + 1 < totalSections)
+            : (activeSlot.sectionIndex > 0)
+        return atBoundary && hasAdjacent
+    }
+
+    func handleIosBoundaryPan(_ pan: UIPanGestureRecognizer, in view: UIView) {
+        guard !destroyed, activeSlot != nil else { return }
+        let w = max(1, view.bounds.width)
+        let txRaw = pan.translation(in: view).x
+        let velPtPerMs = Double(pan.velocity(in: view).x) / 1000.0
+
+        switch pan.state {
+        case .began:
+            if isAnimatingTransition {
+                finishTransitionImmediately()
+            }
+            let dir = (txRaw == 0 ? pan.velocity(in: view).x : txRaw) < 0 ? 1 : -1
+            let atBoundary = dir > 0
+                ? (activeSlot.pageCur >= activeSlot.pageTotal)
+                : (activeSlot.pageCur <= 1)
+            let hasAdjacent = dir > 0
+                ? (activeSlot.sectionIndex + 1 < totalSections)
+                : (activeSlot.sectionIndex > 0)
+            guard atBoundary && hasAdjacent else { return }
+
+            controller.evalOn(activeSlot.webView, "window.ReaderBridge && window.ReaderBridge.recoverInputState()")
+            isDraggingBoundary = true
+            dragDir = dir
+            dragStartTime = CACurrentMediaTime()
+            prepareTransitionStack(dir: dir)
+            pan.setTranslation(.zero, in: view)
+            updateTransitionTranslations(dir: dir, tx: 0)
+
+        case .changed:
+            guard isDraggingBoundary else { return }
+            applyInteractiveCrossChapterDrag(rawDx: txRaw, width: w)
+
+        case .ended:
+            guard isDraggingBoundary else { return }
+            let dir = dragDir
+            let tx = currentTransitionTx
+            let durationMs = max(1.0, (CACurrentMediaTime() - dragStartTime) * 1000.0)
+            isDraggingBoundary = false
+            let validDirection = (dir > 0 && tx < 0) || (dir < 0 && tx > 0)
+            let committed = validDirection && shouldCommitHorizontalPageTurn(
+                dir: dir,
+                totalDxPt: Double(txRaw),
+                velocityPtPerMs: velPtPerMs,
+                widthPt: Double(w),
+                durationMs: durationMs
+            )
+            animateSettleTransition(dir: dir, committed: committed, fromTx: tx, isTap: false)
+
+        case .cancelled, .failed:
+            guard isDraggingBoundary else { return }
+            let dir = dragDir
+            let tx = currentTransitionTx
+            isDraggingBoundary = false
+            animateSettleTransition(dir: dir, committed: false, fromTx: tx, isTap: false)
+
+        default:
+            break
+        }
+    }
+    #endif
+
+    // MARK: - macOS Trackpad Cross-Chapter Drag
+
+    #if os(macOS)
+    func handleMacHorizontalTrackpadDrag(accumX: CGFloat, velocityX: CGFloat, timestamp: TimeInterval) -> Bool {
+        guard !destroyed, isHorizontalPaginated, animatePageTurn, activeSlot != nil, activeSlot.isReady else {
+            return false
+        }
+        let w = containerWidth()
+        if !isDraggingBoundary {
+            guard abs(accumX) >= 4 else { return false }
+            let dir = accumX < 0 ? 1 : -1
+            let atBoundary = dir > 0
+                ? (activeSlot.pageCur >= activeSlot.pageTotal)
+                : (activeSlot.pageCur <= 1)
+            let hasAdjacent = dir > 0
+                ? (activeSlot.sectionIndex + 1 < totalSections)
+                : (activeSlot.sectionIndex > 0)
+            guard atBoundary && hasAdjacent else { return false }
+
+            if isAnimatingTransition {
+                finishTransitionImmediately()
+            }
+            if hasTextSelection {
+                controller.evalOn(activeSlot.webView, "window.ReaderBridge && window.ReaderBridge.clearSelection()")
+            }
+            isDraggingBoundary = true
+            dragDir = dir
+            dragStartTime = timestamp
+            prepareTransitionStack(dir: dir)
+        }
+        applyInteractiveCrossChapterDrag(rawDx: accumX, width: w)
+        return true
+    }
+
+    func handleMacHorizontalTrackpadEnd(accumX: CGFloat, velocityX: CGFloat, cancelled: Bool, timestamp: TimeInterval) {
+        guard isDraggingBoundary else { return }
+        let dir = dragDir
+        let tx = currentTransitionTx
+        let w = containerWidth()
+        let durationMs = max(1.0, (timestamp - dragStartTime) * 1000.0)
+        isDraggingBoundary = false
+        if cancelled {
+            animateSettleTransition(dir: dir, committed: false, fromTx: tx, isTap: false)
+            return
+        }
+        let validDirection = (dir > 0 && tx < 0) || (dir < 0 && tx > 0)
+        let committed = validDirection && shouldCommitHorizontalPageTurn(
+            dir: dir,
+            totalDxPt: Double(accumX),
+            velocityPtPerMs: Double(velocityX),
+            widthPt: Double(w),
+            durationMs: durationMs
+        )
+        animateSettleTransition(dir: dir, committed: committed, fromTx: tx, isTap: false)
+    }
+    #endif
+
+    private func applyInteractiveCrossChapterDrag(rawDx: CGFloat, width w: CGFloat) {
+        let isSinglePageChapter = activeSlot.pageTotal <= 1
+        let canCrossNext = activeSlot.sectionIndex + 1 < totalSections
+        let canCrossPrev = activeSlot.sectionIndex > 0
+
+        if isSinglePageChapter && rawDx != 0 {
+            let desiredDir = rawDx < 0 ? 1 : -1
+            let canCrossDesired = desiredDir > 0 ? canCrossNext : canCrossPrev
+            if desiredDir != dragDir && canCrossDesired {
+                let oldAdj = dragDir > 0 ? nextSlot! : prevSlot!
+                setSlotTranslation(oldAdj, tx: 0)
+                dragDir = desiredDir
+                prepareTransitionStack(dir: dragDir)
+            }
+            let tx: CGFloat
+            if rawDx < 0 {
+                tx = canCrossNext ? max(-w, min(0, rawDx)) : CGFloat(tanh(Double(rawDx) / 140.0) * 64.0)
+            } else {
+                tx = canCrossPrev ? max(0, min(w, rawDx)) : CGFloat(tanh(Double(rawDx) / 140.0) * 64.0)
+            }
+            if (dragDir > 0 && tx <= 0) || (dragDir < 0 && tx >= 0) {
+                updateTransitionTranslations(dir: dragDir, tx: tx)
+            } else {
+                currentTransitionTx = tx
+                setSlotTranslation(activeSlot, tx: tx)
+                let adj = dragDir > 0 ? nextSlot! : prevSlot!
+                setSlotTranslation(adj, tx: dragDir > 0 ? w : -w)
+            }
+        } else {
+            let tx: CGFloat = dragDir > 0
+                ? max(-w, min(0, rawDx))
+                : max(0, min(w, rawDx))
+            updateTransitionTranslations(dir: dragDir, tx: tx)
+        }
+    }
+
+    // MARK: - JS Bridge Callbacks & WKNavigationDelegate
+
+    fileprivate func handleScriptMessage(from slot: WebViewSlot, message: WKScriptMessage) {
+        guard !destroyed,
+              let dict = message.body as? [String: Any],
               let fn = dict["fn"] as? String
         else { return }
         let args = dict["args"] as? [Any] ?? []
 
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            switch fn {
-            case "onTouchHeartbeat":
-                break
-            case "onBridgeReady":
-                let cfg = self.latestConfigJson
-                let notes = self.lastNotes
-                let notesJson = self.latestNotesJson
-                self.lastAppliedConfig = cfg
-                self.lastRenderedNotesJson = notesJson
-                self.lastDispatchedAnchor = self.lastPendingAnchor
-                self.lastDispatchedSearch = self.lastPendingSearch
-                self.controller.initChapter(
-                    configJson: cfg,
-                    notes: notes,
-                    anchor: self.lastPendingAnchor,
-                    searchQuery: self.lastPendingSearch,
-                    ttsSnippet: self.lastTtsSnippet,
-                    ttsAutoFollow: self.lastTtsAutoFollow
-                )
-                self.controller.bridgeReady = true
-                self.controller.bridgeReadyTick &+= 1
-                self.onBridgeReady()
-                self.onAnchorApplied()
-                self.onSearchHighlightApplied()
-            case "onTap":
-                let nx = (args.first as? NSNumber)?.floatValue ?? 0.5
-                let ny = (args.dropFirst().first as? NSNumber)?.floatValue ?? 0.5
-                self.onTap(nx, ny)
-            case "onChapterBoundary":
-                let dir = (args.first as? NSNumber)?.intValue ?? 1
-                self.onChapterBoundary(dir)
-            case "onPositionChanged":
-                let cur = (args.count > 0 ? (args[0] as? NSNumber)?.intValue : nil) ?? 1
-                let tot = (args.count > 1 ? (args[1] as? NSNumber)?.intValue : nil) ?? 1
-                let frac = (args.count > 2 ? (args[2] as? NSNumber)?.doubleValue : nil) ?? 0.0
-                let loc = (args.count > 3 ? args[3] as? String : nil) ?? "char:0"
-                self.onPositionChanged(cur, tot, frac, loc)
-            case "onSelectionChanged":
-                let hasSel = (args.count > 0 ? (args[0] as? NSNumber)?.boolValue : nil) ?? false
-                let nx = (args.count > 1 ? (args[1] as? NSNumber)?.floatValue : nil) ?? 0.5
-                let top = (args.count > 2 ? (args[2] as? NSNumber)?.floatValue : nil) ?? 0.0
-                let bot = (args.count > 3 ? (args[3] as? NSNumber)?.floatValue : nil) ?? 0.0
-                self.onSelectionChanged(hasSel, nx, top, bot)
-            case "onHighlightTap":
-                if let noteId = args.first as? String {
-                    self.onHighlightTap(noteId)
-                }
-            case "onImageTap":
-                if let src = args.first as? String {
-                    self.onImageTap(src)
-                }
-            case "onFootnoteTap":
-                let label = (args.count > 0 ? args[0] as? String : nil) ?? ""
-                let body = (args.count > 1 ? args[1] as? String : nil) ?? ""
-                let nx = (args.count > 2 ? (args[2] as? NSNumber)?.floatValue : nil) ?? 0.5
-                let top = (args.count > 3 ? (args[3] as? NSNumber)?.floatValue : nil) ?? 0.45
-                let bot = (args.count > 4 ? (args[4] as? NSNumber)?.floatValue : nil) ?? 0.5
-                self.onFootnoteTap(label, body, nx, top, bot)
-            case "onInternalLink":
-                if let href = args.first as? String {
-                    self.onInternalLink(href)
-                }
-            default:
-                break
+        switch fn {
+        case "onTouchHeartbeat":
+            break
+        case "onBridgeReady":
+            handleSlotBridgeReady(slot)
+        case "onTap":
+            guard slot === activeSlot else { return }
+            let nx = (args.first as? NSNumber)?.floatValue ?? 0.5
+            let ny = (args.dropFirst().first as? NSNumber)?.floatValue ?? 0.5
+            onTap(nx, ny)
+        case "onChapterBoundary":
+            guard slot === activeSlot else { return }
+            let dir = (args.first as? NSNumber)?.intValue ?? 1
+            handleActiveChapterBoundary(dir)
+        case "onPositionChanged":
+            let cur = (args.count > 0 ? (args[0] as? NSNumber)?.intValue : nil) ?? 1
+            let tot = (args.count > 1 ? (args[1] as? NSNumber)?.intValue : nil) ?? 1
+            let frac = (args.count > 2 ? (args[2] as? NSNumber)?.doubleValue : nil) ?? 0.0
+            let loc = (args.count > 3 ? args[3] as? String : nil) ?? "char:0"
+            handleSlotPositionChanged(slot, pageCur: cur, pageTotal: tot, fraction: frac, locator: loc)
+        case "onSelectionChanged":
+            guard slot === activeSlot else { return }
+            let hasSel = (args.count > 0 ? (args[0] as? NSNumber)?.boolValue : nil) ?? false
+            let nx = (args.count > 1 ? (args[1] as? NSNumber)?.floatValue : nil) ?? 0.5
+            let top = (args.count > 2 ? (args[2] as? NSNumber)?.floatValue : nil) ?? 0.0
+            let bot = (args.count > 3 ? (args[3] as? NSNumber)?.floatValue : nil) ?? 0.0
+            onSelectionChanged(hasSel, nx, top, bot)
+        case "onHighlightTap":
+            guard slot === activeSlot else { return }
+            if let noteId = args.first as? String {
+                onHighlightTap(noteId)
             }
+        case "onImageTap":
+            guard slot === activeSlot else { return }
+            if let src = args.first as? String {
+                onImageTap(src)
+            }
+        case "onFootnoteTap":
+            guard slot === activeSlot else { return }
+            let label = (args.count > 0 ? args[0] as? String : nil) ?? ""
+            let body = (args.count > 1 ? args[1] as? String : nil) ?? ""
+            let nx = (args.count > 2 ? (args[2] as? NSNumber)?.floatValue : nil) ?? 0.5
+            let top = (args.count > 3 ? (args[3] as? NSNumber)?.floatValue : nil) ?? 0.45
+            let bot = (args.count > 4 ? (args[4] as? NSNumber)?.floatValue : nil) ?? 0.5
+            onFootnoteTap(label, body, nx, top, bot)
+        case "onInternalLink":
+            guard slot === activeSlot else { return }
+            if let href = args.first as? String {
+                onInternalLink(href)
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleSlotBridgeReady(_ slot: WebViewSlot) {
+        guard !destroyed, !slot.loadedUrl.isEmpty, slot.sectionIndex >= 0 else { return }
+        let slotConfig = configForSection(slot.sectionIndex)
+        let slotNotes = notesForSection(slot.sectionIndex)
+        slot.isReady = true
+        slot.appliedConfig = slotConfig
+        slot.appliedNotesJson = controller.encodeNotesJson(slotNotes)
+
+        if slot === activeSlot {
+            let anchor = (pendingAnchor?.isEmpty == false) ? pendingAnchor! : slot.initialAnchor
+            let search = pendingSearchQuery
+            lastDispatchedAnchor = pendingAnchor
+            lastDispatchedSearch = (search?.isEmpty == false) ? "\(search!)|\(pendingAnchor ?? "")" : nil
+            controller.initChapterOn(
+                slot.webView,
+                configJson: slotConfig,
+                notes: slotNotes,
+                anchor: anchor,
+                searchQuery: search,
+                ttsSnippet: activeTtsText,
+                ttsAutoFollow: ttsAutoFollow
+            )
+            controller.bridgeReady = true
+            controller.bridgeReadyTick &+= 1
+            if !(pendingAnchor?.isEmpty ?? true) {
+                pendingAnchor = nil
+                onAnchorApplied()
+            }
+            if !(pendingSearchQuery?.isEmpty ?? true) {
+                pendingSearchQuery = nil
+                onSearchHighlightApplied()
+            }
+            scheduleAdjacentPreload()
+        } else {
+            let anchor = (slot === prevSlot) ? "__LAST__" : "char:0"
+            slot.initialAnchor = anchor
+            controller.initChapterOn(
+                slot.webView,
+                configJson: slotConfig,
+                notes: slotNotes,
+                anchor: anchor,
+                searchQuery: nil,
+                ttsSnippet: nil,
+                ttsAutoFollow: false
+            )
+        }
+    }
+
+    private func handleSlotPositionChanged(
+        _ slot: WebViewSlot,
+        pageCur: Int,
+        pageTotal: Int,
+        fraction: Double,
+        locator: String
+    ) {
+        guard !destroyed else { return }
+        let safeTotal = max(1, pageTotal)
+        let safeCur = min(max(1, pageCur), safeTotal)
+        slot.pageCur = safeCur
+        slot.pageTotal = safeTotal
+        slot.fraction = fraction
+        slot.locator = locator.isEmpty ? "char:0" : locator
+        if slot === activeSlot {
+            onPositionChanged(safeCur, safeTotal, fraction, slot.locator)
+        }
+    }
+
+    private func handleActiveChapterBoundary(_ dir: Int) {
+        guard !destroyed else { return }
+        let targetSec = activeSlot.sectionIndex + dir
+        if isHorizontalPaginated && targetSec >= 0 && targetSec < totalSections {
+            animateTurnToAdjacent(dir: dir)
+        } else {
+            onChapterBoundary(dir)
         }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        controller.bridgeReady = false
-        lastDispatchedAnchor = nil
-        lastDispatchedSearch = nil
+        guard !destroyed, let slot = slotForWebView(webView) else { return }
+        slot.isReady = false
+        if slot === activeSlot {
+            controller.bridgeReady = false
+            lastDispatchedAnchor = nil
+            lastDispatchedSearch = nil
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !destroyed, let slot = slotForWebView(webView), !slot.loadedUrl.isEmpty else { return }
+        let expectedUrl = slot.loadedUrl
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak slot] in
+            guard let self, let slot, !self.destroyed, !slot.isReady, slot.loadedUrl == expectedUrl else { return }
+            self.controller.evalOn(
+                slot.webView,
+                "window.ReaderBridge && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerBridge && window.webkit.messageHandlers.readerBridge.postMessage({fn:'onBridgeReady',args:[]})"
+            )
+        }
     }
 
     func webView(
@@ -715,11 +1817,31 @@ final class ReflowWebCoordinator: NSObject, WKNavigationDelegate, WKScriptMessag
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
-        if let url = navigationAction.request.url, url.host == readerLocalHost {
+        if let url = navigationAction.request.url,
+           url.host == readerLocalHost || url.absoluteString == "about:blank"
+        {
             decisionHandler(.allow)
         } else {
             decisionHandler(.cancel)
         }
+    }
+
+    func destroyAll() {
+        guard !destroyed else { return }
+        destroyed = true
+        cancelTransitionOnly()
+        controller.detachAll()
+        for slot in allSlots() {
+            slot.webView.stopLoading()
+            slot.webView.navigationDelegate = nil
+            slot.webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerBridge")
+            #if os(macOS)
+            slot.webView.pagerCoordinator = nil
+            slot.webView.webController = nil
+            #endif
+            slot.webView.removeFromSuperview()
+        }
+        containerView = nil
     }
 }
 
@@ -729,6 +1851,7 @@ struct ReflowWebView: View {
     let format: String
     let sectionIndex: Int
     let epubSpine: [String]
+    let totalSections: Int
     let contentRevision: Int
     let chineseMode: String
     let paletteBgHex: String
@@ -741,10 +1864,13 @@ struct ReflowWebView: View {
     let writingMode: String
     let activeTtsText: String?
     let ttsAutoFollow: Bool
+    let hasTextSelection: Bool
+    let animatePageTurn: Bool
     @ObservedObject var controller: ReflowWebController
 
     var onTap: (Float, Float) -> Void
     var onChapterBoundary: (Int) -> Void
+    var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Void
     var onPositionChanged: (Int, Int, Double, String) -> Void
     var onSelectionChanged: (Bool, Float, Float, Float) -> Void
     var onHighlightTap: (String) -> Void
@@ -754,38 +1880,31 @@ struct ReflowWebView: View {
     var onAnchorApplied: () -> Void
     var onSearchHighlightApplied: () -> Void
 
-    private var chapterUrlString: String {
-        let baseUrl: String
-        if format.caseInsensitiveCompare("EPUB") == .orderedSame {
-            let rawHref = (sectionIndex >= 0 && sectionIndex < epubSpine.count) ? epubSpine[sectionIndex] : ""
-            let encoded = rawHref.split(separator: "/").map {
-                String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0)
-            }.joined(separator: "/")
-            baseUrl = "\(readerLocalScheme)://\(readerLocalHost)/book/\(bookId)/epub/\(encoded)?reader_frame=1"
-        } else {
-            baseUrl = "\(readerLocalScheme)://\(readerLocalHost)/book/\(bookId)/txt/\(sectionIndex).html"
-        }
-        return "\(baseUrl)\(baseUrl.contains("?") ? "&" : "?")v=\(contentRevision)-\(chineseMode)"
-    }
-
     var body: some View {
         PlatformReflowWebViewRepresentable(
             bookId: bookId,
             bookTitle: bookTitle,
+            format: format,
+            sectionIndex: sectionIndex,
+            epubSpine: epubSpine,
+            totalSections: totalSections,
+            contentRevision: contentRevision,
             chineseMode: chineseMode,
             paletteBgHex: paletteBgHex,
             paletteFgHex: paletteFgHex,
-            chapterUrlString: chapterUrlString,
             bridgeConfigJson: bridgeConfigJson,
             notes: notes,
             pendingAnchor: pendingAnchor,
             pendingSearchQuery: pendingSearchQuery,
-            isPaginated: readingFlow == "paginated" && writingMode != "vertical-rl",
+            isHorizontalPaginated: readingFlow == "paginated" && writingMode != "vertical-rl",
+            animatePageTurn: animatePageTurn,
             activeTtsText: activeTtsText,
             ttsAutoFollow: ttsAutoFollow,
+            hasTextSelection: hasTextSelection,
             controller: controller,
             onTap: onTap,
             onChapterBoundary: onChapterBoundary,
+            onSeamlessChapterTransition: onSeamlessChapterTransition,
             onPositionChanged: onPositionChanged,
             onSelectionChanged: onSelectionChanged,
             onHighlightTap: onHighlightTap,
@@ -802,21 +1921,28 @@ struct ReflowWebView: View {
 private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
     let bookId: String
     let bookTitle: String
+    let format: String
+    let sectionIndex: Int
+    let epubSpine: [String]
+    let totalSections: Int
+    let contentRevision: Int
     let chineseMode: String
     let paletteBgHex: String
     let paletteFgHex: String
-    let chapterUrlString: String
     let bridgeConfigJson: String
     let notes: [BookNoteDto]
     let pendingAnchor: String?
     let pendingSearchQuery: String?
-    let isPaginated: Bool
+    let isHorizontalPaginated: Bool
+    let animatePageTurn: Bool
     let activeTtsText: String?
     let ttsAutoFollow: Bool
+    let hasTextSelection: Bool
     let controller: ReflowWebController
 
     var onTap: (Float, Float) -> Void
     var onChapterBoundary: (Int) -> Void
+    var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Void
     var onPositionChanged: (Int, Int, Double, String) -> Void
     var onSelectionChanged: (Bool, Float, Float, Float) -> Void
     var onHighlightTap: (String) -> Void
@@ -826,49 +1952,40 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
     var onAnchorApplied: () -> Void
     var onSearchHighlightApplied: () -> Void
 
-    func makeCoordinator() -> ReflowWebCoordinator {
-        ReflowWebCoordinator(controller: controller)
+    func makeCoordinator() -> ReflowWebPagerCoordinator {
+        ReflowWebPagerCoordinator(controller: controller)
     }
 
-    func makeUIView(context: Context) -> WKWebView {
-        let coord = context.coordinator
-        let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(coord.schemeHandler, forURLScheme: readerLocalScheme)
-        config.userContentController.add(coord, name: "readerBridge")
-        let prefs = WKWebpagePreferences()
-        prefs.allowsContentJavaScript = true
-        config.defaultWebpagePreferences = prefs
-
-        let wv = ReaderPlatformWebView(frame: .zero, configuration: config)
-        wv.isOpaque = false
-        wv.backgroundColor = .clear
-        wv.scrollView.backgroundColor = .clear
-        wv.scrollView.bounces = false
-        wv.scrollView.contentInsetAdjustmentBehavior = .never
-        wv.allowsBackForwardNavigationGestures = false
-        wv.navigationDelegate = coord
-        controller.attach(wv)
-        return wv
+    func makeUIView(context: Context) -> ReflowPagerUIView {
+        let view = ReflowPagerUIView(frame: .zero)
+        context.coordinator.attachContainer(view, initialBgHex: paletteBgHex)
+        return view
     }
 
-    func updateUIView(_ wv: WKWebView, context: Context) {
-        wv.scrollView.isScrollEnabled = !isPaginated
-        context.coordinator.syncAndApply(
-            webView: wv,
+    func updateUIView(_ uiView: ReflowPagerUIView, context: Context) {
+        context.coordinator.syncFromSwiftUI(
             bookId: bookId,
             bookTitle: bookTitle,
+            format: format,
+            sectionIndex: sectionIndex,
+            epubSpine: epubSpine,
+            totalSections: totalSections,
             chineseMode: chineseMode,
+            contentRevision: contentRevision,
             paletteBgHex: paletteBgHex,
             paletteFgHex: paletteFgHex,
-            chapterUrlString: chapterUrlString,
             bridgeConfigJson: bridgeConfigJson,
             notes: notes,
             pendingAnchor: pendingAnchor,
             pendingSearchQuery: pendingSearchQuery,
             activeTtsText: activeTtsText,
             ttsAutoFollow: ttsAutoFollow,
+            hasTextSelection: hasTextSelection,
+            isHorizontalPaginated: isHorizontalPaginated,
+            animatePageTurn: animatePageTurn,
             onTap: onTap,
             onChapterBoundary: onChapterBoundary,
+            onSeamlessChapterTransition: onSeamlessChapterTransition,
             onPositionChanged: onPositionChanged,
             onSelectionChanged: onSelectionChanged,
             onHighlightTap: onHighlightTap,
@@ -880,30 +1997,36 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
         )
     }
 
-    static func dismantleUIView(_ wv: WKWebView, coordinator: ReflowWebCoordinator) {
-        wv.configuration.userContentController.removeScriptMessageHandler(forName: "readerBridge")
-        coordinator.controller.detach(wv)
+    static func dismantleUIView(_ uiView: ReflowPagerUIView, coordinator: ReflowWebPagerCoordinator) {
+        coordinator.destroyAll()
     }
 }
 #else
 private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     let bookId: String
     let bookTitle: String
+    let format: String
+    let sectionIndex: Int
+    let epubSpine: [String]
+    let totalSections: Int
+    let contentRevision: Int
     let chineseMode: String
     let paletteBgHex: String
     let paletteFgHex: String
-    let chapterUrlString: String
     let bridgeConfigJson: String
     let notes: [BookNoteDto]
     let pendingAnchor: String?
     let pendingSearchQuery: String?
-    let isPaginated: Bool
+    let isHorizontalPaginated: Bool
+    let animatePageTurn: Bool
     let activeTtsText: String?
     let ttsAutoFollow: Bool
+    let hasTextSelection: Bool
     let controller: ReflowWebController
 
     var onTap: (Float, Float) -> Void
     var onChapterBoundary: (Int) -> Void
+    var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Void
     var onPositionChanged: (Int, Int, Double, String) -> Void
     var onSelectionChanged: (Bool, Float, Float, Float) -> Void
     var onHighlightTap: (String) -> Void
@@ -913,48 +2036,40 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     var onAnchorApplied: () -> Void
     var onSearchHighlightApplied: () -> Void
 
-    func makeCoordinator() -> ReflowWebCoordinator {
-        ReflowWebCoordinator(controller: controller)
+    func makeCoordinator() -> ReflowWebPagerCoordinator {
+        ReflowWebPagerCoordinator(controller: controller)
     }
 
-    func makeNSView(context: Context) -> ReaderMacWebView {
-        let coord = context.coordinator
-        let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(coord.schemeHandler, forURLScheme: readerLocalScheme)
-        config.userContentController.add(coord, name: "readerBridge")
-        let prefs = WKWebpagePreferences()
-        prefs.allowsContentJavaScript = true
-        config.defaultWebpagePreferences = prefs
-
-        let wv = ReaderMacWebView(frame: .zero, configuration: config)
-        wv.setValue(false, forKey: "drawsBackground")
-        wv.allowsBackForwardNavigationGestures = false
-        wv.isPaginated = isPaginated
-        wv.webController = controller
-        wv.navigationDelegate = coord
-        controller.attach(wv)
-        return wv
+    func makeNSView(context: Context) -> ReflowPagerNSView {
+        let view = ReflowPagerNSView(frame: .zero)
+        context.coordinator.attachContainer(view, initialBgHex: paletteBgHex)
+        return view
     }
 
-    func updateNSView(_ wv: ReaderMacWebView, context: Context) {
-        wv.isPaginated = isPaginated
-        wv.webController = controller
-        context.coordinator.syncAndApply(
-            webView: wv,
+    func updateNSView(_ nsView: ReflowPagerNSView, context: Context) {
+        context.coordinator.syncFromSwiftUI(
             bookId: bookId,
             bookTitle: bookTitle,
+            format: format,
+            sectionIndex: sectionIndex,
+            epubSpine: epubSpine,
+            totalSections: totalSections,
             chineseMode: chineseMode,
+            contentRevision: contentRevision,
             paletteBgHex: paletteBgHex,
             paletteFgHex: paletteFgHex,
-            chapterUrlString: chapterUrlString,
             bridgeConfigJson: bridgeConfigJson,
             notes: notes,
             pendingAnchor: pendingAnchor,
             pendingSearchQuery: pendingSearchQuery,
             activeTtsText: activeTtsText,
             ttsAutoFollow: ttsAutoFollow,
+            hasTextSelection: hasTextSelection,
+            isHorizontalPaginated: isHorizontalPaginated,
+            animatePageTurn: animatePageTurn,
             onTap: onTap,
             onChapterBoundary: onChapterBoundary,
+            onSeamlessChapterTransition: onSeamlessChapterTransition,
             onPositionChanged: onPositionChanged,
             onSelectionChanged: onSelectionChanged,
             onHighlightTap: onHighlightTap,
@@ -966,9 +2081,8 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
         )
     }
 
-    static func dismantleNSView(_ wv: ReaderMacWebView, coordinator: ReflowWebCoordinator) {
-        wv.configuration.userContentController.removeScriptMessageHandler(forName: "readerBridge")
-        coordinator.controller.detach(wv)
+    static func dismantleNSView(_ nsView: ReflowPagerNSView, coordinator: ReflowWebPagerCoordinator) {
+        coordinator.destroyAll()
     }
 }
 #endif
