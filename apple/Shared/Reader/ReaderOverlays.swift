@@ -1,0 +1,566 @@
+import SwiftUI
+
+let HIGHLIGHT_COLORS: [(id: String, color: Color)] = [
+    ("yellow", Color(hex: "#FFD54F")),
+    ("green", Color(hex: "#81C784")),
+    ("blue", Color(hex: "#64B5F6")),
+    ("pink", Color(hex: "#F06292")),
+    ("purple", Color(hex: "#BA68C8")),
+]
+
+struct ReaderTocSheet: View {
+    let toc: [TocItemDto]
+    let currentTocIndex: Int
+    let isPdf: Bool
+    var onSelect: (TocItemDto) -> Void
+    var onDismiss: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if toc.isEmpty {
+                    Text(L10n.string("toc_empty"))
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollViewReader { proxy in
+                        List {
+                            ForEach(Array(toc.enumerated()), id: \.offset) { idx, item in
+                                let isCurrent = idx == currentTocIndex
+                                Button {
+                                    onSelect(item)
+                                } label: {
+                                    HStack {
+                                        Text(item.title)
+                                            .font(.subheadline.weight(isCurrent ? .bold : .regular))
+                                            .lineLimit(1)
+                                            .padding(.leading, CGFloat(Int(item.level) * 14))
+                                        Spacer()
+                                        if let p = item.page {
+                                            Text(isPdf ? "p.\(p + 1)" : "#\(p + 1)")
+                                                .font(.caption2)
+                                                .foregroundColor(.secondary)
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .id(idx)
+                            }
+                        }
+                        .onAppear {
+                            if currentTocIndex >= 0 && currentTocIndex < toc.count {
+                                proxy.scrollTo(currentTocIndex, anchor: .center)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(L10n.format("toc_title_count_fmt", toc.count))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.string("action_close"), action: onDismiss)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 500)
+        #endif
+    }
+}
+
+struct ReaderSearchSheet: View {
+    let query: String
+    let results: [SearchHitDto]
+    let isSearching: Bool
+    let isPdf: Bool
+    let toc: [TocItemDto]
+    var onQueryChange: (String) -> Void
+    var onSelectHit: (SearchHitDto) -> Void
+    var onDismiss: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundColor(.secondary)
+                    TextField(
+                        L10n.string("search_keyword_placeholder"),
+                        text: Binding(get: { query }, set: onQueryChange)
+                    )
+                    .textFieldStyle(.plain)
+                    if !query.isEmpty {
+                        Button {
+                            onQueryChange("")
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+
+                if isSearching {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && results.isEmpty {
+                    Text(L10n.string("search_no_results"))
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        ForEach(Array(results.enumerated()), id: \.offset) { _, hit in
+                            let secTitle: String = {
+                                if isPdf {
+                                    return L10n.format("search_page_label_fmt", Int(hit.sectionIndex) + 1)
+                                }
+                                return toc.first(where: { $0.index == hit.sectionIndex })?.title
+                                    ?? L10n.format("search_section_label_fmt", Int(hit.sectionIndex) + 1)
+                            }()
+
+                            Button {
+                                onSelectHit(hit)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(secTitle)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(.secondary)
+                                    Text(highlightedSnippet(hit.snippet, query: query))
+                                        .font(.footnote)
+                                        .lineLimit(3)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(L10n.string("search_in_book_title"))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.string("action_close"), action: onDismiss)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 520)
+        #endif
+    }
+
+    private func highlightedSnippet(_ snippet: String, query: String) -> AttributedString {
+        var attr = AttributedString(snippet)
+        let ranges = findSearchMatchRanges(snippet, query: query)
+        for r in ranges {
+            if let low = AttributedString.Index(r.lowerBound, within: attr),
+               let high = AttributedString.Index(r.upperBound, within: attr)
+            {
+                attr[low..<high].font = .footnote.bold()
+                attr[low..<high].backgroundColor = Color.primary.opacity(0.16)
+            }
+        }
+        return attr
+    }
+}
+
+struct ReaderNotesSheet: View {
+    let notes: [BookNoteDto]
+    let toc: [TocItemDto]
+    let isPdf: Bool
+    var onJump: (BookNoteDto) -> Void
+    var onDelete: (BookNoteDto) -> Void
+    var onExportMarkdown: () -> Void
+    var onDismiss: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if notes.isEmpty {
+                    Text(L10n.string("notes_empty_hint"))
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .padding(24)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        ForEach(notes, id: \.noteId) { note in
+                            let secTitle: String = {
+                                if isPdf {
+                                    return L10n.format("search_page_label_fmt", Int(note.sectionIndex) + 1)
+                                }
+                                return toc.first(where: { $0.index == note.sectionIndex })?.title
+                                    ?? L10n.format("search_section_label_fmt", Int(note.sectionIndex) + 1)
+                            }()
+
+                            HStack(alignment: .top) {
+                                Button {
+                                    onJump(note)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(
+                                            note.noteType == "bookmark"
+                                                ? L10n.format("notes_bookmark_prefix_fmt", secTitle)
+                                                : secTitle
+                                        )
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(.secondary)
+
+                                        if let quote = note.quoteText, !quote.isEmpty {
+                                            Text(quote)
+                                                .font(.footnote)
+                                                .lineLimit(2)
+                                        }
+                                        if let body = note.noteText, !body.isEmpty {
+                                            Text(L10n.format("notes_body_prefix_fmt", body))
+                                                .font(.footnote.weight(.medium))
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button(role: .destructive) {
+                                    onDelete(note)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(L10n.format("notes_title_count_fmt", notes.count))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L10n.string("notes_export_markdown"), action: onExportMarkdown)
+                        .disabled(notes.isEmpty)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.string("action_close"), action: onDismiss)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 500)
+        #endif
+    }
+}
+
+struct SelectionActionPillView: View {
+    let containerColor: Color
+    let contentColor: Color
+    var onHighlightColor: (_ colorId: String, _ style: String) -> Void
+    var onAddNote: () -> Void
+    var onCopy: () -> Void
+    var onDismiss: () -> Void
+
+    @State private var underlineMode = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
+                Button {
+                    onHighlightColor(item.id, underlineMode ? "underline" : "highlight")
+                } label: {
+                    Circle()
+                        .fill(item.color)
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                underlineMode.toggle()
+            } label: {
+                Text(L10n.string("selection_underline"))
+                    .font(.caption.weight(underlineMode ? .bold : .regular))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(underlineMode ? contentColor.opacity(0.16) : Color.clear)
+                    )
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onAddNote) {
+                Image(systemName: "square.and.pencil")
+            }
+            .buttonStyle(.plain)
+            .help(L10n.string("selection_add_note"))
+
+            Button(action: onCopy) {
+                Image(systemName: "doc.on.doc")
+            }
+            .buttonStyle(.plain)
+            .help(L10n.string("selection_copy"))
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.plain)
+            .help(L10n.string("selection_clear"))
+        }
+        .foregroundColor(contentColor)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            Capsule(style: .continuous)
+                .fill(containerColor)
+                .overlay(Capsule().stroke(contentColor.opacity(0.16), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.22), radius: 8, y: 3)
+        )
+    }
+}
+
+struct NoteEditorSheet: View {
+    let quote: String?
+    let existingNote: BookNoteDto?
+    var onSave: (_ color: String, _ style: String, _ noteText: String?) -> Void
+    var onDeleteExisting: (() -> Void)? = nil
+    var onDismiss: () -> Void
+
+    @State private var noteText: String = ""
+    @State private var color: String = "yellow"
+    @State private var style: String = "highlight"
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let q = existingNote?.quoteText ?? quote, !q.isEmpty {
+                    Section {
+                        Text(q)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(4)
+                    }
+                }
+
+                Section {
+                    TextField(L10n.string("note_editor_hint"), text: $noteText, axis: .vertical)
+                        .lineLimit(2...5)
+
+                    HStack(spacing: 12) {
+                        ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
+                            Button {
+                                color = item.id
+                            } label: {
+                                Circle()
+                                    .fill(item.color)
+                                    .frame(width: color == item.id ? 28 : 22, height: color == item.id ? 28 : 22)
+                                    .overlay(
+                                        Circle().stroke(Color.primary.opacity(color == item.id ? 0.8 : 0.0), lineWidth: 2)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Picker("", selection: $style) {
+                        Text(L10n.string("note_editor_style_highlight")).tag("highlight")
+                        Text(L10n.string("note_editor_style_underline")).tag("underline")
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                if let onDeleteExisting {
+                    Section {
+                        Button(L10n.string("action_delete"), role: .destructive, action: onDeleteExisting)
+                    }
+                }
+            }
+            .navigationTitle(L10n.string(existingNote == nil ? "note_editor_new" : "note_editor_edit"))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L10n.string("action_cancel"), action: onDismiss)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.string("action_save")) {
+                        onSave(color, style, noteText)
+                    }
+                }
+            }
+            .onAppear {
+                noteText = existingNote?.noteText ?? ""
+                color = existingNote?.color ?? "yellow"
+                style = existingNote?.style ?? "highlight"
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 400, minHeight: 340)
+        #endif
+    }
+}
+
+struct InlineFootnotePopoverView: View {
+    let popup: FootnotePopupState
+    let viewportSize: CGSize
+    let containerColor: Color
+    let contentColor: Color
+    var onDismiss: () -> Void
+
+    private var cleanTitle: String {
+        let trimmed = popup.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return L10n.string("footnote_default_title") }
+        if trimmed.hasPrefix("#") { return "\(L10n.string("footnote_default_title")) \(trimmed)" }
+        return trimmed
+    }
+
+    var body: some View {
+        let cardWidth: CGFloat = min(330, max(220, viewportSize.width - 28))
+        let anchorX = CGFloat(min(1, max(0, popup.anchorX))) * max(1, viewportSize.width)
+        let topY = CGFloat(min(1, max(0, popup.anchorTopY))) * max(1, viewportSize.height)
+        let bottomY = CGFloat(min(1, max(0, popup.anchorBottomY))) * max(1, viewportSize.height)
+        let x = min(max(14, anchorX - cardWidth / 2), max(14, viewportSize.width - cardWidth - 14))
+        let showBelow = bottomY + 210 <= viewportSize.height - 14 || topY < 160
+        let y = showBelow ? min(max(14, bottomY + 10), max(14, viewportSize.height - 200)) : max(14, topY - 190)
+
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.01)
+                .ignoresSafeArea()
+                .onTapGesture(perform: onDismiss)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(cleanTitle)
+                        .font(.subheadline.weight(.bold))
+                        .lineLimit(1)
+                    Spacer()
+                    Button(L10n.string("action_close"), action: onDismiss)
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.plain)
+                }
+                Divider()
+                ScrollView {
+                    Text(popup.body)
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 200)
+            }
+            .foregroundColor(contentColor)
+            .padding(14)
+            .frame(width: cardWidth)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(containerColor)
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(contentColor.opacity(0.16), lineWidth: 1))
+                    .shadow(color: Color.black.opacity(0.24), radius: 10, y: 4)
+            )
+            .offset(x: x, y: y)
+        }
+    }
+}
+
+struct EpubImageLightboxSheet: View {
+    let imageUrl: String
+    let bookId: String
+    var onDismiss: () -> Void
+
+    @State private var image: Image?
+    @State private var scale: CGFloat = 1.0
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.opacity(0.94).ignoresSafeArea()
+                .onTapGesture(perform: onDismiss)
+
+            if let image {
+                image
+                    .resizable()
+                    .scaledToFit()
+                    .scaleEffect(scale)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .gesture(
+                        MagnificationGesture().onChanged { val in
+                            scale = min(4.0, max(1.0, val))
+                        }
+                    )
+            } else {
+                ProgressView()
+                    .tint(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title2)
+                    .foregroundColor(.white)
+                    .padding(18)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.string("image_lightbox_close"))
+        }
+        .task(id: imageUrl) {
+            guard let url = URL(string: imageUrl) else { return }
+            let prefix = "/book/\(bookId)/epub/"
+            if url.path.hasPrefix(prefix) {
+                let rawHref = String(url.path.dropFirst(prefix.count))
+                let decoded = rawHref.removingPercentEncoding ?? rawHref
+                if let res = try? await ReaderEngineHolder.shared.engine().readEpubResource(bookId: bookId, href: decoded) {
+                    image = decodePlatformImage(data: res.bytes)
+                }
+            }
+        }
+    }
+}
+
+struct PdfExtractedTextSheet: View {
+    let text: String
+    var onCopyAll: () -> Void
+    var onDismiss: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text)
+                    .font(.body)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+            }
+            .navigationTitle(L10n.string("pdf_extracted_text_title"))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L10n.string("action_copy_all"), action: onCopyAll)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.string("action_close"), action: onDismiss)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 400)
+        #endif
+    }
+}

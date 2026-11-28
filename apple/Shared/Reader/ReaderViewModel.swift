@@ -1,0 +1,855 @@
+import Foundation
+
+struct JumpSnapshot: Equatable {
+    var sectionIndex: Int
+    var pdfPageIndex: Int
+    var locator: String
+    var fraction: Double
+    var label: String
+}
+
+struct FootnotePopupState: Equatable {
+    var title: String
+    var body: String
+    var anchorX: Float
+    var anchorTopY: Float
+    var anchorBottomY: Float
+}
+
+struct NoteEditorContext: Identifiable {
+    let id = UUID()
+    var selection: SelectionPayload?
+    var existingNote: BookNoteDto?
+}
+
+@MainActor
+final class ReaderViewModel: ObservableObject {
+    @Published var book: BookSummaryDto? = nil
+    @Published var toc: [TocItemDto] = []
+    @Published var epubSpine: [String] = []
+    @Published var sectionWeights: [Int64] = []
+    @Published var observedSectionPages: [Int: Int] = [:]
+    @Published var notes: [BookNoteDto] = []
+    @Published var customFonts: [CustomAssetDto] = []
+    @Published var customTextures: [CustomAssetDto] = []
+    @Published var txtEncoding: String = "UTF-8"
+    @Published var txtCustomRegex: String? = nil
+    @Published var isTablet: Bool = ReaderEngineHolder.isTabletLike
+    @Published var settings: ViewSettingsState = ViewSettingsState()
+    @Published var hasBookOverride: Bool = false
+
+    @Published var sectionIndex: Int = 0
+    @Published var chapterPageCurrent: Int = 1
+    @Published var chapterPageTotal: Int = 1
+    @Published var pageCurrent: Int = 1
+    @Published var pageTotal: Int = 1
+    @Published var overallFraction: Double = 0.0
+    @Published var currentLocator: String = "char:0"
+    @Published var pendingWebAnchor: String? = nil
+    @Published var pendingSearchQuery: String? = nil
+
+    @Published var pdfPageIndex: Int = 0
+    @Published var pdfPageCount: Int = 1
+    @Published var pdfFitWidth: Bool = true
+    @Published var pdfKeepCoverSpread: Bool = true
+    @Published var contentRevision: Int = 0
+
+    @Published var isLoading: Bool = true
+    @Published var errorMessage: String? = nil
+    @Published var showHud: Bool = false
+    @Published var showToc: Bool = false
+    @Published var showSettings: Bool = false
+    @Published var showSearch: Bool = false
+    @Published var showNotes: Bool = false
+    @Published var undoSnapshot: JumpSnapshot? = nil
+
+    @Published var hasTextSelection: Bool = false
+    @Published var selectionAnchorX: Float = 0.5
+    @Published var selectionTopY: Float = 0.0
+    @Published var selectionBottomY: Float = 0.0
+    @Published var pendingNoteEdit: NoteEditorContext? = nil
+    @Published var footnotePopup: FootnotePopupState? = nil
+    @Published var fullscreenImageUrl: String? = nil
+    @Published var pdfExtractedText: String? = nil
+
+    @Published var searchQuery: String = ""
+    @Published var searchResults: [SearchHitDto] = []
+    @Published var isSearching: Bool = false
+    @Published var snackbarMessage: String? = nil
+    @Published var exportedMarkdown: String? = nil
+
+    private var initializedBookId: String? = nil
+    private var saveProgressTask: Task<Void, Never>? = nil
+    private var searchTask: Task<Void, Never>? = nil
+
+    func openBook(_ initialBook: BookSummaryDto, isTablet: Bool, activeTtsSection: Int? = nil) {
+        self.isTablet = isTablet
+        let liveTts = AppleTtsPlayer.shared.state
+        let resolvedTtsSec = activeTtsSection ?? ((liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil)
+
+        if initializedBookId == initialBook.bookId {
+            Task {
+                guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+                let hasOverride = (try? engine.hasBookViewSettings(bookId: initialBook.bookId)) ?? false
+                let parsedSettings = (try? ViewSettingsState.fromJson(engine.getViewSettingsJson(isTablet: isTablet, bookId: initialBook.bookId))) ?? self.settings
+                let progress = try? await engine.getProgress(bookId: initialBook.bookId)
+                let refreshedNotes = (try? await engine.listNotes(bookId: initialBook.bookId)) ?? []
+
+                let isPdf = initialBook.format.caseInsensitiveCompare("PDF") == .orderedSame
+                let secTotal = sectionCountFor(initialBook, spine: self.epubSpine, toc: self.toc)
+                let nextSec = isPdf ? 0 : min(max(0, resolvedTtsSec ?? Int(progress?.sectionIndex ?? 0)), max(0, secTotal - 1))
+                let anchor: String? = isPdf ? nil : (resolvedTtsSec != nil ? "char:0" : (progress?.locator.isEmpty == false ? progress?.locator : "char:0"))
+                let pdfTot = max(1, self.pdfPageCount)
+                let nextPdfPage: Int = {
+                    guard isPdf else { return 0 }
+                    let raw = resolvedTtsSec ?? progress?.locator.replacingOccurrences(of: "page:", with: "").toInt ?? 0
+                    return min(max(0, raw), max(0, pdfTot - 1))
+                }()
+
+                self.hasBookOverride = hasOverride
+                if self.settings != parsedSettings {
+                    self.observedSectionPages = [:]
+                }
+                self.settings = parsedSettings
+                self.notes = refreshedNotes
+                self.sectionIndex = nextSec
+                self.pdfPageIndex = nextPdfPage
+                self.pageCurrent = isPdf ? (nextPdfPage + 1) : Int(progress?.pageCurrent ?? 1)
+                self.pageTotal = isPdf ? pdfTot : Int(progress?.pageTotal ?? 1)
+                self.overallFraction = progress?.fraction ?? 0.0
+                self.currentLocator = anchor ?? "page:\(nextPdfPage)"
+                self.pendingWebAnchor = anchor
+            }
+            return
+        }
+
+        initializedBookId = initialBook.bookId
+        book = initialBook
+        isLoading = true
+        errorMessage = nil
+        hasTextSelection = false
+
+        Task {
+            do {
+                let engine = try ReaderEngineHolder.shared.engine()
+                let freshBook = (try? await engine.getBook(bookId: initialBook.bookId)) ?? initialBook
+                let toc = (try? await engine.getBookToc(bookId: freshBook.bookId)) ?? []
+                let isEpub = freshBook.format.caseInsensitiveCompare("EPUB") == .orderedSame
+                let spine = isEpub ? ((try? await engine.getEpubSpine(bookId: freshBook.bookId)) ?? []) : []
+                let weights = ((try? await engine.getBookSectionWeights(bookId: freshBook.bookId)) ?? []).map { max(Int64(1), Int64($0)) }
+                let notes = (try? await engine.listNotes(bookId: freshBook.bookId)) ?? []
+                let fonts = (try? await engine.listCustomAssets(kind: "font")) ?? []
+                let textures = (try? await engine.listCustomAssets(kind: "texture")) ?? []
+                let isTxt = freshBook.format.caseInsensitiveCompare("TXT") == .orderedSame
+                let txtMeta = isTxt ? (try? await engine.getTxtMeta(bookId: freshBook.bookId)) : nil
+                let hasOverride = (try? engine.hasBookViewSettings(bookId: freshBook.bookId)) ?? false
+                let settingsJson = try engine.getViewSettingsJson(isTablet: isTablet, bookId: freshBook.bookId)
+                let parsedSettings = ViewSettingsState.fromJson(settingsJson)
+                let progress = try? await engine.getProgress(bookId: freshBook.bookId)
+
+                let isPdf = freshBook.format.caseInsensitiveCompare("PDF") == .orderedSame
+                let totalSections = sectionCountFor(freshBook, spine: spine, toc: toc)
+                let latestTts = AppleTtsPlayer.shared.state
+                let liveTtsSec = activeTtsSection ?? ((latestTts.active && latestTts.bookId == freshBook.bookId) ? latestTts.section : nil)
+                let clampedSec = isPdf ? 0 : min(max(0, liveTtsSec ?? Int(progress?.sectionIndex ?? 0)), max(0, totalSections - 1))
+                let pdfTotal = max(1, Int(freshBook.pageCount ?? progress?.pageTotal ?? 1))
+                let pdfPage: Int = {
+                    guard isPdf else { return 0 }
+                    let raw = liveTtsSec ?? progress?.locator.replacingOccurrences(of: "page:", with: "").toInt ?? (Int(progress?.pageCurrent ?? 1) - 1)
+                    return min(max(0, raw), max(0, pdfTotal - 1))
+                }()
+
+                let initialEst = (!isPdf && !weights.isEmpty)
+                    ? estimateWholeBookPagination(sectionWeights: weights, observedSectionPages: [:], currentSection: clampedSec, chapterPageCurrent: 1, chapterPageTotal: 1)
+                    : nil
+                let initialPageCur = isPdf ? (pdfPage + 1) : (initialEst?.pageCurrent ?? Int(progress?.pageCurrent ?? 1))
+                let initialPageTot = isPdf ? pdfTotal : (initialEst?.pageTotal ?? Int(progress?.pageTotal ?? Int(freshBook.pageCount ?? 1)))
+                let initialFraction: Double = {
+                    if isPdf {
+                        return pdfTotal <= 1 ? 0.0 : Double(pdfPage) / Double(pdfTotal - 1)
+                    }
+                    if liveTtsSec != nil, let initialEst { return initialEst.overallFraction }
+                    if let f = progress?.fraction, f > 0.0 { return f }
+                    if freshBook.progressFraction > 0.0 { return freshBook.progressFraction }
+                    return initialEst?.overallFraction ?? 0.0
+                }()
+
+                let locator = (liveTtsSec != nil) ? "char:0" : (progress?.locator ?? (isPdf ? "page:\(pdfPage)" : "char:0"))
+
+                self.book = freshBook
+                self.toc = toc
+                self.epubSpine = spine
+                self.sectionWeights = weights
+                self.observedSectionPages = [:]
+                self.notes = notes
+                self.customFonts = fonts
+                self.customTextures = textures
+                self.txtEncoding = txtMeta?.encoding ?? "UTF-8"
+                self.txtCustomRegex = txtMeta?.customRegex
+                self.hasBookOverride = hasOverride
+                self.settings = parsedSettings
+                self.sectionIndex = clampedSec
+                self.pdfPageIndex = pdfPage
+                self.pdfPageCount = pdfTotal
+                self.pageCurrent = initialPageCur
+                self.pageTotal = initialPageTot
+                self.overallFraction = min(1.0, max(0.0, initialFraction))
+                self.currentLocator = locator
+                self.pendingWebAnchor = (isPdf || liveTtsSec != nil) ? nil : locator
+                self.isLoading = false
+            } catch {
+                self.isLoading = false
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func sectionCountFor(_ book: BookSummaryDto, spine: [String], toc: [TocItemDto]) -> Int {
+        switch book.format.uppercased() {
+        case "EPUB": return max(1, spine.count)
+        case "TXT": return max(1, Int(book.pageCount ?? UInt32(toc.count)))
+        default: return max(1, Int(book.pageCount ?? 1))
+        }
+    }
+
+    func buildBridgeConfigJson(isWideViewport: Bool, isSystemDark: Bool) -> String {
+        let palette = resolveReaderPalette(settings, isSystemDark: isSystemDark)
+        let isTxt = book?.format.caseInsensitiveCompare("TXT") == .orderedSame
+        let effCols = resolveEffectiveColumnCount(settings, isTabletOrDesktop: isTablet, isWideViewport: isWideViewport)
+        let totalSections = book.map { sectionCountFor($0, spine: epubSpine, toc: toc) } ?? 1
+        let customFont = settings.customFontId.flatMap { id in customFonts.first(where: { $0.assetId == id }) }
+
+        let dict: [String: Any] = [
+            "isTxt": isTxt,
+            "hasPrevChapter": sectionIndex > 0,
+            "hasNextChapter": sectionIndex + 1 < totalSections,
+            "bgHex": palette.bgHex,
+            "fgHex": palette.fgHex,
+            "accentHex": palette.accentHex,
+            "isDark": palette.isDark,
+            "fontFamily": settings.fontFamily,
+            "customFontId": customFont?.assetId ?? "",
+            "customFontFamily": customFont?.family ?? "",
+            "fontSizeSp": settings.fontSizeSp,
+            "fontWeight": settings.fontWeight,
+            "lineHeight": settings.lineHeight,
+            "paragraphSpacingEm": settings.paragraphSpacingEm,
+            "textIndentEm": settings.textIndentEm,
+            "letterSpacingPx": settings.letterSpacingPx,
+            "textAlignment": settings.textAlignment,
+            "hyphenation": settings.hyphenation,
+            "overrideBookFont": settings.overrideBookFont,
+            "overrideBookLayout": settings.overrideBookLayout,
+            "overrideBookColor": settings.overrideBookColor,
+            "dimImagesInDark": settings.dimImagesInDark,
+            "invertTransparentImagesInDark": settings.invertTransparentImagesInDark,
+            "backgroundTextureId": settings.backgroundTextureId,
+            "backgroundTextureOpacity": settings.backgroundTextureOpacity,
+            "marginTopDp": settings.marginTopDp,
+            "marginBottomDp": settings.marginBottomDp,
+            "marginLeftDp": settings.marginLeftDp,
+            "marginRightDp": settings.marginRightDp,
+            "readingFlow": settings.readingFlow,
+            "pageTurnAnimation": settings.pageTurnAnimation == "none" ? "none" : "push",
+            "scrollNextHint": L10n.string("reader_scroll_next_chapter_hint"),
+            "scrollPrevHint": L10n.string("reader_scroll_prev_chapter_hint"),
+            "effectiveColumns": effCols,
+            "columnGapDp": settings.columnGapDp,
+            "maxLineWidthDp": settings.maxLineWidthDp,
+            "writingMode": settings.writingMode,
+            "hingeGapDp": 0,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let json = String(data: data, encoding: .utf8)
+        else { return "{}" }
+        return json
+    }
+
+    func updateSettings(_ transform: (inout ViewSettingsState) -> Void) {
+        guard let bookId = book?.bookId else { return }
+        transform(&settings)
+        hasBookOverride = true
+        observedSectionPages = [:]
+        let json = settings.toJson()
+        Task.detached(priority: .utility) {
+            try? ReaderEngineHolder.shared.engine().saveViewSettingsJson(scope: "book:\(bookId)", json: json)
+        }
+    }
+
+    func resetToGlobalDefaults() {
+        guard let bookId = book?.bookId else { return }
+        Task {
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                try? engine.clearBookViewSettings(bookId: bookId)
+                let hasOverride = (try? engine.hasBookViewSettings(bookId: bookId)) ?? false
+                if let raw = try? engine.getViewSettingsJson(isTablet: self.isTablet, bookId: bookId) {
+                    self.settings = ViewSettingsState.fromJson(raw)
+                }
+                self.hasBookOverride = hasOverride
+                self.observedSectionPages = [:]
+                self.snackbarMessage = L10n.string("reader_reset_to_defaults_done")
+            }
+        }
+    }
+
+    func onWebPositionChanged(pageCur: Int, pageTot: Int, chapterFraction: Double, locator: String) {
+        guard book != nil else { return }
+        let safeChapTotal = max(1, pageTot)
+        let safeChapCur = min(max(1, pageCur), safeChapTotal)
+        observedSectionPages[sectionIndex] = safeChapTotal
+        let est = estimateWholeBookPagination(
+            sectionWeights: sectionWeights,
+            observedSectionPages: observedSectionPages,
+            currentSection: sectionIndex,
+            chapterPageCurrent: safeChapCur,
+            chapterPageTotal: safeChapTotal
+        )
+        chapterPageCurrent = safeChapCur
+        chapterPageTotal = safeChapTotal
+        pageCurrent = est.pageCurrent
+        pageTotal = est.pageTotal
+        overallFraction = est.overallFraction
+        currentLocator = locator
+        scheduleProgressSave()
+    }
+
+    func onChapterBoundary(_ dir: Int) {
+        guard let book else { return }
+        let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
+        let nextSec = sectionIndex + dir
+        if nextSec < 0 {
+            snackbarMessage = L10n.string("reader_first_chapter")
+            return
+        }
+        if nextSec >= secTotal {
+            snackbarMessage = L10n.string("reader_last_chapter")
+            return
+        }
+        let estPagesForNext = observedSectionPages[nextSec] ?? 1
+        let estPageInNext = dir < 0 ? estPagesForNext : 1
+        let est = estimateWholeBookPagination(
+            sectionWeights: sectionWeights,
+            observedSectionPages: observedSectionPages,
+            currentSection: nextSec,
+            chapterPageCurrent: estPageInNext,
+            chapterPageTotal: estPagesForNext
+        )
+        sectionIndex = nextSec
+        pendingWebAnchor = dir < 0 ? "__LAST__" : "char:0"
+        chapterPageCurrent = estPageInNext
+        chapterPageTotal = estPagesForNext
+        pageCurrent = est.pageCurrent
+        pageTotal = est.pageTotal
+        overallFraction = est.overallFraction
+        hasTextSelection = false
+        footnotePopup = nil
+    }
+
+    func onPdfPageChanged(_ pageIdx: Int) {
+        let clamped = min(max(0, pageIdx), max(0, pdfPageCount - 1))
+        let frac = pdfPageCount <= 1 ? 1.0 : Double(clamped) / Double(pdfPageCount - 1)
+        pdfPageIndex = clamped
+        pageCurrent = clamped + 1
+        pageTotal = pdfPageCount
+        overallFraction = min(1.0, max(0.0, frac))
+        currentLocator = "page:\(clamped)"
+        scheduleProgressSave()
+    }
+
+    func nextPdfPage(step: Int = 1) {
+        if pdfPageIndex + step >= pdfPageCount {
+            snackbarMessage = L10n.string("reader_last_page")
+            return
+        }
+        onPdfPageChanged(pdfPageIndex + step)
+    }
+
+    func prevPdfPage(step: Int = 1) {
+        if pdfPageIndex - step < 0 {
+            snackbarMessage = L10n.string("reader_first_page")
+            return
+        }
+        onPdfPageChanged(pdfPageIndex - step)
+    }
+
+    func jumpToSection(_ targetSection: Int, pendingAnchor: String? = "char:0") {
+        guard let book else { return }
+        if book.format.caseInsensitiveCompare("PDF") == .orderedSame {
+            onPdfPageChanged(targetSection)
+            return
+        }
+        let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
+        let clamped = min(max(0, targetSection), max(0, secTotal - 1))
+        if clamped == sectionIndex { return }
+        let chapPages = observedSectionPages[clamped] ?? 1
+        let est = estimateWholeBookPagination(
+            sectionWeights: sectionWeights,
+            observedSectionPages: observedSectionPages,
+            currentSection: clamped,
+            chapterPageCurrent: 1,
+            chapterPageTotal: chapPages
+        )
+        sectionIndex = clamped
+        pendingWebAnchor = pendingAnchor
+        chapterPageCurrent = 1
+        chapterPageTotal = chapPages
+        pageCurrent = est.pageCurrent
+        pageTotal = est.pageTotal
+        overallFraction = est.overallFraction
+        hasTextSelection = false
+        footnotePopup = nil
+    }
+
+    private func pushUndoSnapshot(labelKey: String) {
+        undoSnapshot = JumpSnapshot(
+            sectionIndex: sectionIndex,
+            pdfPageIndex: pdfPageIndex,
+            locator: currentLocator,
+            fraction: overallFraction,
+            label: L10n.string(labelKey)
+        )
+    }
+
+    func undoLastJump() {
+        guard let snap = undoSnapshot else { return }
+        undoSnapshot = nil
+        if book?.format.caseInsensitiveCompare("PDF") == .orderedSame {
+            onPdfPageChanged(snap.pdfPageIndex)
+        } else {
+            sectionIndex = snap.sectionIndex
+            pendingWebAnchor = snap.locator
+            overallFraction = snap.fraction
+        }
+    }
+
+    func jumpToTocItem(_ item: TocItemDto) {
+        guard let book else { return }
+        let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
+        pushUndoSnapshot(labelKey: "reader_jump_before_toc")
+        showToc = false
+        switch book.format.uppercased() {
+        case "PDF":
+            onPdfPageChanged(Int(item.page ?? 0))
+        case "TXT":
+            let targetSec = min(max(0, Int(item.page ?? item.index)), max(0, secTotal - 1))
+            sectionIndex = targetSec
+            pendingWebAnchor = "char:0"
+            overallFraction = secTotal <= 1 ? 0.0 : Double(targetSec) / Double(secTotal)
+        case "EPUB":
+            jumpToEpubHref(item.href, webController: nil)
+        default:
+            break
+        }
+    }
+
+    func jumpToEpubHref(_ href: String, webController: ReflowWebController? = nil) {
+        var cleaned = href
+            .replacingOccurrences(of: "https://reader.local", with: "")
+            .replacingOccurrences(of: "reader://reader.local", with: "")
+        cleaned = cleaned.replacingOccurrences(of: "^/book/[^/]+/epub/", with: "", options: .regularExpression)
+        let parts = cleaned.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        let rawPath = (String(parts.first ?? "").removingPercentEncoding ?? String(parts.first ?? "")).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let fragRaw = parts.count > 1 ? (String(parts[1]).removingPercentEncoding ?? String(parts[1])) : ""
+        let frag = fragRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "char:0" : fragRaw
+
+        var normSegments: [String] = []
+        for seg in rawPath.split(separator: "/") {
+            if seg == "." || seg.isEmpty { continue }
+            if seg == ".." {
+                if !normSegments.isEmpty { normSegments.removeLast() }
+            } else {
+                normSegments.append(String(seg))
+            }
+        }
+        let basePath = normSegments.joined(separator: "/")
+        guard let idx = epubSpine.firstIndex(where: { $0 == basePath || $0.hasSuffix("/\(basePath)") || basePath.hasSuffix("/\($0)") }) else {
+            return
+        }
+        pushUndoSnapshot(labelKey: "reader_jump_before_link")
+        if idx == sectionIndex, let webController {
+            webController.goToAnchor(frag)
+        } else {
+            let secTotal = max(1, epubSpine.count)
+            sectionIndex = idx
+            pendingWebAnchor = frag
+            overallFraction = secTotal <= 1 ? 0.0 : Double(idx) / Double(secTotal)
+        }
+    }
+
+    func jumpToOverallFraction(_ targetFraction: Double, webController: ReflowWebController) {
+        guard let book else { return }
+        let clamped = min(1.0, max(0.0, targetFraction))
+        pushUndoSnapshot(labelKey: "reader_jump_before_slider")
+        if book.format.caseInsensitiveCompare("PDF") == .orderedSame {
+            let targetPage = Int((clamped * Double(max(0, pdfPageCount - 1))).rounded())
+            onPdfPageChanged(targetPage)
+            return
+        }
+        let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
+        if secTotal <= 1 {
+            webController.goToFraction(clamped)
+        } else if sectionWeights.count == secTotal {
+            let (targetSec, localFrac) = mapOverallFractionToSection(
+                sectionWeights: sectionWeights,
+                observedSectionPages: observedSectionPages,
+                targetFraction: clamped
+            )
+            if targetSec == sectionIndex {
+                webController.goToFraction(localFrac)
+            } else {
+                sectionIndex = targetSec
+                pendingWebAnchor = "frac:\(localFrac)"
+                overallFraction = clamped
+                hasTextSelection = false
+            }
+        } else {
+            let scaled = clamped * Double(secTotal)
+            let targetSec = min(max(0, Int(scaled)), secTotal - 1)
+            if targetSec == sectionIndex {
+                webController.goToFraction(min(1.0, max(0.0, scaled - Double(targetSec))))
+            } else {
+                sectionIndex = targetSec
+                pendingWebAnchor = "char:0"
+                overallFraction = clamped
+                hasTextSelection = false
+            }
+        }
+    }
+
+    func jumpToSearchHit(_ hit: SearchHitDto) {
+        guard let book else { return }
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        pushUndoSnapshot(labelKey: "reader_jump_before_search")
+        showSearch = false
+        if book.format.caseInsensitiveCompare("PDF") == .orderedSame {
+            onPdfPageChanged(Int(hit.sectionIndex))
+            pendingSearchQuery = q
+        } else {
+            let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
+            let targetSec = Int(hit.sectionIndex)
+            if targetSec != sectionIndex {
+                overallFraction = secTotal <= 1 ? 0.0 : Double(targetSec) / Double(secTotal)
+            }
+            sectionIndex = targetSec
+            pendingSearchQuery = q
+            pendingWebAnchor = "char:\(hit.matchOffset)"
+        }
+    }
+
+    func jumpToNote(_ note: BookNoteDto) {
+        guard let book else { return }
+        pushUndoSnapshot(labelKey: "reader_jump_before_note")
+        showNotes = false
+        if book.format.caseInsensitiveCompare("PDF") == .orderedSame {
+            let pageIdx = note.locator.replacingOccurrences(of: "page:", with: "").toInt ?? Int(note.sectionIndex)
+            onPdfPageChanged(pageIdx)
+        } else {
+            let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
+            let targetSec = Int(note.sectionIndex)
+            if targetSec != sectionIndex {
+                overallFraction = secTotal <= 1 ? 0.0 : Double(targetSec) / Double(secTotal)
+            }
+            sectionIndex = targetSec
+            pendingWebAnchor = note.locator
+        }
+    }
+
+    func toggleBookmark() {
+        guard let book else { return }
+        let isPdf = book.format.caseInsensitiveCompare("PDF") == .orderedSame
+        let secIdx = UInt32(max(0, isPdf ? pdfPageIndex : sectionIndex))
+        let loc = currentLocator
+        let existing = notes.first { $0.noteType == "bookmark" && $0.sectionIndex == secIdx && $0.locator == loc }
+
+        Task {
+            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+            if let existing {
+                _ = try? await engine.deleteNote(noteId: existing.noteId)
+                await refreshNotes(bookId: book.bookId)
+                snackbarMessage = L10n.string("reader_bookmark_removed")
+                WebDavActions.triggerBackgroundSync()
+            } else {
+                let label = isPdf
+                    ? L10n.format("reader_pdf_bookmark_fmt", pdfPageIndex + 1)
+                    : L10n.format("reader_section_bookmark_fmt", pageCurrent)
+                let dto = BookNoteDto(
+                    noteId: "",
+                    bookId: book.bookId,
+                    noteType: "bookmark",
+                    sectionIndex: secIdx,
+                    locator: loc,
+                    quoteText: label,
+                    noteText: nil,
+                    color: "yellow",
+                    style: "highlight",
+                    createdAt: 0,
+                    updatedAt: 0
+                )
+                _ = try? await engine.upsertNote(note: dto)
+                await refreshNotes(bookId: book.bookId)
+                snackbarMessage = L10n.string("reader_bookmark_added")
+                WebDavActions.triggerBackgroundSync()
+            }
+        }
+    }
+
+    func saveSelectionHighlight(payload: SelectionPayload, color: String, style: String, noteText: String?) {
+        guard let bookId = book?.bookId else { return }
+        let cleanedNote = noteText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalNote = (cleanedNote?.isEmpty == false) ? cleanedNote : nil
+        let dto = BookNoteDto(
+            noteId: "",
+            bookId: bookId,
+            noteType: finalNote == nil ? "highlight" : "note",
+            sectionIndex: UInt32(max(0, sectionIndex)),
+            locator: "range:\(payload.startChar):\(payload.endChar)",
+            quoteText: payload.quote,
+            noteText: finalNote,
+            color: color,
+            style: style,
+            createdAt: 0,
+            updatedAt: 0
+        )
+        Task {
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                _ = try? await engine.upsertNote(note: dto)
+                await refreshNotes(bookId: bookId)
+                self.hasTextSelection = false
+                self.pendingNoteEdit = nil
+                self.snackbarMessage = L10n.string(finalNote == nil ? "reader_highlight_added" : "reader_note_saved")
+                WebDavActions.triggerBackgroundSync()
+            }
+        }
+    }
+
+    func updateExistingNote(_ note: BookNoteDto, color: String, style: String, noteText: String?) {
+        let cleaned = noteText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalNote = (cleaned?.isEmpty == false) ? cleaned : nil
+        var updated = note
+        updated.noteType = finalNote == nil ? "highlight" : "note"
+        updated.noteText = finalNote
+        updated.color = color
+        updated.style = style
+        Task {
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                _ = try? await engine.upsertNote(note: updated)
+                await refreshNotes(bookId: note.bookId)
+                self.pendingNoteEdit = nil
+                self.snackbarMessage = L10n.string("reader_note_updated")
+                WebDavActions.triggerBackgroundSync()
+            }
+        }
+    }
+
+    func deleteNote(_ note: BookNoteDto) {
+        Task {
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                try? await engine.deleteNote(noteId: note.noteId)
+                await refreshNotes(bookId: note.bookId)
+                self.snackbarMessage = L10n.string("reader_note_deleted")
+                WebDavActions.triggerBackgroundSync()
+            }
+        }
+    }
+
+    func exportNotesMarkdown() {
+        guard let bookId = book?.bookId else { return }
+        Task {
+            do {
+                let md = try await ReaderEngineHolder.shared.engine().exportNotesMarkdown(bookId: bookId)
+                self.exportedMarkdown = md
+            } catch {
+                self.snackbarMessage = L10n.format("reader_export_failed_fmt", error.localizedDescription)
+            }
+        }
+    }
+
+    func runSearch(_ query: String) {
+        guard let bookId = book?.bookId else { return }
+        searchQuery = query
+        searchTask?.cancel()
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            searchResults = []
+            isSearching = false
+            return
+        }
+        isSearching = true
+        searchTask = Task {
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled else { return }
+            let hits = (try? await ReaderEngineHolder.shared.engine().searchBook(bookId: bookId, query: query)) ?? []
+            guard !Task.isCancelled, self.searchQuery == query else { return }
+            self.searchResults = hits
+            self.isSearching = false
+        }
+    }
+
+    func setTxtEncoding(_ encodingName: String) {
+        guard let bookId = book?.bookId else { return }
+        Task {
+            do {
+                let engine = try ReaderEngineHolder.shared.engine()
+                let newToc = try await engine.setTxtEncoding(bookId: bookId, encodingName: encodingName)
+                let newBook = try? await engine.getBook(bookId: bookId)
+                let weights = ((try? await engine.getBookSectionWeights(bookId: bookId)) ?? []).map { max(Int64(1), Int64($0)) }
+                self.toc = newToc
+                if let newBook { self.book = newBook }
+                self.sectionWeights = weights
+                self.observedSectionPages = [:]
+                self.txtEncoding = encodingName
+                self.sectionIndex = min(self.sectionIndex, max(0, newToc.count - 1))
+                self.contentRevision += 1
+                self.snackbarMessage = L10n.format("reader_encoding_switched_fmt", encodingName)
+            } catch {
+                self.snackbarMessage = L10n.format("reader_encoding_failed_fmt", error.localizedDescription)
+            }
+        }
+    }
+
+    func reindexTxtWithRegex(_ customRegex: String?) {
+        guard let bookId = book?.bookId else { return }
+        let cleaned = customRegex?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalRegex = (cleaned?.isEmpty == false) ? cleaned : nil
+        Task {
+            do {
+                let engine = try ReaderEngineHolder.shared.engine()
+                let newToc = try await engine.reindexTxtChapters(bookId: bookId, customRegex: finalRegex)
+                let newBook = try? await engine.getBook(bookId: bookId)
+                let weights = ((try? await engine.getBookSectionWeights(bookId: bookId)) ?? []).map { max(Int64(1), Int64($0)) }
+                self.toc = newToc
+                if let newBook { self.book = newBook }
+                self.sectionWeights = weights
+                self.observedSectionPages = [:]
+                self.txtCustomRegex = finalRegex
+                self.sectionIndex = 0
+                self.pendingWebAnchor = "char:0"
+                self.contentRevision += 1
+                self.snackbarMessage = L10n.format("reader_reindexed_fmt", newToc.count)
+            } catch {
+                self.snackbarMessage = L10n.format("reader_regex_invalid_fmt", error.localizedDescription)
+            }
+        }
+    }
+
+    func importCustomAsset(kind: String, url: URL) {
+        Task {
+            do {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                let name = url.lastPathComponent.isEmpty ? "custom.\(kind)" : url.lastPathComponent
+                let tmpFile = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)_\(name)")
+                defer { try? FileManager.default.removeItem(at: tmpFile) }
+                let data = try Data(contentsOf: url)
+                try data.write(to: tmpFile, options: .atomic)
+                let engine = try ReaderEngineHolder.shared.engine()
+                let asset = try await engine.importCustomAsset(kind: kind, sourcePath: tmpFile.path, displayName: name)
+                let updated = (try? await engine.listCustomAssets(kind: kind)) ?? []
+                if kind == "font" {
+                    self.customFonts = updated
+                    self.updateSettings { $0.customFontId = asset.assetId }
+                    self.snackbarMessage = L10n.format("reader_font_imported_fmt", asset.name)
+                } else {
+                    self.customTextures = updated
+                    self.updateSettings { $0.backgroundTextureId = asset.assetId }
+                    self.snackbarMessage = L10n.format("reader_texture_imported_fmt", asset.name)
+                }
+            } catch {
+                self.snackbarMessage = L10n.format("library_import_failed_fmt", error.localizedDescription)
+            }
+        }
+    }
+
+    func deleteCustomAsset(_ asset: CustomAssetDto) {
+        Task {
+            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+            try? await engine.deleteCustomAsset(assetId: asset.assetId)
+            let updated = (try? await engine.listCustomAssets(kind: asset.kind)) ?? []
+            if asset.kind == "font" {
+                self.customFonts = updated
+                if self.settings.customFontId == asset.assetId { self.updateSettings { $0.customFontId = nil } }
+            } else {
+                self.customTextures = updated
+                if self.settings.backgroundTextureId == asset.assetId { self.updateSettings { $0.backgroundTextureId = "none" } }
+            }
+        }
+    }
+
+    func extractCurrentPdfPageText() {
+        guard let bookId = book?.bookId else { return }
+        let pageIdx = UInt32(max(0, pdfPageIndex))
+        Task {
+            do {
+                let text = try await ReaderEngineHolder.shared.engine().extractPdfPageText(bookId: bookId, pageIndex: pageIdx).fullText
+                self.pdfExtractedText = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? L10n.string("reader_pdf_page_empty")
+                    : text
+            } catch {
+                self.snackbarMessage = L10n.format("reader_pdf_extract_failed_fmt", error.localizedDescription)
+            }
+        }
+    }
+
+    func onHighlightTap(_ noteId: String) {
+        guard let note = notes.first(where: { $0.noteId == noteId }) else { return }
+        pendingNoteEdit = NoteEditorContext(selection: nil, existingNote: note)
+    }
+
+    func onSelectionChanged(hasSelection: Bool, normX: Float, normTop: Float, normBottom: Float) {
+        hasTextSelection = hasSelection
+        selectionAnchorX = normX
+        selectionTopY = normTop
+        selectionBottomY = normBottom
+    }
+
+    func showFootnote(title: String, body: String, normX: Float, normTop: Float, normBottom: Float) {
+        footnotePopup = FootnotePopupState(title: title, body: body, anchorX: normX, anchorTopY: normTop, anchorBottomY: normBottom)
+    }
+
+    func flushProgress() {
+        saveProgressTask?.cancel()
+        guard let book else { return }
+        let isPdf = book.format.caseInsensitiveCompare("PDF") == .orderedSame
+        let secIdx = UInt32(max(0, isPdf ? 0 : sectionIndex))
+        let loc = currentLocator
+        let frac = overallFraction
+        let cur = UInt32(max(1, pageCurrent))
+        let tot = UInt32(max(1, pageTotal))
+        Task.detached(priority: .utility) {
+            _ = try? await ReaderEngineHolder.shared.engine().saveProgress(
+                bookId: book.bookId,
+                sectionIndex: secIdx,
+                locator: loc,
+                fraction: frac,
+                pageCurrent: cur,
+                pageTotal: tot
+            )
+            WebDavActions.triggerBackgroundSync()
+        }
+    }
+
+    private func scheduleProgressSave() {
+        saveProgressTask?.cancel()
+        saveProgressTask = Task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled, let book = self.book else { return }
+            let isPdf = book.format.caseInsensitiveCompare("PDF") == .orderedSame
+            let secIdx = UInt32(max(0, isPdf ? 0 : self.sectionIndex))
+            _ = try? await ReaderEngineHolder.shared.engine().saveProgress(
+                bookId: book.bookId,
+                sectionIndex: secIdx,
+                locator: self.currentLocator,
+                fraction: self.overallFraction,
+                pageCurrent: UInt32(max(1, self.pageCurrent)),
+                pageTotal: UInt32(max(1, self.pageTotal))
+            )
+        }
+    }
+
+    private func refreshNotes(bookId: String) async {
+        notes = (try? await ReaderEngineHolder.shared.engine().listNotes(bookId: bookId)) ?? []
+    }
+}
+
+private extension String {
+    var toInt: Int? { Int(self.trimmingCharacters(in: .whitespacesAndNewlines)) }
+}

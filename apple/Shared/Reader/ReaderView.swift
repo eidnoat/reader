@@ -1,0 +1,878 @@
+import SwiftUI
+
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+struct ReaderView: View {
+    @Environment(\.colorScheme) private var systemColorScheme
+    let initialBook: BookSummaryDto
+    var onBack: () -> Void
+
+    @StateObject private var vm = ReaderViewModel()
+    @StateObject private var webController = ReflowWebController()
+    @ObservedObject private var tts = AppleTtsPlayer.shared
+
+    @State private var showTts = false
+    @State private var showTtsExitConfirm = false
+    @State private var showExportShare = false
+
+    private var isPdf: Bool {
+        (vm.book?.format ?? initialBook.format).caseInsensitiveCompare("PDF") == .orderedSame
+    }
+
+    private var palette: ResolvedPalette {
+        resolveReaderPalette(vm.settings, isSystemDark: systemColorScheme == .dark)
+    }
+
+    private var tocRefs: [TocRef] {
+        vm.toc.map { TocRef(index: Int($0.index), href: $0.href, page: $0.page.map { Int($0) }) }
+    }
+
+    private var currentTocIdx: Int {
+        findCurrentTocIndex(
+            format: vm.book?.format ?? initialBook.format,
+            sectionIndex: vm.sectionIndex,
+            pdfPageIndex: vm.pdfPageIndex,
+            epubSpine: vm.epubSpine,
+            toc: tocRefs
+        )
+    }
+
+    private var currentSectionTitle: String {
+        if isPdf {
+            let base = (currentTocIdx >= 0 && currentTocIdx < vm.toc.count) ? vm.toc[currentTocIdx].title : nil
+            if let base {
+                return "\(base) · \(vm.pdfPageIndex + 1)/\(vm.pdfPageCount)"
+            }
+            return L10n.format("reader_pdf_page_of_fmt", vm.pdfPageIndex + 1, vm.pdfPageCount)
+        }
+        if currentTocIdx >= 0 && currentTocIdx < vm.toc.count {
+            return vm.toc[currentTocIdx].title
+        }
+        return ""
+    }
+
+    var body: some View {
+        let bgColor = Color(hex: palette.bgHex)
+        let fgColor = Color(hex: palette.fgHex)
+        let chromeColor = fgColor.opacity(0.62)
+        let barBgColor = Color.lerp(bgColor, fgColor, fraction: palette.isDark ? 0.07 : 0.04)
+        let surfaceHighColor = Color.lerp(bgColor, fgColor, fraction: palette.isDark ? 0.13 : 0.08)
+
+        GeometryReader { geo in
+            let isWideViewport = geo.size.width >= 760
+            let pdfTwoPage = isPdf && ReaderEngineHolder.isTabletLike && isWideViewport && vm.settings.readingFlow != "scrolled"
+
+            ZStack {
+                bgColor.ignoresSafeArea()
+
+                if vm.isLoading {
+                    ProgressView()
+                        .tint(fgColor)
+                } else if let err = vm.errorMessage {
+                    VStack(spacing: 12) {
+                        Text(err)
+                            .font(.body)
+                            .foregroundColor(fgColor)
+                        Button(L10n.string("reader_back_to_library")) {
+                            vm.flushProgress()
+                            onBack()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding()
+                } else if let book = vm.book {
+                    VStack(spacing: 0) {
+                        if vm.settings.showHeader {
+                            HStack(spacing: 12) {
+                                Text(book.title)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(currentSectionTitle)
+                                    .lineLimit(1)
+                            }
+                            .font(.system(size: vm.settings.headerFooterFontSizeSp))
+                            .foregroundColor(chromeColor)
+                            .padding(.horizontal, 24)
+                            .padding(.top, 8)
+                            .padding(.bottom, 2)
+                        }
+
+                        ZStack {
+                            if isPdf {
+                                PdfReaderView(
+                                    bookId: book.bookId,
+                                    pageCount: vm.pdfPageCount,
+                                    currentPage: vm.pdfPageIndex,
+                                    twoPageSpread: pdfTwoPage,
+                                    keepCoverSingle: vm.pdfKeepCoverSpread,
+                                    isScrolled: vm.settings.readingFlow == "scrolled",
+                                    fitWidth: vm.pdfFitWidth,
+                                    isDarkTheme: palette.isDark,
+                                    highlightQuery: vm.pendingSearchQuery,
+                                    onPageSelected: { vm.onPdfPageChanged($0) },
+                                    onNextPage: {
+                                        pauseAutoFollowIfTtsActive()
+                                        vm.nextPdfPage(step: pdfTwoPage ? 2 : 1)
+                                    },
+                                    onPrevPage: {
+                                        pauseAutoFollowIfTtsActive()
+                                        vm.prevPdfPage(step: pdfTwoPage ? 2 : 1)
+                                    },
+                                    onTap: { nx, ny in
+                                        handleReaderTap(normX: nx, normY: ny, pdfTwoPage: pdfTwoPage)
+                                    }
+                                )
+                            } else {
+                                let activeTtsText: String? = (tts.state.active && tts.state.bookId == book.bookId && tts.state.section == vm.sectionIndex && !tts.state.currentText.isEmpty)
+                                    ? tts.state.currentText
+                                    : nil
+
+                                ReflowWebView(
+                                    bookId: book.bookId,
+                                    bookTitle: book.title,
+                                    format: book.format,
+                                    sectionIndex: vm.sectionIndex,
+                                    epubSpine: vm.epubSpine,
+                                    contentRevision: vm.contentRevision,
+                                    chineseMode: vm.settings.chineseConversion,
+                                    paletteBgHex: palette.bgHex,
+                                    paletteFgHex: palette.fgHex,
+                                    bridgeConfigJson: vm.buildBridgeConfigJson(
+                                        isWideViewport: isWideViewport,
+                                        isSystemDark: systemColorScheme == .dark
+                                    ),
+                                    notes: vm.notes.filter { Int($0.sectionIndex) == vm.sectionIndex },
+                                    pendingAnchor: vm.pendingWebAnchor,
+                                    pendingSearchQuery: vm.pendingSearchQuery,
+                                    readingFlow: vm.settings.readingFlow,
+                                    writingMode: vm.settings.writingMode,
+                                    activeTtsText: activeTtsText,
+                                    ttsAutoFollow: tts.state.autoFollow,
+                                    controller: webController,
+                                    onTap: { nx, ny in
+                                        handleReaderTap(normX: nx, normY: ny, pdfTwoPage: false)
+                                    },
+                                    onChapterBoundary: { dir in
+                                        pauseAutoFollowIfTtsActive()
+                                        vm.onChapterBoundary(dir)
+                                    },
+                                    onPositionChanged: { cur, tot, frac, loc in
+                                        vm.onWebPositionChanged(pageCur: cur, pageTot: tot, chapterFraction: frac, locator: loc)
+                                    },
+                                    onSelectionChanged: { hasSel, nx, top, bot in
+                                        vm.onSelectionChanged(hasSelection: hasSel, normX: nx, normTop: top, normBottom: bot)
+                                    },
+                                    onHighlightTap: { noteId in
+                                        vm.onHighlightTap(noteId)
+                                    },
+                                    onImageTap: { url in
+                                        vm.fullscreenImageUrl = url
+                                    },
+                                    onFootnoteTap: { title, body, nx, top, bot in
+                                        vm.showFootnote(title: title, body: body, normX: nx, normTop: top, normBottom: bot)
+                                    },
+                                    onInternalLink: { href in
+                                        pauseAutoFollowIfTtsActive()
+                                        vm.jumpToEpubHref(href, webController: webController)
+                                    },
+                                    onAnchorApplied: {
+                                        vm.pendingWebAnchor = nil
+                                    },
+                                    onSearchHighlightApplied: {
+                                        vm.pendingSearchQuery = nil
+                                    }
+                                )
+                            }
+
+                            if vm.hasTextSelection && !isPdf {
+                                let pillY: CGFloat = {
+                                    let topPx = CGFloat(vm.selectionTopY) * geo.size.height
+                                    let botPx = CGFloat(vm.selectionBottomY) * geo.size.height
+                                    return topPx >= 76 ? max(24, topPx - 54) : min(max(24, geo.size.height - 64), botPx + 26)
+                                }()
+                                VStack {
+                                    SelectionActionPillView(
+                                        containerColor: surfaceHighColor,
+                                        contentColor: fgColor,
+                                        onHighlightColor: { colorId, style in
+                                            webController.extractSelection { payload in
+                                                guard let payload else { return }
+                                                vm.saveSelectionHighlight(payload: payload, color: colorId, style: style, noteText: nil)
+                                                webController.clearSelection()
+                                            }
+                                        },
+                                        onAddNote: {
+                                            webController.extractSelection { payload in
+                                                guard let payload else { return }
+                                                vm.pendingNoteEdit = NoteEditorContext(selection: payload, existingNote: nil)
+                                                webController.clearSelection()
+                                            }
+                                        },
+                                        onCopy: {
+                                            webController.extractSelection { payload in
+                                                if let payload {
+                                                    copyToPlatformClipboard(payload.quote)
+                                                }
+                                                webController.clearSelection()
+                                            }
+                                        },
+                                        onDismiss: { webController.clearSelection() }
+                                    )
+                                    .padding(.top, pillY)
+                                    Spacer()
+                                }
+                            }
+
+                            if let footnote = vm.footnotePopup {
+                                InlineFootnotePopoverView(
+                                    popup: footnote,
+                                    viewportSize: geo.size,
+                                    containerColor: surfaceHighColor,
+                                    contentColor: fgColor,
+                                    onDismiss: { vm.footnotePopup = nil }
+                                )
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        if vm.settings.showFooter {
+                            let leftText: String = isPdf
+                                ? L10n.format("reader_remaining_pages_fmt", max(0, vm.pageTotal - vm.pageCurrent))
+                                : L10n.format("reader_chapter_remaining_pages_fmt", max(0, vm.chapterPageTotal - vm.chapterPageCurrent))
+                            let rightText = vm.pageTotal > 0 ? "\(vm.pageCurrent) / \(vm.pageTotal)" : ""
+
+                            HStack {
+                                Text(leftText).lineLimit(1)
+                                Spacer()
+                                if !rightText.isEmpty {
+                                    Text(rightText).lineLimit(1)
+                                }
+                            }
+                            .font(.system(size: vm.settings.headerFooterFontSizeSp))
+                            .foregroundColor(chromeColor)
+                            .padding(.horizontal, 24)
+                            .padding(.bottom, 8)
+                            .padding(.top, 2)
+                        }
+                    }
+
+                    // TTS Mini Bar (above footer when HUD & sheets are closed)
+                    if tts.state.active &&
+                        tts.state.bookId == book.bookId &&
+                        !vm.showHud &&
+                        !vm.showSettings &&
+                        !vm.showToc
+                    {
+                        let activeSec = isPdf ? vm.pdfPageIndex : vm.sectionIndex
+                        let detached = !tts.state.autoFollow || tts.state.section != activeSec
+                        VStack {
+                            Spacer()
+                            TtsMiniBarView(
+                                ttsState: tts.state,
+                                detachedFromReading: detached,
+                                containerColor: barBgColor,
+                                contentColor: fgColor,
+                                onJumpBackToReading: {
+                                    tts.setAutoFollow(true)
+                                    vm.jumpToSection(tts.state.section, pendingAnchor: nil)
+                                    if !isPdf && !tts.state.currentText.isEmpty {
+                                        webController.highlightTtsText(tts.state.currentText, autoFollow: true)
+                                    }
+                                },
+                                onOpenTtsPanel: { showTts = true },
+                                onStop: { tts.stop() }
+                            )
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 28)
+                        }
+                    }
+
+                    // HUD Overlay
+                    if vm.showHud {
+                        ReaderHudOverlayView(
+                            book: book,
+                            vm: vm,
+                            isPdf: isPdf,
+                            pdfTwoPage: pdfTwoPage,
+                            barBgColor: barBgColor,
+                            barFgColor: fgColor,
+                            onBack: requestExitReader,
+                            onOpenTts: { showTts = true },
+                            onJumpFraction: { f in
+                                pauseAutoFollowIfTtsActive()
+                                vm.jumpToOverallFraction(f, webController: webController)
+                            },
+                            onPrevStep: {
+                                pauseAutoFollowIfTtsActive()
+                                if isPdf { vm.prevPdfPage(step: pdfTwoPage ? 2 : 1) }
+                                else { vm.onChapterBoundary(-1) }
+                            },
+                            onNextStep: {
+                                pauseAutoFollowIfTtsActive()
+                                if isPdf { vm.nextPdfPage(step: pdfTwoPage ? 2 : 1) }
+                                else { vm.onChapterBoundary(1) }
+                            }
+                        )
+                        .transition(.opacity)
+                    }
+
+                    // Docked Settings on Wide Tablet / macOS
+                    if vm.showSettings && ReaderEngineHolder.isTabletLike && isWideViewport {
+                        HStack {
+                            Color.black.opacity(0.01)
+                                .contentShape(Rectangle())
+                                .onTapGesture { vm.showSettings = false }
+                            ViewSettingsEditor(
+                                settings: vm.settings,
+                                customFonts: vm.customFonts,
+                                customTextures: vm.customTextures,
+                                isGlobalDefaultMode: false,
+                                isTablet: vm.isTablet,
+                                hasBookOverride: vm.hasBookOverride,
+                                isTxt: book.format.caseInsensitiveCompare("TXT") == .orderedSame,
+                                isPdf: isPdf,
+                                txtEncoding: vm.txtEncoding,
+                                txtCustomRegex: vm.txtCustomRegex,
+                                pdfFitWidth: vm.pdfFitWidth,
+                                pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
+                                onUpdateSettings: { vm.updateSettings($0) },
+                                onResetToDefaults: { vm.resetToGlobalDefaults() },
+                                onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
+                                onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
+                                onTxtEncodingChange: { vm.setTxtEncoding($0) },
+                                onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
+                                onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
+                                onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
+                                onDismiss: { vm.showSettings = false }
+                            )
+                            .frame(width: 360)
+                            .background(barBgColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .shadow(color: Color.black.opacity(0.24), radius: 12)
+                            .padding(12)
+                        }
+                    }
+
+                    if let toast = vm.snackbarMessage {
+                        VStack {
+                            Spacer()
+                            Text(toast)
+                                .font(.footnote)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(fgColor))
+                                .foregroundColor(bgColor)
+                                .padding(.bottom, 20)
+                                .onAppear {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+                                        if vm.snackbarMessage == toast { vm.snackbarMessage = nil }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+        #if os(macOS)
+        .onKeyPress(.leftArrow) {
+            handlePrevKey()
+            return .handled
+        }
+        .onKeyPress(.rightArrow) {
+            handleNextKey()
+            return .handled
+        }
+        .onKeyPress(.pageUp) {
+            handlePrevKey()
+            return .handled
+        }
+        .onKeyPress(.pageDown) {
+            handleNextKey()
+            return .handled
+        }
+        .onKeyPress(.space) {
+            handleNextKey()
+            return .handled
+        }
+        .onKeyPress(.escape) {
+            vm.showHud = false
+            vm.showSettings = false
+            vm.footnotePopup = nil
+            return .handled
+        }
+        #endif
+        .onAppear {
+            let liveTts = tts.state
+            let activeSec = (liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil
+            if activeSec != nil { tts.setAutoFollow(true) }
+            vm.openBook(initialBook, isTablet: ReaderEngineHolder.isTabletLike, activeTtsSection: activeSec)
+        }
+        .onDisappear {
+            vm.flushProgress()
+        }
+        .onChange(of: tts.state) { newTts in
+            syncWebTtsHighlight(newTts)
+        }
+        .onChange(of: webController.bridgeReadyTick) { _ in
+            syncWebTtsHighlight(tts.state)
+        }
+        .sheet(isPresented: $showTts) {
+            let activeBook = vm.book ?? initialBook
+            TtsPanelView(
+                bookId: activeBook.bookId,
+                bookTitle: activeBook.title,
+                section: isPdf ? vm.pdfPageIndex : vm.sectionIndex,
+                onStartFromCurrentPage: { ttsSettings in
+                    if isPdf {
+                        tts.start(
+                            bookId: activeBook.bookId,
+                            bookTitle: activeBook.title,
+                            startSection: vm.pdfPageIndex,
+                            settings: ttsSettings
+                        )
+                    } else {
+                        webController.getVisibleAnchorSnippet { snippet in
+                            tts.start(
+                                bookId: activeBook.bookId,
+                                bookTitle: activeBook.title,
+                                startSection: vm.sectionIndex,
+                                settings: ttsSettings,
+                                visibleSnippet: snippet
+                            )
+                        }
+                    }
+                },
+                onDismiss: { showTts = false }
+            )
+        }
+        .sheet(isPresented: Binding(
+            get: { vm.showSettings && !ReaderEngineHolder.isTabletLike },
+            set: { if !$0 { vm.showSettings = false } }
+        )) {
+            let activeBook = vm.book ?? initialBook
+            NavigationStack {
+                ViewSettingsEditor(
+                    settings: vm.settings,
+                    customFonts: vm.customFonts,
+                    customTextures: vm.customTextures,
+                    isGlobalDefaultMode: false,
+                    isTablet: vm.isTablet,
+                    hasBookOverride: vm.hasBookOverride,
+                    isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
+                    isPdf: isPdf,
+                    txtEncoding: vm.txtEncoding,
+                    txtCustomRegex: vm.txtCustomRegex,
+                    pdfFitWidth: vm.pdfFitWidth,
+                    pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
+                    onUpdateSettings: { vm.updateSettings($0) },
+                    onResetToDefaults: { vm.resetToGlobalDefaults() },
+                    onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
+                    onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
+                    onTxtEncodingChange: { vm.setTxtEncoding($0) },
+                    onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
+                    onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
+                    onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
+                    onDismiss: { vm.showSettings = false }
+                )
+            }
+        }
+        .sheet(isPresented: $vm.showToc) {
+            ReaderTocSheet(
+                toc: vm.toc,
+                currentTocIndex: currentTocIdx,
+                isPdf: isPdf,
+                onSelect: { vm.jumpToTocItem($0) },
+                onDismiss: { vm.showToc = false }
+            )
+        }
+        .sheet(isPresented: $vm.showSearch) {
+            ReaderSearchSheet(
+                query: vm.searchQuery,
+                results: vm.searchResults,
+                isSearching: vm.isSearching,
+                isPdf: isPdf,
+                toc: vm.toc,
+                onQueryChange: { vm.runSearch($0) },
+                onSelectHit: { vm.jumpToSearchHit($0) },
+                onDismiss: { vm.showSearch = false }
+            )
+        }
+        .sheet(isPresented: $vm.showNotes) {
+            ReaderNotesSheet(
+                notes: vm.notes,
+                toc: vm.toc,
+                isPdf: isPdf,
+                onJump: { vm.jumpToNote($0) },
+                onDelete: { vm.deleteNote($0) },
+                onExportMarkdown: { vm.exportNotesMarkdown() },
+                onDismiss: { vm.showNotes = false }
+            )
+        }
+        .sheet(item: $vm.pendingNoteEdit) { ctx in
+            NoteEditorSheet(
+                quote: ctx.selection?.quote,
+                existingNote: ctx.existingNote,
+                onSave: { color, style, body in
+                    if let existing = ctx.existingNote {
+                        vm.updateExistingNote(existing, color: color, style: style, noteText: body)
+                    } else if let sel = ctx.selection {
+                        vm.saveSelectionHighlight(payload: sel, color: color, style: style, noteText: body)
+                    }
+                },
+                onDeleteExisting: ctx.existingNote.map { note in
+                    {
+                        vm.deleteNote(note)
+                        vm.pendingNoteEdit = nil
+                    }
+                },
+                onDismiss: { vm.pendingNoteEdit = nil }
+            )
+        }
+        .sheet(item: Binding(
+            get: { vm.fullscreenImageUrl.map { IdentifiableString($0) } },
+            set: { if $0 == nil { vm.fullscreenImageUrl = nil } }
+        )) { wrap in
+            EpubImageLightboxSheet(
+                imageUrl: wrap.value,
+                bookId: vm.book?.bookId ?? initialBook.bookId,
+                onDismiss: { vm.fullscreenImageUrl = nil }
+            )
+        }
+        .sheet(item: Binding(
+            get: { vm.pdfExtractedText.map { IdentifiableString($0) } },
+            set: { if $0 == nil { vm.pdfExtractedText = nil } }
+        )) { wrap in
+            PdfExtractedTextSheet(
+                text: wrap.value,
+                onCopyAll: {
+                    copyToPlatformClipboard(wrap.value)
+                    vm.pdfExtractedText = nil
+                },
+                onDismiss: { vm.pdfExtractedText = nil }
+            )
+        }
+        .sheet(item: Binding(
+            get: { vm.exportedMarkdown.map { IdentifiableString($0) } },
+            set: { if $0 == nil { vm.exportedMarkdown = nil } }
+        )) { wrap in
+            NavigationStack {
+                ScrollView {
+                    Text(wrap.value)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                }
+                .navigationTitle(L10n.string("notes_export_markdown"))
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.string("selection_copy")) {
+                            copyToPlatformClipboard(wrap.value)
+                            vm.exportedMarkdown = nil
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(L10n.string("action_close")) {
+                            vm.exportedMarkdown = nil
+                        }
+                    }
+                }
+            }
+        }
+        .alert(L10n.string("tts_exit_confirm_title"), isPresented: $showTtsExitConfirm) {
+            Button(L10n.string("tts_exit_confirm_action"), role: .destructive) {
+                tts.stop()
+                vm.flushProgress()
+                onBack()
+            }
+            Button(L10n.string("action_cancel"), role: .cancel) {}
+        } message: {
+            Text(L10n.string("tts_exit_confirm_body"))
+        }
+    }
+
+    private func requestExitReader() {
+        let activeBookId = vm.book?.bookId ?? initialBook.bookId
+        if tts.state.active && tts.state.bookId == activeBookId {
+            showTtsExitConfirm = true
+        } else {
+            vm.flushProgress()
+            onBack()
+        }
+    }
+
+    private func pauseAutoFollowIfTtsActive() {
+        let activeBookId = vm.book?.bookId ?? initialBook.bookId
+        if tts.state.active && tts.state.bookId == activeBookId && tts.state.autoFollow {
+            tts.setAutoFollow(false)
+        }
+    }
+
+    private func syncWebTtsHighlight(_ ttsState: TtsPlaybackState) {
+        guard !vm.isLoading else { return }
+        let activeBookId = vm.book?.bookId ?? initialBook.bookId
+        if ttsState.active && ttsState.bookId == activeBookId {
+            let activeSec = isPdf ? vm.pdfPageIndex : vm.sectionIndex
+            if ttsState.autoFollow && ttsState.section != activeSec {
+                vm.jumpToSection(ttsState.section, pendingAnchor: nil)
+            } else if !isPdf && webController.bridgeReady && ttsState.section == vm.sectionIndex && !ttsState.currentText.isEmpty {
+                webController.highlightTtsText(ttsState.currentText, autoFollow: ttsState.autoFollow)
+            }
+        } else if !isPdf && webController.bridgeReady {
+            webController.clearTtsHighlight()
+        }
+    }
+
+    private func handleReaderTap(normX: Float, normY: Float, pdfTwoPage: Bool) {
+        if vm.footnotePopup != nil {
+            vm.footnotePopup = nil
+            return
+        }
+        if vm.showSettings {
+            vm.showSettings = false
+            return
+        }
+        if vm.showHud {
+            vm.showHud = false
+            return
+        }
+        let step = pdfTwoPage ? 2 : 1
+        switch vm.settings.tapZoneMode {
+        case "fullscreennext":
+            pauseAutoFollowIfTtsActive()
+            if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
+        case "swapped":
+            if normX < 0.30 {
+                pauseAutoFollowIfTtsActive()
+                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
+            } else if normX > 0.70 {
+                pauseAutoFollowIfTtsActive()
+                if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
+            } else {
+                vm.showHud = true
+            }
+        default:
+            if normX < 0.30 {
+                pauseAutoFollowIfTtsActive()
+                if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
+            } else if normX > 0.70 {
+                pauseAutoFollowIfTtsActive()
+                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
+            } else {
+                vm.showHud = true
+            }
+        }
+    }
+
+    private func handleNextKey() {
+        pauseAutoFollowIfTtsActive()
+        if isPdf { vm.nextPdfPage(step: 1) } else { webController.nextPage() }
+    }
+
+    private func handlePrevKey() {
+        pauseAutoFollowIfTtsActive()
+        if isPdf { vm.prevPdfPage(step: 1) } else { webController.prevPage() }
+    }
+}
+
+private struct ReaderHudOverlayView: View {
+    let book: BookSummaryDto
+    @ObservedObject var vm: ReaderViewModel
+    let isPdf: Bool
+    let pdfTwoPage: Bool
+    let barBgColor: Color
+    let barFgColor: Color
+    var onBack: () -> Void
+    var onOpenTts: () -> Void
+    var onJumpFraction: (Double) -> Void
+    var onPrevStep: () -> Void
+    var onNextStep: () -> Void
+
+    @State private var dragging = false
+    @State private var dragFraction: Double = 0.0
+
+    private var isBookmarked: Bool {
+        let sec = UInt32(max(0, isPdf ? vm.pdfPageIndex : vm.sectionIndex))
+        return vm.notes.contains { $0.noteType == "bookmark" && $0.sectionIndex == sec && $0.locator == vm.currentLocator }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Top bar
+            HStack(spacing: 12) {
+                Button(action: onBack) {
+                    Image(systemName: "chevron.left")
+                        .font(.body.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .help(L10n.string("reader_back_to_library"))
+
+                Text(book.title)
+                    .font(.headline)
+                    .lineLimit(1)
+
+                Spacer()
+
+                Button { vm.toggleBookmark() } label: {
+                    Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                }
+                .buttonStyle(.plain)
+                .help(L10n.string(isBookmarked ? "reader_hud_bookmark_remove" : "reader_hud_bookmark_add"))
+
+                Button { vm.showSearch = true } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .buttonStyle(.plain)
+                .help(L10n.string("reader_hud_search"))
+
+                Button(action: onOpenTts) {
+                    Image(systemName: "speaker.wave.2")
+                }
+                .buttonStyle(.plain)
+                .help(L10n.string("reader_hud_tts"))
+
+                Button { vm.showNotes = true } label: {
+                    Image(systemName: "books.vertical")
+                }
+                .buttonStyle(.plain)
+                .help(L10n.string("reader_hud_notes"))
+            }
+            .foregroundColor(barFgColor)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(barBgColor)
+
+            Divider()
+
+            Color.black.opacity(0.01)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { vm.showHud = false }
+
+            Divider()
+
+            VStack(spacing: 8) {
+                if let snap = vm.undoSnapshot {
+                    HStack {
+                        Button {
+                            vm.undoLastJump()
+                        } label: {
+                            Label(L10n.format("reader_return_undo_fmt", snap.label), systemImage: "arrow.uturn.backward")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(barFgColor.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+
+                        Button(L10n.string("reader_dismiss")) {
+                            vm.undoSnapshot = nil
+                        }
+                        .font(.caption)
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Button(action: onPrevStep) {
+                        Image(systemName: "chevron.left")
+                    }
+                    .buttonStyle(.plain)
+
+                    Slider(
+                        value: $dragFraction,
+                        in: 0.0...1.0,
+                        onEditingChanged: { editing in
+                            dragging = editing
+                            if !editing {
+                                onJumpFraction(dragFraction)
+                            }
+                        }
+                    )
+                    .tint(barFgColor)
+
+                    Text(
+                        isPdf && vm.pdfPageCount > 0
+                            ? "\(Int((dragFraction * Double(vm.pdfPageCount - 1)).rounded()) + 1)/\(vm.pdfPageCount)"
+                            : "\(Int((dragFraction * 100).rounded()))%"
+                    )
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+
+                    Button(action: onNextStep) {
+                        Image(systemName: "chevron.right")
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                HStack {
+                    Spacer()
+                    Button { vm.showToc = true } label: {
+                        Image(systemName: "list.bullet")
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.string("reader_hud_toc"))
+
+                    Spacer()
+
+                    if isPdf {
+                        Button { vm.extractCurrentPdfPageText() } label: {
+                            Image(systemName: "doc.text.viewfinder")
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.string("reader_hud_extract_text"))
+                    } else {
+                        Button { vm.showNotes = true } label: {
+                            Image(systemName: "bookmark")
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.string("reader_hud_notes_tab"))
+                    }
+
+                    Spacer()
+
+                    Button { vm.showSettings = true } label: {
+                        Image(systemName: "slider.horizontal.3")
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.string("reader_hud_settings"))
+
+                    Spacer()
+                }
+                .padding(.top, 4)
+            }
+            .foregroundColor(barFgColor)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(barBgColor)
+        }
+        .onAppear {
+            dragFraction = vm.overallFraction
+        }
+        .onChange(of: vm.overallFraction) { newVal in
+            if !dragging { dragFraction = newVal }
+        }
+    }
+}
+
+private struct IdentifiableString: Identifiable {
+    let value: String
+    var id: String { value }
+    init(_ value: String) { self.value = value }
+}
+
+private func copyToPlatformClipboard(_ text: String) {
+    #if canImport(UIKit)
+    UIPasteboard.general.string = text
+    #elseif canImport(AppKit)
+    let pb = NSPasteboard.general
+    pb.clearContents()
+    pb.setString(text, forType: .string)
+    #endif
+}

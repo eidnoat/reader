@@ -1,0 +1,163 @@
+name: Reader
+options:
+  bundleIdPrefix: com.eidnoat.reader
+  deploymentTarget:
+    iOS: "16.0"
+    macOS: "14.0"
+  developmentLanguage: en
+  knownRegions:
+    - en
+    - zh-Hans
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+    CLANG_ENABLE_MODULES: "YES"
+
+targets:
+  Reader-iOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Shared
+      - path: iOS
+        excludes:
+          - Info.plist
+      - path: Generated/reader_ffi.swift
+      - path: ../android/app/src/main/assets/reader_bridge
+        type: folder
+    info:
+      path: iOS/Info.plist
+    settings:
+      base:
+        PRODUCT_NAME: Reader
+        PRODUCT_MODULE_NAME: Reader
+        PRODUCT_BUNDLE_IDENTIFIER: com.eidnoat.reader.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: "NO"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-liconv"
+          - "-lz"
+          - "-lc++"
+    dependencies:
+      - framework: Frameworks/ReaderFFI.xcframework
+        embed: false
+        link: true
+      - framework: Frameworks/pdfium.xcframework
+        embed: true
+        link: false
+        codeSign: true
+      - sdk: WebKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: MediaPlayer.framework
+      - sdk: Security.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: SystemConfiguration.framework
+
+  Reader-macOS:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Shared
+      - path: macOS
+        excludes:
+          - Info.plist
+          - Reader.entitlements
+      - path: Generated/reader_ffi.swift
+      - path: ../android/app/src/main/assets/reader_bridge
+        type: folder
+    info:
+      path: macOS/Info.plist
+    entitlements:
+      path: macOS/Reader.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: Reader
+        PRODUCT_MODULE_NAME: Reader
+        PRODUCT_BUNDLE_IDENTIFIER: com.eidnoat.reader.macos
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        COMBINE_HIDPI_IMAGES: "YES"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-liconv"
+          - "-lz"
+          - "-lc++"
+    dependencies:
+      - framework: Frameworks/ReaderFFI.xcframework
+        embed: false
+        link: true
+      - framework: Frameworks/macos/libpdfium.dylib
+        embed: true
+        link: false
+        codeSign: true
+      - sdk: WebKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: MediaPlayer.framework
+      - sdk: Security.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: AppKit.framework
+
+  ReaderTests-iOS:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.eidnoat.reader.ios.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Reader.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Reader"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: Reader-iOS
+
+  ReaderTests-macOS:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.eidnoat.reader.macos.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Reader.app/Contents/MacOS/Reader"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: Reader-macOS
+
+schemes:
+  Reader-iOS:
+    build:
+      targets:
+        Reader-iOS: all
+        ReaderTests-iOS: [test]
+    test:
+      targets:
+        - ReaderTests-iOS
+  Reader-macOS:
+    build:
+      targets:
+        Reader-macOS: all
+        ReaderTests-macOS: [test]
+    test:
+      targets:
+        - ReaderTests-macOS

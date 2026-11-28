@@ -1,3 +1,6 @@
 [bindings.kotlin]
 android = true
 android_cleaner = true
+
+[bindings.swift]
+cdylib_name = "reader_ffi"

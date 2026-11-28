@@ -1,0 +1,168 @@
+name: Apple Build (macOS & iOS)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+
+jobs:
+  apple-build:
+    name: Build & Package macOS (.pkg) and iOS (.ipa)
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchains for macOS & iOS
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+          components: clippy,rustfmt
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: apple-rust-v1
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodebuild -version
+          xcodegen --version
+
+      - name: Verify Rust formatting, lints, and workspace tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Restore PDFium cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/pdfium-apple
+          key: apple-pdfium-chromium-8179-v1
+
+      - name: Fetch Apple PDFium frameworks (macOS + iOS)
+        env:
+          PDFIUM_CACHE_DIR: ${{ github.workspace }}/.cache/pdfium-apple
+        run: ./scripts/fetch-pdfium-apple.sh
+
+      - name: Build Rust FFI XCFramework & UniFFI Swift bindings
+        run: ./scripts/build-apple-rust.sh
+
+      - name: Generate Xcode project via XcodeGen
+        run: |
+          cd apple
+          xcodegen generate
+
+      - name: Run macOS unit tests
+        run: |
+          xcodebuild test \
+            -project apple/Reader.xcodeproj \
+            -scheme Reader-macOS \
+            -destination 'platform=macOS' \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build macOS Release Universal app
+        run: |
+          xcodebuild build \
+            -project apple/Reader.xcodeproj \
+            -scheme Reader-macOS \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath apple/build/DerivedDataMac \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package & verify macOS .pkg installer
+        run: |
+          APP_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/' || echo 0.1.0)"
+          ./scripts/package-macos-pkg.sh \
+            "apple/build/DerivedDataMac/Build/Products/Release/Reader.app" \
+            "${APP_VERSION}" \
+            "dist"
+
+      - name: Run iOS Simulator unit tests
+        run: |
+          SIM_ID="$(python3 - <<'PY'
+          import json, subprocess
+          raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"])
+          data = json.loads(raw)
+          for runtime, devs in sorted(data.get("devices", {}).items(), reverse=True):
+              if "SimRuntime.iOS" not in runtime:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      print(d["udid"])
+                      raise SystemExit(0)
+          raise SystemExit("No available iPhone simulator found")
+          PY
+          )"
+          echo "Using iOS Simulator UDID: $SIM_ID"
+          xcodebuild test \
+            -project apple/Reader.xcodeproj \
+            -scheme Reader-iOS \
+            -destination "platform=iOS Simulator,id=${SIM_ID}" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build iOS Release app & package unsigned .ipa
+        run: |
+          APP_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/' || echo 0.1.0)"
+          xcodebuild build \
+            -project apple/Reader.xcodeproj \
+            -scheme Reader-iOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath apple/build/DerivedDataIOS \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+          IOS_APP="apple/build/DerivedDataIOS/Build/Products/Release-iphoneos/Reader.app"
+          test -x "$IOS_APP/Reader"
+          test -d "$IOS_APP/Frameworks/pdfium.framework"
+          test -f "$IOS_APP/reader_bridge/bridge.js"
+
+          STAGE="$(mktemp -d)"
+          mkdir -p "$STAGE/Payload" dist
+          ditto "$IOS_APP" "$STAGE/Payload/Reader.app"
+          (cd "$STAGE" && zip -qry "${OLDPWD}/dist/Reader-${APP_VERSION}-ios-unsigned.ipa" Payload)
+          rm -rf "$STAGE"
+          ls -lh dist/
+
+      - name: Upload macOS .pkg installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reader-macOS-pkg
+          path: dist/Reader-*-macos-universal.pkg
+          if-no-files-found: error
+
+      - name: Upload iOS unsigned .ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reader-iOS-unsigned-ipa
+          path: dist/Reader-*-ios-unsigned.ipa
+          if-no-files-found: error

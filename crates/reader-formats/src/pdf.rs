@@ -95,13 +95,21 @@ fn bind_pdfium() -> Result<&'static Pdfium, String> {
         .and_then(|g| g.clone());
 
     if let Some(dir) = search_dir {
-        let candidate = Pdfium::pdfium_platform_library_name_at_path(&dir);
-        if let Ok(bindings) = Pdfium::bind_to_library(&candidate) {
-            return Ok(Box::leak(Box::new(Pdfium::new(bindings))));
+        let candidates = [
+            Pdfium::pdfium_platform_library_name_at_path(&dir),
+            dir.join("pdfium.framework").join("pdfium"),
+            dir.join("libpdfium.dylib"),
+        ];
+        for candidate in &candidates {
+            if let Ok(bindings) = Pdfium::bind_to_library(candidate) {
+                return Ok(Box::leak(Box::new(Pdfium::new(bindings))));
+            }
         }
     }
-    if let Ok(bindings) = Pdfium::bind_to_library("libpdfium.so") {
-        return Ok(Box::leak(Box::new(Pdfium::new(bindings))));
+    for lib_name in ["libpdfium.so", "libpdfium.dylib", "pdfium.framework/pdfium"] {
+        if let Ok(bindings) = Pdfium::bind_to_library(lib_name) {
+            return Ok(Box::leak(Box::new(Pdfium::new(bindings))));
+        }
     }
     let bindings = Pdfium::bind_to_system_library()
         .map_err(|e| format!("PDFium shared library unavailable: {e}"))?;

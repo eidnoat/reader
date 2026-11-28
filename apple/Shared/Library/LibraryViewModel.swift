@@ -1,0 +1,413 @@
+import Foundation
+import UniformTypeIdentifiers
+
+@MainActor
+final class LibraryViewModel: ObservableObject {
+    @Published var books: [BookSummaryDto] = []
+    @Published var groups: [String] = []
+    @Published var searchQuery: String = ""
+    @Published var groupFilter: String? = nil
+    @Published var sortMode: String = "updated_desc"
+    @Published var isGridView: Bool = true
+    @Published var isLoading: Bool = true
+    @Published var isImporting: Bool = false
+    @Published var isSyncing: Bool = false
+    @Published var cloudSyncEnabled: Bool = false
+    @Published var downloadingBookId: String? = nil
+    @Published var snackbarMessage: String? = nil
+
+    @Published var editingBook: BookSummaryDto? = nil
+    @Published var deletingBook: BookSummaryDto? = nil
+    @Published var previewBook: BookSummaryDto? = nil
+    @Published var previewToc: [TocItemDto] = []
+    @Published var previewSnippet: String? = nil
+    @Published var previewPdfData: (width: Int, height: Int, rgba: Data)? = nil
+    @Published var previewLoading: Bool = false
+    @Published var previewError: String? = nil
+
+    private let legacyGroupDefaultsKey = "reader.library.selected_group"
+    private var lastAppliedShelfUpdatedAt: Int64 = 0
+
+    init() {
+        if let legacy = UserDefaults.standard.string(forKey: legacyGroupDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !legacy.isEmpty
+        {
+            groupFilter = legacy
+        }
+        refreshLibrary(applyRemoteShelfState: true)
+    }
+
+    func refreshLibrary(applyRemoteShelfState: Bool = false) {
+        Task {
+            isLoading = true
+            if applyRemoteShelfState {
+                await applyShelfState()
+            }
+            let querySnapshot = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let groupSnapshot = groupFilter
+            let sortSnapshot = sortMode
+            do {
+                let engine = try ReaderEngineHolder.shared.engine()
+                let fetchedGroups = try await engine.listGroups()
+                let effectiveGroup = groupSnapshot.flatMap { fetchedGroups.contains($0) ? $0 : nil }
+                let filter = LibraryFilterDto(
+                    search: querySnapshot.isEmpty ? nil : querySnapshot,
+                    format: nil,
+                    status: nil,
+                    groupName: effectiveGroup,
+                    sort: sortSnapshot
+                )
+                let fetchedBooks = try await engine.listBooksFiltered(filter: filter)
+                let syncOn = await WebDavActions.isCloudSyncEnabled()
+
+                self.books = fetchedBooks
+                self.groups = fetchedGroups
+                if self.groupFilter == groupSnapshot {
+                    self.groupFilter = effectiveGroup
+                }
+                self.cloudSyncEnabled = syncOn
+                if let pb = self.previewBook, let updated = fetchedBooks.first(where: { $0.bookId == pb.bookId }) {
+                    self.previewBook = updated
+                }
+                self.isLoading = false
+            } catch {
+                self.isLoading = false
+                self.snackbarMessage = L10n.format("library_load_failed_fmt", error.localizedDescription)
+            }
+        }
+    }
+
+    private func applyShelfState() async {
+        guard let shelf = try? await ReaderEngineHolder.shared.engine().loadShelfState() else { return }
+        if shelf.updatedAt == 0 {
+            if let legacy = UserDefaults.standard.string(forKey: legacyGroupDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !legacy.isEmpty
+            {
+                persistShelfState()
+            }
+            return
+        }
+        if shelf.updatedAt <= lastAppliedShelfUpdatedAt { return }
+        lastAppliedShelfUpdatedAt = shelf.updatedAt
+        groupFilter = shelf.selectedGroup
+        if let s = shelf.sortMode { sortMode = s }
+        if let g = shelf.isGridView { isGridView = g }
+    }
+
+    private func persistShelfState() {
+        let g = groupFilter
+        let s = sortMode
+        let grid = isGridView
+        Task {
+            if let saved = try? await ReaderEngineHolder.shared.engine().saveShelfState(
+                selectedGroup: g,
+                sortMode: s,
+                isGridView: grid
+            ) {
+                self.lastAppliedShelfUpdatedAt = saved.updatedAt
+            }
+            WebDavActions.triggerBackgroundSync()
+        }
+    }
+
+    func onSearchQueryChanged(_ query: String) {
+        searchQuery = query
+        refreshLibrary()
+    }
+
+    func onGroupFilterSelected(_ group: String?) {
+        let normalized = group?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalGroup = (normalized?.isEmpty == false) ? normalized : nil
+        if let finalGroup {
+            UserDefaults.standard.set(finalGroup, forKey: legacyGroupDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: legacyGroupDefaultsKey)
+        }
+        groupFilter = finalGroup
+        persistShelfState()
+        refreshLibrary()
+    }
+
+    func onSortModeChanged(_ mode: String) {
+        sortMode = mode
+        persistShelfState()
+        refreshLibrary()
+    }
+
+    func toggleViewMode() {
+        isGridView.toggle()
+        persistShelfState()
+    }
+
+    func syncWebDav() {
+        guard !isSyncing else { return }
+        isSyncing = true
+        Task {
+            defer { self.isSyncing = false }
+            do {
+                let cfg = try await WebDavActions.loadConfig()
+                if !cfg.enabled || cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.snackbarMessage = L10n.string("library_sync_not_configured")
+                    return
+                }
+                let res = try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+                var msg = L10n.format(
+                    "library_sync_done_fmt",
+                    Int(res.booksAdded),
+                    Int(res.statesUploaded),
+                    Int(res.statesDownloaded)
+                )
+                if !res.conflicts.isEmpty {
+                    msg += L10n.format("library_sync_conflicts_fmt", res.conflicts.count)
+                }
+                if !res.failures.isEmpty {
+                    msg += L10n.format("library_sync_failures_fmt", res.failures.count)
+                }
+                self.snackbarMessage = msg
+                self.refreshLibrary(applyRemoteShelfState: true)
+            } catch {
+                self.snackbarMessage = L10n.format("library_sync_failed_fmt", error.localizedDescription)
+            }
+        }
+    }
+
+    func importUrls(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        isImporting = true
+        Task {
+            let outcome = await Task.detached(priority: .userInitiated) { () -> (Int, String?) in
+                guard let engine = try? ReaderEngineHolder.shared.engine() else {
+                    return (0, L10n.string("library_unknown_error"))
+                }
+                let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("reader_import", isDirectory: true)
+                try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+                var count = 0
+                var lastErr: String? = nil
+
+                for url in urls {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let filename = url.lastPathComponent.isEmpty ? "book.txt" : url.lastPathComponent
+                    let tmpFile = tmpDir.appendingPathComponent("\(UUID().uuidString)_\(filename)")
+                    defer { try? FileManager.default.removeItem(at: tmpFile) }
+                    do {
+                        let data = try Data(contentsOf: url)
+                        try data.write(to: tmpFile, options: .atomic)
+                        _ = try await engine.importBook(sourcePath: tmpFile.path, originalFilename: filename)
+                        count += 1
+                    } catch {
+                        lastErr = error.localizedDescription
+                    }
+                }
+                return (count, lastErr)
+            }.value
+
+            self.isImporting = false
+            let (count, err) = outcome
+            if count > 0 && err == nil {
+                self.snackbarMessage = L10n.format("library_imported_ok_fmt", count)
+            } else if count > 0 {
+                self.snackbarMessage = L10n.format("library_imported_partial_fmt", count, err ?? "")
+            } else {
+                self.snackbarMessage = L10n.format("library_import_failed_fmt", err ?? L10n.string("library_unknown_error"))
+            }
+            self.refreshLibrary()
+            if count > 0 { WebDavActions.triggerBackgroundSync() }
+        }
+    }
+
+    func openOrDownloadBook(_ book: BookSummaryDto, onReady: @escaping (BookSummaryDto) -> Void) {
+        if book.hasLocalFile {
+            onReady(book)
+            return
+        }
+        guard downloadingBookId == nil else { return }
+        downloadingBookId = book.bookId
+        Task {
+            defer { self.downloadingBookId = nil }
+            do {
+                let updated = try await WebDavActions.downloadBook(bookId: book.bookId)
+                self.refreshLibrary()
+                onReady(updated)
+            } catch {
+                self.snackbarMessage = L10n.format("download_failed_fmt", error.localizedDescription)
+            }
+        }
+    }
+
+    func updateCover(bookId: String, imageUrl: URL) {
+        Task {
+            do {
+                let scoped = imageUrl.startAccessingSecurityScopedResource()
+                defer { if scoped { imageUrl.stopAccessingSecurityScopedResource() } }
+                let tmpFile = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).img")
+                defer { try? FileManager.default.removeItem(at: tmpFile) }
+                let data = try Data(contentsOf: imageUrl)
+                try data.write(to: tmpFile, options: .atomic)
+                let updated = try await ReaderEngineHolder.shared.engine().updateBookCover(
+                    bookId: bookId,
+                    imagePath: tmpFile.path
+                )
+                if self.editingBook?.bookId == bookId { self.editingBook = updated }
+                if self.previewBook?.bookId == bookId { self.previewBook = updated }
+                self.snackbarMessage = L10n.string("library_cover_updated")
+                self.refreshLibrary()
+                WebDavActions.triggerBackgroundSync()
+            } catch {
+                self.snackbarMessage = L10n.format("library_cover_failed_fmt", error.localizedDescription)
+            }
+        }
+    }
+
+    func saveBookMetadata(bookId: String, title: String, author: String, groupName: String?) {
+        let preservedStatus = books.first(where: { $0.bookId == bookId })?.readingStatus ?? "unread"
+        let trimmedGroup = groupName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do {
+                let updated = try await ReaderEngineHolder.shared.engine().updateBookMeta(
+                    bookId: bookId,
+                    title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                    author: author.trimmingCharacters(in: .whitespacesAndNewlines),
+                    groupName: (trimmedGroup?.isEmpty == false) ? trimmedGroup : nil,
+                    status: preservedStatus
+                )
+                self.editingBook = nil
+                if self.previewBook?.bookId == bookId { self.previewBook = updated }
+                self.snackbarMessage = L10n.string("library_meta_updated")
+                self.refreshLibrary()
+                WebDavActions.triggerBackgroundSync()
+            } catch {
+                self.snackbarMessage = L10n.format("library_meta_failed_fmt", error.localizedDescription)
+            }
+        }
+    }
+
+    func startDeleteBook(_ book: BookSummaryDto) {
+        deletingBook = book
+        Task {
+            let enabled = await WebDavActions.isCloudSyncEnabled()
+            if self.deletingBook?.bookId == book.bookId {
+                self.cloudSyncEnabled = enabled
+            }
+        }
+    }
+
+    func confirmDeleteBook(_ book: BookSummaryDto, deleteLocalFile: Bool, deleteCloudFile: Bool) {
+        if AppleTtsPlayer.shared.state.bookId == book.bookId {
+            AppleTtsPlayer.shared.stop()
+        }
+        Task {
+            do {
+                try await ReaderEngineHolder.shared.engine().deleteBook(
+                    bookId: book.bookId,
+                    deleteLocalFile: deleteLocalFile,
+                    deleteCloud: deleteCloudFile
+                )
+                var msg = L10n.format("library_removed_fmt", book.title)
+                if deleteCloudFile {
+                    do {
+                        try await WebDavActions.deleteRemoteBook(bookId: book.bookId)
+                        msg = L10n.format("library_removed_with_cloud_fmt", book.title)
+                    } catch {
+                        msg = L10n.format("library_removed_cloud_queued_fmt", book.title)
+                    }
+                }
+                self.deletingBook = nil
+                if self.previewBook?.bookId == book.bookId { self.previewBook = nil }
+                self.snackbarMessage = msg
+                self.refreshLibrary()
+            } catch {
+                self.deletingBook = nil
+                self.snackbarMessage = L10n.format("library_remove_failed_fmt", error.localizedDescription)
+            }
+        }
+    }
+
+    func openPreview(_ book: BookSummaryDto) {
+        previewBook = book
+        previewToc = []
+        previewSnippet = nil
+        previewPdfData = nil
+        previewLoading = true
+        previewError = nil
+
+        Task {
+            if !book.hasLocalFile {
+                self.previewSnippet = L10n.string("library_cloud_download_hint")
+                self.previewLoading = false
+                return
+            }
+            do {
+                let engine = try ReaderEngineHolder.shared.engine()
+                let toc = (try? await engine.getBookToc(bookId: book.bookId)) ?? []
+                var snippet: String? = nil
+                var pdf: (Int, Int, Data)? = nil
+
+                switch book.format.uppercased() {
+                case "TXT":
+                    let xhtml = try await engine.getTxtChapterXhtml(bookId: book.bookId, chapterIndex: 0)
+                    snippet = stripHtmlForPreview(xhtml)
+                case "EPUB":
+                    let spine = try await engine.getEpubSpine(bookId: book.bookId)
+                    if let first = spine.first {
+                        let res = try await engine.readEpubResource(bookId: book.bookId, href: first)
+                        if let raw = String(data: res.bytes, encoding: .utf8) {
+                            snippet = stripHtmlForPreview(raw)
+                        }
+                    }
+                case "PDF":
+                    let page = try await engine.renderPdfPage(bookId: book.bookId, pageIndex: 0, targetWidthPx: 720)
+                    pdf = (Int(page.width), Int(page.height), page.rgbaBytes)
+                default:
+                    break
+                }
+
+                guard self.previewBook?.bookId == book.bookId else { return }
+                self.previewToc = toc
+                self.previewSnippet = snippet
+                self.previewPdfData = pdf
+                self.previewLoading = false
+            } catch {
+                guard self.previewBook?.bookId == book.bookId else { return }
+                self.previewLoading = false
+                self.previewError = error.localizedDescription
+            }
+        }
+    }
+}
+
+func stripHtmlForPreview(_ html: String) -> String {
+    var s = html
+        .replacingOccurrences(of: "(?is)<script[^>]*>.*?</script>", with: " ", options: .regularExpression)
+        .replacingOccurrences(of: "(?is)<style[^>]*>.*?</style>", with: " ", options: .regularExpression)
+        .replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        .replacingOccurrences(of: "&nbsp;", with: " ")
+        .replacingOccurrences(of: "&amp;", with: "&")
+        .replacingOccurrences(of: "&lt;", with: "<")
+        .replacingOccurrences(of: "&gt;", with: ">")
+        .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    if s.count > 260 {
+        s = String(s.prefix(260)) + "…"
+    }
+    return s
+}
+
+func makeCGImageFromRgba(width: Int, height: Int, rgba: Data) -> CGImage? {
+    guard width > 0, height > 0, rgba.count >= width * height * 4 else { return nil }
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    guard let provider = CGDataProvider(data: rgba as CFData) else { return nil }
+    return CGImage(
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bitsPerPixel: 32,
+        bytesPerRow: width * 4,
+        space: colorSpace,
+        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+        provider: provider,
+        decode: nil,
+        shouldInterpolate: true,
+        intent: .defaultIntent
+    )
+}

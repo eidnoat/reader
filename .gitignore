@@ -27,6 +27,15 @@ android/keystore.properties
 android/app/src/main/jniLibs/
 android/app/src/main/java/uniffi/
 
+# Apple / Xcode / Packaging generated artifacts
+apple/Reader.xcodeproj/
+apple/Frameworks/
+apple/Generated/
+apple/build/
+dist/
+*.xcuserstate
+DerivedData/
+
 # OS / IDE
 .DS_Store
 .idea/

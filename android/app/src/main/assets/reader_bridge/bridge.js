@@ -1,6 +1,15 @@
 (function () {
   "use strict";
 
+  const READER_ORIGIN =
+    window.location && window.location.hostname === "reader.local"
+      ? window.location.protocol + "//reader.local"
+      : "https://reader.local";
+
+  function isReaderLocalUrl(raw) {
+    return /^(?:https?|reader):\/\/reader\.local\//i.test(String(raw || ""));
+  }
+
   const TEXTURE_URLS = {
     "paper-warm":
       "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/></filter><rect width='120' height='120' filter='url(%23n)' opacity='0.14'/></svg>\")",
@@ -58,6 +67,8 @@
   let selectionTimer = null;
   let mediaRelayoutTimer = null;
   let lastTtsNormIdx = 0;
+  let lastTouchEndMs = 0;
+  let lastWheelFlipMs = 0;
 
   function effectiveAnim() {
     return currentCfg && currentCfg.pageTurnAnimation === "none" ? "none" : "push";
@@ -427,7 +438,7 @@
       return matches ? { kind: "inline", id, text: body } : null;
     }
 
-    if (/^https?:/i.test(rawHref) && !rawHref.startsWith("https://reader.local/")) return null;
+    if (/^(?:https?|reader):/i.test(rawHref) && !isReaderLocalUrl(rawHref)) return null;
     if (isBacklinkElement(link, null, id)) return null;
 
     const pathHasNote = /(?:footnote|endnote|zhushi|notes?)(?:[_-]?\d+)?\.x?html?$/i.test(pathPart);
@@ -543,6 +554,12 @@
     try {
       if (window.AndroidReaderBridge && typeof window.AndroidReaderBridge[fn] === "function") {
         window.AndroidReaderBridge[fn](...args);
+      } else if (
+        window.webkit &&
+        window.webkit.messageHandlers &&
+        window.webkit.messageHandlers.readerBridge
+      ) {
+        window.webkit.messageHandlers.readerBridge.postMessage({ fn, args });
       }
     } catch (_) {}
   }
@@ -555,7 +572,7 @@
       document.head.appendChild(styleEl);
     }
     if (assetId && familyName) {
-      const url = "https://reader.local/assets/font/" + encodeURIComponent(assetId);
+      const url = READER_ORIGIN + "/assets/font/" + encodeURIComponent(assetId);
       styleEl.textContent =
         "@font-face { font-family: '" + familyName.replace(/'/g, "") + "'; src: url('" + url + "'); font-display: swap; }";
     } else {
@@ -1164,7 +1181,7 @@
       texId === "none"
         ? "none"
         : TEXTURE_URLS[texId] ||
-          "url('https://reader.local/assets/texture/" + encodeURIComponent(texId) + "')";
+          "url('" + READER_ORIGIN + "/assets/texture/" + encodeURIComponent(texId) + "')";
     root.setProperty("--reader-texture-url", texUrl);
     root.setProperty("--reader-texture-opacity", String(cfg.backgroundTextureOpacity ?? 0.35));
 
@@ -1568,6 +1585,7 @@
     }, { passive: true });
 
     document.addEventListener("touchend", (e) => {
+      lastTouchEndMs = Date.now();
       const touch = findTouchById(e.changedTouches, activeTouchId);
       if (!touch) {
         abortDragAndRestore();
@@ -1777,13 +1795,57 @@
         ) {
           window.ReaderBridge.goToAnchor(id);
         }
-      } else if (!/^https?:/i.test(rawHref) || rawHref.startsWith("https://reader.local/")) {
+      } else if (!/^(?:https?|reader):/i.test(rawHref) || isReaderLocalUrl(rawHref)) {
         e.preventDefault();
         callNative("onInternalLink", resolveEpubRelativeHref(link, rawHref));
       } else {
         e.preventDefault();
       }
     });
+
+    // Desktop / mouse / trackpad interactions (macOS & iPad trackpad)
+    document.addEventListener("click", (e) => {
+      if (Date.now() - lastTouchEndMs < 550) return;
+      if (e.button !== undefined && e.button !== 0) return;
+      const target = e.target;
+      if (target && target.closest && target.closest("a[href]")) return;
+      if (hasNonEmptySelection()) return;
+
+      if (target && target.closest) {
+        const hl = target.closest("mark.reader-hl");
+        if (hl && hl.dataset.noteId) {
+          callNative("onHighlightTap", hl.dataset.noteId);
+          return;
+        }
+        const img = target.closest("img");
+        if (img && img.src && !img.classList.contains("reader-inline-img")) {
+          const rect = img.getBoundingClientRect();
+          if (rect.width >= 48 || rect.height >= 48) {
+            callNative("onImageTap", img.src);
+            return;
+          }
+        }
+      }
+      const nx = e.clientX / Math.max(1, window.innerWidth);
+      const ny = e.clientY / Math.max(1, window.innerHeight);
+      callNative("onTap", nx, ny);
+    });
+
+    window.addEventListener("wheel", (e) => {
+      if (!currentCfg || currentCfg.readingFlow !== "paginated" || currentCfg.writingMode === "vertical-rl") {
+        return;
+      }
+      const magX = Math.abs(e.deltaX || 0);
+      const magY = Math.abs(e.deltaY || 0);
+      if (magX < 28 && magY < 28) return;
+      const now = Date.now();
+      if (now - lastWheelFlipMs < 280) return;
+      lastWheelFlipMs = now;
+      const delta = magX > magY ? e.deltaX : e.deltaY;
+      if (delta !== 0) {
+        turnPaginatedPage(delta > 0 ? 1 : -1);
+      }
+    }, { passive: true });
 
     document.addEventListener("selectionchange", () => {
       if (selectionTimer) clearTimeout(selectionTimer);
