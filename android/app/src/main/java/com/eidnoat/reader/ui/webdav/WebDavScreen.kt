@@ -1,6 +1,6 @@
 package com.eidnoat.reader.ui.webdav
 
-import androidx.compose.foundation.clickable
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -8,24 +8,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -33,10 +24,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,6 +60,13 @@ fun WebDavScreen(
     val st by vm.state.collectAsState()
     val cfg = st.config
     val pad = if (layoutClass.isTabletLike()) 24.dp else 16.dp
+    val context = LocalContext.current
+
+    LaunchedEffect(st.toastEvent) {
+        val event = st.toastEvent ?: return@LaunchedEffect
+        Toast.makeText(context, event.second, Toast.LENGTH_SHORT).show()
+        vm.consumeToast()
+    }
 
     Column(
         modifier = modifier
@@ -75,68 +76,8 @@ fun WebDavScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (st.busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        st.message?.let {
-            Card(modifier = Modifier.fillMaxWidth().clickable { vm.dismissMessage() }) {
-                Text(it, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
-            }
-        }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    stringResource(R.string.sync_provider_label),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = true,
-                        onClick = {},
-                        label = { Text(stringResource(R.string.sync_provider_webdav)) },
-                    )
-                }
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SwitchRow(stringResource(R.string.sync_enable_webdav), cfg.enabled) { v ->
-                    vm.updateConfig { it.copy(enabled = v) }
-                }
-                OutlinedTextField(
-                    value = cfg.serverUrl,
-                    onValueChange = { v -> vm.updateConfig { it.copy(serverUrl = v) } },
-                    label = { Text(stringResource(R.string.sync_server_url_label)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = cfg.username,
-                    onValueChange = { v -> vm.updateConfig { it.copy(username = v) } },
-                    label = { Text(stringResource(R.string.sync_username_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = cfg.password,
-                    onValueChange = { v -> vm.updateConfig { it.copy(password = v) } },
-                    label = { Text(stringResource(R.string.sync_password_label)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = cfg.rootPath,
-                    onValueChange = { v -> vm.updateConfig { it.copy(rootPath = v) } },
-                    label = { Text(stringResource(R.string.sync_root_path_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-
+        // Sync items & conflict resolution first
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Text(
@@ -145,13 +86,13 @@ fun WebDavScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 SwitchRow(stringResource(R.string.sync_item_progress), cfg.syncProgress) { v ->
-                    vm.updateConfig { it.copy(syncProgress = v) }
+                    vm.updateAndPersistConfig { it.copy(syncProgress = v) }
                 }
                 SwitchRow(stringResource(R.string.sync_item_notes), cfg.syncNotes) { v ->
-                    vm.updateConfig { it.copy(syncNotes = v) }
+                    vm.updateAndPersistConfig { it.copy(syncNotes = v) }
                 }
                 SwitchRow(stringResource(R.string.sync_item_books), cfg.syncBooks) { v ->
-                    vm.updateConfig { it.copy(syncBooks = v) }
+                    vm.updateAndPersistConfig { it.copy(syncBooks = v) }
                 }
                 Text(
                     stringResource(R.string.sync_conflict_policy_title),
@@ -162,39 +103,84 @@ fun WebDavScreen(
                     CONFLICT_POLICY_RES.forEach { (key, labelRes) ->
                         FilterChip(
                             selected = cfg.conflictPolicy == key,
-                            onClick = { vm.updateConfig { it.copy(conflictPolicy = key) } },
-                            label = { Text(stringResource(labelRes)) },
+                            onClick = { vm.updateAndPersistConfig { it.copy(conflictPolicy = key) } },
+                            label = {
+                                Text(
+                                    text = stringResource(labelRes),
+                                    fontWeight = if (cfg.conflictPolicy == key) FontWeight.Bold else FontWeight.Normal,
+                                )
+                            },
                         )
                     }
                 }
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = vm::save, enabled = !st.busy) {
-                Text(stringResource(R.string.action_save))
-            }
-            OutlinedButton(onClick = vm::testConnection, enabled = !st.busy) {
-                Text(stringResource(R.string.sync_test_btn))
-            }
-            Button(onClick = { vm.syncNow(); onLibraryChanged() }, enabled = !st.busy) {
-                Text(stringResource(R.string.sync_now_btn))
-            }
-        }
-        OutlinedButton(onClick = vm::openBrowser, enabled = !st.busy, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.sync_browse_btn))
-        }
-
-        if (st.logs.isNotEmpty()) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        stringResource(R.string.sync_logs_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+        // Enable WebDAV card with disabled fields & buttons when switched off
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SwitchRow(stringResource(R.string.sync_enable_webdav), cfg.enabled) { v ->
+                    vm.updateAndPersistConfig { it.copy(enabled = v) }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (cfg.enabled) 1f else 0.45f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = cfg.serverUrl,
+                        onValueChange = { v -> vm.updateConfig { it.copy(serverUrl = v) } },
+                        enabled = cfg.enabled,
+                        label = { Text(stringResource(R.string.sync_server_url_label)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    st.logs.take(10).forEach {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedTextField(
+                        value = cfg.username,
+                        onValueChange = { v -> vm.updateConfig { it.copy(username = v) } },
+                        enabled = cfg.enabled,
+                        label = { Text(stringResource(R.string.sync_username_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = cfg.password,
+                        onValueChange = { v -> vm.updateConfig { it.copy(password = v) } },
+                        enabled = cfg.enabled,
+                        label = { Text(stringResource(R.string.sync_password_label)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = cfg.rootPath,
+                        onValueChange = { v -> vm.updateConfig { it.copy(rootPath = v) } },
+                        enabled = cfg.enabled,
+                        label = { Text(stringResource(R.string.sync_root_path_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                    ) {
+                        OutlinedButton(onClick = vm::save, enabled = cfg.enabled && !st.busy) {
+                            Text(stringResource(R.string.action_save))
+                        }
+                        OutlinedButton(onClick = vm::testConnection, enabled = cfg.enabled && !st.busy) {
+                            Text(stringResource(R.string.sync_test_btn))
+                        }
+                        Button(
+                            onClick = { vm.syncNow(onSynced = onLibraryChanged) },
+                            enabled = cfg.enabled && !st.busy,
+                        ) {
+                            Text(stringResource(R.string.sync_now_btn))
+                        }
                     }
                 }
             }
@@ -216,7 +202,7 @@ fun WebDavScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { vm.resolveConflict(c, true); onLibraryChanged() }) {
+                TextButton(onClick = { vm.resolveConflict(c, true, onResolved = onLibraryChanged) }) {
                     Text(stringResource(R.string.sync_use_cloud))
                 }
             },
@@ -224,56 +210,6 @@ fun WebDavScreen(
                 TextButton(onClick = { vm.resolveConflict(c, false) }) {
                     Text(stringResource(R.string.sync_keep_local))
                 }
-            },
-        )
-    }
-
-    st.browser?.let { b ->
-        AlertDialog(
-            onDismissRequest = vm::closeBrowser,
-            title = { Text(b.path, style = MaterialTheme.typography.titleSmall) },
-            text = {
-                Column {
-                    if (b.loading || b.importing) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    b.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                        if (b.path != "/") {
-                            item {
-                                ListItem(
-                                    headlineContent = { Text("..") },
-                                    leadingContent = { Icon(Icons.Outlined.Folder, null) },
-                                    modifier = Modifier.clickable { vm.browse(parentRemoteDir(b.path)) },
-                                )
-                            }
-                        }
-                        items(b.entries, key = { it.path }) { e ->
-                            val importable = !e.isDirectory && isImportableName(e.name)
-                            ListItem(
-                                headlineContent = { Text(e.name) },
-                                supportingContent = if (!e.isDirectory) ({ Text(formatBytes(e.size)) }) else null,
-                                leadingContent = {
-                                    Icon(
-                                        if (e.isDirectory) Icons.Outlined.Folder else Icons.AutoMirrored.Outlined.InsertDriveFile,
-                                        null,
-                                    )
-                                },
-                                modifier = Modifier.clickable(enabled = e.isDirectory || importable) {
-                                    if (e.isDirectory) vm.browse(e.path) else vm.importRemote(e, onLibraryChanged)
-                                },
-                            )
-                            HorizontalDivider()
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.updateConfig { it.copy(rootPath = b.path) }
-                    vm.closeBrowser()
-                }) { Text(stringResource(R.string.sync_set_root_dir)) }
-            },
-            dismissButton = {
-                TextButton(onClick = vm::closeBrowser) { Text(stringResource(R.string.action_close)) }
             },
         )
     }

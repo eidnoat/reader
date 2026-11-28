@@ -58,6 +58,7 @@ pub struct AppCore {
     data_dir: PathBuf,
     cache_dir: PathBuf,
     storage: Arc<Storage>,
+    sync_mutex: std::sync::Mutex<()>,
 }
 
 fn now_epoch_ms() -> i64 {
@@ -122,6 +123,7 @@ impl AppCore {
             data_dir,
             cache_dir,
             storage,
+            sync_mutex: std::sync::Mutex::new(()),
         })
     }
 
@@ -250,6 +252,14 @@ impl AppCore {
 
         let now = now_epoch_ms();
         let existing = self.storage.get_book(&book_id)?;
+        let meta_updated_at = existing
+            .as_ref()
+            .map(|b| now.max(b.meta_updated_at + 1))
+            .unwrap_or(now);
+        let has_file_on_remote = match existing.as_ref() {
+            Some(b) if b.deleted_at.is_none() => b.has_file_on_remote,
+            _ => false,
+        };
         let book = Book {
             book_id: book_id.clone(),
             format,
@@ -272,13 +282,10 @@ impl AppCore {
                 .as_ref()
                 .map(|b| b.progress_fraction)
                 .unwrap_or(0.0),
-            has_file_on_remote: existing
-                .as_ref()
-                .map(|b| b.has_file_on_remote)
-                .unwrap_or(false),
+            has_file_on_remote,
             created_at: existing.as_ref().map(|b| b.created_at).unwrap_or(now),
             updated_at: now,
-            meta_updated_at: now,
+            meta_updated_at,
             status_updated_at: existing
                 .as_ref()
                 .map(|b| b.status_updated_at)
@@ -287,6 +294,7 @@ impl AppCore {
         };
         // Persist parent row in `books` before inserting foreign-keyed `txt_meta` / `txt_chapters`.
         self.storage.upsert_book(&book)?;
+        let _ = reader_sync::remove_pending_cloud_delete(&self.storage, &book_id);
         if let Some((encoding, chapters)) = pending_txt {
             self.storage
                 .save_txt_index(&book_id, &encoding, None, &chapters)?;
@@ -362,16 +370,32 @@ impl AppCore {
             .update_book_cover(book_id, &cover_path, &cover_sha256, now_epoch_ms())
     }
 
-    pub fn delete_book(&self, book_id: &str, delete_local_file: bool) -> ReaderResult<()> {
-        if delete_local_file {
-            if let Some(book) = self.storage.get_book(book_id)? {
+    pub fn delete_book(
+        &self,
+        book_id: &str,
+        delete_local_file: bool,
+        delete_cloud: bool,
+    ) -> ReaderResult<()> {
+        if let Some(book) = self.storage.get_book(book_id)? {
+            if delete_local_file {
                 if let Some(local) = book.local_path {
                     let _ = std::fs::remove_file(local);
                 }
+                if let Some(cover) = book.cover_path {
+                    let _ = std::fs::remove_file(cover);
+                }
+                self.storage.clear_book_fts(book_id)?;
+                self.storage.clear_book_view_settings(book_id)?;
             }
-            self.storage.clear_book_fts(book_id)?;
         }
-        self.storage.soft_delete_book(book_id, now_epoch_ms())
+        self.storage
+            .soft_delete_book(book_id, now_epoch_ms(), delete_local_file, delete_cloud)?;
+        if delete_cloud {
+            reader_sync::add_pending_cloud_delete(&self.storage, book_id)?;
+        } else {
+            let _ = reader_sync::remove_pending_cloud_delete(&self.storage, book_id);
+        }
+        Ok(())
     }
 
     pub fn get_book_toc(&self, book_id: &str) -> ReaderResult<Vec<TocItem>> {
@@ -911,6 +935,10 @@ impl AppCore {
     }
 
     pub fn webdav_sync(&self, cfg: WebDavConfig) -> ReaderResult<reader_sync::SyncOutcome> {
+        let _guard = self
+            .sync_mutex
+            .lock()
+            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
         match reader_sync::sync_all(&self.storage, &cfg, &self.data_dir) {
             Ok(o) => Ok(o),
@@ -921,12 +949,25 @@ impl AppCore {
         }
     }
 
+    pub fn webdav_delete_remote_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<()> {
+        let _guard = self
+            .sync_mutex
+            .lock()
+            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
+        let cfg = self.webdav_with_device(cfg)?;
+        reader_sync::delete_remote_book(&self.storage, &cfg, book_id)
+    }
+
     pub fn webdav_resolve_conflict(
         &self,
         cfg: WebDavConfig,
         book_id: &str,
         use_remote: bool,
     ) -> ReaderResult<()> {
+        let _guard = self
+            .sync_mutex
+            .lock()
+            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
         reader_sync::resolve_conflict(&self.storage, &cfg, book_id, use_remote)
     }
@@ -1277,7 +1318,7 @@ mod tests {
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].book_id, txt_book.book_id);
 
-        core.delete_book(&txt_book.book_id, true).unwrap();
+        core.delete_book(&txt_book.book_id, true, false).unwrap();
         assert!(core.get_book(&txt_book.book_id).unwrap().is_none());
         assert!(!Path::new(txt_book.local_path.as_ref().unwrap()).exists());
 

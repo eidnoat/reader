@@ -286,7 +286,21 @@ class NativeJsCallbacks(
     }
 }
 
-private fun wrapTxtXhtml(title: String, articleXhtml: String): String =
+private val HEX_COLOR_REGEX = Regex("""^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$""")
+
+private fun safeCssHex(raw: String, fallback: String): String =
+    if (HEX_COLOR_REGEX.matches(raw.trim())) raw.trim() else fallback
+
+private fun parseAndroidHexColor(raw: String, fallback: Int): Int =
+    runCatching { Color.parseColor(safeCssHex(raw, "")) }.getOrDefault(fallback)
+
+private fun bootStyleTag(bgHex: String, fgHex: String): String {
+    val bg = safeCssHex(bgHex, "#F6EFE1")
+    val fg = safeCssHex(fgHex, "#3A2E21")
+    return """<style id="reader-boot-style">:root{--reader-bg:$bg;--reader-fg:$fg;--reader-accent:$fg;}html,body{background-color:$bg !important;color:$fg !important;}body{opacity:0 !important;}</style>"""
+}
+
+private fun wrapTxtXhtml(title: String, articleXhtml: String, bgHex: String, fgHex: String): String =
     """<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml">
@@ -295,6 +309,7 @@ private fun wrapTxtXhtml(title: String, articleXhtml: String): String =
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
 <title>${title.replace("<", "&lt;")}</title>
 <link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>
+${bootStyleTag(bgHex, fgHex)}
 </head>
 <body>
 $articleXhtml
@@ -304,8 +319,8 @@ $articleXhtml
 
 private val VIEWPORT_META_REGEX = Regex("""<meta\b[^>]*name\s*=\s*["']viewport["'][^>]*>""", RegexOption.IGNORE_CASE)
 
-private fun injectBridgeIntoEpubHtml(rawHtml: String): String {
-    val headInject = """<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/><link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>"""
+private fun injectBridgeIntoEpubHtml(rawHtml: String, bgHex: String, fgHex: String): String {
+    val headInject = """<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/><link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>${bootStyleTag(bgHex, fgHex)}"""
     val jsTag = """<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>"""
     var html = VIEWPORT_META_REGEX.replace(rawHtml, "")
     val headClose = Regex("</head>", RegexOption.IGNORE_CASE).find(html)
@@ -338,6 +353,7 @@ private fun interceptLocalRequest(
     bookId: String,
     bookTitle: String,
     chineseModeProvider: () -> String,
+    paletteProvider: () -> Pair<String, String>,
 ): WebResourceResponse? {
     val url = request.url
     if (url.host != LOCAL_HOST) {
@@ -373,20 +389,22 @@ private fun interceptLocalRequest(
                 val idxStr = path.removePrefix("/book/$bookId/txt/").removeSuffix(".html")
                 val chapterIdx = idxStr.toUIntOrNull() ?: 0u
                 val conv = chineseModeProvider()
+                val (bgHex, fgHex) = paletteProvider()
                 val article = runBlocking(Dispatchers.IO) {
                     engine.getTxtChapterXhtmlWithConv(bookId, chapterIdx, conv)
                 }
-                localResponse("text/html", wrapTxtXhtml(bookTitle, article).toByteArray(Charsets.UTF_8))
+                localResponse("text/html", wrapTxtXhtml(bookTitle, article, bgHex, fgHex).toByteArray(Charsets.UTF_8))
             }
             path.startsWith("/book/$bookId/epub/") -> {
                 val relHref = Uri.decode(path.removePrefix("/book/$bookId/epub/"))
                 val conv = chineseModeProvider()
+                val (bgHex, fgHex) = paletteProvider()
                 val res = runBlocking(Dispatchers.IO) {
                     engine.readEpubResourceWithConv(bookId, relHref, conv)
                 }
                 val isHtmlDoc = res.mimeType == "application/xhtml+xml" || res.mimeType == "text/html"
                 if (isHtmlDoc && (request.isForMainFrame || url.getQueryParameter("reader_frame") == "1")) {
-                    val injected = injectBridgeIntoEpubHtml(res.bytes.toString(Charsets.UTF_8))
+                    val injected = injectBridgeIntoEpubHtml(res.bytes.toString(Charsets.UTF_8), bgHex, fgHex)
                     localResponse("text/html", injected.toByteArray(Charsets.UTF_8))
                 } else {
                     localResponse(res.mimeType, res.bytes)
@@ -502,6 +520,8 @@ fun ReflowReaderView(
     epubChapterHref: String?,
     chineseConversion: String,
     contentRevision: Int,
+    bgHex: String = "#F6EFE1",
+    fgHex: String = "#3A2E21",
     configJson: String,
     pendingAnchor: String?,
     pendingSearchQuery: String?,
@@ -520,6 +540,8 @@ fun ReflowReaderView(
     onInternalLink: (String) -> Unit,
 ) {
     val latestConv by rememberUpdatedState(chineseConversion)
+    val latestBgHex by rememberUpdatedState(bgHex)
+    val latestFgHex by rememberUpdatedState(fgHex)
     val latestConfig by rememberUpdatedState(configJson)
     val latestNotes by rememberUpdatedState(notes)
     val latestAnchor by rememberUpdatedState(pendingAnchor)
@@ -582,7 +604,7 @@ fun ReflowReaderView(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 )
-                setBackgroundColor(Color.TRANSPARENT)
+                setBackgroundColor(parseAndroidHexColor(bgHex, Color.TRANSPARENT))
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
                 settings.apply {
@@ -637,6 +659,7 @@ fun ReflowReaderView(
                         bookId = bookId,
                         bookTitle = bookTitle,
                         chineseModeProvider = { latestConv },
+                        paletteProvider = { latestBgHex to latestFgHex },
                     )
 
                     override fun onPageFinished(view: WebView?, url: String?) {
@@ -657,6 +680,7 @@ fun ReflowReaderView(
             }
         },
         update = { webView ->
+            webView.setBackgroundColor(parseAndroidHexColor(bgHex, Color.TRANSPARENT))
             if (lastLoadedKey != targetUrl && (!format.equals("EPUB", ignoreCase = true) || epubChapterHref != null)) {
                 lastLoadedKey = targetUrl
                 controller.bridgeReady = false

@@ -339,8 +339,11 @@ fun LibraryScreen(
     state.deletingBook?.let { book ->
         DeleteBookDialog(
             book = book,
+            showDeleteCloudOption = state.cloudSyncEnabled,
             onDismiss = viewModel::dismissDeleteBook,
-            onConfirm = { deleteLocal -> viewModel.confirmDeleteBook(book, deleteLocal) },
+            onConfirm = { deleteLocal, deleteCloud ->
+                viewModel.confirmDeleteBook(context, book, deleteLocal, deleteCloud)
+            },
         )
     }
 

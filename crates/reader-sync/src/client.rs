@@ -80,8 +80,13 @@ impl WebDavClient {
         }
     }
 
-    pub fn test_connection(&self) -> ReaderResult<()> {
-        self.list("/").map(|_| ())
+    pub fn test_connection(&self, root_path: &str) -> ReaderResult<()> {
+        let target = crate::normalize_root_path(root_path);
+        match self.list(&target) {
+            Ok(_) => Ok(()),
+            Err(ReaderError::NotFound(_)) if target != "/" => self.list("/").map(|_| ()),
+            Err(err) => Err(err),
+        }
     }
 
     pub fn get_opt(&self, path: &str) -> ReaderResult<Option<Vec<u8>>> {
@@ -109,6 +114,28 @@ impl WebDavClient {
             return Ok(());
         }
         Self::check(resp.status(), &format!("DELETE {path}"))
+    }
+
+    pub fn delete_dir_best_effort(&self, dir_path: &str) {
+        let dir_url_no_slash = self.url_for(dir_path);
+        let dir_url_slash = if dir_url_no_slash.ends_with('/') {
+            dir_url_no_slash.clone()
+        } else {
+            format!("{dir_url_no_slash}/")
+        };
+        for url in [dir_url_slash, dir_url_no_slash] {
+            if let Ok(resp) = self
+                .http
+                .request(Method::DELETE, url)
+                .basic_auth(&self.username, Some(&self.password))
+                .send()
+            {
+                let st = resp.status();
+                if st.is_success() || st == StatusCode::NOT_FOUND {
+                    break;
+                }
+            }
+        }
     }
 
     /// Create every missing directory along `path`.

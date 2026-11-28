@@ -36,6 +36,7 @@ data class LibraryUiState(
     val isLoading: Boolean = true,
     val isImporting: Boolean = false,
     val isSyncing: Boolean = false,
+    val cloudSyncEnabled: Boolean = false,
     val snackbarMessage: String? = null,
     val editingBook: BookSummaryDto? = null,
     val deletingBook: BookSummaryDto? = null,
@@ -74,16 +75,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     )
                     val books = engine.listBooksFiltered(filter)
                     val groups = engine.listGroups()
-                    books to groups
+                    val syncEnabled = WebDavActions.isCloudSyncEnabled(getApplication())
+                    Triple(books, groups, syncEnabled)
                 }
             }
             result
-                .onSuccess { (books, groups) ->
+                .onSuccess { (books, groups, syncEnabled) ->
                     _uiState.update { s ->
                         s.copy(
                             books = books,
                             groups = groups,
                             isLoading = false,
+                            cloudSyncEnabled = syncEnabled,
                             previewBook = s.previewBook?.let { pb -> books.firstOrNull { it.bookId == pb.bookId } ?: pb },
                         )
                     }
@@ -137,6 +140,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startDeleteBook(book: BookSummaryDto) {
         _uiState.update { it.copy(deletingBook = book) }
+        viewModelScope.launch {
+            val enabled = WebDavActions.isCloudSyncEnabled(getApplication())
+            _uiState.update { s ->
+                if (s.deletingBook?.bookId == book.bookId) s.copy(cloudSyncEnabled = enabled) else s
+            }
+        }
     }
 
     fun dismissDeleteBook() {
@@ -180,6 +189,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                             res.statesDownloaded.toInt(),
                         ) + if (res.conflicts.isNotEmpty()) {
                             str(R.string.library_sync_conflicts_fmt, res.conflicts.size)
+                        } else {
+                            ""
+                        } + if (res.failures.isNotEmpty()) {
+                            str(R.string.library_sync_failures_fmt, res.failures.size)
                         } else {
                             ""
                         }
@@ -316,20 +329,38 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun confirmDeleteBook(book: BookSummaryDto, deleteLocalFile: Boolean) {
+    fun confirmDeleteBook(
+        context: Context,
+        book: BookSummaryDto,
+        deleteLocalFile: Boolean,
+        deleteCloudFile: Boolean,
+    ) {
+        val appContext = context.applicationContext
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    ReaderCoreHolder.engine().deleteBook(book.bookId, deleteLocalFile)
+                    ReaderCoreHolder.engine().deleteBook(book.bookId, deleteLocalFile, deleteCloudFile)
                 }
             }
             result
                 .onSuccess {
+                    val msg = if (deleteCloudFile) {
+                        val cloudRes = runCatching {
+                            WebDavActions.deleteRemoteBook(appContext, book.bookId)
+                        }
+                        if (cloudRes.isSuccess) {
+                            str(R.string.library_removed_with_cloud_fmt, book.title)
+                        } else {
+                            str(R.string.library_removed_cloud_queued_fmt, book.title)
+                        }
+                    } else {
+                        str(R.string.library_removed_fmt, book.title)
+                    }
                     _uiState.update {
                         it.copy(
                             deletingBook = null,
                             previewBook = if (it.previewBook?.bookId == book.bookId) null else it.previewBook,
-                            snackbarMessage = str(R.string.library_removed_fmt, book.title),
+                            snackbarMessage = msg,
                         )
                     }
                     refreshLibrary()

@@ -89,6 +89,10 @@ fn start_server() -> String {
                     },
                     "DELETE" => {
                         d.files.remove(&path);
+                        d.dirs.remove(&path);
+                        let prefix = format!("{path}/");
+                        d.files.retain(|k, _| !k.starts_with(&prefix));
+                        d.dirs.retain(|k| !k.starts_with(&prefix));
                         ("204 No Content", vec![])
                     }
                     "PROPFIND" => {
@@ -330,4 +334,128 @@ fn syncs_status_group_cover_and_note_tombstones() {
         a.get_book("bk3").unwrap().unwrap().reading_status,
         ReadingStatus::Finished
     );
+}
+
+#[test]
+fn local_delete_keeps_cloud_and_cloud_delete_propagates_tombstone() {
+    let url = start_server();
+    let dir_a = tmp("del_a");
+    let dir_b = tmp("del_b");
+    let file_local = dir_a.join("local_del.txt");
+    let file_cloud = dir_a.join("cloud_del.txt");
+    let file_queued = dir_a.join("queued_del.txt");
+    std::fs::write(&file_local, b"book-local").unwrap();
+    std::fs::write(&file_cloud, b"book-cloud").unwrap();
+    std::fs::write(&file_queued, b"book-queued").unwrap();
+
+    let a = Storage::open_in_memory().unwrap();
+    let b = Storage::open_in_memory().unwrap();
+    a.upsert_book(&book("bk_local", file_local.to_str().unwrap()))
+        .unwrap();
+    a.upsert_book(&book("bk_cloud", file_cloud.to_str().unwrap()))
+        .unwrap();
+    a.upsert_book(&book("bk_queued", file_queued.to_str().unwrap()))
+        .unwrap();
+
+    let ca = cfg(&url, "A", ConflictPolicy::Silent);
+    let cb = cfg(&url, "B", ConflictPolicy::Silent);
+    assert_eq!(
+        reader_sync::sync_all(&a, &ca, &dir_a)
+            .unwrap()
+            .result
+            .files_uploaded,
+        3
+    );
+    assert_eq!(
+        reader_sync::sync_all(&b, &cb, &dir_b)
+            .unwrap()
+            .result
+            .books_added,
+        3
+    );
+    reader_sync::download_book(&b, &cb, "bk_cloud", &dir_b.join("books")).unwrap();
+    reader_sync::download_book(&b, &cb, "bk_queued", &dir_b.join("books")).unwrap();
+
+    // 1. Local-only delete on A: does not touch remote or resurrect on A, B keeps book.
+    a.soft_delete_book("bk_local", 500, true, false).unwrap();
+    let _ = std::fs::remove_file(&file_local);
+    let ra_local = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert!(ra_local.result.failures.is_empty());
+    assert!(a
+        .get_book("bk_local")
+        .unwrap()
+        .unwrap()
+        .deleted_at
+        .is_some());
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    assert!(b
+        .get_book("bk_local")
+        .unwrap()
+        .unwrap()
+        .deleted_at
+        .is_none());
+
+    // 2. Immediate cloud delete on A -> B deletes local copy on next sync.
+    a.soft_delete_book("bk_cloud", 600, true, true).unwrap();
+    reader_sync::delete_remote_book(&a, &ca, "bk_cloud").unwrap();
+    assert!(reader_sync::download_book(&b, &cb, "bk_cloud", &dir_b.join("books")).is_err());
+
+    // 3. Offline queued cloud delete on A executed during sync_all -> B cleans local copy too.
+    a.soft_delete_book("bk_queued", 700, true, true).unwrap();
+    reader_sync::add_pending_cloud_delete(&a, "bk_queued").unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert!(reader_sync::list_pending_cloud_deletes(&a)
+        .unwrap()
+        .is_empty());
+
+    let rb_after = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    assert_eq!(rb_after.result.books_deleted, 2);
+    let b_cloud = b.get_book("bk_cloud").unwrap().unwrap();
+    let b_queued = b.get_book("bk_queued").unwrap().unwrap();
+    assert!(b_cloud.deleted_at.is_some() && b_cloud.local_path.is_none());
+    assert!(b_queued.deleted_at.is_some() && b_queued.local_path.is_none());
+    assert!(!dir_b.join("books/bk_cloud.txt").exists());
+    assert!(!dir_b.join("books/bk_queued.txt").exists());
+}
+
+#[test]
+fn corrupt_index_errors_and_sync_books_false_skips_remote_only() {
+    let url = start_server();
+    let dir_a = tmp("err_a");
+    let dir_b = tmp("err_b");
+    let file_a = dir_a.join("b.txt");
+    std::fs::write(&file_a, b"abc").unwrap();
+
+    let a = Storage::open_in_memory().unwrap();
+    let b = Storage::open_in_memory().unwrap();
+    a.upsert_book(&book("bk_x", file_a.to_str().unwrap()))
+        .unwrap();
+
+    let ca = cfg(&url, "A", ConflictPolicy::Silent);
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    reader_sync::test_connection(&WebDavConfig {
+        root_path: "/not-created-yet".into(),
+        ..ca.clone()
+    })
+    .unwrap();
+
+    // Device B with sync_books = false does not import remote-only books.
+    let mut cb = cfg(&url, "B", ConflictPolicy::Silent);
+    cb.sync_books = false;
+    let rb = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    assert_eq!(rb.result.books_added, 0);
+    assert!(b.get_book("bk_x").unwrap().is_none());
+
+    // Corrupt index.json fails loudly instead of wiping remote index.
+    let corrupt_path = dir_a.join("corrupt.bin");
+    std::fs::write(&corrupt_path, b"{not-valid-json").unwrap();
+    let client = reader_sync::client::WebDavClient::new(&ca).unwrap();
+    client
+        .put(
+            "/sync/Reader/index.json",
+            std::fs::read(&corrupt_path).unwrap(),
+        )
+        .unwrap();
+    assert!(reader_sync::sync_all(&a, &ca, &dir_a).is_err());
+    assert!(reader_sync::delete_remote_book(&a, &ca, "bk_x").is_err());
 }

@@ -33,8 +33,21 @@ object WebDavActions {
         return runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }.getOrNull()
     }
 
+    suspend fun isCloudSyncEnabled(ctx: Context): Boolean {
+        val cfg = runCatching { loadConfig(ctx) }.getOrNull() ?: return false
+        return cfg.enabled && cfg.serverUrl.isNotBlank()
+    }
+
     suspend fun downloadBook(ctx: Context, bookId: String): BookSummaryDto {
         val cfg = loadConfig(ctx)
         return ReaderCoreHolder.engine().downloadRemoteBook(cfg, bookId)
+    }
+
+    suspend fun deleteRemoteBook(ctx: Context, bookId: String) {
+        val cfg = loadConfig(ctx)
+        if (!cfg.enabled || cfg.serverUrl.isBlank()) {
+            error("Cloud sync is not enabled")
+        }
+        ReaderCoreHolder.engine().deleteRemoteBook(cfg, bookId)
     }
 }

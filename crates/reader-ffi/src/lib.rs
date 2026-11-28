@@ -344,8 +344,9 @@ impl ReaderEngine {
         &self,
         book_id: String,
         delete_local_file: bool,
+        delete_cloud: bool,
     ) -> Result<(), FfiError> {
-        self.blocking(move |core| core.delete_book(&book_id, delete_local_file))
+        self.blocking(move |core| core.delete_book(&book_id, delete_local_file, delete_cloud))
             .await
     }
 
@@ -807,6 +808,15 @@ impl ReaderEngine {
         use_remote: bool,
     ) -> Result<(), FfiError> {
         self.blocking(move |core| core.webdav_resolve_conflict(cfg.into(), &book_id, use_remote))
+            .await
+    }
+
+    pub async fn delete_remote_book(
+        &self,
+        cfg: WebDavConfigDto,
+        book_id: String,
+    ) -> Result<(), FfiError> {
+        self.blocking(move |core| core.webdav_delete_remote_book(cfg.into(), &book_id))
             .await
     }
 

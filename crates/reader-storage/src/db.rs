@@ -784,13 +784,30 @@ impl Storage {
             .ok_or_else(|| ReaderError::NotFound(format!("book not found: {book_id}")))
     }
 
-    pub fn soft_delete_book(&self, book_id: &str, now_ms: i64) -> ReaderResult<()> {
+    pub fn soft_delete_book(
+        &self,
+        book_id: &str,
+        now_ms: i64,
+        clear_local_path: bool,
+        bump_meta_timestamp: bool,
+    ) -> ReaderResult<()> {
         let conn = self.lock()?;
-        conn.execute(
-            "UPDATE books SET deleted_at = ?2, updated_at = ?2, local_path = NULL WHERE book_id = ?1",
-            params![book_id, now_ms],
-        )
-        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let sql = match (clear_local_path, bump_meta_timestamp) {
+            (true, true) => {
+                "UPDATE books SET deleted_at = ?2, updated_at = ?2, local_path = NULL, cover_path = NULL, meta_updated_at = MAX(meta_updated_at + 1, ?2), has_file_on_remote = 0 WHERE book_id = ?1"
+            }
+            (true, false) => {
+                "UPDATE books SET deleted_at = ?2, updated_at = ?2, local_path = NULL, cover_path = NULL WHERE book_id = ?1"
+            }
+            (false, true) => {
+                "UPDATE books SET deleted_at = ?2, updated_at = ?2, meta_updated_at = MAX(meta_updated_at + 1, ?2), has_file_on_remote = 0 WHERE book_id = ?1"
+            }
+            (false, false) => {
+                "UPDATE books SET deleted_at = ?2, updated_at = ?2 WHERE book_id = ?1"
+            }
+        };
+        conn.execute(sql, params![book_id, now_ms])
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
         Ok(())
     }
 
@@ -1128,5 +1145,35 @@ mod tests {
             .unwrap();
         assert_eq!(updated.cover_path.as_deref(), Some("/tmp/new_cover.jpg"));
         assert_eq!(updated.cover_sha256.as_deref(), Some("abc123"));
+    }
+
+    #[test]
+    fn soft_delete_modes_preserve_or_bump_meta_timestamp() {
+        let db = Storage::open_in_memory().unwrap();
+        let mut local_only = sample_book("b_del_local");
+        local_only.has_file_on_remote = true;
+        local_only.meta_updated_at = 500;
+        db.upsert_book(&local_only).unwrap();
+
+        db.soft_delete_book("b_del_local", 700, true, false)
+            .unwrap();
+        let after_local = db.get_book("b_del_local").unwrap().unwrap();
+        assert_eq!(after_local.deleted_at, Some(700));
+        assert!(after_local.local_path.is_none());
+        assert!(after_local.cover_path.is_none());
+        assert_eq!(after_local.meta_updated_at, 500);
+        assert!(after_local.has_file_on_remote);
+
+        let mut cloud = sample_book("b_del_cloud");
+        cloud.has_file_on_remote = true;
+        cloud.meta_updated_at = 1000;
+        db.upsert_book(&cloud).unwrap();
+
+        db.soft_delete_book("b_del_cloud", 800, true, true).unwrap();
+        let after_cloud = db.get_book("b_del_cloud").unwrap().unwrap();
+        assert_eq!(after_cloud.deleted_at, Some(800));
+        assert!(after_cloud.local_path.is_none());
+        assert_eq!(after_cloud.meta_updated_at, 1001);
+        assert!(!after_cloud.has_file_on_remote);
     }
 }

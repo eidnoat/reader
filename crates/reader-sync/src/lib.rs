@@ -2,7 +2,8 @@ pub mod client;
 pub mod engine;
 
 pub use engine::{
-    append_log, browse, download_book, download_to, read_log, resolve_conflict, sync_all,
+    add_pending_cloud_delete, append_log, browse, delete_remote_book, download_book, download_to,
+    list_pending_cloud_deletes, read_log, remove_pending_cloud_delete, resolve_conflict, sync_all,
     test_connection, ProgressConflict, SyncOutcome,
 };
 

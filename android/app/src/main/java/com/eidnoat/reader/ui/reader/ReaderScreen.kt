@@ -104,6 +104,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.eidnoat.reader.R
+import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.tts.TtsPanel
 import com.eidnoat.reader.tts.TtsPlayer
 import com.eidnoat.reader.tts.TtsState
@@ -142,7 +143,15 @@ fun ReaderScreen(
     var pillSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
 
-    val palette = resolveReaderPalette(state.settings, isSystemDark)
+    val isTablet = layoutClass.isTabletLike()
+    val initialSettings = remember(book.bookId, isTablet) {
+        runCatching {
+            ViewSettingsState.fromJson(ReaderCoreHolder.engine().getViewSettingsJson(isTablet, book.bookId))
+        }.getOrNull()
+    }
+    val effectiveSettings = if (state.isLoading && initialSettings != null) initialSettings else state.settings
+
+    val palette = resolveReaderPalette(effectiveSettings, isSystemDark)
     val bgColor = parseHexColor(palette.bgHex)
     val fgColor = parseHexColor(palette.fgHex)
     val accentColor = fgColor
@@ -305,13 +314,13 @@ fun ReaderScreen(
     }
 
     // Keep system status and navigation bars always visible, matching the reading theme's icon contrast.
-    LaunchedEffect(palette.isDark, state.settings.orientationLock) {
+    LaunchedEffect(palette.isDark, effectiveSettings.orientationLock) {
         val activity = context.findActivity() ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(activity.window, view)
         controller.show(WindowInsetsCompat.Type.systemBars())
         controller.isAppearanceLightStatusBars = !palette.isDark
         controller.isAppearanceLightNavigationBars = !palette.isDark
-        activity.requestedOrientation = when (state.settings.orientationLock) {
+        activity.requestedOrientation = when (effectiveSettings.orientationLock) {
             "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -536,6 +545,8 @@ fun ReaderScreen(
                                 epubChapterHref = epubHref,
                                 chineseConversion = state.settings.chineseConversion,
                                 contentRevision = state.contentRevision,
+                                bgHex = palette.bgHex,
+                                fgHex = palette.fgHex,
                                 configJson = configJson,
                                 pendingAnchor = state.pendingWebAnchor,
                                 pendingSearchQuery = state.pendingSearchQuery,

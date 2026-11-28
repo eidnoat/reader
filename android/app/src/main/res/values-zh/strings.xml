@@ -6,7 +6,6 @@
     <string name="cloud_sync_title">云同步</string>
     <string name="default_reading_settings_title">默认阅读排版</string>
     <string name="action_back">返回</string>
-    <string name="rust_core_init_failed">Rust 内核初始化失败</string>
     <string name="downloading_from_cloud">正在从云端下载…</string>
     <string name="download_failed_fmt">下载失败: %1$s</string>
 
@@ -41,6 +40,7 @@
     <string name="library_sync_not_configured">请先在「设置 -> 云同步」中配置并启用同步</string>
     <string name="library_sync_done_fmt">同步完成: 新增 %1$d, 进度 ↑%2$d ↓%3$d</string>
     <string name="library_sync_conflicts_fmt">，存在 %1$d 个冲突请在云同步页确认</string>
+    <string name="library_sync_failures_fmt">，失败 %1$d</string>
     <string name="library_sync_failed_fmt">同步失败: %1$s</string>
     <string name="library_unreadable_file">无法读取所选文件</string>
     <string name="library_unreadable_image">无法读取所选图片</string>
@@ -53,6 +53,8 @@
     <string name="library_meta_updated">已更新书籍信息</string>
     <string name="library_meta_failed_fmt">更新失败: %1$s</string>
     <string name="library_removed_fmt">已移除《%1$s》</string>
+    <string name="library_removed_with_cloud_fmt">已移除《%1$s》及云端文件</string>
+    <string name="library_removed_cloud_queued_fmt">已移除《%1$s》，云端文件将在下次同步时删除</string>
     <string name="library_remove_failed_fmt">删除失败: %1$s</string>
     <string name="library_cloud_download_hint">书籍尚未下载到本地，点击卡片即可从云端下载后阅读。</string>
     <string name="library_preview_failed">预览加载失败</string>
@@ -71,6 +73,7 @@
     <string name="delete_book_title">移除书籍</string>
     <string name="delete_book_confirm_fmt">确定要从书架移除《%1$s》吗？</string>
     <string name="delete_book_local_checkbox">同时删除本地缓存电子书文件</string>
+    <string name="delete_book_cloud_checkbox">同时删除云端文件</string>
     <string name="book_details_title">书籍详情</string>
     <string name="book_details_close">关闭详情</string>
     <string name="unit_pages_fmt">%1$d 页</string>
@@ -283,13 +286,6 @@
     <string name="settings_cloud_sync_saved_fmt">已保存（未启用） · %1$s · %2$s</string>
     <string name="settings_cloud_sync_unconfigured">尚未配置云同步（当前支持 WebDAV）</string>
     <string name="settings_cloud_sync_btn">管理云同步</string>
-    <string name="settings_core_err_fmt">Rust 内核异常: %1$s</string>
-    <string name="settings_core_ok_fmt">Rust Core v%1$s · Schema v%2$d · 在库 %3$d 本</string>
-    <string name="settings_core_initializing">正在初始化核心工作区…</string>
-    <string name="settings_device_tablet">平板 / 折叠屏</string>
-    <string name="settings_device_phone">手机</string>
-    <string name="settings_device_mode_pkg_fmt">设备模式: %1$s · 包名: %2$s</string>
-    <string name="settings_device_id_fmt">设备标识: %1$s</string>
     <string name="settings_tts_cache_title">TTS 语音缓存</string>
     <string name="settings_tts_cache_stats_fmt">已使用 %1$s / 300.0 MB（共 %2$d 条合成音频）</string>
     <string name="settings_tts_cache_loading">正在读取缓存统计…</string>
@@ -301,10 +297,7 @@
     <string name="settings_asset_texture_tag">纹理</string>
     <string name="settings_asset_delete_cd">删除资源</string>
     <string name="settings_asset_deleted_fmt">已删除资源: %1$s</string>
-    <string name="settings_about_title">关于与技术栈</string>
-    <string name="settings_about_stack">Rust Core (SQLite FTS5 / EPUB / TXT / WebDAV / Edge TTS) + PDFium + UniFFI + Jetpack Compose + Media3 ExoPlayer</string>
 
-    <string name="sync_provider_label">同步方式</string>
     <string name="sync_provider_webdav">WebDAV</string>
     <string name="sync_enable_webdav">启用 WebDAV 云同步</string>
     <string name="sync_server_url_label">服务器地址 (https://host/dav)</string>
@@ -322,13 +315,10 @@
     <string name="conflict_receive">始终以云端为准</string>
     <string name="sync_test_btn">测试连接</string>
     <string name="sync_now_btn">立即同步</string>
-    <string name="sync_browse_btn">浏览远程目录并导入书籍</string>
-    <string name="sync_logs_title">同步日志</string>
     <string name="sync_conflict_dialog_title">阅读进度冲突</string>
     <string name="sync_conflict_dialog_body_fmt">《%1$s》\n本机: %2$s\n云端: %3$s</string>
     <string name="sync_use_cloud">使用云端</string>
     <string name="sync_keep_local">保留本机</string>
-    <string name="sync_set_root_dir">设为同步根目录</string>
     <string name="sync_saved">已保存</string>
     <string name="sync_test_ok">连接成功</string>
     <string name="sync_label_save">保存</string>
@@ -340,8 +330,6 @@
     <string name="sync_done_failures_fmt">，失败 %1$d</string>
     <string name="sync_applied_cloud">已应用云端进度</string>
     <string name="sync_applied_local">已保留本机进度</string>
-    <string name="sync_imported_fmt">已导入《%1$s》</string>
-    <string name="sync_import_failed_fmt">导入失败: %1$s</string>
 
     <!-- 语音朗读 -->
     <string name="tts_panel_title">语音朗读 (Edge TTS)</string>

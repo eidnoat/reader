@@ -10,8 +10,10 @@ import androidx.lifecycle.viewModelScope
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.tts.TtsPlayer
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -100,6 +102,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     private var initializedBookId: String? = null
     private var saveProgressJob: Job? = null
+    private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun str(@StringRes id: Int, vararg args: Any): String =
         getApplication<Application>().getString(id, *args)
@@ -109,14 +112,54 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val resolvedTtsSec = activeTtsSection
             ?: if (liveTts.active && liveTts.bookId == book.bookId) liveTts.section else null
         if (initializedBookId == book.bookId) {
-            if (_uiState.value.isTablet != isTablet) {
-                reloadEffectiveSettings(book.bookId, isTablet)
-            }
-            if (resolvedTtsSec != null) {
-                jumpToSection(resolvedTtsSec, pendingAnchor = null)
-            } else if (!book.format.equals("PDF", ignoreCase = true)) {
-                _uiState.update {
-                    it.copy(pendingWebAnchor = it.currentLocator.ifBlank { "char:0" })
+            viewModelScope.launch {
+                val refreshed = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val engine = ReaderCoreHolder.engine()
+                        val hasOverride = engine.hasBookViewSettings(book.bookId)
+                        val settings = ViewSettingsState.fromJson(engine.getViewSettingsJson(isTablet, book.bookId))
+                        val progress = runCatching { engine.getProgress(book.bookId) }.getOrNull()
+                        val notes = runCatching { engine.listNotes(book.bookId) }.getOrDefault(emptyList())
+                        ReopenBookPayload(hasOverride, settings, progress, notes)
+                    }
+                }
+                refreshed.onSuccess { p ->
+                    val isPdf = book.format.equals("PDF", ignoreCase = true)
+                    val secTotal = sectionCountFor(book, _uiState.value.epubSpine, _uiState.value.toc)
+                    val nextSec = when {
+                        isPdf -> 0
+                        resolvedTtsSec != null -> resolvedTtsSec
+                        else -> (p.progress?.sectionIndex?.toInt() ?: _uiState.value.sectionIndex)
+                            .coerceIn(0, (secTotal - 1).coerceAtLeast(0))
+                    }
+                    val anchor = when {
+                        isPdf -> null
+                        resolvedTtsSec != null -> "char:0"
+                        else -> p.progress?.locator ?: _uiState.value.currentLocator.ifBlank { "char:0" }
+                    }
+                    val pdfTot = _uiState.value.pdfPageCount.coerceAtLeast(1)
+                    val nextPdfPage = if (isPdf) {
+                        (resolvedTtsSec ?: p.progress?.locator?.removePrefix("page:")?.toIntOrNull()
+                            ?: _uiState.value.pdfPageIndex).coerceIn(0, (pdfTot - 1).coerceAtLeast(0))
+                    } else {
+                        0
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isTablet = isTablet,
+                            hasBookOverride = p.hasOverride,
+                            settings = p.settings,
+                            notes = p.notes,
+                            sectionIndex = nextSec,
+                            pdfPageIndex = nextPdfPage,
+                            pageCurrent = if (isPdf) nextPdfPage + 1 else (p.progress?.pageCurrent?.toInt() ?: it.pageCurrent),
+                            pageTotal = if (isPdf) pdfTot else (p.progress?.pageTotal?.toInt() ?: it.pageTotal),
+                            overallFraction = p.progress?.fraction ?: it.overallFraction,
+                            currentLocator = anchor ?: "page:$nextPdfPage",
+                            pendingWebAnchor = anchor,
+                            observedSectionPages = if (it.settings != p.settings) emptyMap() else it.observedSectionPages,
+                        )
+                    }
                 }
             }
             return
@@ -586,8 +629,20 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun jumpToEpubHref(href: String, webController: ReflowWebController? = null) {
         val state = _uiState.value
-        val basePath = href.substringBefore('#').trimStart('/')
-        val frag = href.substringAfter('#', "").ifBlank { "char:0" }
+        val cleaned = href
+            .removePrefix("https://reader.local")
+            .replace(Regex("^/book/[^/]+/epub/"), "")
+        val rawPath = Uri.decode(cleaned.substringBefore('#')).trimStart('/')
+        val parts = mutableListOf<String>()
+        rawPath.split('/').forEach { seg ->
+            when (seg) {
+                "", "." -> {}
+                ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.lastIndex)
+                else -> parts.add(seg)
+            }
+        }
+        val basePath = parts.joinToString("/")
+        val frag = Uri.decode(cleaned.substringAfter('#', "")).ifBlank { "char:0" }
         val idx = state.epubSpine.indexOfFirst { it == basePath || it.endsWith("/$basePath") || basePath.endsWith("/$it") }
         if (idx >= 0) {
             pushUndoSnapshot(str(R.string.reader_jump_before_link))
@@ -1124,7 +1179,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val frac = state.overallFraction
         val cur = state.pageCurrent.toUInt()
         val tot = state.pageTotal.toUInt()
-        viewModelScope.launch(Dispatchers.IO) {
+        flushScope.launch {
             runCatching {
                 ReaderCoreHolder.engine().saveProgress(book.bookId, secIdx, loc, frac, cur, tot)
             }
@@ -1178,4 +1233,11 @@ private data class LoadedBookPayload(
     val progressFraction: Double,
     val progressPageCur: Int,
     val progressPageTotal: Int,
+)
+
+private data class ReopenBookPayload(
+    val hasOverride: Boolean,
+    val settings: ViewSettingsState,
+    val progress: uniffi.reader_ffi.BookProgressDto?,
+    val notes: List<BookNoteDto>,
 )

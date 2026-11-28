@@ -53,8 +53,6 @@ html, body {
   z-index: 1;
   box-sizing: border-box;
   background-color: var(--reader-bg);
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
 }
 
 #reader-clip {
@@ -74,7 +72,6 @@ body.mode-paginated #reader-stage {
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  will-change: transform;
 }
 
 body.mode-paginated #reader-clip {
@@ -84,8 +81,7 @@ body.mode-paginated #reader-clip {
   box-sizing: border-box;
 }
 
-body.mode-paginated #reader-content,
-body.mode-paginated .turn-page-clone {
+body.mode-paginated #reader-content {
   position: relative;
   margin: 0 !important;
   padding: 0 !important;
@@ -94,6 +90,8 @@ body.mode-paginated .turn-page-clone {
   column-fill: auto !important;
   -webkit-column-fill: auto !important;
   will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 body.mode-scrolled {
@@ -112,8 +110,7 @@ body.mode-scrolled #reader-clip {
   min-height: 100vh;
 }
 
-body.mode-scrolled #reader-content,
-body.mode-scrolled .turn-page-clone {
+body.mode-scrolled #reader-content {
   margin: 0 auto;
   box-sizing: border-box;
 }
@@ -130,8 +127,7 @@ body.writing-vertical-rl #reader-clip {
   width: auto;
 }
 
-#reader-content,
-.turn-page-clone {
+#reader-content {
   font-family: var(--reader-font-family);
   font-size: var(--reader-font-size);
   font-weight: var(--reader-font-weight);
@@ -147,19 +143,13 @@ body.writing-vertical-rl #reader-clip {
 #reader-content p,
 #reader-content li,
 #reader-content div,
-#reader-content blockquote,
-.turn-page-clone p,
-.turn-page-clone li,
-.turn-page-clone div,
-.turn-page-clone blockquote {
+#reader-content blockquote {
   orphans: 1;
   widows: 1;
 }
 
 #reader-content img,
-#reader-content svg,
-.turn-page-clone img,
-.turn-page-clone svg {
+#reader-content svg {
   max-width: var(--reader-col-width, 100%) !important;
   max-height: var(--reader-col-height, 80vh) !important;
   height: auto !important;
@@ -169,19 +159,14 @@ body.writing-vertical-rl #reader-clip {
 
 #reader-content figure img,
 #reader-content img.reader-block-img,
-#reader-content svg.reader-block-img,
-.turn-page-clone figure img,
-.turn-page-clone img.reader-block-img,
-.turn-page-clone svg.reader-block-img {
+#reader-content svg.reader-block-img {
   display: block !important;
   margin: 0.5em auto !important;
   break-inside: avoid;
 }
 
 #reader-content sup img,
-#reader-content sup svg,
-.turn-page-clone sup img,
-.turn-page-clone sup svg {
+#reader-content sup svg {
   display: inline !important;
   width: auto !important;
   height: 0.72em !important;
@@ -195,9 +180,7 @@ body.writing-vertical-rl #reader-clip {
 }
 
 #reader-content sub img,
-#reader-content sub svg,
-.turn-page-clone sub img,
-.turn-page-clone sub svg {
+#reader-content sub svg {
   display: inline !important;
   width: auto !important;
   height: 0.72em !important;
@@ -211,9 +194,7 @@ body.writing-vertical-rl #reader-clip {
 }
 
 #reader-content img.reader-inline-img:not(.reader-footnote-raw-icon),
-#reader-content svg.reader-inline-img:not(.reader-footnote-raw-icon),
-.turn-page-clone img.reader-inline-img:not(.reader-footnote-raw-icon),
-.turn-page-clone svg.reader-inline-img:not(.reader-footnote-raw-icon) {
+#reader-content svg.reader-inline-img:not(.reader-footnote-raw-icon) {
   display: inline !important;
   width: auto !important;
   height: 0.82em !important;
@@ -226,15 +207,13 @@ body.writing-vertical-rl #reader-clip {
   break-inside: avoid;
 }
 
-#reader-content a.reader-inline-link,
-.turn-page-clone a.reader-inline-link {
+#reader-content a.reader-inline-link {
   display: inline !important;
   text-decoration: none !important;
 }
 
 /* Monochrome superscript footnote badges (bold + subtle ink border/shadow) */
-body #reader-content a.reader-footnote-ref,
-body .turn-page-clone a.reader-footnote-ref {
+body #reader-content a.reader-footnote-ref {
   display: inline !important;
   line-height: 0 !important;
   vertical-align: baseline !important;
@@ -246,13 +225,11 @@ body .turn-page-clone a.reader-footnote-ref {
   text-indent: 0 !important;
 }
 
-body #reader-content a.reader-footnote-ref .reader-footnote-raw-icon,
-body .turn-page-clone a.reader-footnote-ref .reader-footnote-raw-icon {
+body #reader-content a.reader-footnote-ref .reader-footnote-raw-icon {
   display: none !important;
 }
 
-body #reader-content a.reader-footnote-ref.reader-fn-icon-replaced::after,
-body .turn-page-clone a.reader-footnote-ref.reader-fn-icon-replaced::after {
+body #reader-content a.reader-footnote-ref.reader-fn-icon-replaced::after {
   content: attr(data-fn-num);
   display: inline-flex;
   align-items: center;
@@ -275,8 +252,7 @@ body .turn-page-clone a.reader-footnote-ref.reader-fn-icon-replaced::after {
   text-indent: 0 !important;
 }
 
-body #reader-content a.reader-footnote-ref.reader-fn-text-ref,
-body .turn-page-clone a.reader-footnote-ref.reader-fn-text-ref {
+body #reader-content a.reader-footnote-ref.reader-fn-text-ref {
   font-size: 0.65em !important;
   line-height: 0 !important;
   vertical-align: 0.5em !important;
@@ -286,31 +262,26 @@ body .turn-page-clone a.reader-footnote-ref.reader-fn-text-ref {
   letter-spacing: 0 !important;
 }
 
-body #reader-content sup,
-body .turn-page-clone sup {
+body #reader-content sup {
   font-size: 0.72em !important;
   line-height: 0 !important;
   vertical-align: super !important;
 }
 
-body #reader-content sub,
-body .turn-page-clone sub {
+body #reader-content sub {
   font-size: 0.72em !important;
   line-height: 0 !important;
   vertical-align: sub !important;
 }
 
 #reader-content pre,
-#reader-content code,
-.turn-page-clone pre,
-.turn-page-clone code {
+#reader-content code {
   white-space: pre-wrap;
   word-break: break-word;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
 }
 
-#reader-content table,
-.turn-page-clone table {
+#reader-content table {
   max-width: 100%;
   border-collapse: collapse;
   overflow-x: auto;
@@ -319,16 +290,12 @@ body .turn-page-clone sub {
 
 #reader-content h1,
 #reader-content h2,
-#reader-content h3,
-.turn-page-clone h1,
-.turn-page-clone h2,
-.turn-page-clone h3 {
+#reader-content h3 {
   line-height: 1.3;
   break-after: avoid;
 }
 
-#reader-content h1.chapter-title,
-.turn-page-clone h1.chapter-title {
+#reader-content h1.chapter-title {
   font-size: 1.35em;
   font-weight: 700;
   margin: 0 0 0.8em 0;
@@ -337,9 +304,7 @@ body .turn-page-clone sub {
 }
 
 body.is-txt #reader-content p,
-body.override-layout #reader-content p,
-body.is-txt .turn-page-clone p,
-body.override-layout .turn-page-clone p {
+body.override-layout #reader-content p {
   margin-top: 0 !important;
   margin-bottom: var(--reader-para-spacing) !important;
   text-indent: var(--reader-indent) !important;
@@ -347,10 +312,7 @@ body.override-layout .turn-page-clone p {
 
 body.override-layout #reader-content div,
 body.override-layout #reader-content section,
-body.override-layout #reader-content article,
-body.override-layout .turn-page-clone div,
-body.override-layout .turn-page-clone section,
-body.override-layout .turn-page-clone article {
+body.override-layout #reader-content article {
   margin-left: 0 !important;
   margin-right: 0 !important;
   padding-left: 0 !important;
@@ -359,9 +321,7 @@ body.override-layout .turn-page-clone article {
 }
 
 body.override-font #reader-content,
-body.override-font #reader-content *:not(pre):not(code):not(kbd),
-body.override-font .turn-page-clone,
-body.override-font .turn-page-clone *:not(pre):not(code):not(kbd) {
+body.override-font #reader-content *:not(pre):not(code):not(kbd) {
   font-family: var(--reader-font-family) !important;
 }
 
@@ -369,12 +329,7 @@ body.override-layout #reader-content,
 body.override-layout #reader-content p,
 body.override-layout #reader-content div,
 body.override-layout #reader-content span,
-body.override-layout #reader-content li,
-body.override-layout .turn-page-clone,
-body.override-layout .turn-page-clone p,
-body.override-layout .turn-page-clone div,
-body.override-layout .turn-page-clone span,
-body.override-layout .turn-page-clone li {
+body.override-layout #reader-content li {
   font-size: var(--reader-font-size) !important;
   font-weight: var(--reader-font-weight) !important;
   line-height: var(--reader-line-height) !important;
@@ -383,34 +338,26 @@ body.override-layout .turn-page-clone li {
   hyphens: var(--reader-hyphens) !important;
 }
 
-body.override-layout #reader-content a.reader-footnote-ref *,
-body.override-layout .turn-page-clone a.reader-footnote-ref * {
+body.override-layout #reader-content a.reader-footnote-ref * {
   font-size: inherit !important;
   line-height: inherit !important;
 }
 
 body.override-layout #reader-content h1 *,
 body.override-layout #reader-content h2 *,
-body.override-layout #reader-content h3 *,
-body.override-layout .turn-page-clone h1 *,
-body.override-layout .turn-page-clone h2 *,
-body.override-layout .turn-page-clone h3 * {
+body.override-layout #reader-content h3 * {
   font-size: inherit !important;
   line-height: inherit !important;
 }
 
 body.override-color #reader-content,
-body.override-color #reader-content *:not(a):not(mark),
-body.override-color .turn-page-clone,
-body.override-color .turn-page-clone *:not(a):not(mark) {
+body.override-color #reader-content *:not(a):not(mark) {
   background-color: transparent !important;
   color: var(--reader-fg) !important;
 }
 
 body.override-color #reader-content a,
-#reader-content a,
-body.override-color .turn-page-clone a,
-.turn-page-clone a {
+#reader-content a {
   color: var(--reader-fg);
   font-weight: 600;
   text-decoration: underline;
@@ -418,59 +365,12 @@ body.override-color .turn-page-clone a,
   text-underline-offset: 2px;
 }
 
-body.dark-dim-images #reader-content img,
-body.dark-dim-images .turn-page-clone img {
+body.dark-dim-images #reader-content img {
   filter: brightness(0.82) contrast(0.95);
 }
 
-body.dark-invert-images #reader-content img,
-body.dark-invert-images .turn-page-clone img {
+body.dark-invert-images #reader-content img {
   filter: invert(0.92) hue-rotate(180deg);
-}
-
-#reader-content.anim-none {
-  transition: none;
-}
-
-/* Full-Viewport Seamless Push Page Turn Overlay (Zero Inter-Page Shadow) */
-#reader-turn-overlay {
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 20;
-  display: none;
-  box-sizing: border-box;
-}
-
-#reader-turn-overlay .turn-page-sheet {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  background-color: var(--reader-bg);
-  box-sizing: border-box;
-}
-
-#reader-turn-overlay .turn-page-clip {
-  position: absolute;
-  overflow: hidden;
-  z-index: 1;
-  box-sizing: border-box;
-}
-
-#reader-turn-overlay .turn-push-sheet {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  background-color: var(--reader-bg);
-  box-shadow: none !important;
-  will-change: transform;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
 }
 
 #reader-scroll-hint {

@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import com.eidnoat.reader.R
-import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.ui.adaptive.rememberDeviceLayoutClass
 import com.eidnoat.reader.ui.library.LibraryScreen
 import com.eidnoat.reader.ui.reader.ReaderScreen
@@ -39,12 +38,9 @@ import com.eidnoat.reader.ui.settings.DefaultReadingLayoutScreen
 import com.eidnoat.reader.ui.settings.SettingsScreen
 import com.eidnoat.reader.ui.webdav.WebDavActions
 import com.eidnoat.reader.ui.webdav.WebDavScreen
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.BookSummaryDto
-import uniffi.reader_ffi.CoreHealthDto
 
 enum class RootTab(
     val labelRes: Int,
@@ -71,24 +67,9 @@ fun ReaderRoot(
     var settingsSubPage by rememberSaveable { mutableStateOf(SettingsSubPage.Main) }
     var activeBook by remember { mutableStateOf<BookSummaryDto?>(null) }
     var libraryRefreshSignal by remember { mutableIntStateOf(0) }
-    var coreHealth by remember { mutableStateOf<CoreHealthDto?>(null) }
-    var coreError by remember { mutableStateOf<String?>(null) }
     val layoutClass = rememberDeviceLayoutClass()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-
-    LaunchedEffect(selectedTab, activeBook, settingsSubPage) {
-        if (activeBook == null) {
-            withContext(Dispatchers.IO) {
-                runCatching { ReaderCoreHolder.healthCheck() }
-                    .onSuccess {
-                        coreHealth = it
-                        coreError = null
-                    }
-                    .onFailure { coreError = it.message ?: context.getString(R.string.rust_core_init_failed) }
-            }
-        }
-    }
 
     LaunchedEffect(incomingUri) {
         if (incomingUri != null) {
@@ -212,8 +193,6 @@ fun ReaderRoot(
                     SettingsSubPage.Main -> SettingsScreen(
                         modifier = Modifier.padding(innerPadding),
                         layoutClass = layoutClass,
-                        health = coreHealth,
-                        error = coreError,
                         onOpenCloudSync = { settingsSubPage = SettingsSubPage.CloudSync },
                         onOpenDefaultReadingLayout = { settingsSubPage = SettingsSubPage.DefaultReadingSettings },
                     )

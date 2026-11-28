@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -168,10 +169,12 @@ fun EditBookMetaDialog(
 @Composable
 fun DeleteBookDialog(
     book: BookSummaryDto,
+    showDeleteCloudOption: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (deleteLocalFile: Boolean) -> Unit,
+    onConfirm: (deleteLocalFile: Boolean, deleteCloudFile: Boolean) -> Unit,
 ) {
-    var deleteLocalFile by remember(book.bookId) { mutableStateOf(true) }
+    var deleteLocalFile by remember(book.bookId) { mutableStateOf(book.hasLocalFile) }
+    var deleteCloudFile by remember(book.bookId) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -179,18 +182,39 @@ fun DeleteBookDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.delete_book_confirm_fmt, book.title))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Checkbox(
-                        checked = deleteLocalFile,
-                        onCheckedChange = { deleteLocalFile = it },
-                    )
-                    Text(
-                        text = stringResource(R.string.delete_book_local_checkbox),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                if (book.hasLocalFile) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { deleteLocalFile = !deleteLocalFile },
+                    ) {
+                        Checkbox(
+                            checked = deleteLocalFile,
+                            onCheckedChange = { deleteLocalFile = it },
+                        )
+                        Text(
+                            text = stringResource(R.string.delete_book_local_checkbox),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                if (showDeleteCloudOption || book.hasFileOnRemote) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { deleteCloudFile = !deleteCloudFile },
+                    ) {
+                        Checkbox(
+                            checked = deleteCloudFile,
+                            onCheckedChange = { deleteCloudFile = it },
+                        )
+                        Text(
+                            text = stringResource(R.string.delete_book_cloud_checkbox),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
         },
@@ -199,7 +223,12 @@ fun DeleteBookDialog(
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
                 ),
-                onClick = { onConfirm(deleteLocalFile) },
+                onClick = {
+                    onConfirm(
+                        if (book.hasLocalFile) deleteLocalFile else false,
+                        if (showDeleteCloudOption || book.hasFileOnRemote) deleteCloudFile else false,
+                    )
+                },
             ) {
                 Text(stringResource(R.string.action_remove))
             }

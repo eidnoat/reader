@@ -247,7 +247,7 @@ fun PdfReaderView(
                 scale = 1f
                 offset = Offset.Zero
                 val clamped = spreadIndex.coerceIn(0, spreadCount - 1)
-                if (pagerState.currentPage != clamped) {
+                if (pagerState.targetPage != clamped && pagerState.currentPage != clamped) {
                     if (animatePageTurn && abs(clamped - pagerState.currentPage) == 1) {
                         pagerState.animateScrollToPage(
                             clamped,
@@ -260,12 +260,14 @@ fun PdfReaderView(
             }
 
             LaunchedEffect(pagerState, spreads) {
-                snapshotFlow { pagerState.settledPage }
+                snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
                     .distinctUntilChanged()
-                    .collect { settled ->
-                        val page = spreads.getOrNull(settled)?.leftPage
-                        if (page != null && page != latestCurrentPage) {
-                            onPageSelected(page)
+                    .collect { (settled, scrolling) ->
+                        if (!scrolling) {
+                            val page = spreads.getOrNull(settled)?.leftPage
+                            if (page != null && page != latestCurrentPage) {
+                                onPageSelected(page)
+                            }
                         }
                     }
             }

@@ -13,15 +13,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uniffi.reader_ffi.ProgressConflictDto
 import uniffi.reader_ffi.WebDavConfigDto
-import uniffi.reader_ffi.WebDavEntryDto
-
-data class BrowserState(
-    val path: String = "/",
-    val entries: List<WebDavEntryDto> = emptyList(),
-    val loading: Boolean = false,
-    val error: String? = null,
-    val importing: Boolean = false,
-)
 
 data class WebDavUiState(
     val config: WebDavConfigDto = WebDavConfigDto(
@@ -37,15 +28,14 @@ data class WebDavUiState(
     ),
     val loaded: Boolean = false,
     val busy: Boolean = false,
-    val message: String? = null,
-    val logs: List<String> = emptyList(),
+    val toastEvent: Pair<Long, String>? = null,
     val conflicts: List<ProgressConflictDto> = emptyList(),
-    val browser: BrowserState? = null,
 )
 
 class WebDavViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(WebDavUiState())
     val state: StateFlow<WebDavUiState> = _state.asStateFlow()
+    private var toastSeq = 0L
 
     private fun str(@StringRes id: Int, vararg args: Any): String =
         getApplication<Application>().getString(id, *args)
@@ -54,7 +44,6 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val cfg = runCatching { WebDavActions.loadConfig(getApplication()) }.getOrNull()
             _state.update { it.copy(config = cfg ?: it.config, loaded = true) }
-            refreshLogs()
         }
     }
 
@@ -62,23 +51,39 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(config = transform(it.config)) }
     }
 
-    fun dismissMessage() = _state.update { it.copy(message = null) }
-
-    private suspend fun refreshLogs() {
-        val logs = runCatching { ReaderCoreHolder.engine().getSyncLogs() }.getOrDefault(emptyList())
-        _state.update { it.copy(logs = logs.reversed()) }
+    fun updateAndPersistConfig(transform: (WebDavConfigDto) -> WebDavConfigDto) {
+        val updated = transform(_state.value.config)
+        _state.update { it.copy(config = updated) }
+        viewModelScope.launch {
+            runCatching { WebDavActions.saveConfig(getApplication(), updated) }
+        }
     }
 
-    private fun run(@StringRes labelRes: Int, block: suspend () -> String) {
+    fun consumeToast() = _state.update { it.copy(toastEvent = null) }
+
+    private fun emitToast(msg: String) {
+        toastSeq += 1L
+        _state.update { it.copy(toastEvent = toastSeq to msg) }
+    }
+
+    private fun run(
+        @StringRes labelRes: Int,
+        onSuccessAfter: (() -> Unit)? = null,
+        block: suspend () -> String,
+    ) {
         if (_state.value.busy) return
-        _state.update { it.copy(busy = true, message = null) }
+        _state.update { it.copy(busy = true) }
         viewModelScope.launch {
             val label = str(labelRes)
-            val msg = runCatching { block() }.getOrElse {
+            val result = runCatching { block() }
+            val msg = result.getOrElse {
                 str(R.string.sync_failed_fmt, label, it.message.orEmpty())
             }
-            _state.update { it.copy(busy = false, message = msg) }
-            refreshLogs()
+            _state.update { it.copy(busy = false) }
+            emitToast(msg)
+            if (result.isSuccess) {
+                onSuccessAfter?.invoke()
+            }
         }
     }
 
@@ -92,7 +97,7 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
         str(R.string.sync_test_ok)
     }
 
-    fun syncNow() = run(R.string.sync_label_sync) {
+    fun syncNow(onSynced: () -> Unit = {}) = run(R.string.sync_label_sync, onSuccessAfter = onSynced) {
         WebDavActions.saveConfig(getApplication(), _state.value.config)
         val o = WebDavActions.syncNow(getApplication())
         _state.update { it.copy(conflicts = o.conflicts) }
@@ -106,54 +111,13 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
         ) + if (o.failures.isNotEmpty()) str(R.string.sync_done_failures_fmt, o.failures.size) else ""
     }
 
-    fun resolveConflict(c: ProgressConflictDto, useRemote: Boolean) = run(R.string.sync_label_conflict) {
+    fun resolveConflict(
+        c: ProgressConflictDto,
+        useRemote: Boolean,
+        onResolved: () -> Unit = {},
+    ) = run(R.string.sync_label_conflict, onSuccessAfter = onResolved) {
         ReaderCoreHolder.engine().resolveSyncConflict(_state.value.config, c.bookId, useRemote)
         _state.update { s -> s.copy(conflicts = s.conflicts.filterNot { it.bookId == c.bookId }) }
         str(if (useRemote) R.string.sync_applied_cloud else R.string.sync_applied_local)
-    }
-
-    // ---- remote directory browser ----
-    fun openBrowser() {
-        val start = normalizeRemoteDir(_state.value.config.rootPath)
-        _state.update { it.copy(browser = BrowserState(path = start)) }
-        browse(start)
-    }
-
-    fun closeBrowser() = _state.update { it.copy(browser = null) }
-
-    fun browse(path: String) {
-        val target = normalizeRemoteDir(path)
-        _state.update { it.copy(browser = (it.browser ?: BrowserState()).copy(path = target, loading = true, error = null)) }
-        viewModelScope.launch {
-            val res = runCatching { ReaderCoreHolder.engine().browseWebdavDir(_state.value.config, target) }
-            _state.update {
-                val b = it.browser ?: return@update it
-                it.copy(
-                    browser = res.fold(
-                        { list -> b.copy(entries = list, loading = false, error = null) },
-                        { e -> b.copy(entries = emptyList(), loading = false, error = e.message) },
-                    ),
-                )
-            }
-        }
-    }
-
-    fun importRemote(entry: WebDavEntryDto, onImported: () -> Unit) {
-        _state.update { it.copy(browser = it.browser?.copy(importing = true)) }
-        viewModelScope.launch {
-            val res = runCatching {
-                ReaderCoreHolder.engine().importWebdavFile(_state.value.config, entry.path, entry.name)
-            }
-            _state.update {
-                it.copy(
-                    browser = it.browser?.copy(importing = false),
-                    message = res.fold(
-                        { b -> str(R.string.sync_imported_fmt, b.title) },
-                        { e -> str(R.string.sync_import_failed_fmt, e.message.orEmpty()) },
-                    ),
-                )
-            }
-            if (res.isSuccess) onImported()
-        }
     }
 }

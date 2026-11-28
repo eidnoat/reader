@@ -1,11 +1,11 @@
 //! Independent `<root>/Reader/` WebDAV sync (index + per-book state, last-write-wins).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use reader_model::{
-    Book, BookFormat, BookNote, BookProgress, ConflictPolicy, ReaderError, ReaderResult,
-    ReadingStatus, SyncResult, WebDavConfig, WebDavEntry,
+    compute_file_sha256, Book, BookFormat, BookNote, BookProgress, ConflictPolicy, ReaderError,
+    ReaderResult, ReadingStatus, SyncResult, WebDavConfig, WebDavEntry,
 };
 use reader_storage::{LibraryQuery, Storage};
 use serde::{Deserialize, Serialize};
@@ -132,6 +132,41 @@ fn resolve_path(data_dir: &Path, p: &str) -> PathBuf {
 
 const LOG_KEY: &str = "webdav.log";
 const LOG_MAX: usize = 50;
+const PENDING_CLOUD_DELETES_KEY: &str = "webdav.pending_cloud_deletes";
+
+fn now_epoch_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+pub fn list_pending_cloud_deletes(storage: &Storage) -> ReaderResult<Vec<String>> {
+    let raw = storage.get_sync_kv(PENDING_CLOUD_DELETES_KEY)?;
+    let Some(json) = raw.filter(|s| !s.trim().is_empty()) else {
+        return Ok(Vec::new());
+    };
+    Ok(serde_json::from_str(&json).unwrap_or_default())
+}
+
+pub fn add_pending_cloud_delete(storage: &Storage, book_id: &str) -> ReaderResult<()> {
+    let mut ids = list_pending_cloud_deletes(storage)?;
+    if !ids.iter().any(|x| x == book_id) {
+        ids.push(book_id.to_string());
+        storage.set_sync_kv(PENDING_CLOUD_DELETES_KEY, &serde_json::to_string(&ids)?)?;
+    }
+    Ok(())
+}
+
+pub fn remove_pending_cloud_delete(storage: &Storage, book_id: &str) -> ReaderResult<()> {
+    let mut ids = list_pending_cloud_deletes(storage)?;
+    let before = ids.len();
+    ids.retain(|x| x != book_id);
+    if ids.len() != before {
+        storage.set_sync_kv(PENDING_CLOUD_DELETES_KEY, &serde_json::to_string(&ids)?)?;
+    }
+    Ok(())
+}
 
 pub fn append_log(storage: &Storage, line: &str) {
     let mut lines: Vec<String> = storage
@@ -199,7 +234,93 @@ fn merge_notes(local: &[BookNote], remote: &[BookNote]) -> (Vec<BookNote>, bool,
 }
 
 pub fn test_connection(cfg: &WebDavConfig) -> ReaderResult<()> {
-    WebDavClient::new(cfg)?.test_connection()
+    WebDavClient::new(cfg)?.test_connection(&cfg.root_path)
+}
+
+fn delete_remote_book_files(
+    client: &WebDavClient,
+    base: &str,
+    book_id: &str,
+    known_format: Option<BookFormat>,
+) -> ReaderResult<()> {
+    let dir = book_dir(base, book_id);
+    if let Some(fmt) = known_format {
+        client.delete(&format!("{dir}/{book_id}.{}", ext_of(fmt)))?;
+    } else {
+        for ext in ["epub", "txt", "pdf"] {
+            client.delete(&format!("{dir}/{book_id}.{ext}"))?;
+        }
+    }
+    client.delete(&format!("{dir}/cover.jpg"))?;
+    client.delete(&format!("{dir}/state.json"))?;
+    client.delete_dir_best_effort(&dir);
+    Ok(())
+}
+
+fn cleanup_local_book_files(storage: &Storage, data_dir: &Path, book: &Book) {
+    if let Some(lp) = book.local_path.as_deref() {
+        let _ = std::fs::remove_file(resolve_path(data_dir, lp));
+    }
+    if let Some(cp) = book.cover_path.as_deref() {
+        let _ = std::fs::remove_file(resolve_path(data_dir, cp));
+    }
+    let _ = storage.clear_book_fts(&book.book_id);
+    let _ = storage.clear_book_view_settings(&book.book_id);
+}
+
+fn parse_remote_index(bytes: &[u8]) -> ReaderResult<RemoteIndex> {
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(RemoteIndex::default());
+    }
+    serde_json::from_slice(bytes)
+        .map_err(|e| ReaderError::Network(format!("corrupt remote index.json: {e}")))
+}
+
+fn parse_remote_state(book_id: &str, bytes: &[u8]) -> ReaderResult<RemoteState> {
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(RemoteState::default());
+    }
+    serde_json::from_slice(bytes)
+        .map_err(|e| ReaderError::Network(format!("corrupt remote state.json for {book_id}: {e}")))
+}
+
+/// Remove a book's files from WebDAV immediately and publish a deletion tombstone to `index.json`.
+pub fn delete_remote_book(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    book_id: &str,
+) -> ReaderResult<()> {
+    let client = WebDavClient::new(cfg)?;
+    let base = build_sync_base_path(cfg);
+    let index_path = format!("{base}/index.json");
+    let mut index = match client.get_opt(&index_path)? {
+        Some(b) => Some(parse_remote_index(&b)?),
+        None => None,
+    };
+
+    let local_fmt = storage.get_book(book_id)?.map(|b| b.format);
+    let remote_fmt = index
+        .as_ref()
+        .and_then(|idx| idx.books.iter().find(|e| e.book_id == book_id))
+        .map(|e| e.format);
+    let known_fmt = local_fmt.or(remote_fmt);
+
+    delete_remote_book_files(&client, &base, book_id, known_fmt)?;
+
+    if let Some(ref mut idx) = index {
+        if let Some(entry) = idx.books.iter_mut().find(|e| e.book_id == book_id) {
+            let now = now_epoch_ms();
+            entry.deleted_at = Some(now);
+            entry.meta_updated_at = now.max(entry.meta_updated_at + 1);
+            entry.has_file = false;
+            entry.cover_sha256 = None;
+            client.mkcol_all(&base)?;
+            client.put(&index_path, serde_json::to_vec_pretty(idx)?)?;
+        }
+    }
+
+    remove_pending_cloud_delete(storage, book_id)?;
+    Ok(())
 }
 
 pub fn browse(cfg: &WebDavConfig, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
@@ -243,6 +364,9 @@ pub fn download_book(
     let data_dir = books_dir.parent().unwrap_or(books_dir);
     if let Ok(Some(cover)) = client.get_opt(&format!("{}/cover.jpg", book_dir(&base, book_id))) {
         if let Some(cp) = save_cover_to_disk(data_dir, book_id, &cover) {
+            if let Ok(sha) = compute_file_sha256(Path::new(&cp)) {
+                book.cover_sha256 = Some(sha);
+            }
             book.cover_path = Some(cp);
         }
     }
@@ -289,10 +413,15 @@ pub fn sync_all(
 
     let mut out = SyncOutcome::default();
     let index_path = format!("{base}/index.json");
-    let mut index: RemoteIndex = match client.get_opt(&index_path)? {
-        Some(b) => serde_json::from_slice(&b).unwrap_or_default(),
+    let raw_index = client.get_opt(&index_path)?;
+    let had_remote_index = raw_index.is_some();
+    let mut index: RemoteIndex = match raw_index {
+        Some(b) => parse_remote_index(&b)?,
         None => RemoteIndex::default(),
     };
+    let mut index_dirty = !had_remote_index;
+    let mut pending_deletes: HashSet<String> =
+        list_pending_cloud_deletes(storage)?.into_iter().collect();
 
     let locals = storage.list_books(&LibraryQuery {
         include_deleted: true,
@@ -313,102 +442,180 @@ pub fn sync_all(
         let local = local_map.get(id).cloned().expect("present");
         match remote_pos.get(id) {
             None => {
+                if local.deleted_at.is_some() {
+                    if pending_deletes.remove(id) {
+                        let _ = remove_pending_cloud_delete(storage, id);
+                    }
+                    continue;
+                }
                 index.books.push(entry_from_book(&local, false, None));
                 remote_pos.insert(id.clone(), index.books.len() - 1);
+                index_dirty = true;
                 out.result.metadata_updated += 1;
             }
             Some(&pos) => {
                 let remote = index.books[pos].clone();
+                if local.deleted_at.is_some() {
+                    if pending_deletes.contains(id) {
+                        match delete_remote_book_files(&client, &base, id, Some(local.format)) {
+                            Ok(()) => {
+                                let mut updated = remote.clone();
+                                updated.deleted_at = local.deleted_at;
+                                updated.meta_updated_at =
+                                    local.meta_updated_at.max(remote.meta_updated_at + 1);
+                                updated.has_file = false;
+                                updated.cover_sha256 = None;
+                                index.books[pos] = updated;
+                                index_dirty = true;
+                                out.result.metadata_updated += 1;
+                                pending_deletes.remove(id);
+                                let _ = remove_pending_cloud_delete(storage, id);
+                            }
+                            Err(err) => out.result.failures.push(format!("{}: {err}", local.title)),
+                        }
+                    } else if remote.deleted_at.is_some() {
+                        let mut b = local.clone();
+                        if remote.meta_updated_at > local.meta_updated_at
+                            || local.has_file_on_remote
+                        {
+                            cleanup_local_book_files(storage, data_dir, &b);
+                            b.deleted_at = remote.deleted_at;
+                            b.meta_updated_at = local.meta_updated_at.max(remote.meta_updated_at);
+                            b.has_file_on_remote = false;
+                            b.local_path = None;
+                            b.cover_path = None;
+                            storage.upsert_book(&b)?;
+                            storage.soft_delete_book(
+                                &b.book_id,
+                                b.deleted_at.unwrap_or_else(now_epoch_ms),
+                                true,
+                                false,
+                            )?;
+                            local_map.insert(id.clone(), b);
+                        }
+                    }
+                    continue;
+                }
+
+                // Active local book
                 let mut updated = remote.clone();
                 let mut b = local.clone();
                 let mut remote_changed = false;
                 let mut local_changed = false;
+                let mut became_deleted = false;
 
                 if local.meta_updated_at > remote.meta_updated_at {
                     updated.title = local.title.clone();
                     updated.author = local.author.clone();
                     updated.language = local.language.clone();
                     updated.page_count = local.page_count;
-                    updated.deleted_at = local.deleted_at;
+                    updated.deleted_at = None;
                     updated.meta_updated_at = local.meta_updated_at;
                     remote_changed = true;
                 } else if local.meta_updated_at < remote.meta_updated_at {
-                    b.title = remote.title.clone();
-                    b.author = remote.author.clone();
-                    b.language = remote.language.clone();
-                    b.page_count = remote.page_count;
-                    b.meta_updated_at = remote.meta_updated_at;
-                    if remote.deleted_at.is_some() && b.deleted_at.is_none() {
+                    if remote.deleted_at.is_some() {
+                        cleanup_local_book_files(storage, data_dir, &b);
+                        b.deleted_at = remote.deleted_at;
+                        b.meta_updated_at = remote.meta_updated_at;
+                        b.has_file_on_remote = false;
+                        b.local_path = None;
+                        b.cover_path = None;
+                        became_deleted = true;
+                        local_changed = true;
                         out.result.books_deleted += 1;
+                    } else {
+                        b.title = remote.title.clone();
+                        b.author = remote.author.clone();
+                        b.language = remote.language.clone();
+                        b.page_count = remote.page_count;
+                        b.meta_updated_at = remote.meta_updated_at;
+                        local_changed = true;
                     }
-                    b.deleted_at = remote.deleted_at;
-                    local_changed = true;
                 }
 
-                if local.status_updated_at > remote.status_updated_at {
-                    updated.reading_status = local.reading_status;
-                    updated.group_name = local.group_name.clone();
-                    updated.status_updated_at = local.status_updated_at;
-                    remote_changed = true;
-                } else if local.status_updated_at < remote.status_updated_at {
-                    b.reading_status = remote.reading_status;
-                    b.group_name = remote.group_name.clone();
-                    b.status_updated_at = remote.status_updated_at;
-                    local_changed = true;
-                }
+                if !became_deleted {
+                    if local.status_updated_at > remote.status_updated_at {
+                        updated.reading_status = local.reading_status;
+                        updated.group_name = local.group_name.clone();
+                        updated.status_updated_at = local.status_updated_at;
+                        remote_changed = true;
+                    } else if local.status_updated_at < remote.status_updated_at {
+                        b.reading_status = remote.reading_status;
+                        b.group_name = remote.group_name.clone();
+                        b.status_updated_at = remote.status_updated_at;
+                        local_changed = true;
+                    }
 
-                if remote.has_file && !b.has_file_on_remote {
-                    b.has_file_on_remote = true;
-                    local_changed = true;
-                }
+                    if remote.has_file != b.has_file_on_remote {
+                        b.has_file_on_remote = remote.has_file;
+                        local_changed = true;
+                    }
 
-                if cfg.sync_books
-                    && remote.has_file
-                    && remote.cover_sha256.is_some()
-                    && remote.cover_sha256 != b.cover_sha256
-                    && remote.meta_updated_at > local.meta_updated_at
-                    && b.deleted_at.is_none()
-                {
-                    if let Ok(Some(bytes)) =
-                        client.get_opt(&format!("{}/cover.jpg", book_dir(&base, &b.book_id)))
-                    {
-                        if let Some(cp) = save_cover_to_disk(data_dir, &b.book_id, &bytes) {
-                            b.cover_path = Some(cp);
-                            b.cover_sha256 = remote.cover_sha256.clone();
-                            local_changed = true;
-                            out.result.covers_synced += 1;
+                    let missing_local_cover = b
+                        .cover_path
+                        .as_deref()
+                        .map(|p| !resolve_path(data_dir, p).is_file())
+                        .unwrap_or(true);
+                    let should_download_cover = cfg.sync_books
+                        && remote.has_file
+                        && remote.cover_sha256.is_some()
+                        && b.deleted_at.is_none()
+                        && ((remote.cover_sha256 != b.cover_sha256
+                            && remote.meta_updated_at > local.meta_updated_at)
+                            || missing_local_cover);
+                    if should_download_cover {
+                        if let Ok(Some(bytes)) =
+                            client.get_opt(&format!("{}/cover.jpg", book_dir(&base, &b.book_id)))
+                        {
+                            if let Some(cp) = save_cover_to_disk(data_dir, &b.book_id, &bytes) {
+                                b.cover_path = Some(cp);
+                                b.cover_sha256 = remote.cover_sha256.clone();
+                                local_changed = true;
+                                out.result.covers_synced += 1;
+                            }
                         }
                     }
                 }
 
                 if remote_changed {
                     index.books[pos] = updated;
+                    index_dirty = true;
                     out.result.metadata_updated += 1;
                 }
                 if local_changed {
                     storage.upsert_book(&b)?;
+                    if became_deleted {
+                        storage.soft_delete_book(
+                            &b.book_id,
+                            b.deleted_at.unwrap_or_else(now_epoch_ms),
+                            true,
+                            false,
+                        )?;
+                    }
                     local_map.insert(id.clone(), b);
                     out.result.metadata_updated += 1;
                 }
             }
         }
     }
-    for e in index.books.clone() {
-        if !local_map.contains_key(&e.book_id) && e.deleted_at.is_none() {
-            let mut b = book_from_entry(&e);
-            if cfg.sync_books && e.has_file {
-                if let Ok(Some(bytes)) =
-                    client.get_opt(&format!("{}/cover.jpg", book_dir(&base, &e.book_id)))
-                {
-                    if let Some(cp) = save_cover_to_disk(data_dir, &e.book_id, &bytes) {
-                        b.cover_path = Some(cp);
-                        out.result.covers_synced += 1;
+    if cfg.sync_books {
+        for e in index.books.clone() {
+            if !local_map.contains_key(&e.book_id) && e.deleted_at.is_none() {
+                let mut b = book_from_entry(&e);
+                if e.has_file {
+                    if let Ok(Some(bytes)) =
+                        client.get_opt(&format!("{}/cover.jpg", book_dir(&base, &e.book_id)))
+                    {
+                        if let Some(cp) = save_cover_to_disk(data_dir, &e.book_id, &bytes) {
+                            b.cover_path = Some(cp);
+                            out.result.covers_synced += 1;
+                        }
                     }
                 }
+                storage.upsert_book(&b)?;
+                local_map.insert(e.book_id.clone(), b);
+                out.result.books_added += 1;
             }
-            storage.upsert_book(&b)?;
-            local_map.insert(e.book_id.clone(), b);
-            out.result.books_added += 1;
         }
     }
 
@@ -453,10 +660,12 @@ pub fn sync_all(
                             e.cover_sha256 = local.cover_sha256.clone();
                             out.result.covers_synced += 1;
                         }
+                        index_dirty = true;
                         out.result.files_uploaded += 1;
                         let mut b = local.clone();
                         b.has_file_on_remote = true;
                         storage.upsert_book(&b)?;
+                        local_map.insert(e.book_id.clone(), b);
                     }
                     Err(err) => out.result.failures.push(format!("{}: {err}", e.title)),
                 }
@@ -477,6 +686,7 @@ pub fn sync_all(
                                 .is_some()
                         {
                             e.cover_sha256 = local.cover_sha256.clone();
+                            index_dirty = true;
                             out.result.covers_synced += 1;
                         }
                     }
@@ -485,7 +695,9 @@ pub fn sync_all(
         }
     }
 
-    client.put(&index_path, serde_json::to_vec_pretty(&index)?)?;
+    if index_dirty {
+        client.put(&index_path, serde_json::to_vec_pretty(&index)?)?;
+    }
     out.result.total_books = local_map
         .values()
         .filter(|b| b.deleted_at.is_none())
@@ -526,12 +738,13 @@ fn sync_state(
 ) -> ReaderResult<()> {
     let dir = book_dir(base, &book.book_id);
     let path = format!("{dir}/state.json");
-    let remote: Option<RemoteState> = client
-        .get_opt(&path)?
-        .map(|b| serde_json::from_slice(&b).unwrap_or_default());
+    let remote: Option<RemoteState> = match client.get_opt(&path)? {
+        Some(b) => Some(parse_remote_state(&book.book_id, &b)?),
+        None => None,
+    };
     let had_remote = remote.is_some();
     let remote = remote.unwrap_or_default();
-    let mut upload = !had_remote;
+    let mut upload = false;
     let mut downloaded = false;
 
     // progress
@@ -540,12 +753,20 @@ fn sync_state(
         let local = storage.get_progress(&book.book_id)?;
         match (local, remote.progress.clone()) {
             (Some(l), Some(r)) => {
-                let differs = (l.fraction - r.fraction).abs() > 0.001 || l.locator != r.locator;
+                let differs = (l.fraction - r.fraction).abs() > 0.001
+                    || l.locator != r.locator
+                    || l.section_index != r.section_index;
                 if differs {
                     let remote_wins = match cfg.conflict_policy {
                         ConflictPolicy::Send => false,
                         ConflictPolicy::Receive => true,
-                        ConflictPolicy::Silent => r.updated_at > l.updated_at,
+                        ConflictPolicy::Silent => {
+                            if r.updated_at != l.updated_at {
+                                r.updated_at > l.updated_at
+                            } else {
+                                r.fraction >= l.fraction
+                            }
+                        }
                         ConflictPolicy::Prompt => {
                             if r.device_id != cfg.device_id && r.updated_at > l.updated_at {
                                 out.conflicts.push(ProgressConflict {
@@ -564,12 +785,17 @@ fn sync_state(
                                     book,
                                     remote,
                                     progress_for_remote,
+                                    had_remote,
                                     upload,
                                     downloaded,
                                     out,
                                 );
                             }
-                            r.updated_at > l.updated_at
+                            if r.updated_at != l.updated_at {
+                                r.updated_at > l.updated_at
+                            } else {
+                                r.fraction >= l.fraction
+                            }
                         }
                     };
                     if remote_wins {
@@ -600,6 +826,7 @@ fn sync_state(
         book,
         remote,
         progress_for_remote,
+        had_remote,
         upload,
         downloaded,
         out,
@@ -615,6 +842,7 @@ fn finish_notes(
     book: &Book,
     remote: RemoteState,
     progress_for_remote: Option<BookProgress>,
+    had_remote: bool,
     mut upload: bool,
     mut downloaded: bool,
     out: &mut SyncOutcome,
@@ -633,6 +861,9 @@ fn finish_notes(
             upload = true;
         }
         notes_for_remote = merged;
+    }
+    if !had_remote && (progress_for_remote.is_some() || !notes_for_remote.is_empty()) {
+        upload = true;
     }
     if downloaded {
         out.result.states_downloaded += 1;

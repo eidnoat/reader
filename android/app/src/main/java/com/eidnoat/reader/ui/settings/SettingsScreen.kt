@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.eidnoat.reader.BuildConfig
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
@@ -49,7 +48,6 @@ import com.eidnoat.reader.ui.webdav.WebDavActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.reader_ffi.CoreHealthDto
 import uniffi.reader_ffi.CustomAssetDto
 import uniffi.reader_ffi.TtsCacheStatsDto
 import uniffi.reader_ffi.WebDavConfigDto
@@ -61,8 +59,6 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     modifier: Modifier = Modifier,
     layoutClass: DeviceLayoutClass,
-    health: CoreHealthDto?,
-    error: String?,
     onOpenCloudSync: () -> Unit,
     onOpenDefaultReadingLayout: () -> Unit,
 ) {
@@ -71,7 +67,6 @@ fun SettingsScreen(
     val isTablet = layoutClass.isTabletLike()
     val pad = if (isTablet) 24.dp else 16.dp
 
-    var deviceId by remember { mutableStateOf("") }
     var ttsStats by remember { mutableStateOf<TtsCacheStatsDto?>(null) }
     var fonts by remember { mutableStateOf<List<CustomAssetDto>>(emptyList()) }
     var textures by remember { mutableStateOf<List<CustomAssetDto>>(emptyList()) }
@@ -81,7 +76,6 @@ fun SettingsScreen(
 
     suspend fun reload() = withContext(Dispatchers.IO) {
         val engine = ReaderCoreHolder.engine()
-        deviceId = runCatching { engine.getDeviceId() }.getOrDefault("")
         ttsStats = runCatching { engine.getTtsCacheStats() }.getOrNull()
         fonts = runCatching { engine.listCustomAssets("font") }.getOrDefault(emptyList())
         textures = runCatching { engine.listCustomAssets("texture") }.getOrDefault(emptyList())
@@ -245,50 +239,6 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Reader ${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = when {
-                        error != null -> stringResource(R.string.settings_core_err_fmt, error)
-                        health != null -> stringResource(
-                            R.string.settings_core_ok_fmt,
-                            health.version,
-                            health.schemaVersion.toInt(),
-                            health.activeBooks.toInt(),
-                        )
-                        else -> stringResource(R.string.settings_core_initializing)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val deviceLabel = stringResource(
-                    if (isTablet) R.string.settings_device_tablet else R.string.settings_device_phone,
-                )
-                Text(
-                    text = stringResource(R.string.settings_device_mode_pkg_fmt, deviceLabel, BuildConfig.APPLICATION_ID),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (deviceId.isNotBlank()) {
-                    Text(
-                        text = stringResource(R.string.settings_device_id_fmt, deviceId),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.settings_about_stack),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }
