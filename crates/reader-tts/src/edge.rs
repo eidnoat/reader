@@ -13,7 +13,7 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::{generate_sec_ms_gec, CHROMIUM_FULL_VERSION, EDGE_API_TOKEN, EDGE_SPEECH_WSS_URL};
 
 const OUTPUT_FORMAT: &str = "audio-24khz-48kbitrate-mono-mp3";
-const INACTIVITY: Duration = Duration::from_secs(30);
+const INACTIVITY: Duration = Duration::from_secs(15);
 
 pub struct SynthesizedAudio {
     pub mp3: Vec<u8>,
@@ -206,8 +206,14 @@ pub async fn synthesize(
         "Content-Type: application/ssml+xml\r\nPath: ssml\r\nX-RequestId: {connect_id}\r\nX-Timestamp: {date}\r\n\r\n{}",
         gen_ssml(lang, text, voice, rate)
     );
-    ws.send(Message::text(config)).await.map_err(err)?;
-    ws.send(Message::text(ssml)).await.map_err(err)?;
+    tokio::time::timeout(INACTIVITY, ws.send(Message::text(config)))
+        .await
+        .map_err(|_| ReaderError::Tts("timed out sending config".into()))?
+        .map_err(err)?;
+    tokio::time::timeout(INACTIVITY, ws.send(Message::text(ssml)))
+        .await
+        .map_err(|_| ReaderError::Tts("timed out sending ssml".into()))?
+        .map_err(err)?;
 
     let mut mp3 = Vec::new();
     let mut boundaries = Vec::new();
@@ -237,7 +243,7 @@ pub async fn synthesize(
             Some(Err(e)) => return Err(err(e)),
         }
     }
-    let _ = ws.close(None).await;
+    let _ = tokio::time::timeout(Duration::from_secs(2), ws.close(None)).await;
     if mp3.is_empty() {
         return Err(ReaderError::Tts("no audio data received".into()));
     }

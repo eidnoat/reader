@@ -367,4 +367,6 @@
     <string name="tts_preview_failed">试听失败</string>
     <string name="tts_playback_failed">朗读失败</string>
     <string name="tts_synth_failed">语音合成失败</string>
+    <string name="tts_notification_channel_name">语音朗读播放</string>
+    <string name="tts_notification_paused">已暂停</string>
 </resources>

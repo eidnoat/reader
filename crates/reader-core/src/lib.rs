@@ -1445,7 +1445,12 @@ impl AppCore {
         let dir = self.cache_dir.join("tts_cache");
         std::fs::create_dir_all(&dir)?;
         let file = dir.join(format!("{cache_key}.mp3"));
-        std::fs::write(&file, &audio.mp3)?;
+        let tmp = dir.join(format!("{cache_key}.{}.tmp", std::process::id()));
+        std::fs::write(&tmp, &audio.mp3)?;
+        if let Err(err) = std::fs::rename(&tmp, &file) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err.into());
+        }
         let artifact = reader_model::TtsAudioArtifact {
             cache_key,
             audio_path: file.to_string_lossy().to_string(),

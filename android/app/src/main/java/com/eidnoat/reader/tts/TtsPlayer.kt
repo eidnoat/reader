@@ -2,8 +2,15 @@ package com.eidnoat.reader.tts
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -27,9 +34,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
 
 data class TtsState(
     val active: Boolean = false,
@@ -55,10 +66,10 @@ data class TtsSettings(val voiceId: String, val lang: String, val rate: Double)
 /** Process-wide TTS controller: synthesizes sentences at 1.0x via Rust and applies local ExoPlayer speed. */
 object TtsPlayer {
     private const val PREFS = "reader_tts_prefs"
-    private const val MAX_AHEAD = 8
-    private const val MAX_CONSECUTIVE_FAILURES = 12
+    private const val MAX_AHEAD = 16
+    private const val MAX_CONSECUTIVE_FAILURES = 20
     private const val WAKE_LOCK_TIMEOUT_MS = 20L * 60_000L
-    private val SYNTH_RETRY_BACKOFF_MS = longArrayOf(1_000L, 2_500L)
+    private val SYNTH_RETRY_BACKOFF_MS = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L, 12_000L, 15_000L)
 
     private val _state = MutableStateFlow(TtsState())
     val state: StateFlow<TtsState> = _state.asStateFlow()
@@ -67,12 +78,14 @@ object TtsPlayer {
     private val playerFlow = MutableStateFlow<ExoPlayer?>(null)
     private var job: Job? = null
     private var sleepJob: Job? = null
+    private val sessionSeq = AtomicLong(0L)
 
     private val wakeLockGuard = Any()
 
     @Volatile
     private var appContextRef: Context? = null
     private var cpuWakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     @Volatile
     private var userPaused: Boolean = false
@@ -82,26 +95,92 @@ object TtsPlayer {
 
     private val sentencesBySection = ConcurrentHashMap<Int, List<String>>()
 
+    private fun startPlaybackService(app: Context) {
+        val intent = Intent(app, TtsPlaybackService::class.java).setAction(TtsPlaybackService.ACTION_START)
+        runCatching { ContextCompat.startForegroundService(app, intent) }
+            .onFailure { runCatching { app.startService(intent) } }
+    }
+
     private fun renewWakeLock(ctx: Context?) {
         val resolvedCtx = ctx?.applicationContext ?: appContextRef ?: return
         appContextRef = resolvedCtx
         synchronized(wakeLockGuard) {
             val wl = cpuWakeLock ?: run {
-                val pm = resolvedCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "reader:tts_playback").apply {
+                val pm = resolvedCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "reader:tts_playback")?.apply {
                     setReferenceCounted(false)
                     cpuWakeLock = this
                 }
             }
-            runCatching { wl.acquire(WAKE_LOCK_TIMEOUT_MS) }
+            if (wl != null) {
+                runCatching { wl.acquire(WAKE_LOCK_TIMEOUT_MS) }
+            }
+
+            val wf = wifiLock ?: run {
+                val wm = resolvedCtx.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wm?.createWifiLock(mode, "reader:tts_wifi")?.apply {
+                    setReferenceCounted(false)
+                    wifiLock = this
+                }
+            }
+            if (wf != null && !wf.isHeld) {
+                runCatching { wf.acquire() }
+            }
         }
     }
 
     private fun releaseWakeLock() {
         synchronized(wakeLockGuard) {
-            val wl = cpuWakeLock ?: return
-            runCatching {
-                if (wl.isHeld) wl.release()
+            cpuWakeLock?.let { wl ->
+                runCatching { if (wl.isHeld) wl.release() }
+            }
+            wifiLock?.let { wf ->
+                runCatching { if (wf.isHeld) wf.release() }
+            }
+        }
+    }
+
+    private fun isNetworkAvailable(ctx: Context): Boolean {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private suspend fun waitForNetworkRecovery(ctx: Context, timeoutMs: Long) {
+        if (isNetworkAvailable(ctx)) return
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: run {
+            delay(minOf(timeoutMs, 5_000L))
+            return
+        }
+        withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                val request = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                val callback = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+                }
+                val registered = runCatching { cm.registerNetworkCallback(request, callback) }.isSuccess
+                if (!registered) {
+                    if (cont.isActive) cont.resume(Unit)
+                    return@suspendCancellableCoroutine
+                }
+                cont.invokeOnCancellation {
+                    runCatching { cm.unregisterNetworkCallback(callback) }
+                }
+                if (isNetworkAvailable(ctx) && cont.isActive) {
+                    runCatching { cm.unregisterNetworkCallback(callback) }
+                    cont.resume(Unit)
+                }
             }
         }
     }
@@ -117,11 +196,17 @@ object TtsPlayer {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             val cur = _state.value
             if (cur.active && !cur.preparing) {
-                userPaused = !playWhenReady
-                if (userPaused) {
-                    releaseWakeLock()
-                } else {
+                if (playWhenReady) {
+                    userPaused = false
                     renewWakeLock(null)
+                } else {
+                    val suppressed = playerFlow.value?.playbackSuppressionReason
+                        ?: Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                    // Ignore transient audio focus loss; ExoPlayer auto-resumes when focus returns.
+                    if (suppressed == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                        userPaused = true
+                        releaseWakeLock()
+                    }
                 }
             }
         }
@@ -169,6 +254,7 @@ object TtsPlayer {
                     sentence = entry.sentenceIndex,
                     total = entry.sentenceTotal,
                     currentText = titleText,
+                    error = null,
                 )
             }
 
@@ -207,6 +293,7 @@ object TtsPlayer {
     }
 
     fun detach() {
+        sessionSeq.incrementAndGet()
         playerFlow.value?.removeListener(listener)
         playerFlow.value = null
         job?.cancel()
@@ -280,15 +367,18 @@ object TtsPlayer {
     fun previewVoice(ctx: Context, voiceId: String, lang: String) {
         val app = ctx.applicationContext
         appContextRef = app
-        app.startService(Intent(app, TtsPlaybackService::class.java))
+        startPlaybackService(app)
         val sample = previewSampleText(lang)
         val speed = loadSettings(app).rate
+        val token = sessionSeq.incrementAndGet()
         val previous = job
         job = scope.launch {
             previous?.cancelAndJoin()
+            if (sessionSeq.get() != token) return@launch
             userPaused = false
             chapterSleepOriginSection = null
             sentencesBySection.clear()
+            renewWakeLock(app)
             _state.update {
                 it.copy(
                     active = false,
@@ -299,12 +389,13 @@ object TtsPlayer {
                     rate = speed,
                 )
             }
-            runCatching {
+            try {
                 val player = playerFlow.filterNotNull().first()
                 val audio = withContext(Dispatchers.IO) {
                     ReaderCoreHolder.engine().ttsSynthesize(sample, voiceId, lang, 1.0)
                 }
                 withContext(Dispatchers.Main) {
+                    if (sessionSeq.get() != token) return@withContext
                     player.stop()
                     player.clearMediaItems()
                     player.setPlaybackSpeed(speed.toFloat())
@@ -319,7 +410,7 @@ object TtsPlayer {
                     player.playWhenReady = true
                 }
                 _state.update { it.copy(preparing = false) }
-                while (isActive) {
+                while (isActive && sessionSeq.get() == token) {
                     val done = withContext(Dispatchers.Main) {
                         player.playbackState == Player.STATE_ENDED ||
                             (!player.playWhenReady && player.playbackState != Player.STATE_BUFFERING)
@@ -327,13 +418,20 @@ object TtsPlayer {
                     if (done) break
                     delay(200L)
                 }
-            }.onFailure { e ->
-                if (e !is CancellationException) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (sessionSeq.get() == token) {
                     _state.update { it.copy(error = e.message ?: app.getString(R.string.tts_preview_failed)) }
                 }
+            } finally {
+                if (sessionSeq.get() == token) {
+                    releaseWakeLock()
+                    withContext(Dispatchers.Main) { playerFlow.value?.stop() }
+                    _state.update { it.copy(previewing = false, playing = false, preparing = false) }
+                    app.stopService(Intent(app, TtsPlaybackService::class.java))
+                }
             }
-            withContext(Dispatchers.Main) { playerFlow.value?.stop() }
-            _state.update { it.copy(previewing = false, playing = false, preparing = false) }
         }
     }
 
@@ -349,10 +447,12 @@ object TtsPlayer {
         appContextRef = app
         val sanitized = settings.copy(rate = clampTtsRate(settings.rate))
         saveSettings(app, sanitized)
-        app.startService(Intent(app, TtsPlaybackService::class.java))
+        startPlaybackService(app)
+        val token = sessionSeq.incrementAndGet()
         val previous = job
         job = scope.launch {
             previous?.cancelAndJoin()
+            if (sessionSeq.get() != token) return@launch
             userPaused = false
             sentencesBySection.clear()
             renewWakeLock(app)
@@ -372,23 +472,33 @@ object TtsPlayer {
                 autoFollow = true,
             )
             try {
-                produce(app, bookId, bookTitle, section, startSnippet, sanitized)
+                produce(app, token, bookId, bookTitle, section, startSnippet, sanitized)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                _state.update { it.copy(error = e.message ?: app.getString(R.string.tts_playback_failed)) }
+                if (sessionSeq.get() == token) {
+                    _state.update { it.copy(error = e.message ?: app.getString(R.string.tts_playback_failed)) }
+                }
             } finally {
-                releaseWakeLock()
-                withContext(Dispatchers.Main) { playerFlow.value?.stop() }
-                chapterSleepOriginSection = null
-                _state.update {
-                    it.copy(
-                        active = false,
-                        playing = false,
-                        preparing = false,
-                        sleepMode = if (it.sleepMode == "chapter") "off" else it.sleepMode,
-                        sleepRemainingMs = if (it.sleepMode == "chapter") null else it.sleepRemainingMs,
-                    )
+                if (sessionSeq.get() == token) {
+                    releaseWakeLock()
+                    withContext(Dispatchers.Main) {
+                        playerFlow.value?.run {
+                            stop()
+                            clearMediaItems()
+                        }
+                    }
+                    chapterSleepOriginSection = null
+                    _state.update {
+                        it.copy(
+                            active = false,
+                            playing = false,
+                            preparing = false,
+                            sleepMode = if (it.sleepMode == "chapter") "off" else it.sleepMode,
+                            sleepRemainingMs = if (it.sleepMode == "chapter") null else it.sleepRemainingMs,
+                        )
+                    }
+                    app.stopService(Intent(app, TtsPlaybackService::class.java))
                 }
             }
         }
@@ -396,6 +506,7 @@ object TtsPlayer {
 
     private suspend fun produce(
         app: Context,
+        token: Long,
         bookId: String,
         bookTitle: String,
         firstSection: Int,
@@ -409,6 +520,7 @@ object TtsPlayer {
         }
 
         withContext(Dispatchers.Main) {
+            if (sessionSeq.get() != token) return@withContext
             player.stop()
             player.clearMediaItems()
         }
@@ -420,9 +532,9 @@ object TtsPlayer {
         var firstEnqueued = false
         var lastError: String? = null
 
-        outer@ while (currentCoroutineContext().isActive) {
+        outer@ while (currentCoroutineContext().isActive && sessionSeq.get() == token) {
             if (totalSections != null && section >= totalSections) break
-            renewWakeLock(app)
+            if (!userPaused) renewWakeLock(app)
 
             val sentencesRes = withContext(Dispatchers.IO) {
                 runCatching { engine.ttsSectionSentences(bookId, section.toUInt()) }
@@ -462,29 +574,40 @@ object TtsPlayer {
             }
 
             for (index in startIdx until sentences.size) {
-                if (!currentCoroutineContext().isActive) return
+                if (!currentCoroutineContext().isActive || sessionSeq.get() != token) return
                 val text = sentences[index]
 
-                while (currentCoroutineContext().isActive) {
+                var aheadPollCount = 0
+                while (currentCoroutineContext().isActive && sessionSeq.get() == token) {
                     val ahead = withContext(Dispatchers.Main) {
                         (player.mediaItemCount - player.currentMediaItemIndex).coerceAtLeast(0)
                     }
                     if (ahead < MAX_AHEAD) break
+                    if (++aheadPollCount % 40 == 0 && !userPaused) {
+                        renewWakeLock(app)
+                    }
                     delay(250L)
                 }
-                if (!currentCoroutineContext().isActive) return
-                renewWakeLock(app)
+                if (!currentCoroutineContext().isActive || sessionSeq.get() != token) return
+                if (!userPaused) renewWakeLock(app)
 
                 var audioPath: String? = null
                 var attemptErr: String? = null
+                var offlineWaitUsed = false
                 for (attempt in 0..SYNTH_RETRY_BACKOFF_MS.size) {
-                    if (!currentCoroutineContext().isActive) return
+                    if (!currentCoroutineContext().isActive || sessionSeq.get() != token) return
+                    if (!userPaused) renewWakeLock(app)
                     val synthRes = withContext(Dispatchers.IO) {
                         runCatching { engine.ttsSynthesize(text, s.voiceId, s.lang, 1.0) }
                     }
                     audioPath = synthRes.getOrNull()?.audioPath
                     if (audioPath != null) break
                     attemptErr = synthRes.exceptionOrNull()?.message ?: app.getString(R.string.tts_synth_failed)
+                    if (!offlineWaitUsed && !isNetworkAvailable(app)) {
+                        offlineWaitUsed = true
+                        waitForNetworkRecovery(app, 60_000L)
+                        continue
+                    }
                     val waitMs = SYNTH_RETRY_BACKOFF_MS.getOrNull(attempt) ?: break
                     delay(waitMs)
                 }
@@ -508,6 +631,7 @@ object TtsPlayer {
                 val liveSpeed = clampTtsRate(_state.value.rate).toFloat()
                 val shouldActivateNow = !firstEnqueued
                 withContext(Dispatchers.Main) {
+                    if (sessionSeq.get() != token) return@withContext
                     val shouldPlayNow = !userPaused
                     player.addMediaItem(item)
                     if (shouldActivateNow) {
@@ -551,7 +675,7 @@ object TtsPlayer {
             return
         }
 
-        while (currentCoroutineContext().isActive) {
+        while (currentCoroutineContext().isActive && sessionSeq.get() == token) {
             if (!userPaused) {
                 renewWakeLock(app)
             }
@@ -592,30 +716,41 @@ object TtsPlayer {
         }
     }
 
+    fun stopFromService() {
+        clearPlaybackState()
+    }
+
     fun stop(ctx: Context) {
+        clearPlaybackState()
+        val app = ctx.applicationContext
+        scope.launch(Dispatchers.Main) {
+            app.stopService(Intent(app, TtsPlaybackService::class.java))
+        }
+    }
+
+    private fun clearPlaybackState() {
+        sessionSeq.incrementAndGet()
         job?.cancel()
         sleepJob?.cancel()
         userPaused = false
         chapterSleepOriginSection = null
         sentencesBySection.clear()
         releaseWakeLock()
+        _state.update {
+            it.copy(
+                active = false,
+                playing = false,
+                preparing = false,
+                previewing = false,
+                sleepMode = "off",
+                sleepRemainingMs = null,
+            )
+        }
         scope.launch(Dispatchers.Main) {
             playerFlow.value?.run {
                 stop()
                 clearMediaItems()
             }
-            _state.update {
-                it.copy(
-                    active = false,
-                    playing = false,
-                    preparing = false,
-                    previewing = false,
-                    sleepMode = "off",
-                    sleepRemainingMs = null,
-                )
-            }
-            val app = ctx.applicationContext
-            app.stopService(Intent(app, TtsPlaybackService::class.java))
         }
     }
 }

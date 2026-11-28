@@ -367,4 +367,6 @@
     <string name="tts_preview_failed">Voice preview failed</string>
     <string name="tts_playback_failed">Read aloud failed</string>
     <string name="tts_synth_failed">Speech synthesis failed</string>
+    <string name="tts_notification_channel_name">Read Aloud Playback</string>
+    <string name="tts_notification_paused">Paused</string>
 </resources>
