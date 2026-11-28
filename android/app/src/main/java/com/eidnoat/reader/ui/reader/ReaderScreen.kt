@@ -145,18 +145,18 @@ fun ReaderScreen(
     val palette = resolveReaderPalette(state.settings, isSystemDark)
     val bgColor = parseHexColor(palette.bgHex)
     val fgColor = parseHexColor(palette.fgHex)
-    val accentColor = parseHexColor(palette.accentHex, fallback = Color(0xFFFF7F00))
+    val accentColor = fgColor
     val barBgColor = lerp(bgColor, fgColor, if (palette.isDark) 0.07f else 0.04f)
     val surfaceHighColor = lerp(bgColor, fgColor, if (palette.isDark) 0.13f else 0.08f)
-    val onAccentColor = if (accentColor.luminance() > 0.55f) Color.Black else Color.White
+    val onAccentColor = bgColor
     val readerColorScheme = remember(palette.id, bgColor, fgColor, accentColor, barBgColor, surfaceHighColor) {
         if (palette.isDark) {
             darkColorScheme(
                 primary = accentColor,
                 onPrimary = onAccentColor,
-                primaryContainer = accentColor.copy(alpha = 0.22f),
+                primaryContainer = fgColor.copy(alpha = 0.14f),
                 onPrimaryContainer = fgColor,
-                secondaryContainer = accentColor.copy(alpha = 0.20f),
+                secondaryContainer = fgColor.copy(alpha = 0.12f),
                 onSecondaryContainer = fgColor,
                 background = bgColor,
                 onBackground = fgColor,
@@ -174,9 +174,9 @@ fun ReaderScreen(
             lightColorScheme(
                 primary = accentColor,
                 onPrimary = onAccentColor,
-                primaryContainer = accentColor.copy(alpha = 0.16f),
+                primaryContainer = fgColor.copy(alpha = 0.14f),
                 onPrimaryContainer = fgColor,
-                secondaryContainer = accentColor.copy(alpha = 0.18f),
+                secondaryContainer = fgColor.copy(alpha = 0.12f),
                 onSecondaryContainer = fgColor,
                 background = bgColor,
                 onBackground = fgColor,
@@ -267,6 +267,9 @@ fun ReaderScreen(
     DisposableEffect(lifecycleOwner, book.bookId, isPdf) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME && !latestIsLoading) {
+                if (!isPdf && webController.bridgeReady) {
+                    webController.recoverInputState()
+                }
                 val liveTts = TtsPlayer.state.value
                 if (liveTts.active && liveTts.bookId == book.bookId) {
                     TtsPlayer.setAutoFollow(true)
@@ -461,7 +464,7 @@ fun ReaderScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                                .padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -486,6 +489,7 @@ fun ReaderScreen(
                         }
                     }
 
+                    var readerViewportSize by remember { mutableStateOf(IntSize.Zero) }
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -499,6 +503,7 @@ fun ReaderScreen(
                                 pageCount = state.pdfPageCount,
                                 currentPage = state.pdfPageIndex,
                                 isContinuousScroll = state.settings.readingFlow == "scrolled",
+                                animatePageTurn = state.settings.pageTurnAnimation != "none",
                                 isTwoPageSpread = pdfTwoPage,
                                 keepCoverSolo = state.pdfKeepCoverSpread,
                                 fitWidth = state.pdfFitWidth,
@@ -652,20 +657,63 @@ fun ReaderScreen(
                                 )
                             }
                         }
+                        if (!isPdf) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .onSizeChanged { readerViewportSize = it },
+                            ) {
+                                state.footnotePopup?.let { popup ->
+                                    InlineFootnotePopover(
+                                        popup = popup,
+                                        viewportSize = readerViewportSize,
+                                        containerColor = surfaceHighColor,
+                                        contentColor = fgColor,
+                                        onDismiss = viewModel::dismissFootnote,
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     if (state.settings.showFooter) {
-                        val progressText = formatFooterProgress(state)
+                        val leftFooterText = if (isPdf) {
+                            stringResource(
+                                R.string.reader_remaining_pages_fmt,
+                                (state.pageTotal - state.pageCurrent).coerceAtLeast(0),
+                            )
+                        } else {
+                            val chapterRemaining = (state.chapterPageTotal - state.chapterPageCurrent).coerceAtLeast(0)
+                            stringResource(R.string.reader_chapter_remaining_pages_fmt, chapterRemaining)
+                        }
+                        val rightFooterText = if (state.pageTotal > 0) {
+                            "${state.pageCurrent} / ${state.pageTotal}"
+                        } else {
+                            ""
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = progressText,
+                                text = leftFooterText,
                                 color = chromeColor,
                                 fontSize = state.settings.headerFooterFontSizeSp.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                            if (rightFooterText.isNotBlank()) {
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = rightFooterText,
+                                    color = chromeColor,
+                                    fontSize = state.settings.headerFooterFontSizeSp.sp,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
@@ -896,9 +944,7 @@ fun ReaderScreen(
             )
         }
 
-        state.footnotePopup?.let { (title, body) ->
-            FootnoteDialog(title = title, body = body, onDismiss = viewModel::dismissFootnote)
-        }
+
 
         state.fullscreenImageUrl?.let { url ->
             EpubImageLightboxDialog(
@@ -1221,15 +1267,7 @@ private fun currentSectionTitle(state: ReaderUiState, currentTocIdx: Int): Strin
     return if (currentTocIdx in state.toc.indices) state.toc[currentTocIdx].title else ""
 }
 
-@Composable
-private fun formatFooterProgress(state: ReaderUiState): String = when (state.settings.progressDisplayStyle) {
-    "fraction" -> "${state.pageCurrent} / ${state.pageTotal}"
-    "remainingpages" -> stringResource(
-        R.string.reader_remaining_pages_fmt,
-        (state.pageTotal - state.pageCurrent).coerceAtLeast(0),
-    )
-    else -> String.format(Locale.US, "%.1f%%", state.overallFraction * 100.0)
-}
+
 
 private fun copyToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return

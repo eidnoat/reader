@@ -541,7 +541,8 @@ private fun BookListItem(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (book.progressFraction > 0.0) {
                     LinearProgressIndicator(

@@ -57,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -256,10 +257,17 @@ fun ViewSettingsEditor(
 
         TabRow(selectedTabIndex = selectedTab, containerColor = containerColor) {
             tabs.forEachIndexed { idx, titleRes ->
+                val isSelected = selectedTab == idx
                 Tab(
-                    selected = selectedTab == idx,
+                    selected = isSelected,
                     onClick = { selectedTab = idx },
-                    text = { Text(stringResource(titleRes)) },
+                    text = {
+                        Text(
+                            text = stringResource(titleRes),
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isSelected) contentColor else contentColor.copy(alpha = 0.65f),
+                        )
+                    },
                 )
             }
         }
@@ -544,18 +552,28 @@ private fun ThemeTab(
                 Box(
                     modifier = Modifier
                         .size(40.dp)
+                        .shadow(elevation = if (selected) 6.dp else 0.dp, shape = CircleShape)
                         .clip(CircleShape)
                         .background(parseHexColor(preset.bgHex))
                         .border(
-                            width = if (selected) 3.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else Color.Gray,
+                            width = if (selected) 2.5.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Gray.copy(alpha = 0.55f),
                             shape = CircleShape,
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("Aa", color = parseHexColor(preset.fgHex), style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "Aa",
+                        color = parseHexColor(preset.fgHex),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    )
                 }
-                Text(themePresetLabel(preset.id), style = MaterialTheme.typography.labelSmall)
+                Text(
+                    themePresetLabel(preset.id),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                )
             }
         }
         s.customThemes.forEach { ct ->
@@ -675,25 +693,29 @@ private fun LayoutTab(
         )
     }
 
+    val activeAnim = if (s.pageTurnAnimation == "none") "none" else "push"
+    Text(stringResource(R.string.settings_page_turn_anim), style = MaterialTheme.typography.labelMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(
+            "push" to R.string.settings_anim_push,
+            "none" to R.string.settings_anim_none,
+        ).forEach { (k, labelRes) ->
+            FilterChip(
+                selected = activeAnim == k,
+                onClick = { onUpdateSettings { it.copy(pageTurnAnimation = k) } },
+                label = {
+                    Text(
+                        text = stringResource(labelRes),
+                        fontWeight = if (activeAnim == k) FontWeight.Bold else FontWeight.Normal,
+                    )
+                },
+            )
+        }
+    }
     if (!isGlobalDefaultMode && isPdf) {
         SwitchRow(stringResource(R.string.settings_pdf_fit_width), pdfFitWidth) { onTogglePdfFitWidth() }
         SwitchRow(stringResource(R.string.settings_pdf_cover_solo), pdfKeepCoverSpread) { onTogglePdfKeepCover() }
     } else {
-        Text(stringResource(R.string.settings_page_turn_anim), style = MaterialTheme.typography.labelMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                "push" to R.string.settings_anim_push,
-                "slide" to R.string.settings_anim_slide,
-                "curl" to R.string.settings_anim_curl,
-                "none" to R.string.settings_anim_none,
-            ).forEach { (k, labelRes) ->
-                FilterChip(
-                    selected = s.pageTurnAnimation == k,
-                    onClick = { onUpdateSettings { it.copy(pageTurnAnimation = k) } },
-                    label = { Text(stringResource(labelRes)) },
-                )
-            }
-        }
 
         Text(stringResource(R.string.settings_columns_writing), style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -770,19 +792,6 @@ private fun LayoutTab(
     )
     SwitchRow(stringResource(R.string.settings_show_header), s.showHeader) { c -> onUpdateSettings { it.copy(showHeader = c) } }
     SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter) { c -> onUpdateSettings { it.copy(showFooter = c) } }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "percentage" to R.string.settings_progress_pct,
-            "fraction" to R.string.settings_progress_fraction,
-            "remainingpages" to R.string.settings_progress_remaining,
-        ).forEach { (k, labelRes) ->
-            FilterChip(
-                selected = s.progressDisplayStyle == k,
-                onClick = { onUpdateSettings { it.copy(progressDisplayStyle = k) } },
-                label = { Text(stringResource(labelRes)) },
-            )
-        }
-    }
     LabeledSlider(stringResource(R.string.settings_hf_font_size), "${s.headerFooterFontSizeSp.roundToInt()} sp", s.headerFooterFontSizeSp, 10f..18f) { v ->
         onUpdateSettings { it.copy(headerFooterFontSizeSp = v.roundToInt().toFloat()) }
     }
@@ -857,7 +866,12 @@ private fun LabeledSlider(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(label, style = MaterialTheme.typography.labelMedium)
-            Text(valueText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Text(
+                valueText,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
         }
         Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range)
     }
@@ -888,7 +902,7 @@ private fun CustomThemeCreatorDialog(
     var name by remember { mutableStateOf(defaultName) }
     var bgHex by remember { mutableStateOf("#F2EAD8") }
     var fgHex by remember { mutableStateOf("#2E261E") }
-    var accentHex by remember { mutableStateOf("#FF7F00") }
+    var accentHex by remember { mutableStateOf("#1A1A1A") }
     var isDark by remember { mutableStateOf(false) }
 
     AlertDialog(

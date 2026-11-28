@@ -126,16 +126,22 @@ fun ReaderRoot(
     NavigationSuiteScaffold(
         navigationSuiteItems = {
             RootTab.entries.forEach { tab ->
+                val isSelected = selectedTab == tab
                 item(
-                    selected = selectedTab == tab,
+                    selected = isSelected,
                     onClick = {
-                        if (selectedTab == tab && tab == RootTab.Settings) {
+                        if (isSelected && tab == RootTab.Settings) {
                             settingsSubPage = SettingsSubPage.Main
                         }
                         selectedTab = tab
                     },
                     icon = { Icon(tab.icon, contentDescription = stringResource(tab.labelRes)) },
-                    label = { Text(stringResource(tab.labelRes)) },
+                    label = {
+                        Text(
+                            text = stringResource(tab.labelRes),
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    },
                 )
             }
         },

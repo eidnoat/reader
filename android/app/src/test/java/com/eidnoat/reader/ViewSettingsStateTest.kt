@@ -6,6 +6,7 @@ import com.eidnoat.reader.ui.reader.CustomThemeItem
 import com.eidnoat.reader.ui.reader.NativeJsCallbacks
 import com.eidnoat.reader.ui.reader.TocRef
 import com.eidnoat.reader.ui.reader.ViewSettingsState
+import com.eidnoat.reader.ui.reader.computeFootnotePopoverOffset
 import com.eidnoat.reader.ui.reader.computeSelectionPillOffset
 import com.eidnoat.reader.ui.reader.estimateWholeBookPagination
 import com.eidnoat.reader.ui.reader.findCurrentTocIndex
@@ -122,7 +123,11 @@ class ViewSettingsStateTest {
         var selBottomY = 0f
         var hlId = ""
         var imgSrc = ""
-        var fnPair = "" to ""
+        var fnTitle = ""
+        var fnBody = ""
+        var fnX = 0f
+        var fnTopY = 0f
+        var fnBottomY = 0f
         var linkHref = ""
 
         val cb = NativeJsCallbacks(
@@ -144,7 +149,13 @@ class ViewSettingsStateTest {
             },
             onHighlightTapCallback = { hlId = it },
             onImageTapCallback = { imgSrc = it },
-            onFootnoteTapCallback = { l, b -> fnPair = l to b },
+            onFootnoteTapCallback = { l, b, nx, nt, nb ->
+                fnTitle = l
+                fnBody = b
+                fnX = nx
+                fnTopY = nt
+                fnBottomY = nb
+            },
             onInternalLinkCallback = { linkHref = it },
         )
 
@@ -155,7 +166,7 @@ class ViewSettingsStateTest {
         cb.onSelectionChanged(true, 0.45, 0.60, 0.66)
         cb.onHighlightTap("note-42")
         cb.onImageTap("https://reader.local/a.png")
-        cb.onFootnoteTap("fn", "detail")
+        cb.onFootnoteTap("fn", "detail", 0.35, 0.40, 0.44)
         cb.onInternalLink("ch2.xhtml#s1")
 
         assertEquals(1, readyCount)
@@ -172,7 +183,11 @@ class ViewSettingsStateTest {
         assertEquals(0.66f, selBottomY, 1e-4f)
         assertEquals("note-42", hlId)
         assertEquals("https://reader.local/a.png", imgSrc)
-        assertEquals("fn" to "detail", fnPair)
+        assertEquals("fn", fnTitle)
+        assertEquals("detail", fnBody)
+        assertEquals(0.35f, fnX, 1e-4f)
+        assertEquals(0.40f, fnTopY, 1e-4f)
+        assertEquals(0.44f, fnBottomY, 1e-4f)
         assertEquals("ch2.xhtml#s1", linkHref)
     }
 
@@ -236,5 +251,38 @@ class ViewSettingsStateTest {
         )
         assertEquals(10, xTopLeft)
         assertEquals(96 + 40, yTopLeft)
+    }
+
+    @Test
+    fun positionsInlineFootnotePopoverBelowOrAboveAndClampsEdges() {
+        // Middle anchor: places cleanly below footnote anchor
+        val (x1, y1) = computeFootnotePopoverOffset(
+            viewportW = 1000,
+            viewportH = 1600,
+            cardW = 480,
+            cardH = 220,
+            anchorNormX = 0.5f,
+            anchorTopNormY = 0.30f,
+            anchorBottomNormY = 0.33f,
+            gapPx = 12,
+            marginPx = 16,
+        )
+        assertEquals(260, x1)
+        assertEquals(528 + 12, y1)
+
+        // Near bottom-right edge: clamps X inside right margin and flips above footnote anchor
+        val (x2, y2) = computeFootnotePopoverOffset(
+            viewportW = 1000,
+            viewportH = 1600,
+            cardW = 480,
+            cardH = 220,
+            anchorNormX = 0.96f,
+            anchorTopNormY = 0.90f,
+            anchorBottomNormY = 0.93f,
+            gapPx = 12,
+            marginPx = 16,
+        )
+        assertEquals(1000 - 480 - 16, x2)
+        assertEquals(1440 - 220 - 12, y2)
     }
 }

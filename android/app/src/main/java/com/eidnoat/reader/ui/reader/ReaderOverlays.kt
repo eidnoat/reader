@@ -72,6 +72,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -153,7 +160,7 @@ fun ReaderTocSheet(
                                 text = item.title,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isCurrent) MaterialTheme.colorScheme.primary else contentColor,
+                                color = if (isCurrent) contentColor else contentColor.copy(alpha = 0.78f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -254,7 +261,8 @@ fun ReaderSearchSheet(
                             Text(
                                 text = secTitle,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                color = contentColor.copy(alpha = 0.78f),
                             )
                             Text(
                                 text = hit.snippet,
@@ -346,7 +354,8 @@ fun ReaderNotesSheet(
                                         secTitle
                                     },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = contentColor.copy(alpha = 0.78f),
                                 )
                                 note.quoteText?.let { q ->
                                     Text(
@@ -510,32 +519,105 @@ fun NoteEditorDialog(
 }
 
 @Composable
-fun FootnoteDialog(
-    title: String,
-    body: String,
+fun InlineFootnotePopover(
+    popup: FootnotePopupState,
+    viewportSize: IntSize,
+    containerColor: Color,
+    contentColor: Color,
     onDismiss: () -> Unit,
 ) {
     val cleanTitle = when {
-        title.isBlank() -> stringResource(R.string.footnote_default_title)
-        title.startsWith("#") -> "${stringResource(R.string.footnote_default_title)} $title"
-        else -> title
+        popup.title.isBlank() -> stringResource(R.string.footnote_default_title)
+        popup.title.startsWith("#") -> "${stringResource(R.string.footnote_default_title)} ${popup.title}"
+        else -> popup.title
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(cleanTitle) },
-        text = {
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier
-                    .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
-        },
-    )
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+    val gapPx = with(density) { 8.dp.roundToPx() }
+    val marginPx = with(density) { 14.dp.roundToPx() }
+    val (offsetX, offsetY) = remember(popup, viewportSize, cardSize, gapPx, marginPx) {
+        computeFootnotePopoverOffset(
+            viewportW = viewportSize.width,
+            viewportH = viewportSize.height,
+            cardW = cardSize.width,
+            cardH = cardSize.height,
+            anchorNormX = popup.anchorX,
+            anchorTopNormY = popup.anchorTopY,
+            anchorBottomNormY = popup.anchorBottomY,
+            gapPx = gapPx,
+            marginPx = marginPx,
+        )
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        )
+        Surface(
+            modifier = Modifier
+                .offset { IntOffset(offsetX, offsetY) }
+                .widthIn(min = 220.dp, max = 330.dp)
+                .onSizeChanged { cardSize = it }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+            color = containerColor,
+            contentColor = contentColor,
+            shadowElevation = 10.dp,
+            tonalElevation = 2.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, contentColor.copy(alpha = 0.14f)),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = cleanTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = contentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clickable(onClick = onDismiss)
+                            .padding(start = 8.dp, top = 2.dp, bottom = 2.dp, end = 2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_close),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = contentColor.copy(alpha = 0.72f),
+                        )
+                    }
+                }
+                androidx.compose.material3.HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = contentColor.copy(alpha = 0.12f),
+                )
+                Text(
+                    text = popup.body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = contentColor,
+                    modifier = Modifier
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+            }
+        }
+    }
 }
 
 @Composable

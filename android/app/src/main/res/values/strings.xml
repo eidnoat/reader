@@ -136,6 +136,9 @@
     <string name="reader_hud_notes_tab">Notes</string>
     <string name="reader_hud_settings">Layout &amp; Theme</string>
     <string name="reader_remaining_pages_fmt">%1$d left</string>
+    <string name="reader_chapter_remaining_pages_fmt">Ch. %1$d left</string>
+    <string name="reader_scroll_next_chapter_hint">Pull up for next chapter</string>
+    <string name="reader_scroll_prev_chapter_hint">Pull down for previous chapter</string>
     <string name="reader_pdf_page_of_fmt">Page %1$d / %2$d</string>
     <string name="toc_empty">No table of contents entries</string>
     <string name="search_in_book_title">Search in Book</string>
@@ -237,8 +240,6 @@
     <string name="settings_pdf_cover_solo">Keep cover solo in 2-page spread</string>
     <string name="settings_page_turn_anim">Page Turn Animation</string>
     <string name="settings_anim_push">Slide</string>
-    <string name="settings_anim_slide">Cover</string>
-    <string name="settings_anim_curl">Curl</string>
     <string name="settings_anim_none">None</string>
     <string name="settings_columns_writing">Columns &amp; Writing Mode</string>
     <string name="settings_col_auto">Auto (2 on landscape)</string>
@@ -260,9 +261,6 @@
     <string name="settings_header_footer">Header &amp; Footer</string>
     <string name="settings_show_header">Show header (title / chapter)</string>
     <string name="settings_show_footer">Show footer (reading progress)</string>
-    <string name="settings_progress_pct">Percentage</string>
-    <string name="settings_progress_fraction">Page Fraction</string>
-    <string name="settings_progress_remaining">Remaining Pages</string>
     <string name="settings_hf_font_size">Header/Footer Font Size</string>
     <string name="settings_tap_zones">Tap Turn Zones</string>
     <string name="settings_tap_three">Left Prev / Center Menu / Right Next</string>

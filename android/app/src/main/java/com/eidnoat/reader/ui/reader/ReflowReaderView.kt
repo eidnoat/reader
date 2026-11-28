@@ -4,11 +4,13 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -166,6 +168,10 @@ class ReflowWebController {
         eval("window.ReaderBridge && window.ReaderBridge.clearTtsHighlight()")
     }
 
+    fun recoverInputState() {
+        eval("window.ReaderBridge && window.ReaderBridge.recoverInputState()")
+    }
+
     fun getVisibleAnchorSnippet(onResult: (String) -> Unit) {
         val wv = webViewRef?.get() ?: return onResult("")
         wv.evaluateJavascript("window.ReaderBridge ? window.ReaderBridge.getVisibleAnchorSnippet() : ''") { raw ->
@@ -192,7 +198,7 @@ class NativeJsCallbacks(
     private val onSelectionChangedCallback: (Boolean, Float, Float, Float) -> Unit,
     private val onHighlightTapCallback: (String) -> Unit,
     private val onImageTapCallback: (String) -> Unit,
-    private val onFootnoteTapCallback: (String, String) -> Unit,
+    private val onFootnoteTapCallback: (String, String, Float, Float, Float) -> Unit,
     private val onInternalLinkCallback: (String) -> Unit,
 ) {
     constructor(
@@ -204,7 +210,7 @@ class NativeJsCallbacks(
         onSelectionChangedCallback: (Boolean, Float, Float, Float) -> Unit,
         onHighlightTapCallback: (String) -> Unit,
         onImageTapCallback: (String) -> Unit,
-        onFootnoteTapCallback: (String, String) -> Unit,
+        onFootnoteTapCallback: (String, String, Float, Float, Float) -> Unit,
         onInternalLinkCallback: (String) -> Unit,
     ) : this(
         dispatch = { block -> mainHandler.post(block) },
@@ -262,8 +268,16 @@ class NativeJsCallbacks(
     }
 
     @JavascriptInterface
-    fun onFootnoteTap(label: String, text: String) {
-        dispatch { onFootnoteTapCallback(label, text) }
+    fun onFootnoteTap(label: String, text: String, normX: Double, normTop: Double, normBottom: Double) {
+        dispatch {
+            onFootnoteTapCallback(
+                label,
+                text,
+                normX.toFloat(),
+                normTop.toFloat(),
+                normBottom.toFloat(),
+            )
+        }
     }
 
     @JavascriptInterface
@@ -404,8 +418,32 @@ private fun interceptLocalRequest(
     }
 }
 
-/** Suppresses the Android floating selection ActionMode menu while keeping drag handles functional. */
+/** Suppresses the Android floating selection ActionMode menu and prevents screenshot/scroll-capture freezes. */
 private class ReaderWebView(context: Context) : WebView(context) {
+    init {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            scrollCaptureHint = View.SCROLL_CAPTURE_HINT_EXCLUDE
+        }
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) {
+            onResume()
+            resumeTimers()
+        }
+        evaluateJavascript("window.ReaderBridge && window.ReaderBridge.recoverInputState()", null)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL || event.pointerCount >= 3) {
+            post {
+                evaluateJavascript("window.ReaderBridge && window.ReaderBridge.recoverInputState()", null)
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
     override fun startActionMode(callback: ActionMode.Callback?): ActionMode? {
         if (callback == null) return null
         return SilentActionMode(context, this, callback)
@@ -478,7 +516,7 @@ fun ReflowReaderView(
     onSelectionChanged: (Boolean, Float, Float, Float) -> Unit,
     onHighlightTap: (String) -> Unit,
     onImageTap: (String) -> Unit,
-    onFootnoteTap: (String, String) -> Unit,
+    onFootnoteTap: (String, String, Float, Float, Float) -> Unit,
     onInternalLink: (String) -> Unit,
 ) {
     val latestConv by rememberUpdatedState(chineseConversion)
@@ -585,7 +623,7 @@ fun ReflowReaderView(
                     onSelectionChangedCallback = { has, ax, ty, by -> latestOnSelection(has, ax, ty, by) },
                     onHighlightTapCallback = { id -> latestOnHighlightTap(id) },
                     onImageTapCallback = { src -> latestOnImageTap(src) },
-                    onFootnoteTapCallback = { lbl, txt -> latestOnFootnoteTap(lbl, txt) },
+                    onFootnoteTapCallback = { lbl, txt, nx, nt, nb -> latestOnFootnoteTap(lbl, txt, nx, nt, nb) },
                     onInternalLinkCallback = { href -> latestOnInternalLink(href) },
                 )
                 addJavascriptInterface(bridgeObj, "AndroidReaderBridge")

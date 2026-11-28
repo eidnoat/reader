@@ -122,8 +122,9 @@ fun CloudStatusBadge(
 ) {
     Surface(
         modifier = modifier,
-        color = if (remoteOnly) Color(0xD9FF7F00) else Color(0xA616120E),
+        color = if (remoteOnly) Color(0xCC242424) else Color(0xA616120E),
         shape = RoundedCornerShape(4.dp),
+        shadowElevation = 2.dp,
     ) {
         Icon(
             imageVector = if (remoteOnly) Icons.Outlined.CloudDownload else Icons.Outlined.CloudDone,

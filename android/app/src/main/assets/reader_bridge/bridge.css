@@ -1,7 +1,7 @@
 :root {
   --reader-bg: #f6efe1;
   --reader-fg: #3a2e21;
-  --reader-accent: #ff7f00;
+  --reader-accent: #1f1f1f;
   --reader-font-family: Georgia, "Noto Serif CJK", serif;
   --reader-font-size: 20px;
   --reader-font-weight: 400;
@@ -53,6 +53,8 @@ html, body {
   z-index: 1;
   box-sizing: border-box;
   background-color: var(--reader-bg);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 #reader-clip {
@@ -97,6 +99,7 @@ body.mode-paginated .turn-page-clone {
 body.mode-scrolled {
   overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 body.mode-scrolled #reader-stage {
@@ -229,7 +232,7 @@ body.writing-vertical-rl #reader-clip {
   text-decoration: none !important;
 }
 
-/* Superscript footnote markers & replaced icon badges */
+/* Monochrome superscript footnote badges (bold + subtle ink border/shadow) */
 body #reader-content a.reader-footnote-ref,
 body .turn-page-clone a.reader-footnote-ref {
   display: inline !important;
@@ -258,13 +261,15 @@ body .turn-page-clone a.reader-footnote-ref.reader-fn-icon-replaced::after {
   height: 1.38em;
   padding: 0 0.28em;
   font-size: 0.56em !important;
-  font-weight: 600 !important;
+  font-weight: 700 !important;
   line-height: 1 !important;
   vertical-align: 0.55em !important;
   border-radius: 999px;
-  color: var(--reader-accent) !important;
-  border: 1px solid var(--reader-accent);
+  color: var(--reader-fg) !important;
+  border: 1px solid rgba(128, 128, 128, 0.48);
   background-color: transparent;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.10);
+  opacity: 0.85;
   box-sizing: border-box;
   letter-spacing: 0 !important;
   text-indent: 0 !important;
@@ -275,8 +280,9 @@ body .turn-page-clone a.reader-footnote-ref.reader-fn-text-ref {
   font-size: 0.65em !important;
   line-height: 0 !important;
   vertical-align: 0.5em !important;
-  font-weight: 600 !important;
-  color: var(--reader-accent) !important;
+  font-weight: 700 !important;
+  color: var(--reader-fg) !important;
+  text-decoration: none !important;
   letter-spacing: 0 !important;
 }
 
@@ -405,9 +411,11 @@ body.override-color #reader-content a,
 #reader-content a,
 body.override-color .turn-page-clone a,
 .turn-page-clone a {
-  color: var(--reader-accent);
+  color: var(--reader-fg);
+  font-weight: 600;
   text-decoration: underline;
   text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
 }
 
 body.dark-dim-images #reader-content img,
@@ -424,7 +432,7 @@ body.dark-invert-images .turn-page-clone img {
   transition: none;
 }
 
-/* Full-Viewport Page Turn Overlay (Push / Slide / Curl) */
+/* Full-Viewport Seamless Push Page Turn Overlay (Zero Inter-Page Shadow) */
 #reader-turn-overlay {
   position: fixed;
   inset: 0;
@@ -459,85 +467,29 @@ body.dark-invert-images .turn-page-clone img {
   inset: 0;
   overflow: hidden;
   background-color: var(--reader-bg);
-  box-shadow: -4px 0 16px rgba(0, 0, 0, 0.12), 4px 0 16px rgba(0, 0, 0, 0.12);
+  box-shadow: none !important;
   will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
-#reader-turn-overlay .turn-slide-sheet {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  background-color: var(--reader-bg);
-  box-shadow: 6px 0 22px rgba(0, 0, 0, 0.24);
-  will-change: transform;
-}
-
-#reader-turn-overlay .turn-front-clip {
-  position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  overflow: hidden;
-  background-color: var(--reader-bg);
-  will-change: width;
-}
-
-#reader-turn-overlay .turn-curl-back {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  overflow: hidden;
-  background-color: var(--reader-bg);
-  box-shadow: -8px 0 22px rgba(0, 0, 0, 0.22), 2px 0 6px rgba(0, 0, 0, 0.14);
-  will-change: left, width;
-}
-
-#reader-turn-overlay .turn-curl-back-inner {
-  position: absolute;
-  top: 0;
-  left: 0;
-  overflow: hidden;
-  opacity: 0.14;
-  transform-origin: 0 0;
+#reader-scroll-hint {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
   pointer-events: none;
-  will-change: transform;
-}
-
-#reader-turn-overlay .turn-curl-sheen {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    to right,
-    rgba(0, 0, 0, 0.14) 0%,
-    rgba(255, 255, 255, 0.26) 32%,
-    rgba(128, 128, 128, 0.05) 72%,
-    rgba(0, 0, 0, 0.18) 100%
-  );
-}
-
-body.is-dark-theme #reader-turn-overlay .turn-curl-sheen {
-  background: linear-gradient(
-    to right,
-    rgba(0, 0, 0, 0.34) 0%,
-    rgba(255, 255, 255, 0.09) 34%,
-    rgba(255, 255, 255, 0.02) 72%,
-    rgba(0, 0, 0, 0.36) 100%
-  );
-}
-
-#reader-turn-overlay .turn-curl-shadow {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    to right,
-    rgba(0, 0, 0, 0.24) 0%,
-    rgba(0, 0, 0, 0.08) 45%,
-    rgba(0, 0, 0, 0) 100%
-  );
-  will-change: left, width, opacity;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: var(--reader-bg);
+  color: var(--reader-fg);
+  border: 1px solid rgba(128, 128, 128, 0.28);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+  opacity: 0;
+  transition: opacity 120ms ease;
+  display: none;
 }
 
 mark.reader-hl {
@@ -563,14 +515,27 @@ mark.reader-hl.style-underline.hl-pink { border-bottom-color: #e91e63; }
 mark.reader-hl.style-underline.hl-purple { border-bottom-color: #8e24aa; }
 
 mark.reader-search-hit {
-  background: rgba(255, 127, 0, 0.45);
+  background: rgba(0, 0, 0, 0.16);
   color: inherit;
-  border-radius: 2px;
+  font-weight: 700;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+body.is-dark-theme mark.reader-search-hit {
+  background: rgba(255, 255, 255, 0.24);
 }
 
 mark.reader-tts-active {
-  background: rgba(255, 127, 0, 0.28);
+  background: rgba(0, 0, 0, 0.09);
   color: inherit;
-  border-radius: 3px;
-  padding: 0 1px;
+  font-weight: 600;
+  border-radius: 4px;
+  padding: 0 2px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+body.is-dark-theme mark.reader-tts-active {
+  background: rgba(255, 255, 255, 0.15);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.30);
 }

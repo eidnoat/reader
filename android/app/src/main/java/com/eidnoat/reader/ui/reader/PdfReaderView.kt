@@ -2,6 +2,8 @@ package com.eidnoat.reader.ui.reader
 
 import android.graphics.Bitmap
 import android.util.LruCache
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,6 +24,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,6 +36,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -107,6 +112,7 @@ fun PdfReaderView(
     pageCount: Int,
     currentPage: Int,
     isContinuousScroll: Boolean,
+    animatePageTurn: Boolean = true,
     isTwoPageSpread: Boolean,
     keepCoverSolo: Boolean,
     fitWidth: Boolean,
@@ -118,11 +124,12 @@ fun PdfReaderView(
     onTap: (Float, Float) -> Unit,
 ) {
     val bitmapCache = remember(bookId) {
-        object : LruCache<String, Bitmap>(6) {}
+        object : LruCache<String, Bitmap>(10) {}
     }
 
     var scale by remember(bookId) { mutableFloatStateOf(1f) }
     var offset by remember(bookId) { mutableStateOf(Offset.Zero) }
+    val latestCurrentPage by rememberUpdatedState(currentPage)
 
     val colorFilter = if (isDarkInvert) NIGHT_SOFT_INVERT_FILTER else null
     val containerBg = if (isDarkInvert) Color(0xFF141414) else Color(0xFFE9E4DC)
@@ -229,16 +236,44 @@ fun PdfReaderView(
             val spreads = remember(pageCount, isTwoPageSpread, keepCoverSolo) {
                 buildPdfSpreads(pageCount, isTwoPageSpread, keepCoverSolo)
             }
+            val spreadCount = spreads.size.coerceAtLeast(1)
             val spreadIndex = remember(spreads, currentPage) {
                 spreads.indexOfFirst { it.leftPage == currentPage || it.rightPage == currentPage }
-                    .coerceAtLeast(0)
+                    .coerceIn(0, spreadCount - 1)
             }
-            val activeSpread = spreads.getOrNull(spreadIndex)
+            val pagerState = rememberPagerState(initialPage = spreadIndex, pageCount = { spreadCount })
 
-            LaunchedEffect(activeSpread, renderBucketPx) {
-                if (activeSpread == null) return@LaunchedEffect
-                val nextPage = (activeSpread.rightPage ?: activeSpread.leftPage) + 1
-                val prevPage = activeSpread.leftPage - 1
+            LaunchedEffect(spreadIndex) {
+                scale = 1f
+                offset = Offset.Zero
+                val clamped = spreadIndex.coerceIn(0, spreadCount - 1)
+                if (pagerState.currentPage != clamped) {
+                    if (animatePageTurn && abs(clamped - pagerState.currentPage) == 1) {
+                        pagerState.animateScrollToPage(
+                            clamped,
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        )
+                    } else {
+                        pagerState.scrollToPage(clamped)
+                    }
+                }
+            }
+
+            LaunchedEffect(pagerState, spreads) {
+                snapshotFlow { pagerState.settledPage }
+                    .distinctUntilChanged()
+                    .collect { settled ->
+                        val page = spreads.getOrNull(settled)?.leftPage
+                        if (page != null && page != latestCurrentPage) {
+                            onPageSelected(page)
+                        }
+                    }
+            }
+
+            LaunchedEffect(spreadIndex, renderBucketPx, spreads) {
+                val active = spreads.getOrNull(spreadIndex) ?: return@LaunchedEffect
+                val nextPage = (active.rightPage ?: active.leftPage) + 1
+                val prevPage = active.leftPage - 1
                 listOf(nextPage, prevPage).filter { it in 0 until pageCount }.forEach { prefetchIdx ->
                     launch(Dispatchers.IO) {
                         loadOrRenderPdfBitmap(bookId, prefetchIdx, renderBucketPx, bitmapCache)
@@ -246,124 +281,132 @@ fun PdfReaderView(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(spreadIndex, isTwoPageSpread) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            var totalDx = 0f
-                            var totalDy = 0f
-                            var multiTouch = false
-                            do {
-                                val event = awaitPointerEvent()
-                                val pressedCount = event.changes.count { it.pressed }
-                                if (pressedCount >= 2) {
-                                    multiTouch = true
-                                    val nextScale = (scale * event.calculateZoom()).coerceIn(1f, 4f)
-                                    val pan = event.calculatePan()
-                                    scale = nextScale
-                                    offset = if (nextScale <= 1.05f) {
-                                        Offset.Zero
-                                    } else {
-                                        Offset(
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 1,
+                userScrollEnabled = animatePageTurn && scale <= 1.05f,
+                modifier = Modifier.fillMaxSize(),
+            ) { pageIdx ->
+                val pageSpread = spreads.getOrNull(pageIdx)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(pageIdx, animatePageTurn) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var totalDx = 0f
+                                var totalDy = 0f
+                                var multiTouch = false
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount >= 2) {
+                                        multiTouch = true
+                                        val nextScale = (scale * event.calculateZoom()).coerceIn(1f, 4f)
+                                        val pan = event.calculatePan()
+                                        scale = nextScale
+                                        offset = if (nextScale <= 1.05f) {
+                                            Offset.Zero
+                                        } else {
+                                            Offset(
+                                                (offset.x + pan.x).coerceIn(-size.width * 1.2f, size.width * 1.2f),
+                                                (offset.y + pan.y).coerceIn(-size.height * 1.2f, size.height * 1.2f),
+                                            )
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                    } else if (scale > 1.05f) {
+                                        val pan = event.calculatePan()
+                                        offset = Offset(
                                             (offset.x + pan.x).coerceIn(-size.width * 1.2f, size.width * 1.2f),
                                             (offset.y + pan.y).coerceIn(-size.height * 1.2f, size.height * 1.2f),
                                         )
+                                        event.changes.forEach { it.consume() }
+                                    } else if (!animatePageTurn && pressedCount == 1) {
+                                        event.changes.firstOrNull { it.pressed }?.let { ch ->
+                                            val delta = ch.positionChange()
+                                            totalDx += delta.x
+                                            totalDy += delta.y
+                                        }
                                     }
-                                    event.changes.forEach { it.consume() }
-                                } else if (scale > 1.05f) {
-                                    val pan = event.calculatePan()
-                                    offset = Offset(
-                                        (offset.x + pan.x).coerceIn(-size.width * 1.2f, size.width * 1.2f),
-                                        (offset.y + pan.y).coerceIn(-size.height * 1.2f, size.height * 1.2f),
-                                    )
-                                    event.changes.forEach { it.consume() }
-                                } else if (pressedCount == 1) {
-                                    event.changes.firstOrNull { it.pressed }?.let { ch ->
-                                        val delta = ch.positionChange()
-                                        totalDx += delta.x
-                                        totalDy += delta.y
-                                    }
-                                }
-                            } while (event.changes.any { it.pressed })
+                                } while (event.changes.any { it.pressed })
 
-                            if (!multiTouch && scale <= 1.05f &&
-                                abs(totalDx) > 48f && abs(totalDx) > abs(totalDy) * 1.3f
-                            ) {
-                                if (totalDx < 0f) onNextPage() else onPrevPage()
+                                if (!animatePageTurn && !multiTouch && scale <= 1.05f &&
+                                    abs(totalDx) > 48f && abs(totalDx) > abs(totalDy) * 1.3f
+                                ) {
+                                    if (totalDx < 0f) onNextPage() else onPrevPage()
+                                }
                             }
                         }
-                    }
-                    .pointerInput(currentPage, pageCount) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                scale = if (scale > 1.2f) 1f else 2f
-                                offset = Offset.Zero
-                            },
-                            onTap = { pos ->
-                                val nx = pos.x / size.width.coerceAtLeast(1).toFloat()
-                                val ny = pos.y / size.height.coerceAtLeast(1).toFloat()
-                                if (scale <= 1.05f) {
-                                    onTap(nx, ny)
-                                } else {
-                                    onTap(0.5f, ny)
-                                }
-                            },
-                        )
-                    }
-                    .graphicsLayer(
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offset.x,
-                        translationY = offset.y,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (activeSpread == null) {
-                    Text(stringResource(R.string.reader_pdf_no_pages), style = MaterialTheme.typography.bodyMedium)
-                } else if (activeSpread.rightPage != null) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                        .pointerInput(currentPage, pageCount) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    scale = if (scale > 1.2f) 1f else 2f
+                                    offset = Offset.Zero
+                                },
+                                onTap = { pos ->
+                                    val nx = pos.x / size.width.coerceAtLeast(1).toFloat()
+                                    val ny = pos.y / size.height.coerceAtLeast(1).toFloat()
+                                    if (scale <= 1.05f) {
+                                        onTap(nx, ny)
+                                    } else {
+                                        onTap(0.5f, ny)
+                                    }
+                                },
+                            )
+                        }
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offset.x,
+                            translationY = offset.y,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (pageSpread == null) {
+                        Text(stringResource(R.string.reader_pdf_no_pages), style = MaterialTheme.typography.bodyMedium)
+                    } else if (pageSpread.rightPage != null) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PdfSinglePageCanvas(
+                                bookId = bookId,
+                                pageIndex = pageSpread.leftPage,
+                                renderWidthPx = renderBucketPx,
+                                bitmapCache = bitmapCache,
+                                fitWidth = fitWidth,
+                                colorFilter = colorFilter,
+                                highlightQuery = highlightQuery,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                            )
+                            PdfSinglePageCanvas(
+                                bookId = bookId,
+                                pageIndex = pageSpread.rightPage,
+                                renderWidthPx = renderBucketPx,
+                                bitmapCache = bitmapCache,
+                                fitWidth = fitWidth,
+                                colorFilter = colorFilter,
+                                highlightQuery = highlightQuery,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                            )
+                        }
+                    } else {
                         PdfSinglePageCanvas(
                             bookId = bookId,
-                            pageIndex = activeSpread.leftPage,
+                            pageIndex = pageSpread.leftPage,
                             renderWidthPx = renderBucketPx,
                             bitmapCache = bitmapCache,
                             fitWidth = fitWidth,
                             colorFilter = colorFilter,
                             highlightQuery = highlightQuery,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                        )
-                        PdfSinglePageCanvas(
-                            bookId = bookId,
-                            pageIndex = activeSpread.rightPage,
-                            renderWidthPx = renderBucketPx,
-                            bitmapCache = bitmapCache,
-                            fitWidth = fitWidth,
-                            colorFilter = colorFilter,
-                            highlightQuery = highlightQuery,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
-                } else {
-                    PdfSinglePageCanvas(
-                        bookId = bookId,
-                        pageIndex = activeSpread.leftPage,
-                        renderWidthPx = renderBucketPx,
-                        bitmapCache = bitmapCache,
-                        fitWidth = fitWidth,
-                        colorFilter = colorFilter,
-                        highlightQuery = highlightQuery,
-                        modifier = Modifier.fillMaxSize(),
-                    )
                 }
             }
         }
@@ -432,7 +475,7 @@ private fun PdfSinglePageCanvas(
                         val bottom = seg.bottom.coerceIn(0f, 1f) * size.height
                         if (right > left && bottom > top) {
                             drawRect(
-                                color = Color(0x66FF7F00),
+                                color = if (colorFilter != null) Color(0x4DFFFFFF) else Color(0x331F1F1F),
                                 topLeft = Offset(left, top),
                                 size = Size(right - left, bottom - top),
                             )

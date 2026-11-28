@@ -136,6 +136,9 @@
     <string name="reader_hud_notes_tab">笔记</string>
     <string name="reader_hud_settings">排版与主题</string>
     <string name="reader_remaining_pages_fmt">余 %1$d 页</string>
+    <string name="reader_chapter_remaining_pages_fmt">本章余 %1$d 页</string>
+    <string name="reader_scroll_next_chapter_hint">继续上滑进入下一章</string>
+    <string name="reader_scroll_prev_chapter_hint">继续下滑返回上一章</string>
     <string name="reader_pdf_page_of_fmt">第 %1$d / %2$d 页</string>
     <string name="toc_empty">暂无目录条目</string>
     <string name="search_in_book_title">书内全文搜索</string>
@@ -237,8 +240,6 @@
     <string name="settings_pdf_cover_solo">双页对开保持首页封面单页</string>
     <string name="settings_page_turn_anim">翻页动画</string>
     <string name="settings_anim_push">平移</string>
-    <string name="settings_anim_slide">覆盖</string>
-    <string name="settings_anim_curl">仿真</string>
     <string name="settings_anim_none">无</string>
     <string name="settings_columns_writing">分栏与排版方向</string>
     <string name="settings_col_auto">横屏自动双栏</string>
@@ -260,9 +261,6 @@
     <string name="settings_header_footer">页眉与页脚信息</string>
     <string name="settings_show_header">显示页眉（书名/章节）</string>
     <string name="settings_show_footer">显示页脚（阅读进度）</string>
-    <string name="settings_progress_pct">百分比</string>
-    <string name="settings_progress_fraction">页码分数</string>
-    <string name="settings_progress_remaining">剩余页</string>
     <string name="settings_hf_font_size">页眉页脚字号</string>
     <string name="settings_tap_zones">点击翻页热区</string>
     <string name="settings_tap_three">左前/中菜单/右后</string>

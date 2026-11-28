@@ -35,6 +35,14 @@ data class JumpSnapshot(
     val label: String,
 )
 
+data class FootnotePopupState(
+    val title: String,
+    val body: String,
+    val anchorX: Float,
+    val anchorTopY: Float,
+    val anchorBottomY: Float,
+)
+
 data class ReaderUiState(
     val book: BookSummaryDto? = null,
     val toc: List<TocItemDto> = emptyList(),
@@ -50,6 +58,8 @@ data class ReaderUiState(
     val settings: ViewSettingsState = ViewSettingsState(),
     val hasBookOverride: Boolean = false,
     val sectionIndex: Int = 0,
+    val chapterPageCurrent: Int = 1,
+    val chapterPageTotal: Int = 1,
     val pageCurrent: Int = 1,
     val pageTotal: Int = 1,
     val overallFraction: Double = 0.0,
@@ -74,7 +84,7 @@ data class ReaderUiState(
     val selectionTopY: Float = 0.0f,
     val selectionBottomY: Float = 0.0f,
     val pendingNoteEdit: Triple<SelectionPayload?, BookNoteDto?, Boolean>? = null,
-    val footnotePopup: Pair<String, String>? = null,
+    val footnotePopup: FootnotePopupState? = null,
     val fullscreenImageUrl: String? = null,
     val pdfExtractedText: String? = null,
     val searchQuery: String = "",
@@ -319,7 +329,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             put("marginLeftDp", s.marginLeftDp)
             put("marginRightDp", s.marginRightDp)
             put("readingFlow", s.readingFlow)
-            put("pageTurnAnimation", s.pageTurnAnimation)
+            put("pageTurnAnimation", if (s.pageTurnAnimation == "none") "none" else "push")
+            put("scrollNextHint", str(R.string.reader_scroll_next_chapter_hint))
+            put("scrollPrevHint", str(R.string.reader_scroll_prev_chapter_hint))
             put("effectiveColumns", effCols)
             put("columnGapDp", s.columnGapDp)
             put("maxLineWidthDp", s.maxLineWidthDp)
@@ -375,6 +387,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.update {
             it.copy(
                 observedSectionPages = updatedObserved,
+                chapterPageCurrent = safeChapCur,
+                chapterPageTotal = safeChapTotal,
                 pageCurrent = est.pageCurrent,
                 pageTotal = est.pageTotal,
                 overallFraction = est.overallFraction,
@@ -418,10 +432,13 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 sectionIndex = nextSec,
                 pendingWebAnchor = if (dir < 0) "__LAST__" else "char:0",
+                chapterPageCurrent = estPageInNext,
+                chapterPageTotal = estPagesForNext,
                 pageCurrent = est.pageCurrent,
                 pageTotal = est.pageTotal,
                 overallFraction = est.overallFraction,
                 hasTextSelection = false,
+                footnotePopup = null,
             )
         }
     }
@@ -514,21 +531,25 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
         val clamped = targetSection.coerceIn(0, (secTotal - 1).coerceAtLeast(0))
         if (clamped == state.sectionIndex) return
+        val chapPages = state.observedSectionPages[clamped] ?: 1
         val est = estimateWholeBookPagination(
             sectionWeights = state.sectionWeights,
             observedSectionPages = state.observedSectionPages,
             currentSection = clamped,
             chapterPageCurrent = 1,
-            chapterPageTotal = state.observedSectionPages[clamped] ?: 1,
+            chapterPageTotal = chapPages,
         )
         _uiState.update {
             it.copy(
                 sectionIndex = clamped,
                 pendingWebAnchor = pendingAnchor,
+                chapterPageCurrent = 1,
+                chapterPageTotal = chapPages,
                 pageCurrent = est.pageCurrent,
                 pageTotal = est.pageTotal,
                 overallFraction = est.overallFraction,
                 hasTextSelection = false,
+                footnotePopup = null,
             )
         }
     }
@@ -1049,8 +1070,24 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.update { it.copy(pendingNoteEdit = null) }
     }
 
-    fun showFootnote(title: String, body: String) {
-        _uiState.update { it.copy(footnotePopup = title to body) }
+    fun showFootnote(
+        title: String,
+        body: String,
+        normX: Float = 0.5f,
+        normTop: Float = 0.45f,
+        normBottom: Float = 0.5f,
+    ) {
+        _uiState.update {
+            it.copy(
+                footnotePopup = FootnotePopupState(
+                    title = title,
+                    body = body,
+                    anchorX = normX,
+                    anchorTopY = normTop,
+                    anchorBottomY = normBottom,
+                ),
+            )
+        }
     }
 
     fun dismissFootnote() {

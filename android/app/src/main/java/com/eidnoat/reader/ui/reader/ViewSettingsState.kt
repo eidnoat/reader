@@ -24,12 +24,12 @@ data class ResolvedPalette(
 )
 
 val BUILTIN_THEME_PRESETS = listOf(
-    ResolvedPalette("white", "纯白", "#FFFFFF", "#1F1F1F", "#FF7F00", false),
-    ResolvedPalette("sepia", "羊皮纸", "#F6EFE1", "#3A2E21", "#B55D19", false),
-    ResolvedPalette("grass", "豆沙绿", "#DDEBD8", "#233322", "#3C7A47", false),
-    ResolvedPalette("gray", "柔灰", "#E4E6E8", "#2B2F36", "#4A6FA5", false),
-    ResolvedPalette("darkgray", "深灰夜间", "#1D1F21", "#D4D7DC", "#FFA74D", true),
-    ResolvedPalette("oledblack", "OLED 纯黑", "#000000", "#C8CCD1", "#FFA74D", true),
+    ResolvedPalette("white", "纯白", "#FFFFFF", "#1F1F1F", "#1A1A1A", false),
+    ResolvedPalette("sepia", "羊皮纸", "#F6EFE1", "#3A2E21", "#2E241A", false),
+    ResolvedPalette("grass", "豆沙绿", "#DDEBD8", "#233322", "#1B2A1A", false),
+    ResolvedPalette("gray", "柔灰", "#E4E6E8", "#2B2F36", "#1F2329", false),
+    ResolvedPalette("darkgray", "深灰夜间", "#1D1F21", "#D4D7DC", "#F0F2F5", true),
+    ResolvedPalette("oledblack", "OLED 纯黑", "#000000", "#C8CCD1", "#EAECEF", true),
 )
 
 data class ViewSettingsState(
@@ -163,7 +163,7 @@ data class ViewSettingsState(
                     name = item["name"] as? String ?: "",
                     backgroundHex = item["backgroundHex"] as? String ?: "#FFFFFF",
                     textHex = item["textHex"] as? String ?: "#222222",
-                    accentHex = item["accentHex"] as? String ?: "#FF7F00",
+                    accentHex = item["accentHex"] as? String ?: "#1A1A1A",
                     isDark = item["isDark"] as? Boolean ?: false,
                 )
             }
@@ -441,6 +441,39 @@ fun computeSelectionPillOffset(
         aboveY.coerceIn(marginPx, maxY)
     } else {
         (bottomPx + handleClearancePx).coerceIn(marginPx, maxY)
+    }
+    return x to y
+}
+
+fun computeFootnotePopoverOffset(
+    viewportW: Int,
+    viewportH: Int,
+    cardW: Int,
+    cardH: Int,
+    anchorNormX: Float,
+    anchorTopNormY: Float,
+    anchorBottomNormY: Float,
+    gapPx: Int,
+    marginPx: Int,
+): Pair<Int, Int> {
+    val safeW = viewportW.coerceAtLeast(1)
+    val safeH = viewportH.coerceAtLeast(1)
+    val maxX = (safeW - cardW - marginPx).coerceAtLeast(marginPx)
+    val x = if (cardW > 0) {
+        ((anchorNormX.coerceIn(0f, 1f) * safeW) - cardW / 2f).roundToInt().coerceIn(marginPx, maxX)
+    } else {
+        marginPx
+    }
+    val maxY = (safeH - cardH - marginPx).coerceAtLeast(marginPx)
+    val topPx = (anchorTopNormY.coerceIn(0f, 1f) * safeH).roundToInt()
+    val bottomPx = (anchorBottomNormY.coerceIn(0f, 1f) * safeH).roundToInt()
+    val belowY = bottomPx + gapPx
+    val aboveY = topPx - cardH - gapPx
+    val y = when {
+        belowY + cardH <= safeH - marginPx -> belowY.coerceIn(marginPx, maxY)
+        aboveY >= marginPx -> aboveY.coerceIn(marginPx, maxY)
+        (safeH - bottomPx) >= topPx -> belowY.coerceIn(marginPx, maxY)
+        else -> aboveY.coerceIn(marginPx, maxY)
     }
     return x to y
 }

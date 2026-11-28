@@ -14,6 +14,7 @@
   let clipEl = null;
   let contentEl = null;
   let overlayEl = null;
+  let scrollHintEl = null;
   let currentCfg = null;
   let pageIndex = 0;
   let pageTotal = 1;
@@ -28,9 +29,13 @@
   let clipWidthPx = 1;
   let clipHeightPx = 1;
   let pendingNotes = [];
+  let activeTouchId = null;
   let touchStartX = 0;
   let touchStartY = 0;
   let touchStartTime = 0;
+  let lastMoveX = 0;
+  let lastMoveTime = 0;
+  let dragVelocity = 0;
   let hadSelectionAtTouchStart = false;
   let isPointerDown = false;
   let dragMode = null; // null | "hscroll"
@@ -39,8 +44,11 @@
   let dragOrigPage = 0;
   let dragTargetPage = 0;
   let dragDir = 0;
-  let dragAnimKind = "none";
+  let dragAnimKind = "push";
   let dragProgress = 0;
+  let scrollPullDir = 0;
+  let scrollPullAmount = 0;
+  let scrollPullStartY = null;
   let animRafId = null;
   let animWatchdogId = null;
   let activeAnimFinalize = null;
@@ -51,6 +59,10 @@
   let selectionTimer = null;
   let mediaRelayoutTimer = null;
   let lastTtsNormIdx = 0;
+
+  function effectiveAnim() {
+    return currentCfg && currentCfg.pageTurnAnimation === "none" ? "none" : "push";
+  }
 
   function invalidateTurnCache() {
     turnCacheDirty = true;
@@ -90,48 +102,119 @@
       overlayEl.id = "reader-turn-overlay";
       document.body.appendChild(overlayEl);
     }
+    if (!scrollHintEl) {
+      scrollHintEl = document.createElement("div");
+      scrollHintEl.id = "reader-scroll-hint";
+      document.body.appendChild(scrollHintEl);
+    }
     classifyImages();
     enhanceFootnotes();
   }
 
+  function cleanFootnoteText(raw) {
+    return String(raw || "")
+      .replace(/[\s\u00A0]*(?:↩|↑|↵|\[?\s*(?:返回|回到正文|back)\s*\]?)+[\s\u00A0]*$/i, "")
+      .trim();
+  }
+
+  function normalizedRectOf(el) {
+    const w = Math.max(1, winWidthPx || window.innerWidth);
+    const h = Math.max(1, winHeightPx || window.innerHeight);
+    if (!el || !el.getBoundingClientRect) {
+      return { cx: 0.5, top: 0.45, bottom: 0.5 };
+    }
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) {
+      return { cx: 0.5, top: 0.45, bottom: 0.5 };
+    }
+    const cx = Math.max(0, Math.min(1, (r.left + r.right) / 2 / w));
+    const top = Math.max(0, Math.min(1, r.top / h));
+    const bottom = Math.max(top, Math.min(1, r.bottom / h));
+    return { cx, top, bottom };
+  }
+
   function resolveFootnoteMatch(link) {
-    const rawHref = link.getAttribute("href") || "";
-    if (!rawHref.startsWith("#")) return null;
-    let id = rawHref.slice(1);
+    const rawHref = (link.getAttribute("href") || "").trim();
+    if (!rawHref || /^(?:javascript|mailto|tel):/i.test(rawHref)) return null;
+    const hashIdx = rawHref.indexOf("#");
+    if (hashIdx < 0) return null;
+
+    let id = rawHref.slice(hashIdx + 1);
     try {
       id = decodeURIComponent(id);
     } catch (_) {}
     if (!id) return null;
-    const target = document.getElementById(id);
-    if (!target) return null;
 
-    const epubType = (target.getAttribute("epub:type") || link.getAttribute("epub:type") || "").toLowerCase();
-    const cls = ((link.getAttribute("class") || "") + " " + (target.getAttribute("class") || "")).toLowerCase();
+    const insideFootnoteContainer = !!link.closest(
+      "[epub\\:type~='footnote'], [epub\\:type~='endnote'], [epub\\:type~='rearnote'], aside.footnote, div.footnote, ol.footnotes, ul.footnotes, li[id^='fn'], li[id^='note']"
+    );
+    if (insideFootnoteContainer) return null;
+
+    const epubType = (link.getAttribute("epub:type") || "").toLowerCase();
+    const linkCls = (link.getAttribute("class") || "").toLowerCase();
     const hasInlineMedia = !!link.querySelector("img, svg");
-    const linkCompactText = (link.textContent || "").replace(/[\s\u00A0\u200B-\u200D\uFEFF]/g, "");
-    const isFootnoteId = /(?:^|[_-])(?:fn|ftn|note|zhushi|endnote|footnote)/i.test(id);
-    const text = (target.innerText || "").trim();
-    if (!text) return null;
+    const compactText = (link.textContent || "").replace(/[\s\u00A0\u200B-\u200D\uFEFF]/g, "");
+    const shortMarkerText = /^(\[\d+\]|\(\d+\)|\d{1,3}|[*†‡§]|注\d*|[①-⑳])$/.test(compactText);
+    const inSupSub = !!link.closest("sup, sub") || !!link.querySelector("sup, sub");
+    const isFootnoteId = /(?:^|[_-])(?:fn|ftn|note|zhushi|endnote|footnote|comment)/i.test(id);
 
-    const matches =
-      epubType.includes("footnote") ||
+    const pathPart = rawHref.slice(0, hashIdx);
+    let isSameDoc = hashIdx === 0;
+    if (!isSameDoc && link.pathname && link.pathname === window.location.pathname) {
+      isSameDoc = true;
+    }
+
+    if (isSameDoc) {
+      const target = document.getElementById(id) || document.querySelector("[name='" + CSS.escape(id) + "']");
+      if (!target) return null;
+      const targetType = (target.getAttribute("epub:type") || "").toLowerCase();
+      const targetCls = (target.getAttribute("class") || "").toLowerCase();
+      const cls = linkCls + " " + targetCls;
+      const text = cleanFootnoteText(target.innerText || target.textContent || "");
+      if (!text) return null;
+
+      const matches =
+        epubType.includes("footnote") ||
+        epubType.includes("noteref") ||
+        targetType.includes("footnote") ||
+        targetType.includes("endnote") ||
+        targetType.includes("rearnote") ||
+        cls.includes("footnote") ||
+        cls.includes("noteref") ||
+        cls.includes("duokan") ||
+        cls.includes("note") ||
+        !!target.closest("aside") ||
+        inSupSub ||
+        shortMarkerText ||
+        (hasInlineMedia && compactText.length <= 2 && text.length <= 2500) ||
+        (isFootnoteId && text.length <= 2500);
+
+      return matches && text.length <= 2500 ? { kind: "inline", id, text } : null;
+    }
+
+    // External chapter/notes HTML file with #fragment
+    if (/^https?:/i.test(rawHref) && !rawHref.startsWith("https://reader.local/")) return null;
+    const pathHasNote = /(?:footnote|endnote|zhushi|notes?)(?:[_-]?\d+)?\.x?html?$/i.test(pathPart);
+    const matchesExternal =
       epubType.includes("noteref") ||
-      cls.includes("footnote") ||
-      cls.includes("noteref") ||
-      cls.includes("duokan") ||
-      cls.includes("note") ||
-      !!target.closest("aside") ||
-      !!link.closest("sup, sub") ||
-      (hasInlineMedia && linkCompactText.length <= 2 && text.length <= 2500) ||
-      (isFootnoteId && text.length <= 2500);
+      epubType.includes("footnote") ||
+      linkCls.includes("footnote") ||
+      linkCls.includes("noteref") ||
+      linkCls.includes("duokan") ||
+      inSupSub ||
+      shortMarkerText ||
+      (hasInlineMedia && compactText.length <= 2) ||
+      ((isFootnoteId || pathHasNote) && compactText.length <= 16);
 
-    return matches ? { id, text } : null;
+    return matchesExternal && link.href
+      ? { kind: "external", href: link.href, fragId: id }
+      : null;
   }
 
   function enhanceFootnotes() {
     if (!contentEl) return;
     let fnCounter = 0;
-    const links = contentEl.querySelectorAll("a[href^='#']");
+    const links = contentEl.querySelectorAll("a[href]");
     for (const link of links) {
       if (link.closest("#reader-turn-overlay")) continue;
       if (link.dataset.readerFnEnhanced === "1") {
@@ -144,7 +227,13 @@
       fnCounter += 1;
       link.dataset.readerFnEnhanced = "1";
       link.dataset.fnNum = String(fnCounter);
-      link.dataset.readerFnBody = match.text;
+      if (match.kind === "inline") {
+        link.dataset.readerFnBody = match.text;
+      } else {
+        link.dataset.readerFnExternal = "1";
+        link.dataset.readerFnHref = match.href;
+        link.dataset.readerFnFrag = match.fragId;
+      }
       link.classList.add("reader-footnote-ref", "reader-inline-link");
 
       const compactText = (link.textContent || "").replace(/[\s\u00A0\u200B-\u200D\uFEFF]/g, "");
@@ -437,6 +526,36 @@
     callNative("onSelectionChanged", true, centerX, topY, bottomY);
   }
 
+  function hideScrollHint() {
+    scrollPullDir = 0;
+    scrollPullAmount = 0;
+    scrollPullStartY = null;
+    if (scrollHintEl) {
+      scrollHintEl.style.opacity = "0";
+      scrollHintEl.style.display = "none";
+    }
+    if (stageEl && currentCfg && currentCfg.readingFlow === "scrolled") {
+      stageEl.style.transform = "";
+    }
+  }
+
+  function showScrollHint(dir, pulledPx) {
+    if (!scrollHintEl) return;
+    const text = dir > 0
+      ? ((currentCfg && currentCfg.scrollNextHint) || "Release for next chapter")
+      : ((currentCfg && currentCfg.scrollPrevHint) || "Release for previous chapter");
+    scrollHintEl.textContent = text;
+    if (dir > 0) {
+      scrollHintEl.style.top = "";
+      scrollHintEl.style.bottom = "18px";
+    } else {
+      scrollHintEl.style.bottom = "";
+      scrollHintEl.style.top = "18px";
+    }
+    scrollHintEl.style.display = "block";
+    scrollHintEl.style.opacity = pulledPx >= 64 ? "0.95" : "0.55";
+  }
+
   function cancelOngoingAnimation() {
     if (animRafId !== null) {
       cancelAnimationFrame(animRafId);
@@ -458,6 +577,7 @@
   function clearTurnOverlay() {
     turnDom = null;
     if (stageEl) {
+      stageEl.style.transition = "";
       stageEl.style.transform = "";
     }
     if (overlayEl) {
@@ -504,105 +624,32 @@
     return sheet;
   }
 
-  function setupTurnOverlay(animKind, dir, origPage, targetPage) {
+  function setupTurnOverlay(targetPage) {
     clearTurnOverlay();
-    if (!overlayEl || animKind === "none") return null;
+    if (!overlayEl || effectiveAnim() !== "push") return null;
 
-    if (animKind === "push") {
-      const sheet = document.createElement("div");
-      sheet.className = "turn-push-sheet";
-      sheet.appendChild(createFullPageSheet(targetPage));
-      overlayEl.appendChild(sheet);
-      overlayEl.style.display = "block";
-      return { kind: "push", sheet };
-    }
-
-    if (animKind === "slide") {
-      const snapshotPage = dir > 0 ? origPage : targetPage;
-      const sheet = document.createElement("div");
-      sheet.className = "turn-slide-sheet";
-      sheet.appendChild(createFullPageSheet(snapshotPage));
-      overlayEl.appendChild(sheet);
-      overlayEl.style.display = "block";
-      return { kind: "slide", sheet };
-    }
-
-    if (animKind === "curl") {
-      const snapshotPage = dir > 0 ? origPage : targetPage;
-      const frontClip = document.createElement("div");
-      frontClip.className = "turn-front-clip";
-      frontClip.appendChild(createFullPageSheet(snapshotPage));
-
-      const curlBack = document.createElement("div");
-      curlBack.className = "turn-curl-back";
-      let backInner = null;
-      if (contentEl && contentEl.childElementCount <= 350) {
-        backInner = document.createElement("div");
-        backInner.className = "turn-curl-back-inner";
-        backInner.style.width = winWidthPx + "px";
-        backInner.style.height = winHeightPx + "px";
-        backInner.appendChild(createFullPageSheet(snapshotPage));
-        curlBack.appendChild(backInner);
-      }
-      const sheen = document.createElement("div");
-      sheen.className = "turn-curl-sheen";
-      curlBack.appendChild(sheen);
-
-      const curlShadow = document.createElement("div");
-      curlShadow.className = "turn-curl-shadow";
-
-      overlayEl.appendChild(frontClip);
-      overlayEl.appendChild(curlBack);
-      overlayEl.appendChild(curlShadow);
-      overlayEl.style.display = "block";
-      return { kind: "curl", frontClip, curlBack, backInner, curlShadow };
-    }
-    return null;
+    const sheet = document.createElement("div");
+    sheet.className = "turn-push-sheet";
+    sheet.appendChild(createFullPageSheet(targetPage));
+    overlayEl.appendChild(sheet);
+    overlayEl.style.display = "block";
+    return { kind: "push", sheet };
   }
 
   function renderTurnOverlayProgress(dom, dir, p) {
     if (!dom) return;
     const W = Math.max(1, winWidthPx);
     const clamped = Math.max(0, Math.min(1, p));
-
-    if (dom.kind === "push") {
-      const stageTx = dir > 0 ? -clamped * W : clamped * W;
-      const sheetTx = dir > 0 ? (1 - clamped) * W : -(1 - clamped) * W;
-      if (stageEl) {
-        stageEl.style.transform = "translate3d(" + stageTx.toFixed(1) + "px, 0, 0)";
-      }
-      dom.sheet.style.transform = "translate3d(" + sheetTx.toFixed(1) + "px, 0, 0)";
-      return;
+    const stageTx = Math.round(dir > 0 ? -clamped * W : clamped * W);
+    const sheetTx = stageTx + (dir > 0 ? W : -W);
+    if (stageEl) {
+      stageEl.style.transform = "translate3d(" + stageTx + "px, 0, 0)";
     }
-
-    if (dom.kind === "slide") {
-      const tx = dir > 0 ? -clamped * W : -(1 - clamped) * W;
-      dom.sheet.style.transform = "translate3d(" + tx.toFixed(1) + "px, 0, 0)";
-      return;
-    }
-
-    if (dom.kind === "curl") {
-      const foldX = dir > 0 ? W * (1 - clamped) : W * clamped;
-      const peeled = W - foldX;
-      const curlW = Math.max(0, Math.min(W * 0.24, peeled * 0.46));
-      const shadowW = Math.max(0, Math.min(46, Math.max(14, curlW * 0.62), W - foldX));
-      const shadowOpacity = Math.max(0, Math.min(1, Math.min(foldX / 36, (W - foldX) / 20)));
-
-      dom.frontClip.style.width = Math.max(0, foldX).toFixed(1) + "px";
-      dom.curlBack.style.left = (foldX - curlW).toFixed(1) + "px";
-      dom.curlBack.style.width = curlW.toFixed(1) + "px";
-      if (dom.backInner) {
-        dom.backInner.style.transform =
-          "translate3d(" + (foldX + curlW).toFixed(1) + "px, 0, 0) scaleX(-1)";
-      }
-      dom.curlShadow.style.left = foldX.toFixed(1) + "px";
-      dom.curlShadow.style.width = shadowW.toFixed(1) + "px";
-      dom.curlShadow.style.opacity = shadowOpacity.toFixed(2);
-    }
+    dom.sheet.style.transform = "translate3d(" + sheetTx + "px, 0, 0)";
   }
 
-  function animateTurnTransition(animKind, dom, dir, fromP, toP, onDone) {
-    const duration = animKind === "curl" ? 280 : 210;
+  function animateTurnTransition(dom, dir, fromP, toP, customDurationMs, onDone) {
+    const duration = customDurationMs || 220;
     const startTs = performance.now();
     activeAnimFinalize = () => {
       if (animWatchdogId !== null) {
@@ -616,7 +663,7 @@
       if (activeAnimFinalize) {
         cancelOngoingAnimation();
       }
-    }, duration + 200);
+    }, duration + 180);
 
     const tick = (now) => {
       const t = Math.min(1, (now - startTs) / duration);
@@ -639,6 +686,7 @@
     if (!currentCfg || !clipEl || !contentEl) return;
     cancelOngoingAnimation();
     invalidateTurnCache();
+    hideScrollHint();
     const anchor = preserveOffset ? currentAnchorOffset() : -1;
     const winW = Math.max(300, Math.floor(window.innerWidth));
     const winH = Math.max(200, Math.floor(window.innerHeight));
@@ -681,7 +729,7 @@
       clipWidthPx = exactClipW;
       clipHeightPx = exactClipH;
 
-      // Clip horizontally to column width, while allowing full winH vertically so top/bottom ascenders never clip.
+      window.scrollTo(0, 0);
       clipEl.style.position = "absolute";
       clipEl.style.left = leftPx + "px";
       clipEl.style.top = "0px";
@@ -778,27 +826,21 @@
     }
 
     cancelOngoingAnimation();
-    const anim = currentCfg ? currentCfg.pageTurnAnimation || "push" : "push";
-    if (anim === "none") {
+    if (effectiveAnim() === "none") {
       pageIndex = targetPage;
       applyPageTransform(false);
       return;
     }
 
-    const origPage = pageIndex;
-    const dom = setupTurnOverlay(anim, dir, origPage, targetPage);
+    const dom = setupTurnOverlay(targetPage);
     if (!dom) {
       pageIndex = targetPage;
       applyPageTransform(false);
       return;
     }
 
-    if ((anim === "slide" || anim === "curl") && dir > 0) {
-      pageIndex = targetPage;
-      applyPageTransform(true);
-    }
     renderTurnOverlayProgress(dom, dir, 0);
-    animateTurnTransition(anim, dom, dir, 0, 1, () => {
+    animateTurnTransition(dom, dir, 0, 1, 220, () => {
       pageIndex = targetPage;
       applyPageTransform(false);
     });
@@ -831,7 +873,7 @@
     const root = document.documentElement.style;
     root.setProperty("--reader-bg", cfg.bgHex || "#F6EFE1");
     root.setProperty("--reader-fg", cfg.fgHex || "#3A2E21");
-    root.setProperty("--reader-accent", cfg.accentHex || "#FF7F00");
+    root.setProperty("--reader-accent", cfg.fgHex || "#1F1F1F");
 
     injectCustomFont(cfg.customFontId, cfg.customFontFamily);
     const primaryFamily = cfg.customFontFamily
@@ -909,8 +951,15 @@
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
         applyPageTransform(silent);
       } else {
-        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-        window.scrollTo(0, maxScroll);
+        const scrollBottom = () => {
+          const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+          window.scrollTo(0, maxScroll);
+        };
+        scrollBottom();
+        requestAnimationFrame(() => {
+          scrollBottom();
+          if (!silent) notifyPosition();
+        });
         if (!silent) notifyPosition();
       }
       return;
@@ -1032,23 +1081,38 @@
 
   function resetDragState() {
     isPointerDown = false;
+    activeTouchId = null;
     dragMode = null;
     dragAxisLocked = false;
     dragIsHorizontal = false;
     turnDom = null;
     dragProgress = 0;
+    dragVelocity = 0;
   }
 
   function abortDragAndRestore() {
     const wasHDrag = dragMode === "hscroll";
     const orig = dragOrigPage;
+    hideScrollHint();
     cancelOngoingAnimation();
     clearTurnOverlay();
     if (wasHDrag) {
       pageIndex = Math.max(0, Math.min(pageTotal - 1, orig));
       applyPageTransform(true);
+    } else if (stageEl) {
+      stageEl.style.transition = "";
+      stageEl.style.transform = "";
     }
     resetDragState();
+  }
+
+  function findTouchById(touchList, id) {
+    if (!touchList || touchList.length === 0) return null;
+    if (id === null || id === undefined) return touchList[0];
+    for (let i = 0; i < touchList.length; i++) {
+      if (touchList[i].identifier === id) return touchList[i];
+    }
+    return null;
   }
 
   function setupListeners() {
@@ -1057,11 +1121,21 @@
         abortDragAndRestore();
         return;
       }
+      if (isPointerDown) {
+        abortDragAndRestore();
+      }
       cancelOngoingAnimation();
+      hideScrollHint();
+
+      const t = e.touches[0];
+      activeTouchId = t.identifier;
       hadSelectionAtTouchStart = hasNonEmptySelection();
-      touchStartX = e.touches[0].clientX;
-      touchStartY = e.touches[0].clientY;
+      touchStartX = t.clientX;
+      touchStartY = t.clientY;
       touchStartTime = Date.now();
+      lastMoveX = t.clientX;
+      lastMoveTime = touchStartTime;
+      dragVelocity = 0;
       isPointerDown = true;
       dragMode = null;
       dragAxisLocked = false;
@@ -1070,15 +1144,71 @@
     }, { passive: true });
 
     document.addEventListener("touchmove", (e) => {
-      if (!isPointerDown || e.touches.length !== 1) return;
-      if (!currentCfg || currentCfg.readingFlow !== "paginated" || currentCfg.writingMode === "vertical-rl") return;
+      if (!isPointerDown || e.touches.length !== 1 || !currentCfg) {
+        if (e.touches.length > 1) abortDragAndRestore();
+        return;
+      }
+      const touch = findTouchById(e.touches, activeTouchId);
+      if (!touch) return;
 
-      const dx = e.touches[0].clientX - touchStartX;
-      const dy = e.touches[0].clientY - touchStartY;
+      const curX = touch.clientX;
+      const curY = touch.clientY;
+      const dx = curX - touchStartX;
+      const dy = curY - touchStartY;
+      const isVertical = currentCfg.writingMode === "vertical-rl";
+      const isPaginated = currentCfg.readingFlow === "paginated" && !isVertical;
+
+      if (!isPaginated && !isVertical) {
+        if (hasNonEmptySelection()) return;
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        const y = window.scrollY || 0;
+        const atTop = y <= 4;
+        const atBottom = y >= maxScroll - 4;
+        if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+          if (atBottom && dy < 0) {
+            if (scrollPullDir !== 1 || scrollPullStartY === null) {
+              scrollPullDir = 1;
+              scrollPullStartY = curY;
+            }
+            scrollPullAmount = Math.max(0, scrollPullStartY - curY);
+            showScrollHint(1, scrollPullAmount);
+            if (stageEl) {
+              const offset = -Math.round(Math.tanh(scrollPullAmount / 120) * 44);
+              stageEl.style.transform = "translate3d(0, " + offset + "px, 0)";
+            }
+            return;
+          }
+          if (atTop && dy > 0) {
+            if (scrollPullDir !== -1 || scrollPullStartY === null) {
+              scrollPullDir = -1;
+              scrollPullStartY = curY;
+            }
+            scrollPullAmount = Math.max(0, curY - scrollPullStartY);
+            showScrollHint(-1, scrollPullAmount);
+            if (stageEl) {
+              const offset = Math.round(Math.tanh(scrollPullAmount / 120) * 44);
+              stageEl.style.transform = "translate3d(0, " + offset + "px, 0)";
+            }
+            return;
+          }
+        }
+        if (scrollPullDir !== 0) hideScrollHint();
+        return;
+      }
+
+      if (!isPaginated) return;
 
       if (hasNonEmptySelection() && !(Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3)) {
         return;
       }
+
+      const now = Date.now();
+      const dtMove = now - lastMoveTime;
+      if (dtMove > 0 && dtMove < 120) {
+        dragVelocity = (curX - lastMoveX) / dtMove;
+      }
+      lastMoveX = curX;
+      lastMoveTime = now;
 
       if (!dragAxisLocked) {
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
@@ -1096,25 +1226,21 @@
       const dir = dx < 0 ? 1 : -1;
       const targetPage = pageIndex + dir;
       if (!dragMode) {
-        dragAnimKind = currentCfg.pageTurnAnimation || "push";
+        dragAnimKind = effectiveAnim();
         dragOrigPage = pageIndex;
         dragTargetPage = targetPage;
         dragDir = dir;
         dragMode = "hscroll";
-        if (targetPage >= 0 && targetPage < pageTotal && dragAnimKind !== "none") {
+        if (targetPage >= 0 && targetPage < pageTotal && dragAnimKind === "push") {
           cancelOngoingAnimation();
-          turnDom = setupTurnOverlay(dragAnimKind, dir, dragOrigPage, dragTargetPage);
-          if ((dragAnimKind === "curl" || dragAnimKind === "slide") && dir > 0) {
-            pageIndex = dragTargetPage;
-            applyPageTransform(true);
-          }
+          turnDom = setupTurnOverlay(dragTargetPage);
         }
       }
 
       if (dragTargetPage < 0 || dragTargetPage >= pageTotal) {
-        if (dragAnimKind !== "none" && stageEl) {
-          const damped = Math.max(-42, Math.min(42, dx * 0.28));
-          stageEl.style.transform = "translate3d(" + damped.toFixed(1) + "px, 0, 0)";
+        if (dragAnimKind === "push" && stageEl) {
+          const damped = Math.tanh(dx / 120) * 38;
+          stageEl.style.transform = "translate3d(" + Math.round(damped) + "px, 0, 0)";
         }
         return;
       }
@@ -1127,22 +1253,26 @@
     }, { passive: true });
 
     document.addEventListener("touchend", (e) => {
-      if (!e.changedTouches || e.changedTouches.length !== 1) {
+      const touch = findTouchById(e.changedTouches, activeTouchId);
+      if (!touch) {
         abortDragAndRestore();
         return;
       }
-      const dx = e.changedTouches[0].clientX - touchStartX;
-      const dy = e.changedTouches[0].clientY - touchStartY;
+      const dx = touch.clientX - touchStartX;
+      const dy = touch.clientY - touchStartY;
       const dt = Date.now() - touchStartTime;
       const hadHDrag = dragMode === "hscroll";
       const curDom = turnDom;
-      const curAnim = dragAnimKind;
       const curOrig = dragOrigPage;
       const curTarget = dragTargetPage;
       const curDir = dragDir;
       const curProgress = dragProgress;
+      const curVel = dragVelocity;
       const hadSelAtStart = hadSelectionAtTouchStart;
+      const pullDir = scrollPullDir;
+      const pullAmt = scrollPullAmount;
       resetDragState();
+      hideScrollHint();
 
       if (hasNonEmptySelection()) {
         if (hadHDrag && curOrig >= 0) {
@@ -1162,33 +1292,55 @@
         }
       }
 
-      const paginated = currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl";
+      const isVertical = currentCfg && currentCfg.writingMode === "vertical-rl";
+      const paginated = currentCfg && currentCfg.readingFlow === "paginated" && !isVertical;
+
+      if (!paginated && !isVertical && pullDir !== 0) {
+        if (pullAmt >= 64) {
+          callNative("onChapterBoundary", pullDir);
+          return;
+        }
+      }
+
       if (paginated && (hadHDrag || (Math.abs(dx) > 32 && Math.abs(dx) > Math.abs(dy) * 1.15 && dt < 1200))) {
         const dir = hadHDrag ? curDir : (dx < 0 ? 1 : -1);
-        const committed = Math.abs(dx) > 36 || (dt < 260 && Math.abs(dx) > 16);
+        const directionalVel = dir > 0 ? -curVel : curVel;
+        const committed = hadHDrag
+          ? (curProgress > 0.22 || directionalVel > 0.35 || (dt < 360 && Math.abs(dx) > 24))
+          : (Math.abs(dx) > 36 || (dt < 260 && Math.abs(dx) > 16));
         const boundaryPage = hadHDrag ? curTarget : (pageIndex + dir);
 
         if (boundaryPage < 0 || boundaryPage >= pageTotal) {
-          clearTurnOverlay();
-          if (hadHDrag && curOrig >= 0) {
-            pageIndex = curOrig;
-            applyPageTransform(true);
-          }
           if (committed) {
+            clearTurnOverlay();
+            if (hadHDrag && curOrig >= 0) {
+              pageIndex = curOrig;
+              applyPageTransform(true);
+            }
             callNative("onChapterBoundary", dir);
+          } else if (stageEl) {
+            stageEl.style.transition = "transform 160ms ease-out";
+            stageEl.style.transform = "translate3d(0, 0, 0)";
+            setTimeout(() => {
+              if (!isPointerDown && stageEl) {
+                stageEl.style.transition = "";
+              }
+            }, 170);
           }
           return;
         }
 
         if (hadHDrag && curDom) {
           const domRef = curDom;
+          const remainingFrac = committed ? Math.max(0, 1 - curProgress) : curProgress;
+          const dur = Math.max(110, Math.min(250, Math.round(remainingFrac * 240)));
           if (committed) {
-            animateTurnTransition(curAnim, domRef, curDir, curProgress, 1, () => {
+            animateTurnTransition(domRef, curDir, curProgress, 1, dur, () => {
               pageIndex = curTarget;
               applyPageTransform(false);
             });
           } else {
-            animateTurnTransition(curAnim, domRef, curDir, curProgress, 0, () => {
+            animateTurnTransition(domRef, curDir, curProgress, 0, dur, () => {
               pageIndex = curOrig;
               applyPageTransform(true);
             });
@@ -1227,8 +1379,8 @@
             }
           }
         }
-        const nx = e.changedTouches[0].clientX / Math.max(1, window.innerWidth);
-        const ny = e.changedTouches[0].clientY / Math.max(1, window.innerHeight);
+        const nx = touch.clientX / Math.max(1, window.innerWidth);
+        const ny = touch.clientY / Math.max(1, window.innerHeight);
         callNative("onTap", nx, ny);
       }
     }, { passive: true });
@@ -1236,24 +1388,55 @@
     document.addEventListener("touchcancel", abortDragAndRestore, { passive: true });
     window.addEventListener("blur", abortDragAndRestore);
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) abortDragAndRestore();
+      if (document.hidden || !document.hidden) abortDragAndRestore();
     });
 
     document.addEventListener("click", (e) => {
       const link = e.target && e.target.closest ? e.target.closest("a[href]") : null;
       if (!link) return;
-      const rawHref = link.getAttribute("href") || "";
-      if (rawHref.startsWith("#")) {
+      const rawHref = (link.getAttribute("href") || "").trim();
+      const rect = normalizedRectOf(link);
+
+      if (link.classList.contains("reader-footnote-ref")) {
         e.preventDefault();
-        if (link.classList.contains("reader-footnote-ref") && link.dataset.readerFnBody) {
-          const label = (link.innerText || "").trim() || ("#" + (link.dataset.fnNum || ""));
-          callNative("onFootnoteTap", label, link.dataset.readerFnBody);
+        const label = (link.innerText || "").trim() || ("#" + (link.dataset.fnNum || ""));
+        if (link.dataset.readerFnBody) {
+          callNative("onFootnoteTap", label, link.dataset.readerFnBody, rect.cx, rect.top, rect.bottom);
           return;
         }
+        if (link.dataset.readerFnExternal === "1" && link.dataset.readerFnHref) {
+          const fnHref = link.dataset.readerFnHref;
+          const fragId = link.dataset.readerFnFrag || "";
+          fetch(fnHref)
+            .then((r) => (r.ok ? r.text() : ""))
+            .then((html) => {
+              if (!html) {
+                callNative("onInternalLink", rawHref);
+                return;
+              }
+              const doc = new DOMParser().parseFromString(html, "text/html");
+              let target = fragId ? doc.getElementById(fragId) : null;
+              if (!target && fragId) {
+                target = doc.querySelector("[name='" + CSS.escape(fragId) + "']");
+              }
+              const body = target ? cleanFootnoteText(target.textContent || "") : "";
+              if (body && body.length <= 2500) {
+                callNative("onFootnoteTap", label, body, rect.cx, rect.top, rect.bottom);
+              } else {
+                callNative("onInternalLink", rawHref);
+              }
+            })
+            .catch(() => callNative("onInternalLink", rawHref));
+          return;
+        }
+      }
+
+      if (rawHref.startsWith("#")) {
+        e.preventDefault();
         const fn = resolveFootnoteMatch(link);
-        if (fn) {
+        if (fn && fn.kind === "inline") {
           const label = (link.innerText || "").trim();
-          callNative("onFootnoteTap", label, fn.text);
+          callNative("onFootnoteTap", label, fn.text, rect.cx, rect.top, rect.bottom);
           return;
         }
         let id = rawHref.slice(1);
@@ -1435,6 +1618,14 @@
 
     highlightTtsText(snippet, autoFollow) {
       highlightTtsInternal(snippet, autoFollow, false);
+    },
+
+    recoverInputState() {
+      abortDragAndRestore();
+      if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
+        window.scrollTo(0, 0);
+        applyPageTransform(true);
+      }
     },
   };
 
