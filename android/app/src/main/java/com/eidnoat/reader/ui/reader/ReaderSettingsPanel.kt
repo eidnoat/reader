@@ -255,7 +255,11 @@ fun ViewSettingsEditor(
             }
         }
 
-        TabRow(selectedTabIndex = selectedTab, containerColor = containerColor) {
+        TabRow(
+            selectedTabIndex = selectedTab,
+            containerColor = containerColor,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
             tabs.forEachIndexed { idx, titleRes ->
                 val isSelected = selectedTab == idx
                 Tab(
@@ -265,7 +269,11 @@ fun ViewSettingsEditor(
                         Text(
                             text = stringResource(titleRes),
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) contentColor else contentColor.copy(alpha = 0.65f),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                            },
                         )
                     },
                 )
