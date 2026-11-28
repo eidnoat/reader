@@ -42,7 +42,9 @@ mkdir -p "$OUT_DIR"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-STAGED_APP="$WORK_DIR/Reader.app"
+PAYLOAD_ROOT="$WORK_DIR/payload_root"
+STAGED_APP="$PAYLOAD_ROOT/Reader.app"
+mkdir -p "$PAYLOAD_ROOT"
 ditto "$APP_PATH" "$STAGED_APP"
 
 # Ad-hoc sign embedded dylibs and app bundle so Apple Silicon runs cleanly without Gatekeeper quarantine issues on local/self-installed pkg.
@@ -50,7 +52,7 @@ codesign --force --sign - "$STAGED_APP/Contents/Frameworks/libpdfium.dylib"
 codesign --force --deep --sign - "$STAGED_APP"
 
 COMPONENT_PLIST="$WORK_DIR/component.plist"
-pkgbuild --analyze --root "$WORK_DIR" "$COMPONENT_PLIST" >/dev/null 2>&1 || true
+pkgbuild --analyze --root "$PAYLOAD_ROOT" "$COMPONENT_PLIST" >/dev/null 2>&1 || true
 python3 - "$COMPONENT_PLIST" <<'PY'
 import plistlib
 import sys
@@ -70,7 +72,7 @@ PY
 
 COMPONENT_PKG="$WORK_DIR/ReaderComponent.pkg"
 pkgbuild \
-  --component "$STAGED_APP" \
+  --root "$PAYLOAD_ROOT" \
   --component-plist "$COMPONENT_PLIST" \
   --install-location "/Applications" \
   --identifier "com.eidnoat.reader.macos" \
