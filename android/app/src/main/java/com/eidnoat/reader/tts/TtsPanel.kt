@@ -5,17 +5,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -41,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
@@ -95,6 +93,20 @@ fun TtsPanel(
         else voices.filter { voiceLocaleGroup(it.lang) == selectedGroup }
     }
 
+    val status = when {
+        st.error != null && !st.active -> stringResource(R.string.tts_error_fmt, st.error.orEmpty())
+        st.previewing -> stringResource(R.string.tts_previewing)
+        st.active && st.preparing -> stringResource(R.string.tts_synthesizing)
+        st.active -> stringResource(
+            R.string.tts_playing_fmt,
+            st.section + 1,
+            st.sentence + 1,
+            st.total.coerceAtLeast(1),
+            st.currentText,
+        )
+        else -> stringResource(R.string.tts_idle)
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -104,11 +116,10 @@ fun TtsPanel(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .fillMaxHeight(0.88f)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -123,94 +134,107 @@ fun TtsPanel(
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
             }
 
-            val status = when {
-                st.error != null && !st.active -> stringResource(R.string.tts_error_fmt, st.error.orEmpty())
-                st.previewing -> stringResource(R.string.tts_previewing)
-                st.active && st.preparing -> stringResource(R.string.tts_synthesizing)
-                st.active -> stringResource(R.string.tts_playing_fmt, st.section + 1, st.sentence + 1, st.total.coerceAtLeast(1), st.currentText)
-                else -> stringResource(R.string.tts_idle)
-            }
-            Text(status, style = MaterialTheme.typography.bodySmall, maxLines = 3)
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    TtsPlayer.saveSettings(ctx, settings)
-                    onStartFromCurrentPage(settings)
-                }) {
-                    Text(stringResource(if (st.active) R.string.tts_restart_section else R.string.tts_start))
-                }
-                if (st.active) {
-                    OutlinedButton(onClick = TtsPlayer::togglePause) {
-                        Text(stringResource(if (st.playing) R.string.tts_pause else R.string.tts_resume))
-                    }
-                    OutlinedButton(onClick = { TtsPlayer.stop(ctx) }) {
-                        Text(stringResource(R.string.tts_stop))
-                    }
-                }
-            }
-            if (st.active) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = TtsPlayer::prevSentence) { Text(stringResource(R.string.tts_prev_sentence)) }
-                    TextButton(onClick = TtsPlayer::nextSentence) { Text(stringResource(R.string.tts_next_sentence)) }
-                }
-            }
-
-            HorizontalDivider()
-            val rateDisplay = ((settings.rate * 100.0).roundToInt() / 100.0).toString()
-            Text(stringResource(R.string.tts_rate_fmt, rateDisplay), style = MaterialTheme.typography.labelLarge)
-            Slider(
-                value = settings.rate.toFloat(),
-                onValueChange = { v ->
-                    val stepped = ((v * 20).roundToInt() / 20.0)
-                    settings = settings.copy(rate = clampTtsRate(stepped))
-                    TtsPlayer.setPlaybackSpeed(ctx, settings.rate)
-                },
-                valueRange = MIN_TTS_RATE.toFloat()..MAX_TTS_RATE.toFloat(),
-                onValueChangeFinished = { TtsPlayer.saveSettings(ctx, settings) },
-            )
-
-            Text(stringResource(R.string.tts_sleep_timer), style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SLEEP_TIMER_OPTIONS.forEach { (key, _) ->
-                    val base = sleepTimerLabel(key)
-                    val chipLabel = if (key == st.sleepMode && st.sleepRemainingMs != null) {
-                        "$base (${formatRemainingTimer(st.sleepRemainingMs ?: 0L)})"
-                    } else {
-                        base
-                    }
-                    FilterChip(
-                        selected = st.sleepMode == key,
-                        onClick = { TtsPlayer.setSleepTimer(key) },
-                        label = { Text(chipLabel) },
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(stringResource(R.string.tts_voices), style = MaterialTheme.typography.labelLarge)
-                TextButton(
-                    enabled = !st.active && !st.previewing,
-                    onClick = { TtsPlayer.previewVoice(ctx, settings.voiceId, settings.lang) },
-                ) {
-                    Text(stringResource(if (st.previewing) R.string.tts_previewing_btn else R.string.tts_preview_btn))
-                }
-            }
+                item(key = "controls") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.bodySmall,
+                            minLines = 3,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
 
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                VOICE_GROUP_KEYS.forEach { (key, labelRes) ->
-                    FilterChip(
-                        selected = selectedGroup == key,
-                        onClick = { selectedGroup = key },
-                        label = { Text(stringResource(labelRes)) },
-                    )
-                }
-            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                TtsPlayer.saveSettings(ctx, settings)
+                                onStartFromCurrentPage(settings)
+                            }) {
+                                Text(stringResource(if (st.active) R.string.tts_restart_section else R.string.tts_start))
+                            }
+                            if (st.active) {
+                                OutlinedButton(onClick = TtsPlayer::togglePause) {
+                                    Text(stringResource(if (st.playing) R.string.tts_pause else R.string.tts_resume))
+                                }
+                                OutlinedButton(onClick = { TtsPlayer.stop(ctx) }) {
+                                    Text(stringResource(R.string.tts_stop))
+                                }
+                            }
+                        }
+                        if (st.active) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = TtsPlayer::prevSentence) {
+                                    Text(stringResource(R.string.tts_prev_sentence))
+                                }
+                                TextButton(onClick = TtsPlayer::nextSentence) {
+                                    Text(stringResource(R.string.tts_next_sentence))
+                                }
+                            }
+                        }
 
-            LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
+                        HorizontalDivider()
+                        val rateDisplay = ((settings.rate * 100.0).roundToInt() / 100.0).toString()
+                        Text(stringResource(R.string.tts_rate_fmt, rateDisplay), style = MaterialTheme.typography.labelLarge)
+                        Slider(
+                            value = settings.rate.toFloat(),
+                            onValueChange = { v ->
+                                val stepped = ((v * 20).roundToInt() / 20.0)
+                                settings = settings.copy(rate = clampTtsRate(stepped))
+                                TtsPlayer.setPlaybackSpeed(ctx, settings.rate)
+                            },
+                            valueRange = MIN_TTS_RATE.toFloat()..MAX_TTS_RATE.toFloat(),
+                            onValueChangeFinished = { TtsPlayer.saveSettings(ctx, settings) },
+                        )
+
+                        Text(stringResource(R.string.tts_sleep_timer), style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SLEEP_TIMER_OPTIONS.forEach { (key, _) ->
+                                val base = sleepTimerLabel(key)
+                                val chipLabel = if (key == st.sleepMode && st.sleepRemainingMs != null) {
+                                    "$base (${formatRemainingTimer(st.sleepRemainingMs ?: 0L)})"
+                                } else {
+                                    base
+                                }
+                                FilterChip(
+                                    selected = st.sleepMode == key,
+                                    onClick = { TtsPlayer.setSleepTimer(key) },
+                                    label = { Text(chipLabel) },
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(stringResource(R.string.tts_voices), style = MaterialTheme.typography.labelLarge)
+                            TextButton(
+                                enabled = !st.active && !st.previewing,
+                                onClick = { TtsPlayer.previewVoice(ctx, settings.voiceId, settings.lang) },
+                            ) {
+                                Text(stringResource(if (st.previewing) R.string.tts_previewing_btn else R.string.tts_preview_btn))
+                            }
+                        }
+
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            VOICE_GROUP_KEYS.forEach { (key, labelRes) ->
+                                FilterChip(
+                                    selected = selectedGroup == key,
+                                    onClick = { selectedGroup = key },
+                                    label = { Text(stringResource(labelRes)) },
+                                )
+                            }
+                        }
+                    }
+                }
+
                 items(filteredVoices, key = { it.id }) { v ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

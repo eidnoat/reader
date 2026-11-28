@@ -62,13 +62,6 @@ import com.eidnoat.reader.R
 import uniffi.reader_ffi.BookSummaryDto
 import uniffi.reader_ffi.TocItemDto
 
-private val STATUS_OPTION_KEYS = listOf(
-    "unread" to R.string.status_unread,
-    "reading" to R.string.status_reading,
-    "finished" to R.string.status_finished,
-    "abandoned" to R.string.status_abandoned,
-)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditBookMetaDialog(
@@ -76,12 +69,11 @@ fun EditBookMetaDialog(
     existingGroups: List<String>,
     onPickCover: (Uri) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (title: String, author: String, groupName: String?, status: String) -> Unit,
+    onSave: (title: String, author: String, groupName: String?) -> Unit,
 ) {
     var title by remember(book.bookId) { mutableStateOf(book.title) }
     var author by remember(book.bookId) { mutableStateOf(book.author) }
     var group by remember(book.bookId) { mutableStateOf(book.groupName.orEmpty()) }
-    var status by remember(book.bookId) { mutableStateOf(book.readingStatus) }
 
     val coverPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
@@ -138,22 +130,12 @@ fun EditBookMetaDialog(
                         }
                     }
                 }
-                Text(stringResource(R.string.edit_book_status_label), style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    STATUS_OPTION_KEYS.forEach { (key, labelRes) ->
-                        FilterChip(
-                            selected = status == key,
-                            onClick = { status = key },
-                            label = { Text(stringResource(labelRes)) },
-                        )
-                    }
-                }
             }
         },
         confirmButton = {
             Button(
                 enabled = title.trim().isNotEmpty(),
-                onClick = { onSave(title, author, group, status) },
+                onClick = { onSave(title, author, group) },
             ) {
                 Text(stringResource(R.string.action_save))
             }
@@ -400,8 +382,7 @@ private fun BookDetailContent(
                 )
                 Text(
                     text = stringResource(
-                        R.string.book_status_progress_fmt,
-                        localizedReadingStatus(book.readingStatus),
+                        R.string.book_progress_only_fmt,
                         (book.progressFraction * 100).toInt(),
                     ),
                     style = MaterialTheme.typography.bodySmall,

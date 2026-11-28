@@ -443,6 +443,15 @@ pub fn index_txt_file_with_encoding(
     })
 }
 
+pub fn decode_txt_slice(raw: &[u8], encoding_name: &str) -> String {
+    let encoding = Encoding::for_label(encoding_name.as_bytes()).unwrap_or(UTF_8);
+    let (decoded, _) = encoding.decode_without_bom_handling(raw);
+    decoded
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+}
+
 pub fn read_txt_chapter_plain(
     path: &Path,
     encoding_name: &str,
@@ -455,12 +464,7 @@ pub fn read_txt_chapter_plain(
     if byte_len > 0 {
         file.read_exact(&mut raw)?;
     }
-    let encoding = Encoding::for_label(encoding_name.as_bytes()).unwrap_or(UTF_8);
-    let (decoded, _) = encoding.decode_without_bom_handling(&raw);
-    Ok(decoded
-        .trim_start_matches('\u{feff}')
-        .replace("\r\n", "\n")
-        .replace('\r', "\n"))
+    Ok(decode_txt_slice(&raw, encoding_name))
 }
 
 pub fn render_txt_chapter_xhtml(title: &str, plain: &str) -> String {

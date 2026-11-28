@@ -690,6 +690,29 @@ pub fn extract_epub_spine_plain_text(path: &Path, spine_index: u32) -> ReaderRes
     Ok(xhtml_to_plain_text(&xhtml))
 }
 
+pub fn visit_epub_spine_texts<F>(
+    path: &Path,
+    skip_indices: &std::collections::BTreeMap<u32, String>,
+    mut on_section: F,
+) -> ReaderResult<()>
+where
+    F: FnMut(u32, String) -> bool,
+{
+    let (mut archive, _, opf) = read_spine_and_opf(path)?;
+    let spine = build_spine(&opf);
+    for item in &spine {
+        if skip_indices.contains_key(&item.index) {
+            continue;
+        }
+        if let Ok(xhtml) = read_zip_text(&mut archive, &item.href) {
+            if !on_section(item.index, xhtml_to_plain_text(&xhtml)) {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn epub_spine_section_weights(path: &Path) -> ReaderResult<Vec<u64>> {
     let (mut archive, _, opf) = read_spine_and_opf(path)?;
     let spine = build_spine(&opf);

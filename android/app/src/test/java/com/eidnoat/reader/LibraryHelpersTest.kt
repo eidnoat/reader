@@ -2,7 +2,6 @@ package com.eidnoat.reader
 
 import com.eidnoat.reader.ui.library.coverPaletteIndex
 import com.eidnoat.reader.ui.library.formatFileSize
-import com.eidnoat.reader.ui.library.readingStatusLabel
 import com.eidnoat.reader.ui.library.sanitizeImportFileName
 import com.eidnoat.reader.ui.library.stripHtmlTagsForPreview
 import org.junit.Assert.assertEquals
@@ -40,12 +39,10 @@ class LibraryHelpersTest {
     }
 
     @Test
-    fun formatFileSizeAndStatusLabelsMatchExpected() {
+    fun formatFileSizeMatchesExpected() {
         assertEquals("512 B", formatFileSize(512))
         assertEquals("2.0 KB", formatFileSize(2048))
         assertEquals("1.5 MB", formatFileSize(1572864))
-        assertEquals("在读", readingStatusLabel("reading"))
-        assertEquals("未读", readingStatusLabel("unknown"))
     }
 
     @Test

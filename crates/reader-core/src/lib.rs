@@ -2,15 +2,15 @@ use reader_formats::convert_xhtml_chinese;
 use reader_formats::detect_format;
 use reader_formats::epub::{
     epub_spine_section_weights, extract_epub_spine_plain_text, infer_mime_type, inspect_epub,
-    read_epub_resource,
+    read_epub_resource, visit_epub_spine_texts,
 };
 use reader_formats::pdf::{
     extract_pdf_page_text, inspect_pdf, is_valid_pdf_header, render_pdf_page,
     set_pdfium_search_dir, PdfPageTextData, PdfRenderedPage,
 };
 use reader_formats::txt::{
-    index_txt_file, index_txt_file_with_encoding, is_valid_encoding_label, read_txt_chapter_plain,
-    render_txt_chapter_xhtml,
+    decode_txt_slice, index_txt_file, index_txt_file_with_encoding, is_valid_encoding_label,
+    read_txt_chapter_plain, render_txt_chapter_xhtml,
 };
 use reader_model::{
     compute_file_book_id, compute_file_sha256, AssetKind, Book, BookFormat, BookNote, BookProgress,
@@ -20,6 +20,8 @@ use reader_model::{
 use reader_storage::Storage;
 pub use reader_storage::{LibraryQuery, LibrarySort};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Once, OnceLock};
 
@@ -40,9 +42,11 @@ fn tts_runtime() -> ReaderResult<&'static tokio::runtime::Runtime> {
         .get()
         .ok_or_else(|| ReaderError::Tts("failed to initialize TTS runtime".to_string()))
 }
-const MAX_TXT_FTS_CHAPTERS: usize = 500;
-const MAX_EPUB_FTS_SPINES: usize = 300;
-const MAX_PDF_FTS_PAGES: u32 = 100;
+const MAX_TXT_FTS_CHAPTERS: usize = 5000;
+const MAX_EPUB_FTS_SPINES: usize = 2000;
+const MAX_PDF_FTS_PAGES: u32 = 500;
+const MAX_SEARCH_HITS: usize = 150;
+const MAX_SEARCH_HITS_PER_SECTION: usize = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -663,7 +667,169 @@ impl AppCore {
     }
 
     pub fn search_book(&self, book_id: &str, query: &str) -> ReaderResult<Vec<SearchHit>> {
-        self.storage.search_book_fts(book_id, query)
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let needle_lower = trimmed.to_lowercase();
+        let case_invariant = needle_lower == trimmed
+            && !trimmed
+                .chars()
+                .any(|c| c.to_uppercase().ne(c.to_lowercase()));
+        let needle_chars: Vec<char> = needle_lower.chars().collect();
+        if needle_chars.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut hits = Vec::new();
+        let Ok((book, path)) = self.require_local_book(book_id) else {
+            let cached = self.storage.list_book_fts_sections(book_id)?;
+            for (sec_idx, plain) in cached {
+                collect_section_matches(
+                    sec_idx,
+                    &plain,
+                    trimmed,
+                    &needle_lower,
+                    case_invariant,
+                    &needle_chars,
+                    &mut hits,
+                );
+                if hits.len() >= MAX_SEARCH_HITS {
+                    break;
+                }
+            }
+            return Ok(hits);
+        };
+
+        match book.format {
+            BookFormat::Txt => {
+                let mut chapters = self.storage.list_txt_chapters(book_id)?;
+                let encoding = if chapters.is_empty() {
+                    let indexed = index_txt_file(&path, &book.original_filename, None)?;
+                    self.storage.save_txt_index(
+                        book_id,
+                        &indexed.encoding,
+                        None,
+                        &indexed.chapters,
+                    )?;
+                    chapters = indexed.chapters;
+                    indexed.encoding
+                } else {
+                    self.storage
+                        .get_txt_meta(book_id)?
+                        .map(|(enc, _)| enc)
+                        .unwrap_or_else(|| "UTF-8".to_string())
+                };
+                let mut file = std::fs::File::open(&path)?;
+                let mut raw = Vec::new();
+                for ch in &chapters {
+                    if hits.len() >= MAX_SEARCH_HITS {
+                        break;
+                    }
+                    let byte_len = ch.end_byte.saturating_sub(ch.start_byte) as usize;
+                    if byte_len == 0 {
+                        continue;
+                    }
+                    raw.resize(byte_len, 0);
+                    file.seek(SeekFrom::Start(ch.start_byte))?;
+                    file.read_exact(&mut raw)?;
+                    let plain = decode_txt_slice(&raw, &encoding);
+                    collect_section_matches(
+                        ch.chapter_index,
+                        &plain,
+                        trimmed,
+                        &needle_lower,
+                        case_invariant,
+                        &needle_chars,
+                        &mut hits,
+                    );
+                }
+            }
+            BookFormat::Epub => {
+                let cached: BTreeMap<u32, String> = self
+                    .storage
+                    .list_book_fts_sections(book_id)?
+                    .into_iter()
+                    .collect();
+                for (&sec_idx, plain) in &cached {
+                    collect_section_matches(
+                        sec_idx,
+                        plain,
+                        trimmed,
+                        &needle_lower,
+                        case_invariant,
+                        &needle_chars,
+                        &mut hits,
+                    );
+                    if hits.len() >= MAX_SEARCH_HITS {
+                        break;
+                    }
+                }
+                let expected_spines = book.page_count.unwrap_or(0) as usize;
+                if hits.len() < MAX_SEARCH_HITS
+                    && (cached.is_empty() || expected_spines == 0 || cached.len() < expected_spines)
+                {
+                    let _ = visit_epub_spine_texts(&path, &cached, |sec_idx, plain| {
+                        collect_section_matches(
+                            sec_idx,
+                            &plain,
+                            trimmed,
+                            &needle_lower,
+                            case_invariant,
+                            &needle_chars,
+                            &mut hits,
+                        );
+                        hits.len() < MAX_SEARCH_HITS
+                    });
+                    hits.sort_by_key(|h| (h.section_index, h.match_offset));
+                }
+            }
+            BookFormat::Pdf => {
+                let cached: BTreeMap<u32, String> = self
+                    .storage
+                    .list_book_fts_sections(book_id)?
+                    .into_iter()
+                    .collect();
+                for (&page_idx, plain) in &cached {
+                    collect_section_matches(
+                        page_idx,
+                        plain,
+                        trimmed,
+                        &needle_lower,
+                        case_invariant,
+                        &needle_chars,
+                        &mut hits,
+                    );
+                    if hits.len() >= MAX_SEARCH_HITS {
+                        break;
+                    }
+                }
+                let total_pages = book.page_count.unwrap_or(0).min(MAX_PDF_FTS_PAGES);
+                if hits.len() < MAX_SEARCH_HITS {
+                    for page_idx in 0..total_pages {
+                        if cached.contains_key(&page_idx) {
+                            continue;
+                        }
+                        if let Ok(text_data) = extract_pdf_page_text(&path, page_idx) {
+                            collect_section_matches(
+                                page_idx,
+                                &text_data.full_text,
+                                trimmed,
+                                &needle_lower,
+                                case_invariant,
+                                &needle_chars,
+                                &mut hits,
+                            );
+                            if hits.len() >= MAX_SEARCH_HITS {
+                                break;
+                            }
+                        }
+                    }
+                    hits.sort_by_key(|h| (h.section_index, h.match_offset));
+                }
+            }
+        }
+        Ok(hits)
     }
 
     pub fn get_effective_view_settings(
@@ -1078,6 +1244,100 @@ impl AppCore {
         let res = self.import_book(&tmp, filename);
         let _ = std::fs::remove_file(&tmp);
         res
+    }
+}
+
+fn build_clean_search_snippet(chars: &[char], match_start: usize, match_end: usize) -> String {
+    let win_start = match_start.saturating_sub(24);
+    let win_end = (match_end + 48).min(chars.len());
+    let mut body = String::with_capacity((win_end - win_start) * 3);
+    let mut prev_ws = true;
+    for &ch in &chars[win_start..win_end] {
+        if ch.is_whitespace() {
+            if !prev_ws {
+                body.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            body.push(ch);
+            prev_ws = false;
+        }
+    }
+    let trimmed = body.trim();
+    let mut out = String::with_capacity(trimmed.len() + 6);
+    if win_start > 0 {
+        out.push('…');
+    }
+    out.push_str(trimmed);
+    if win_end < chars.len() {
+        out.push('…');
+    }
+    out
+}
+
+fn collect_section_matches(
+    section_index: u32,
+    text: &str,
+    query_trimmed: &str,
+    needle_lower: &str,
+    case_invariant: bool,
+    needle_chars: &[char],
+    out: &mut Vec<SearchHit>,
+) {
+    if out.len() >= MAX_SEARCH_HITS || text.is_empty() || needle_chars.is_empty() {
+        return;
+    }
+    if case_invariant {
+        if !text.contains(query_trimmed) {
+            return;
+        }
+    } else if !text.to_lowercase().contains(needle_lower) {
+        return;
+    }
+
+    let chars: Vec<char> = text.chars().collect();
+    let (haystack, folded_to_orig): (Vec<char>, Option<Vec<usize>>) = if case_invariant {
+        (chars.clone(), None)
+    } else {
+        let mut folded = Vec::with_capacity(chars.len());
+        let mut map = Vec::with_capacity(chars.len());
+        for (orig_idx, &ch) in chars.iter().enumerate() {
+            for lc in ch.to_lowercase() {
+                folded.push(lc);
+                map.push(orig_idx);
+            }
+        }
+        (folded, Some(map))
+    };
+
+    let n_len = needle_chars.len();
+    if haystack.len() < n_len {
+        return;
+    }
+
+    let mut pos = 0usize;
+    let mut section_hits = 0usize;
+    while pos + n_len <= haystack.len()
+        && section_hits < MAX_SEARCH_HITS_PER_SECTION
+        && out.len() < MAX_SEARCH_HITS
+    {
+        if haystack[pos..pos + n_len] == *needle_chars {
+            let orig_start = folded_to_orig.as_ref().map_or(pos, |m| m[pos]);
+            let orig_end = folded_to_orig
+                .as_ref()
+                .map_or(pos + n_len, |m| m[pos + n_len - 1] + 1)
+                .min(chars.len());
+            let snippet = build_clean_search_snippet(&chars, orig_start, orig_end);
+            out.push(SearchHit {
+                section_index,
+                snippet,
+                match_offset: orig_start as u32,
+            });
+            section_hits += 1;
+            pos += n_len.max(1);
+        } else {
+            pos += 1;
+        }
     }
 }
 
@@ -1507,6 +1767,78 @@ mod tests {
         assert_eq!(
             reader_sync::list_pending_cloud_state_resets(&core.storage).unwrap(),
             vec![reimported.book_id.clone()]
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn search_book_supports_single_cjk_char_cjk_substrings_and_case_insensitive_ascii() {
+        let root = test_root("search_cjk_substring");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+
+        let txt_src = root.join("search_sample.txt");
+        let mut txt_body = String::from("第一章 起风\n清晨薄雾。\n");
+        for i in 2..=600 {
+            if i == 550 {
+                txt_body.push_str(&format!(
+                    "第{i}章 深山\n许芝觉得自己快被烤化了，许公子也无可奈何。\n"
+                ));
+            } else {
+                txt_body.push_str(&format!("第{i}章 过客\n山风吹过松林。\n"));
+            }
+        }
+        std::fs::write(&txt_src, txt_body).unwrap();
+        let txt_book = core.import_book(&txt_src, "search_sample.txt").unwrap();
+
+        let single_hits = core.search_book(&txt_book.book_id, "许").unwrap();
+        assert_eq!(single_hits.len(), 2);
+        assert_eq!(single_hits[0].section_index, 549);
+        assert_eq!(single_hits[1].section_index, 549);
+        assert!(single_hits[1].match_offset > single_hits[0].match_offset);
+        assert!(!single_hits[0].snippet.contains('['));
+
+        let pair_hits = core.search_book(&txt_book.book_id, "许芝").unwrap();
+        assert_eq!(pair_hits.len(), 1);
+        assert_eq!(pair_hits[0].section_index, 549);
+        assert!(pair_hits[0].snippet.contains("许芝"));
+
+        let epub_src = root.join("cjk_search.epub");
+        {
+            let f = std::fs::File::create(&epub_src).unwrap();
+            let mut zip = ZipWriter::new(f);
+            let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let deflated =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zip.start_file("mimetype", stored).unwrap();
+            zip.write_all(b"application/epub+zip").unwrap();
+            zip.start_file("META-INF/container.xml", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            )
+            .unwrap();
+            zip.start_file("content.opf", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Search EPUB</dc:title><dc:creator>Ada</dc:creator></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#,
+            )
+            .unwrap();
+            zip.start_file("ch1.xhtml", deflated).unwrap();
+            zip.write_all(
+                "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>许芝觉得Coffee香气四溢。</p></body></html>"
+                    .as_bytes(),
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        let epub_book = core.import_book(&epub_src, "cjk_search.epub").unwrap();
+        assert_eq!(core.search_book(&epub_book.book_id, "许").unwrap().len(), 1);
+        assert_eq!(
+            core.search_book(&epub_book.book_id, "COFFEE")
+                .unwrap()
+                .len(),
+            1
         );
 
         let _ = std::fs::remove_dir_all(&root);

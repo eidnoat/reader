@@ -21,6 +21,7 @@ class TtsPlaybackService : MediaSessionService() {
                     .build(),
                 true,
             )
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setHandleAudioBecomingNoisy(true)
             .build()
         session = MediaSession.Builder(this, player).build()

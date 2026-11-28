@@ -694,6 +694,23 @@ impl Storage {
         Ok(out)
     }
 
+    pub fn list_book_fts_sections(&self, book_id: &str) -> ReaderResult<Vec<(u32, String)>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT section_index, content FROM book_fts WHERE book_id = ?1 ORDER BY section_index ASC",
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![book_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
     pub fn get_sync_kv(&self, key: &str) -> ReaderResult<Option<String>> {
         let conn = self.lock()?;
         conn.query_row(

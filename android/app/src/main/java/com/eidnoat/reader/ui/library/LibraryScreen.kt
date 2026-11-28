@@ -3,6 +3,7 @@ package com.eidnoat.reader.ui.library
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,19 +13,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -39,8 +44,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -75,12 +80,6 @@ private val SORT_OPTIONS = listOf(
     "created_desc" to R.string.sort_created_desc,
     "title_asc" to R.string.sort_title_asc,
     "author_asc" to R.string.sort_author_asc,
-)
-
-private val STATUS_FILTER_OPTIONS = listOf(
-    "reading" to R.string.status_reading,
-    "unread" to R.string.status_unread,
-    "finished" to R.string.status_finished,
 )
 
 private val IMPORT_MIME_TYPES = arrayOf(
@@ -137,7 +136,11 @@ fun LibraryScreen(
     val horizontalPad = if (layoutClass.isTabletLike()) 24.dp else 14.dp
     val topPad = if (layoutClass.isTabletLike()) 12.dp else 8.dp
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -162,9 +165,12 @@ fun LibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.nav_library),
+                            text = state.groupFilter ?: stringResource(R.string.nav_library),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 180.dp),
                         )
                         Spacer(Modifier.width(4.dp))
                         LibrarySearchField(
@@ -176,7 +182,10 @@ fun LibraryScreen(
                             isSyncing = state.isSyncing,
                             isGridView = state.isGridView,
                             sortMode = state.sortMode,
+                            groups = state.groups,
+                            selectedGroup = state.groupFilter,
                             onSync = { viewModel.syncWebDav(context) },
+                            onGroupSelected = viewModel::onGroupFilterSelected,
                             onSortSelected = viewModel::onSortModeChanged,
                             onToggleViewMode = viewModel::toggleViewMode,
                         )
@@ -187,16 +196,21 @@ fun LibraryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = stringResource(R.string.nav_library),
+                            text = state.groupFilter ?: stringResource(R.string.nav_library),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
                         LibraryToolbarActions(
                             isSyncing = state.isSyncing,
                             isGridView = state.isGridView,
                             sortMode = state.sortMode,
+                            groups = state.groups,
+                            selectedGroup = state.groupFilter,
                             onSync = { viewModel.syncWebDav(context) },
+                            onGroupSelected = viewModel::onGroupFilterSelected,
                             onSortSelected = viewModel::onSortModeChanged,
                             onToggleViewMode = viewModel::toggleViewMode,
                         )
@@ -209,52 +223,11 @@ fun LibraryScreen(
                     )
                 }
 
-                Spacer(Modifier.height(8.dp))
-
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    item {
-                        FilterChip(
-                            selected = state.statusFilter == null && state.groupFilter == null,
-                            onClick = {
-                                viewModel.onStatusFilterSelected(null)
-                                viewModel.onGroupFilterSelected(null)
-                            },
-                            label = { Text(stringResource(R.string.filter_all)) },
-                        )
-                    }
-                    items(STATUS_FILTER_OPTIONS) { (key, labelRes) ->
-                        FilterChip(
-                            selected = state.statusFilter == key,
-                            onClick = {
-                                viewModel.onStatusFilterSelected(
-                                    if (state.statusFilter == key) null else key,
-                                )
-                            },
-                            label = { Text(stringResource(labelRes)) },
-                        )
-                    }
-                    items(state.groups) { grp ->
-                        FilterChip(
-                            selected = state.groupFilter == grp,
-                            onClick = {
-                                viewModel.onGroupFilterSelected(
-                                    if (state.groupFilter == grp) null else grp,
-                                )
-                            },
-                            label = { Text(grp) },
-                        )
-                    }
-                }
-
                 Spacer(Modifier.height(10.dp))
 
                 if (state.books.isEmpty() && !state.isLoading) {
                     EmptyLibraryState(
                         hasActiveFilter = state.searchQuery.isNotBlank() ||
-                            state.statusFilter != null ||
                             state.groupFilter != null,
                         onImportClick = { importLauncher.launch(IMPORT_MIME_TYPES) },
                     )
@@ -333,8 +306,8 @@ fun LibraryScreen(
             existingGroups = state.groups,
             onPickCover = { uri -> viewModel.updateCover(context, book.bookId, uri) },
             onDismiss = viewModel::dismissEditBook,
-            onSave = { title, author, group, status ->
-                viewModel.saveBookMetadata(book.bookId, title, author, group, status)
+            onSave = { title, author, group ->
+                viewModel.saveBookMetadata(book.bookId, title, author, group)
             },
         )
     }
@@ -401,10 +374,14 @@ private fun LibraryToolbarActions(
     isSyncing: Boolean,
     isGridView: Boolean,
     sortMode: String,
+    groups: List<String>,
+    selectedGroup: String?,
     onSync: () -> Unit,
+    onGroupSelected: (String?) -> Unit,
     onSortSelected: (String) -> Unit,
     onToggleViewMode: () -> Unit,
 ) {
+    var groupMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -415,6 +392,78 @@ private fun LibraryToolbarActions(
             onClick = onSync,
         ) {
             Icon(Icons.Outlined.Sync, contentDescription = stringResource(R.string.library_quick_sync))
+        }
+
+        Box {
+            val hasGroupFilter = selectedGroup != null
+            IconButton(
+                onClick = { groupMenuExpanded = true },
+                modifier = if (hasGroupFilter) {
+                    Modifier.background(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = CircleShape,
+                    )
+                } else {
+                    Modifier
+                },
+            ) {
+                Icon(
+                    imageVector = if (hasGroupFilter) Icons.Filled.Folder else Icons.Outlined.FolderOpen,
+                    contentDescription = stringResource(R.string.library_shelf_filter_desc),
+                    tint = if (hasGroupFilter) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            DropdownMenu(
+                expanded = groupMenuExpanded,
+                onDismissRequest = { groupMenuExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.filter_all),
+                            fontWeight = if (selectedGroup == null) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    },
+                    trailingIcon = if (selectedGroup == null) {
+                        { Icon(Icons.Outlined.Check, contentDescription = null) }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        groupMenuExpanded = false
+                        onGroupSelected(null)
+                    },
+                )
+                if (groups.isNotEmpty()) {
+                    HorizontalDivider()
+                    groups.forEach { grp ->
+                        val isSelected = selectedGroup == grp
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = grp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            trailingIcon = if (isSelected) {
+                                { Icon(Icons.Outlined.Check, contentDescription = null) }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                groupMenuExpanded = false
+                                onGroupSelected(grp)
+                            },
+                        )
+                    }
+                }
+            }
         }
 
         Box {
@@ -531,7 +580,7 @@ private fun BookListItem(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${book.author} · ${localizedReadingStatus(book.readingStatus)}",
+                    text = book.author,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

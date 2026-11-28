@@ -52,7 +52,9 @@ import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -131,6 +133,7 @@ fun ReaderScreen(
     val ttsState by TtsPlayer.state.collectAsState()
     val context = LocalContext.current
     var showTts by remember { mutableStateOf(false) }
+    var showTtsExitConfirm by remember { mutableStateOf(false) }
     val view = LocalView.current
     val isSystemDark = isSystemInDarkTheme()
     val isLandscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
@@ -412,8 +415,19 @@ fun ReaderScreen(
         onDispose { onRegisterVolumeKeyHandler { false } }
     }
 
+    val requestExitReader = {
+        val liveTts = TtsPlayer.state.value
+        if (liveTts.active && liveTts.bookId == book.bookId) {
+            showTtsExitConfirm = true
+        } else {
+            viewModel.flushProgress()
+            onBack()
+        }
+    }
+
     BackHandler {
         when {
+            showTtsExitConfirm -> showTtsExitConfirm = false
             state.fullscreenImageUrl != null -> viewModel.dismissFullscreenImage()
             state.footnotePopup != null -> viewModel.dismissFootnote()
             state.pendingNoteEdit != null -> viewModel.dismissNoteEditor()
@@ -423,10 +437,7 @@ fun ReaderScreen(
             state.showSearch -> viewModel.setShowSearch(false)
             state.showNotes -> viewModel.setShowNotes(false)
             state.showHud -> viewModel.hideHud()
-            else -> {
-                viewModel.flushProgress()
-                onBack()
-            }
+            else -> requestExitReader()
         }
     }
 
@@ -781,10 +792,7 @@ fun ReaderScreen(
                         barBgColor = barBgColor,
                         barFgColor = fgColor,
                         accentColor = accentColor,
-                        onBack = {
-                            viewModel.flushProgress()
-                            onBack()
-                        },
+                        onBack = requestExitReader,
                         onDismissHud = viewModel::hideHud,
                         onToggleBookmark = viewModel::toggleBookmark,
                         onOpenSearch = { viewModel.setShowSearch(true) },
@@ -1012,6 +1020,31 @@ fun ReaderScreen(
                     viewModel.dismissPdfExtractedText()
                 },
                 onDismiss = viewModel::dismissPdfExtractedText,
+            )
+        }
+
+        if (showTtsExitConfirm) {
+            AlertDialog(
+                onDismissRequest = { showTtsExitConfirm = false },
+                title = { Text(stringResource(R.string.tts_exit_confirm_title)) },
+                text = { Text(stringResource(R.string.tts_exit_confirm_body)) },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showTtsExitConfirm = false
+                            TtsPlayer.stop(context)
+                            viewModel.flushProgress()
+                            onBack()
+                        },
+                    ) {
+                        Text(stringResource(R.string.tts_exit_confirm_action))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showTtsExitConfirm = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                },
             )
         }
     }

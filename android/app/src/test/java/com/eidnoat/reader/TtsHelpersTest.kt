@@ -2,9 +2,12 @@ package com.eidnoat.reader
 
 import com.eidnoat.reader.tts.MAX_TTS_RATE
 import com.eidnoat.reader.tts.MIN_TTS_RATE
+import com.eidnoat.reader.tts.TtsPlaylistEntry
 import com.eidnoat.reader.tts.clampTtsRate
+import com.eidnoat.reader.tts.encodeTtsMediaId
 import com.eidnoat.reader.tts.findStartingSentenceIndex
 import com.eidnoat.reader.tts.formatRemainingTimer
+import com.eidnoat.reader.tts.parseTtsMediaId
 import com.eidnoat.reader.tts.previewSampleText
 import com.eidnoat.reader.tts.sleepDurationMs
 import com.eidnoat.reader.tts.voiceLocaleGroup
@@ -53,5 +56,19 @@ class TtsHelpersTest {
         assertEquals(1, findStartingSentenceIndex(sentences, "坐镇 关中 平原 最西边 的 凤翔"))
         assertEquals(2, findStartingSentenceIndex(sentences, "随后以山西为根基"))
         assertEquals(0, findStartingSentenceIndex(sentences, "完全不匹配的片段"))
+    }
+
+    @Test
+    fun encodesAndParsesPlaylistMediaIdsSafely() {
+        val id = encodeTtsMediaId(sectionIndex = 12, sentenceIndex = 4, sentenceTotal = 35)
+        assertEquals("12:4:35", id)
+        assertEquals(TtsPlaylistEntry(12, 4, 35), parseTtsMediaId(id))
+        assertNull(parseTtsMediaId(null))
+        assertNull(parseTtsMediaId(""))
+        assertNull(parseTtsMediaId("preview"))
+        assertNull(parseTtsMediaId("1:2"))
+        assertNull(parseTtsMediaId("-1:0:5"))
+        assertNull(parseTtsMediaId("1:5:5"))
+        assertNull(parseTtsMediaId("1:0:0"))
     }
 }

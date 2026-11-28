@@ -72,3 +72,28 @@ fun findStartingSentenceIndex(sentences: List<String>, visibleSnippet: String?):
     }
     return 0
 }
+
+data class TtsPlaylistEntry(
+    val sectionIndex: Int,
+    val sentenceIndex: Int,
+    val sentenceTotal: Int,
+)
+
+fun encodeTtsMediaId(sectionIndex: Int, sentenceIndex: Int, sentenceTotal: Int): String =
+    "$sectionIndex:$sentenceIndex:$sentenceTotal"
+
+fun parseTtsMediaId(mediaId: String?): TtsPlaylistEntry? {
+    val raw = mediaId?.trim() ?: return null
+    if (raw.isEmpty()) return null
+    val parts = raw.split(':')
+    if (parts.size != 3) return null
+    val section = parts[0].toIntOrNull() ?: return null
+    val sentence = parts[1].toIntOrNull() ?: return null
+    val total = parts[2].toIntOrNull() ?: return null
+    if (section < 0 || sentence < 0 || total <= 0 || sentence >= total) return null
+    return TtsPlaylistEntry(
+        sectionIndex = section,
+        sentenceIndex = sentence,
+        sentenceTotal = total,
+    )
+}

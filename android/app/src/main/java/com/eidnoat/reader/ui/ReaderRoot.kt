@@ -4,6 +4,7 @@ import android.net.Uri
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -156,9 +157,12 @@ fun ReaderRoot(
                 }
             },
         ) { innerPadding ->
+            val contentModifier = Modifier
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
             when (selectedTab) {
                 RootTab.Library -> LibraryScreen(
-                    modifier = Modifier.padding(innerPadding),
+                    modifier = contentModifier,
                     layoutClass = layoutClass,
                     incomingUri = incomingUri,
                     onIncomingUriConsumed = onIncomingUriConsumed,
@@ -191,18 +195,18 @@ fun ReaderRoot(
                 )
                 RootTab.Settings -> when (settingsSubPage) {
                     SettingsSubPage.Main -> SettingsScreen(
-                        modifier = Modifier.padding(innerPadding),
+                        modifier = contentModifier,
                         layoutClass = layoutClass,
                         onOpenCloudSync = { settingsSubPage = SettingsSubPage.CloudSync },
                         onOpenDefaultReadingLayout = { settingsSubPage = SettingsSubPage.DefaultReadingSettings },
                     )
                     SettingsSubPage.CloudSync -> WebDavScreen(
-                        modifier = Modifier.padding(innerPadding),
+                        modifier = contentModifier,
                         layoutClass = layoutClass,
                         onLibraryChanged = { libraryRefreshSignal += 1 },
                     )
                     SettingsSubPage.DefaultReadingSettings -> DefaultReadingLayoutScreen(
-                        modifier = Modifier.padding(innerPadding),
+                        modifier = contentModifier,
                         layoutClass = layoutClass,
                     )
                 }

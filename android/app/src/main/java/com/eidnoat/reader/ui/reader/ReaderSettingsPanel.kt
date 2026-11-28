@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -284,6 +285,7 @@ fun ViewSettingsEditor(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -917,7 +919,10 @@ private fun CustomThemeCreatorDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.custom_theme_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.custom_theme_name_label)) }, singleLine = true)
                 OutlinedTextField(value = bgHex, onValueChange = { bgHex = it }, label = { Text(stringResource(R.string.custom_theme_bg_label)) }, singleLine = true)
                 OutlinedTextField(value = fgHex, onValueChange = { fgHex = it }, label = { Text(stringResource(R.string.custom_theme_fg_label)) }, singleLine = true)

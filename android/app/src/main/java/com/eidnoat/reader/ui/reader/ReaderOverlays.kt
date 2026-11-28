@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -70,6 +71,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -208,6 +211,7 @@ fun ReaderSearchSheet(
                 .fillMaxWidth()
                 .fillMaxHeight(0.92f)
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -264,8 +268,30 @@ fun ReaderSearchSheet(
                                 fontWeight = FontWeight.SemiBold,
                                 color = contentColor.copy(alpha = 0.78f),
                             )
+                            val highlightBg = contentColor.copy(alpha = 0.14f)
+                            val annotatedSnippet = remember(hit.snippet, query, contentColor) {
+                                val ranges = findSearchMatchRanges(hit.snippet, query)
+                                buildAnnotatedString {
+                                    append(hit.snippet)
+                                    ranges.forEach { range ->
+                                        val start = range.first.coerceIn(0, hit.snippet.length)
+                                        val end = (range.last + 1).coerceIn(start, hit.snippet.length)
+                                        if (end > start) {
+                                            addStyle(
+                                                style = SpanStyle(
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = contentColor,
+                                                    background = highlightBg,
+                                                ),
+                                                start = start,
+                                                end = end,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             Text(
-                                text = hit.snippet,
+                                text = annotatedSnippet,
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
@@ -304,6 +330,7 @@ fun ReaderNotesSheet(
                 .fillMaxWidth()
                 .fillMaxHeight(0.92f)
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -454,7 +481,10 @@ fun NoteEditorDialog(
             Text(stringResource(if (existingNote == null) R.string.note_editor_new else R.string.note_editor_edit))
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 val qText = existingNote?.quoteText ?: quote
                 if (!qText.isNullOrBlank()) {
                     Text(

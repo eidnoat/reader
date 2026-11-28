@@ -22,10 +22,7 @@
     <string name="sort_title_asc">By Title</string>
     <string name="sort_author_asc">By Author</string>
     <string name="filter_all">All</string>
-    <string name="status_reading">Reading</string>
-    <string name="status_unread">Unread</string>
-    <string name="status_finished">Finished</string>
-    <string name="status_abandoned">Abandoned</string>
+    <string name="library_shelf_filter_desc">Bookshelf filter</string>
     <string name="library_empty_filtered_title">No matching books</string>
     <string name="library_empty_title">Your bookshelf is empty</string>
     <string name="library_empty_filtered_desc">Try adjusting your filters or clearing the search</string>
@@ -63,7 +60,6 @@
     <string name="edit_book_name_label">Title</string>
     <string name="edit_book_author_label">Author</string>
     <string name="edit_book_group_label">Bookshelf Group (optional)</string>
-    <string name="edit_book_status_label">Reading Status</string>
     <string name="action_save">Save</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_close">Close</string>
@@ -78,7 +74,7 @@
     <string name="book_details_close">Close details</string>
     <string name="unit_pages_fmt">%1$d pp.</string>
     <string name="unit_sections_fmt">%1$d sec.</string>
-    <string name="book_status_progress_fmt">Status: %1$s · %2$d%% read</string>
+    <string name="book_progress_only_fmt">%1$d%% read</string>
     <string name="book_continue_reading">Continue Reading</string>
     <string name="book_download_and_read">Download &amp; Read</string>
     <string name="book_preview_unavailable_fmt">Preview unavailable: %1$s</string>
@@ -362,6 +358,9 @@
     <string name="tts_voice_group_other">Other</string>
     <string name="tts_minibar_reading_sec_fmt">Reading section %1$d</string>
     <string name="tts_minibar_back_to_reading">Jump Back</string>
+    <string name="tts_exit_confirm_title">Stop voice reading?</string>
+    <string name="tts_exit_confirm_body">Voice reading is currently playing. Returning to the bookshelf will stop playback.</string>
+    <string name="tts_exit_confirm_action">Stop &amp; Exit</string>
     <string name="tts_preview_failed">Voice preview failed</string>
     <string name="tts_playback_failed">Read aloud failed</string>
     <string name="tts_synth_failed">Speech synthesis failed</string>

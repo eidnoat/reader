@@ -22,10 +22,7 @@
     <string name="sort_title_asc">按书名</string>
     <string name="sort_author_asc">按作者</string>
     <string name="filter_all">全部</string>
-    <string name="status_reading">在读</string>
-    <string name="status_unread">未读</string>
-    <string name="status_finished">已读</string>
-    <string name="status_abandoned">弃读</string>
+    <string name="library_shelf_filter_desc">筛选书架</string>
     <string name="library_empty_filtered_title">没有匹配的书籍</string>
     <string name="library_empty_title">书架暂无书籍</string>
     <string name="library_empty_filtered_desc">请调整筛选条件或清空搜索关键词</string>
@@ -63,7 +60,6 @@
     <string name="edit_book_name_label">书名</string>
     <string name="edit_book_author_label">作者</string>
     <string name="edit_book_group_label">书架分组（可选）</string>
-    <string name="edit_book_status_label">阅读状态</string>
     <string name="action_save">保存</string>
     <string name="action_cancel">取消</string>
     <string name="action_close">关闭</string>
@@ -78,7 +74,7 @@
     <string name="book_details_close">关闭详情</string>
     <string name="unit_pages_fmt">%1$d 页</string>
     <string name="unit_sections_fmt">%1$d 节</string>
-    <string name="book_status_progress_fmt">状态: %1$s · 进度 %2$d%%</string>
+    <string name="book_progress_only_fmt">进度 %1$d%%</string>
     <string name="book_continue_reading">继续阅读</string>
     <string name="book_download_and_read">下载并阅读</string>
     <string name="book_preview_unavailable_fmt">内容预览暂不可用：%1$s</string>
@@ -362,6 +358,9 @@
     <string name="tts_voice_group_other">其他</string>
     <string name="tts_minibar_reading_sec_fmt">第 %1$d 节朗读中</string>
     <string name="tts_minibar_back_to_reading">回到朗读</string>
+    <string name="tts_exit_confirm_title">停止语音朗读？</string>
+    <string name="tts_exit_confirm_body">当前正在进行语音朗读，返回书架后将停止继续播放，确定要退出吗？</string>
+    <string name="tts_exit_confirm_action">停止并退出</string>
     <string name="tts_preview_failed">试听失败</string>
     <string name="tts_playback_failed">朗读失败</string>
     <string name="tts_synth_failed">语音合成失败</string>

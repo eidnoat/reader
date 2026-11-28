@@ -587,19 +587,38 @@
     return 0;
   }
 
+  function firstNonZeroRangeRect(range) {
+    if (!range) return null;
+    const rects = range.getClientRects ? range.getClientRects() : null;
+    if (rects && rects.length > 0) {
+      for (let i = 0; i < rects.length; i++) {
+        if (rects[i].width > 0 || rects[i].height > 0) return rects[i];
+      }
+    }
+    const br = range.getBoundingClientRect();
+    if (br && (br.width > 0 || br.height > 0)) return br;
+    return null;
+  }
+
   function rangeForCharOffsets(startChar, endChar) {
+    if (!contentEl) return null;
     const nodes = collectTextNodes(contentEl);
+    let totalLen = 0;
+    for (const n of nodes) totalLen += n.nodeValue.length;
+    if (totalLen === 0) return null;
+    const s = Math.max(0, Math.min(startChar, totalLen - 1));
+    const e = Math.max(s + 1, Math.min(endChar, totalLen));
     const range = document.createRange();
     let acc = 0;
     let startSet = false;
     for (const n of nodes) {
       const nextAcc = acc + n.nodeValue.length;
-      if (!startSet && startChar >= acc && startChar <= nextAcc) {
-        range.setStart(n, startChar - acc);
+      if (!startSet && s >= acc && s < nextAcc) {
+        range.setStart(n, s - acc);
         startSet = true;
       }
-      if (startSet && endChar >= acc && endChar <= nextAcc) {
-        range.setEnd(n, endChar - acc);
+      if (startSet && e > acc && e <= nextAcc) {
+        range.setEnd(n, e - acc);
         return range;
       }
       acc = nextAcc;
@@ -608,7 +627,7 @@
   }
 
   function currentAnchorOffset() {
-    if (!contentEl || !clipEl) return 0;
+    if (!contentEl || !clipEl) return -1;
     const minLeft = clipLeftPx + 2;
     const maxRight = clipLeftPx + clipWidthPx - 2;
     const minTop = clipTopPx + 2;
@@ -638,15 +657,63 @@
       if (rect.width === 0 && rect.height === 0) continue;
       if (isPaginated) {
         if (rect.right >= minLeft && rect.left <= maxRight && rect.bottom >= minTop && rect.top <= maxBottom) {
-          return findCharOffsetOfNode(n, 0);
+          const len = n.nodeValue.length;
+          if (rect.left >= minLeft - 2 || len <= 1) {
+            return findCharOffsetOfNode(n, 0);
+          }
+          let lo = 0;
+          let hi = len - 1;
+          let best = 0;
+          const chRange = document.createRange();
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            chRange.setStart(n, mid);
+            chRange.setEnd(n, mid + 1);
+            const cr = firstNonZeroRangeRect(chRange);
+            if (!cr) {
+              lo = mid + 1;
+              continue;
+            }
+            if (cr.left >= minLeft - 2) {
+              best = mid;
+              hi = mid - 1;
+            } else {
+              lo = mid + 1;
+            }
+          }
+          return findCharOffsetOfNode(n, best);
         }
       } else {
         if (rect.bottom >= 8 && rect.top < window.innerHeight) {
-          return findCharOffsetOfNode(n, 0);
+          const len = n.nodeValue.length;
+          if (rect.top >= 8 || len <= 1) {
+            return findCharOffsetOfNode(n, 0);
+          }
+          let lo = 0;
+          let hi = len - 1;
+          let best = 0;
+          const chRange = document.createRange();
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            chRange.setStart(n, mid);
+            chRange.setEnd(n, mid + 1);
+            const cr = firstNonZeroRangeRect(chRange);
+            if (!cr) {
+              lo = mid + 1;
+              continue;
+            }
+            if (cr.bottom >= 8 && cr.top >= 0) {
+              best = mid;
+              hi = mid - 1;
+            } else {
+              lo = mid + 1;
+            }
+          }
+          return findCharOffsetOfNode(n, best);
         }
       }
     }
-    return 0;
+    return -1;
   }
 
   function clearMarks(cls) {
@@ -1060,7 +1127,8 @@
       cur = Math.max(1, Math.min(tot, Math.floor(y / Math.max(1, window.innerHeight)) + 1));
     }
     const charOffset = currentAnchorOffset();
-    callNative("onPositionChanged", cur, tot, frac, "char:" + charOffset);
+    const locator = charOffset >= 0 ? "char:" + charOffset : "frac:" + frac.toFixed(6);
+    callNative("onPositionChanged", cur, tot, frac, locator);
   }
 
   function applySettingsInternal(configJson, preserveOffset, silent) {
@@ -1119,7 +1187,8 @@
   function jumpToRangeInternal(range, silent) {
     if (!clipEl || !contentEl) return;
     cancelOngoingAnimation();
-    const rect = range.getBoundingClientRect();
+    const rect = firstNonZeroRangeRect(range);
+    if (!rect) return;
     if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
       const clipRect = clipEl.getBoundingClientRect();
       const originX = clipRect.left + contentLeftPx;
@@ -1232,23 +1301,42 @@
     applyPageTransform(silent);
   }
 
-  function scrollToSearchInternal(query, silent) {
+  function scrollToSearchInternal(query, silent, nearOffset) {
     clearMarks("reader-search-hit");
-    if (!query || !contentEl) return;
+    if (!query || !contentEl) return false;
     const q = String(query).trim().toLowerCase();
-    if (!q) return;
+    if (!q) return false;
     const nodes = collectTextNodes(contentEl);
     const full = nodes.map((n) => n.nodeValue).join("").toLowerCase();
-    const pos = full.indexOf(q);
-    if (pos >= 0) {
-      wrapCharRange(pos, pos + q.length, "reader-search-hit", null);
-      const hit = contentEl.querySelector("mark.reader-search-hit");
-      if (hit) {
-        const r = document.createRange();
-        r.selectNodeContents(hit);
-        jumpToRangeInternal(r, silent);
+    const useNear = Number.isFinite(nearOffset) && nearOffset >= 0;
+    let bestPos = -1;
+    let bestDist = Infinity;
+    let fromIdx = 0;
+    while (fromIdx <= full.length - q.length) {
+      const idx = full.indexOf(q, fromIdx);
+      if (idx < 0) break;
+      if (!useNear) {
+        bestPos = idx;
+        break;
       }
+      const dist = Math.abs(idx - nearOffset);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestPos = idx;
+        if (dist === 0) break;
+      }
+      fromIdx = idx + Math.max(1, q.length);
     }
+    if (bestPos < 0) return false;
+    wrapCharRange(bestPos, bestPos + q.length, "reader-search-hit", null);
+    const hit = contentEl.querySelector("mark.reader-search-hit");
+    if (hit) {
+      const r = document.createRange();
+      r.selectNodeContents(hit);
+      jumpToRangeInternal(r, silent);
+      return true;
+    }
+    return false;
   }
 
   function highlightTtsInternal(snippet, autoFollow, silent) {
@@ -1766,8 +1854,17 @@
       const notes = typeof notesJson === "string" ? JSON.parse(notesJson || "[]") : (notesJson || []);
       pendingNotes = notes;
       applySettingsInternal(configJson, false, true);
-      goToAnchorInternal(anchor || "", true);
-      if (searchQuery) scrollToSearchInternal(searchQuery, true);
+      const nearOffset = anchor && anchor.startsWith("char:") ? parseInt(anchor.slice(5), 10) : -1;
+      if (searchQuery) {
+        const matched = scrollToSearchInternal(
+          searchQuery,
+          true,
+          Number.isFinite(nearOffset) ? nearOffset : -1,
+        );
+        if (!matched) goToAnchorInternal(anchor || "", true);
+      } else {
+        goToAnchorInternal(anchor || "", true);
+      }
       if (ttsSnippet) highlightTtsInternal(ttsSnippet, ttsAutoFollow !== false, true);
       notifyPosition();
       revealDocument();
@@ -1825,8 +1922,11 @@
       goToAnchorInternal(locator, false);
     },
 
-    scrollToSearchQuery(query) {
-      scrollToSearchInternal(query, false);
+    scrollToSearchQuery(query, nearOffset) {
+      const near = Number.isFinite(nearOffset) ? nearOffset : -1;
+      if (!scrollToSearchInternal(query, false, near) && near >= 0) {
+        goToAnchorInternal("char:" + near, false);
+      }
     },
 
     renderHighlights(notesJson) {
@@ -1852,7 +1952,7 @@
 
     getVisibleAnchorSnippet() {
       if (!contentEl || !clipEl) return "";
-      const start = currentAnchorOffset();
+      const start = Math.max(0, currentAnchorOffset());
       const nodes = collectTextNodes(contentEl);
       let acc = 0;
       let buf = "";

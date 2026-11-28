@@ -137,9 +137,9 @@ class ReflowWebController {
         return arr.toString()
     }
 
-    fun scrollToSearchQuery(query: String) {
+    fun scrollToSearchQuery(query: String, nearOffset: Int = -1) {
         val quoted = JSONObject.quote(query)
-        eval("window.ReaderBridge && window.ReaderBridge.scrollToSearchQuery($quoted)")
+        eval("window.ReaderBridge && window.ReaderBridge.scrollToSearchQuery($quoted, $nearOffset)")
     }
 
     fun extractSelection(onResult: (SelectionPayload?) -> Unit) {
@@ -761,11 +761,25 @@ fun ReflowReaderView(
         }
     }
 
-    LaunchedEffect(pendingSearchQuery) {
-        val q = pendingSearchQuery
-        if (controller.bridgeReady && !q.isNullOrBlank()) {
-            controller.scrollToSearchQuery(q)
-            latestOnSearchApplied()
+    LaunchedEffect(pendingAnchor, pendingSearchQuery, targetUrl, controller.bridgeReadyTick) {
+        if (!controller.bridgeReady || lastLoadedKey != targetUrl) return@LaunchedEffect
+        val anchor = pendingAnchor
+        val search = pendingSearchQuery
+        when {
+            !anchor.isNullOrEmpty() && !search.isNullOrBlank() -> {
+                val nearOffset = anchor.removePrefix("char:").toIntOrNull() ?: -1
+                controller.scrollToSearchQuery(search, nearOffset)
+                latestOnAnchorApplied()
+                latestOnSearchApplied()
+            }
+            !anchor.isNullOrEmpty() -> {
+                controller.goToAnchor(anchor)
+                latestOnAnchorApplied()
+            }
+            !search.isNullOrBlank() -> {
+                controller.scrollToSearchQuery(search, -1)
+                latestOnSearchApplied()
+            }
         }
     }
 

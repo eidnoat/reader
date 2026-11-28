@@ -102,6 +102,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     private var initializedBookId: String? = null
     private var saveProgressJob: Job? = null
+    private var searchJob: Job? = null
     private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun str(@StringRes id: Int, vararg args: Any): String =
@@ -733,12 +734,13 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
             val targetSec = hit.sectionIndex.toInt()
+            val anchor = "char:${hit.matchOffset}"
             _uiState.update {
                 it.copy(
                     sectionIndex = targetSec,
                     pendingSearchQuery = q,
                     overallFraction = if (state.sectionIndex != targetSec) estimateSectionFraction(targetSec, secTotal) else it.overallFraction,
-                    pendingWebAnchor = if (state.sectionIndex != targetSec) "char:0" else null,
+                    pendingWebAnchor = anchor,
                 )
             }
         }
@@ -758,7 +760,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             _uiState.update {
                 it.copy(
                     sectionIndex = targetSec,
-                    overallFraction = estimateSectionFraction(targetSec, secTotal),
+                    overallFraction = if (state.sectionIndex != targetSec) estimateSectionFraction(targetSec, secTotal) else it.overallFraction,
                     pendingWebAnchor = note.locator,
                 )
             }
@@ -900,16 +902,20 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun runSearch(query: String) {
         val bookId = _uiState.value.book?.bookId ?: return
-        _uiState.update { it.copy(searchQuery = query, isSearching = true) }
+        searchJob?.cancel()
         if (query.trim().isEmpty()) {
-            _uiState.update { it.copy(searchResults = emptyList(), isSearching = false) }
+            _uiState.update { it.copy(searchQuery = query, searchResults = emptyList(), isSearching = false) }
             return
         }
-        viewModelScope.launch {
+        _uiState.update { it.copy(searchQuery = query, isSearching = true) }
+        searchJob = viewModelScope.launch {
+            delay(180)
             val hits = withContext(Dispatchers.IO) {
                 runCatching { ReaderCoreHolder.engine().searchBook(bookId, query) }.getOrDefault(emptyList())
             }
-            _uiState.update { it.copy(searchResults = hits, isSearching = false) }
+            if (_uiState.value.searchQuery == query) {
+                _uiState.update { it.copy(searchResults = hits, isSearching = false) }
+            }
         }
     }
 

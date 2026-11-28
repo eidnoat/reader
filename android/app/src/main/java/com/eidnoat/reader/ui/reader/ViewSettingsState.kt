@@ -256,6 +256,21 @@ fun epubHrefMatches(a: String, b: String): Boolean {
     return cleanA == cleanB || cleanA.endsWith("/$cleanB") || cleanB.endsWith("/$cleanA")
 }
 
+fun findSearchMatchRanges(text: String, query: String): List<IntRange> {
+    val q = query.trim()
+    if (text.isEmpty() || q.isEmpty()) return emptyList()
+    val ranges = mutableListOf<IntRange>()
+    var fromIndex = 0
+    while (fromIndex <= text.length - q.length) {
+        val found = text.indexOf(q, startIndex = fromIndex, ignoreCase = true)
+        if (found < 0) break
+        val endExclusive = found + q.length
+        ranges.add(found until endExclusive)
+        fromIndex = endExclusive.coerceAtLeast(found + 1)
+    }
+    return ranges
+}
+
 fun findCurrentTocIndex(
     format: String,
     sectionIndex: Int,

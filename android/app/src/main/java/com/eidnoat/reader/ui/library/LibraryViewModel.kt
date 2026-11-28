@@ -30,7 +30,6 @@ data class LibraryUiState(
     val books: List<BookSummaryDto> = emptyList(),
     val groups: List<String> = emptyList(),
     val searchQuery: String = "",
-    val statusFilter: String? = null,
     val groupFilter: String? = null,
     val sortMode: String = "updated_desc",
     val isGridView: Boolean = true,
@@ -49,8 +48,22 @@ data class LibraryUiState(
     val previewError: String? = null,
 )
 
+private data class LibraryRefreshPayload(
+    val books: List<BookSummaryDto>,
+    val groups: List<String>,
+    val effectiveGroup: String?,
+    val syncEnabled: Boolean,
+)
+
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
-    private val _uiState = MutableStateFlow(LibraryUiState())
+    private val libraryPrefs = app.getSharedPreferences("reader_library_prefs", Context.MODE_PRIVATE)
+    private val keySelectedGroup = "selected_group_filter"
+
+    private val _uiState = MutableStateFlow(
+        LibraryUiState(
+            groupFilter = libraryPrefs.getString(keySelectedGroup, null)?.trim()?.takeIf { it.isNotEmpty() },
+        ),
+    )
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
     private fun str(@StringRes id: Int, vararg args: Any): String =
@@ -67,28 +80,45 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val engine = ReaderCoreHolder.engine()
+                    val groups = engine.listGroups()
+                    val effectiveGroup = state.groupFilter?.takeIf { it in groups }
+                    if (state.groupFilter != null && effectiveGroup == null) {
+                        libraryPrefs.edit().remove(keySelectedGroup).apply()
+                    }
                     val filter = LibraryFilterDto(
                         search = state.searchQuery.trim().ifEmpty { null },
                         format = null,
-                        status = state.statusFilter,
-                        groupName = state.groupFilter,
+                        status = null,
+                        groupName = effectiveGroup,
                         sort = state.sortMode,
                     )
                     val books = engine.listBooksFiltered(filter)
-                    val groups = engine.listGroups()
                     val syncEnabled = WebDavActions.isCloudSyncEnabled(getApplication())
-                    Triple(books, groups, syncEnabled)
+                    LibraryRefreshPayload(
+                        books = books,
+                        groups = groups,
+                        effectiveGroup = effectiveGroup,
+                        syncEnabled = syncEnabled,
+                    )
                 }
             }
             result
-                .onSuccess { (books, groups, syncEnabled) ->
+                .onSuccess { payload ->
                     _uiState.update { s ->
+                        val nextGroup = if (s.groupFilter == state.groupFilter) {
+                            payload.effectiveGroup
+                        } else {
+                            s.groupFilter
+                        }
                         s.copy(
-                            books = books,
-                            groups = groups,
+                            books = payload.books,
+                            groups = payload.groups,
+                            groupFilter = nextGroup,
                             isLoading = false,
-                            cloudSyncEnabled = syncEnabled,
-                            previewBook = s.previewBook?.let { pb -> books.firstOrNull { it.bookId == pb.bookId } ?: pb },
+                            cloudSyncEnabled = payload.syncEnabled,
+                            previewBook = s.previewBook?.let { pb ->
+                                payload.books.firstOrNull { it.bookId == pb.bookId } ?: pb
+                            },
                         )
                     }
                 }
@@ -109,12 +139,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onGroupFilterSelected(group: String?) {
-        _uiState.update { it.copy(groupFilter = group) }
-        refreshLibrary()
-    }
-
-    fun onStatusFilterSelected(status: String?) {
-        _uiState.update { it.copy(statusFilter = status) }
+        val normalized = group?.trim()?.takeIf { it.isNotEmpty() }
+        libraryPrefs.edit().apply {
+            if (normalized == null) remove(keySelectedGroup) else putString(keySelectedGroup, normalized)
+        }.apply()
+        _uiState.update { it.copy(groupFilter = normalized) }
         refreshLibrary()
     }
 
@@ -297,8 +326,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         title: String,
         author: String,
         groupName: String?,
-        status: String,
     ) {
+        val preservedStatus = _uiState.value.books.firstOrNull { it.bookId == bookId }?.readingStatus ?: "unread"
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -307,7 +336,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         title = title.trim(),
                         author = author.trim(),
                         groupName = groupName?.trim()?.ifEmpty { null },
-                        status = status,
+                        status = preservedStatus,
                     )
                 }
             }
