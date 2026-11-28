@@ -1,5 +1,9 @@
 package com.eidnoat.reader.ui.reader
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.TimeInterpolator
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
@@ -16,6 +20,7 @@ import android.view.MenuInflater
 import android.view.MotionEvent
 import android.view.ScrollCaptureTarget
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -23,6 +28,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.PopupMenu
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
@@ -31,7 +37,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -48,8 +53,119 @@ import java.io.ByteArrayInputStream
 import java.lang.ref.WeakReference
 import java.util.function.Consumer
 import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.tanh
 
 private const val LOCAL_HOST = "reader.local"
+
+private val HAS_PREV_CHAPTER_REGEX = Regex(""""hasPrevChapter"\s*:\s*(?:true|false)""")
+private val HAS_NEXT_CHAPTER_REGEX = Regex(""""hasNextChapter"\s*:\s*(?:true|false)""")
+
+internal fun shouldCommitHorizontalPageTurn(
+    dir: Int,
+    totalDxDp: Float,
+    velocityDpPerMs: Float,
+    widthDp: Float,
+    durationMs: Long,
+): Boolean {
+    if (dir == 0) return false
+    val directionalDist = if (dir > 0) -totalDxDp else totalDxDp
+    val directionalVel = if (dir > 0) -velocityDpPerMs else velocityDpPerMs
+    val notReversing = directionalVel >= -0.25f
+    if (!notReversing) return false
+    return directionalDist > widthDp * 0.22f ||
+        (directionalVel > 0.35f && directionalDist > 16f) ||
+        (durationMs < 300L && directionalDist > 28f && directionalVel >= 0f)
+}
+
+internal fun computePageTurnDurationMs(
+    widthDp: Float,
+    remainingFraction: Float,
+    isTap: Boolean,
+): Long {
+    if (isTap) {
+        return if (widthDp >= 760f) 250L else 210L
+    }
+    val baseDur = if (widthDp >= 760f) 240f else 220f
+    val clampedFrac = remainingFraction.coerceIn(0f, 1f)
+    return (clampedFrac * baseDur).roundToInt().coerceIn(100, baseDur.toInt() + 10).toLong()
+}
+
+internal fun computeCrossChapterDragTranslation(
+    rawDxPx: Float,
+    widthPx: Float,
+    density: Float,
+    canCrossPrev: Boolean,
+    canCrossNext: Boolean,
+): Float {
+    val safeW = widthPx.coerceAtLeast(1f)
+    val safeDensity = density.coerceAtLeast(1f)
+    return when {
+        rawDxPx < 0f -> {
+            if (canCrossNext) {
+                rawDxPx.coerceIn(-safeW, 0f)
+            } else {
+                val dxDp = rawDxPx / safeDensity
+                (tanh(dxDp / 140.0) * 64.0 * safeDensity).toFloat()
+            }
+        }
+        rawDxPx > 0f -> {
+            if (canCrossPrev) {
+                rawDxPx.coerceIn(0f, safeW)
+            } else {
+                val dxDp = rawDxPx / safeDensity
+                (tanh(dxDp / 140.0) * 64.0 * safeDensity).toFloat()
+            }
+        }
+        else -> 0f
+    }
+}
+
+internal fun patchBridgeConfigChapterFlags(
+    baseJson: String,
+    hasPrev: Boolean,
+    hasNext: Boolean,
+): String {
+    var patched = baseJson
+    patched = if (HAS_PREV_CHAPTER_REGEX.containsMatchIn(patched)) {
+        HAS_PREV_CHAPTER_REGEX.replaceFirst(patched, "\"hasPrevChapter\":$hasPrev")
+    } else if (patched.endsWith("}")) {
+        val prefix = if (patched.trim() == "{") "{" else patched.dropLast(1) + ","
+        "$prefix\"hasPrevChapter\":$hasPrev}"
+    } else {
+        patched
+    }
+    patched = if (HAS_NEXT_CHAPTER_REGEX.containsMatchIn(patched)) {
+        HAS_NEXT_CHAPTER_REGEX.replaceFirst(patched, "\"hasNextChapter\":$hasNext")
+    } else if (patched.endsWith("}")) {
+        val prefix = if (patched.trim() == "{") "{" else patched.dropLast(1) + ","
+        "$prefix\"hasNextChapter\":$hasNext}"
+    } else {
+        patched
+    }
+    return patched
+}
+
+internal fun buildChapterUrl(
+    bookId: String,
+    format: String,
+    sectionIndex: Int,
+    epubSpine: List<String>,
+    totalSections: Int,
+    chineseConversion: String,
+    contentRevision: Int,
+    encodeEpubPath: (String) -> String = { Uri.encode(it, "/") },
+): String? {
+    if (sectionIndex < 0 || sectionIndex >= totalSections) return null
+    return if (format.equals("TXT", ignoreCase = true)) {
+        "https://$LOCAL_HOST/book/$bookId/txt/$sectionIndex.html?rev=$contentRevision&conv=$chineseConversion"
+    } else {
+        val href = epubSpine.getOrNull(sectionIndex) ?: return null
+        "https://$LOCAL_HOST/book/$bookId/epub/${encodeEpubPath(href)}?reader_frame=1&sec=$sectionIndex&rev=$contentRevision&conv=$chineseConversion"
+    }
+}
 
 data class SelectionPayload(
     val quote: String,
@@ -59,6 +175,7 @@ data class SelectionPayload(
 
 class ReflowWebController {
     private var webViewRef: WeakReference<WebView>? = null
+    private var pagerRef: WeakReference<ReflowPagerContainer>? = null
     internal var bridgeReady: Boolean = false
     var bridgeReadyTick: Int by mutableIntStateOf(0)
         internal set
@@ -67,16 +184,25 @@ class ReflowWebController {
         webViewRef = WeakReference(webView)
     }
 
+    internal fun attachPager(pager: ReflowPagerContainer) {
+        pagerRef = WeakReference(pager)
+    }
+
     internal fun detach() {
         webViewRef = null
+        pagerRef = null
         bridgeReady = false
     }
 
     fun nextPage() {
+        val pager = pagerRef?.get()
+        if (pager != null && pager.requestPageTurn(1)) return
         eval("window.ReaderBridge && window.ReaderBridge.nextPage()")
     }
 
     fun prevPage() {
+        val pager = pagerRef?.get()
+        if (pager != null && pager.requestPageTurn(-1)) return
         eval("window.ReaderBridge && window.ReaderBridge.prevPage()")
     }
 
@@ -101,26 +227,52 @@ class ReflowWebController {
         ttsSnippet: String? = null,
         ttsAutoFollow: Boolean = true,
     ) {
+        val wv = webViewRef?.get() ?: return
+        initChapterOn(wv, configJson, notes, anchor, searchQuery, ttsSnippet, ttsAutoFollow)
+    }
+
+    internal fun initChapterOn(
+        webView: WebView,
+        configJson: String,
+        notes: List<BookNoteDto>,
+        anchor: String?,
+        searchQuery: String?,
+        ttsSnippet: String? = null,
+        ttsAutoFollow: Boolean = true,
+    ) {
         val qCfg = JSONObject.quote(configJson)
         val qNotes = JSONObject.quote(encodeNotesJson(notes))
         val qAnchor = JSONObject.quote(anchor.orEmpty())
         val qSearch = JSONObject.quote(searchQuery.orEmpty())
         val qTts = JSONObject.quote(ttsSnippet.orEmpty())
         val follow = if (ttsAutoFollow) "true" else "false"
-        eval("window.ReaderBridge && window.ReaderBridge.initChapter($qCfg, $qNotes, $qAnchor, $qSearch, $qTts, $follow)")
+        evalOn(
+            webView,
+            "window.ReaderBridge && window.ReaderBridge.initChapter($qCfg, $qNotes, $qAnchor, $qSearch, $qTts, $follow)",
+        )
     }
 
     fun applySettingsJson(configJson: String) {
+        val wv = webViewRef?.get() ?: return
+        applySettingsJsonOn(wv, configJson)
+    }
+
+    internal fun applySettingsJsonOn(webView: WebView, configJson: String) {
         val quoted = JSONObject.quote(configJson)
-        eval("window.ReaderBridge && window.ReaderBridge.applySettings($quoted)")
+        evalOn(webView, "window.ReaderBridge && window.ReaderBridge.applySettings($quoted)")
     }
 
     fun renderHighlights(notes: List<BookNoteDto>) {
-        val quoted = JSONObject.quote(encodeNotesJson(notes))
-        eval("window.ReaderBridge && window.ReaderBridge.renderHighlights($quoted)")
+        val wv = webViewRef?.get() ?: return
+        renderHighlightsOn(wv, notes)
     }
 
-    private fun encodeNotesJson(notes: List<BookNoteDto>): String {
+    internal fun renderHighlightsOn(webView: WebView, notes: List<BookNoteDto>) {
+        val quoted = JSONObject.quote(encodeNotesJson(notes))
+        evalOn(webView, "window.ReaderBridge && window.ReaderBridge.renderHighlights($quoted)")
+    }
+
+    internal fun encodeNotesJson(notes: List<BookNoteDto>): String {
         val arr = JSONArray()
         notes.forEach { n ->
             if (n.locator.startsWith("range:")) {
@@ -198,9 +350,13 @@ class ReflowWebController {
         }
     }
 
+    internal fun evalOn(webView: WebView, script: String) {
+        webView.post { webView.evaluateJavascript(script, null) }
+    }
+
     private fun eval(script: String) {
         val wv = webViewRef?.get() ?: return
-        wv.post { wv.evaluateJavascript(script, null) }
+        evalOn(wv, script)
     }
 }
 
@@ -683,6 +839,953 @@ private class ReaderWebView(context: Context) : WebView(context) {
     }
 }
 
+private val PAGE_TURN_EASING = TimeInterpolator { t ->
+    (1.0 - (1.0 - t.toDouble()).pow(3.5)).toFloat()
+}
+
+private class WebViewSlot(val webView: ReaderWebView) {
+    var sectionIndex: Int = -1
+    var loadedUrl: String = ""
+    var isReady: Boolean = false
+    var pageCur: Int = 1
+    var pageTotal: Int = 1
+    var fraction: Double = 0.0
+    var locator: String = "char:0"
+    var initialAnchor: String = "char:0"
+    var appliedConfig: String = ""
+    var appliedNotesJson: String = ""
+}
+
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+internal class ReflowPagerContainer(
+    context: Context,
+    private val controller: ReflowWebController,
+    private val mainHandler: Handler,
+    private val bookId: String,
+    private val bookTitle: String,
+    private val format: String,
+    initialBgHex: String,
+) : FrameLayout(context) {
+    private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat().coerceAtLeast(8f)
+    private val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+
+    // Dynamic state pushed from Compose
+    private var epubSpine: List<String> = emptyList()
+    private var totalSections: Int = 1
+    private var chineseConversion: String = "none"
+    private var contentRevision: Int = 0
+    private var bgHex: String = initialBgHex
+    private var fgHex: String = "#3A2E21"
+    private var configJson: String = "{}"
+    private var notes: List<BookNoteDto> = emptyList()
+    private var pendingAnchor: String? = null
+    private var pendingSearchQuery: String? = null
+    private var activeTtsText: String? = null
+    private var ttsAutoFollow: Boolean = true
+    private var hasTextSelection: Boolean = false
+    private var isHorizontalPaginated: Boolean = true
+    private var animatePageTurn: Boolean = true
+
+    // Callbacks pushed from Compose
+    private var onAnchorApplied: () -> Unit = {}
+    private var onSearchHighlightApplied: () -> Unit = {}
+    private var onTap: (Float, Float) -> Unit = { _, _ -> }
+    private var onChapterBoundary: (Int) -> Unit = {}
+    private var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Unit = { _, _, _, _, _ -> }
+    private var onPositionChanged: (Int, Int, Double, String) -> Unit = { _, _, _, _ -> }
+    private var onSelectionChanged: (Boolean, Float, Float, Float) -> Unit = { _, _, _, _ -> }
+    private var onHighlightTap: (String) -> Unit = {}
+    private var onImageTap: (String) -> Unit = {}
+    private var onFootnoteTap: (String, String, Float, Float, Float) -> Unit = { _, _, _, _, _ -> }
+    private var onInternalLink: (String) -> Unit = {}
+    private var onRequestReload: () -> Unit = {}
+
+    private var prevSlot: WebViewSlot
+    private var activeSlot: WebViewSlot
+    private var nextSlot: WebViewSlot
+    private var destroyed = false
+
+    // Cross-chapter drag & animation state
+    private var pointerDown = false
+    private var activePointerId = MotionEvent.INVALID_POINTER_ID
+    private var downX = 0f
+    private var downY = 0f
+    private var downTimeMs = 0L
+    private var lastMoveX = 0f
+    private var lastMoveTimeMs = 0L
+    private var dragVelocityDpPerMs = 0f
+    private var childClaimedDrag = false
+    private var isDraggingBoundary = false
+    private var dragDir = 0
+    private var interceptOriginX = 0f
+    private var currentTransitionTx = 0f
+    private var transitionAnimator: ValueAnimator? = null
+    private var pendingPreloadRunnable: Runnable? = null
+
+    init {
+        clipChildren = true
+        clipToPadding = true
+        prevSlot = createSlot()
+        nextSlot = createSlot()
+        activeSlot = createSlot()
+        addView(prevSlot.webView)
+        addView(nextSlot.webView)
+        addView(activeSlot.webView)
+        controller.attachPager(this)
+        controller.attach(activeSlot.webView)
+        setIdleLayout()
+    }
+
+    private fun createSlot(): WebViewSlot {
+        lateinit var slot: WebViewSlot
+        val wv = ReaderWebView(context).apply {
+            layoutParams = LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(parseAndroidHexColor(bgHex, Color.TRANSPARENT))
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            bridgeReadyProvider = { !destroyed && slot === activeSlot && slot.isReady }
+            fallbackTapHandler = { nx, ny ->
+                if (!destroyed && slot === activeSlot) onTap(nx, ny)
+            }
+            requestReloadHandler = {
+                if (!destroyed && slot === activeSlot) onRequestReload()
+            }
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = false
+                allowFileAccess = false
+                allowContentAccess = false
+                builtInZoomControls = false
+                displayZoomControls = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                textZoom = 100
+            }
+            val bridgeObj = NativeJsCallbacks(
+                mainHandler = mainHandler,
+                onReadyCallback = { handleSlotBridgeReady(slot) },
+                onTapCallback = { x, y ->
+                    if (!destroyed && slot === activeSlot) onTap(x, y)
+                },
+                onChapterBoundaryCallback = { dir ->
+                    if (!destroyed && slot === activeSlot) handleActiveChapterBoundary(dir)
+                },
+                onPositionChangedCallback = { c, t, f, l ->
+                    handleSlotPositionChanged(slot, c, t, f, l)
+                },
+                onSelectionChangedCallback = { has, ax, ty, by ->
+                    if (!destroyed && slot === activeSlot) onSelectionChanged(has, ax, ty, by)
+                },
+                onHighlightTapCallback = { id ->
+                    if (!destroyed && slot === activeSlot) onHighlightTap(id)
+                },
+                onImageTapCallback = { src ->
+                    if (!destroyed && slot === activeSlot) onImageTap(src)
+                },
+                onFootnoteTapCallback = { lbl, txt, nx, nt, nb ->
+                    if (!destroyed && slot === activeSlot) onFootnoteTap(lbl, txt, nx, nt, nb)
+                },
+                onInternalLinkCallback = { href ->
+                    if (!destroyed && slot === activeSlot) onInternalLink(href)
+                },
+                onTouchHeartbeatCallback = {
+                    if (!destroyed && slot === activeSlot) slot.webView.markJsTouchHeartbeat()
+                },
+            )
+            addJavascriptInterface(bridgeObj, "AndroidReaderBridge")
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest,
+                ): WebResourceResponse? = interceptLocalRequest(
+                    context = context,
+                    request = request,
+                    bookId = bookId,
+                    bookTitle = bookTitle,
+                    chineseModeProvider = { chineseConversion },
+                    paletteProvider = { bgHex to fgHex },
+                )
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    if (destroyed || url.isNullOrBlank() || url == "about:blank") return
+                    mainHandler.postDelayed(
+                        {
+                            if (!destroyed && !slot.isReady && slot.loadedUrl.isNotEmpty() && slot.loadedUrl == url) {
+                                view?.evaluateJavascript(
+                                    "window.ReaderBridge && window.AndroidReaderBridge && window.AndroidReaderBridge.onBridgeReady()",
+                                    null,
+                                )
+                            }
+                        },
+                        250L,
+                    )
+                }
+            }
+        }
+        slot = WebViewSlot(wv)
+        return slot
+    }
+
+    private fun allSlots(): List<WebViewSlot> = listOf(prevSlot, activeSlot, nextSlot)
+
+    private fun notesForSection(sec: Int): List<BookNoteDto> =
+        notes.filter { it.sectionIndex.toInt() == sec }
+
+    private fun configForSection(sec: Int): String =
+        patchBridgeConfigChapterFlags(
+            baseJson = configJson,
+            hasPrev = sec > 0,
+            hasNext = sec + 1 < totalSections,
+        )
+
+    private fun handleSlotBridgeReady(slot: WebViewSlot) {
+        if (destroyed || slot.loadedUrl.isEmpty() || slot.sectionIndex < 0) return
+        val slotConfig = configForSection(slot.sectionIndex)
+        val slotNotes = notesForSection(slot.sectionIndex)
+        slot.isReady = true
+        slot.appliedConfig = slotConfig
+        slot.appliedNotesJson = controller.encodeNotesJson(slotNotes)
+
+        if (slot === activeSlot) {
+            controller.bridgeReady = true
+            controller.bridgeReadyTick += 1
+            val anchor = pendingAnchor?.takeIf { it.isNotEmpty() } ?: slot.initialAnchor
+            val search = pendingSearchQuery
+            controller.initChapterOn(
+                webView = slot.webView,
+                configJson = slotConfig,
+                notes = slotNotes,
+                anchor = anchor,
+                searchQuery = search,
+                ttsSnippet = activeTtsText,
+                ttsAutoFollow = ttsAutoFollow,
+            )
+            if (!pendingAnchor.isNullOrEmpty()) {
+                pendingAnchor = null
+                onAnchorApplied()
+            }
+            if (!pendingSearchQuery.isNullOrBlank()) {
+                pendingSearchQuery = null
+                onSearchHighlightApplied()
+            }
+            scheduleAdjacentPreload()
+        } else {
+            val anchor = if (slot === prevSlot) "__LAST__" else "char:0"
+            slot.initialAnchor = anchor
+            controller.initChapterOn(
+                webView = slot.webView,
+                configJson = slotConfig,
+                notes = slotNotes,
+                anchor = anchor,
+                searchQuery = null,
+                ttsSnippet = null,
+                ttsAutoFollow = false,
+            )
+        }
+    }
+
+    private fun handleSlotPositionChanged(
+        slot: WebViewSlot,
+        pageCur: Int,
+        pageTotal: Int,
+        fraction: Double,
+        locator: String,
+    ) {
+        if (destroyed) return
+        val safeTotal = pageTotal.coerceAtLeast(1)
+        val safeCur = pageCur.coerceIn(1, safeTotal)
+        slot.pageCur = safeCur
+        slot.pageTotal = safeTotal
+        slot.fraction = fraction
+        slot.locator = locator.ifBlank { "char:0" }
+        if (slot === activeSlot) {
+            onPositionChanged(safeCur, safeTotal, fraction, slot.locator)
+        }
+    }
+
+    private fun handleActiveChapterBoundary(dir: Int) {
+        if (destroyed) return
+        val targetSec = activeSlot.sectionIndex + dir
+        if (isHorizontalPaginated && targetSec in 0 until totalSections) {
+            animateTurnToAdjacent(dir)
+        } else {
+            onChapterBoundary(dir)
+        }
+    }
+
+    fun requestPageTurn(dir: Int): Boolean {
+        if (destroyed || !isHorizontalPaginated || !activeSlot.isReady) return false
+        if (transitionAnimator != null) {
+            finishTransitionImmediately()
+        }
+        val atBoundary = if (dir > 0) {
+            activeSlot.pageCur >= activeSlot.pageTotal
+        } else {
+            activeSlot.pageCur <= 1
+        }
+        if (!atBoundary) return false
+        val targetSec = activeSlot.sectionIndex + dir
+        if (targetSec !in 0 until totalSections) {
+            onChapterBoundary(dir)
+            return true
+        }
+        animateTurnToAdjacent(dir)
+        return true
+    }
+
+    fun syncFromCompose(
+        sectionIndex: Int,
+        epubSpine: List<String>,
+        totalSections: Int,
+        chineseConversion: String,
+        contentRevision: Int,
+        bgHex: String,
+        fgHex: String,
+        configJson: String,
+        notes: List<BookNoteDto>,
+        pendingAnchor: String?,
+        pendingSearchQuery: String?,
+        activeTtsText: String?,
+        ttsAutoFollow: Boolean,
+        hasTextSelection: Boolean,
+        isHorizontalPaginated: Boolean,
+        animatePageTurn: Boolean,
+        onAnchorApplied: () -> Unit,
+        onSearchHighlightApplied: () -> Unit,
+        onTap: (Float, Float) -> Unit,
+        onChapterBoundary: (Int) -> Unit,
+        onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Unit,
+        onPositionChanged: (Int, Int, Double, String) -> Unit,
+        onSelectionChanged: (Boolean, Float, Float, Float) -> Unit,
+        onHighlightTap: (String) -> Unit,
+        onImageTap: (String) -> Unit,
+        onFootnoteTap: (String, String, Float, Float, Float) -> Unit,
+        onInternalLink: (String) -> Unit,
+        onRequestReload: () -> Unit,
+    ) {
+        if (destroyed) return
+        val wasPaginated = this.isHorizontalPaginated
+        val bgChanged = this.bgHex != bgHex
+
+        this.epubSpine = epubSpine
+        this.totalSections = totalSections.coerceAtLeast(1)
+        this.chineseConversion = chineseConversion
+        this.contentRevision = contentRevision
+        this.bgHex = bgHex
+        this.fgHex = fgHex
+        this.configJson = configJson
+        this.notes = notes
+        this.pendingAnchor = pendingAnchor
+        this.pendingSearchQuery = pendingSearchQuery
+        this.activeTtsText = activeTtsText
+        this.ttsAutoFollow = ttsAutoFollow
+        this.hasTextSelection = hasTextSelection
+        this.isHorizontalPaginated = isHorizontalPaginated
+        this.animatePageTurn = animatePageTurn
+        this.onAnchorApplied = onAnchorApplied
+        this.onSearchHighlightApplied = onSearchHighlightApplied
+        this.onTap = onTap
+        this.onChapterBoundary = onChapterBoundary
+        this.onSeamlessChapterTransition = onSeamlessChapterTransition
+        this.onPositionChanged = onPositionChanged
+        this.onSelectionChanged = onSelectionChanged
+        this.onHighlightTap = onHighlightTap
+        this.onImageTap = onImageTap
+        this.onFootnoteTap = onFootnoteTap
+        this.onInternalLink = onInternalLink
+        this.onRequestReload = onRequestReload
+
+        if (bgChanged) {
+            val bgInt = parseAndroidHexColor(bgHex, Color.TRANSPARENT)
+            setBackgroundColor(bgInt)
+            allSlots().forEach { it.webView.setBackgroundColor(bgInt) }
+        }
+
+        val targetUrl = buildChapterUrl(
+            bookId = bookId,
+            format = format,
+            sectionIndex = sectionIndex,
+            epubSpine = epubSpine,
+            totalSections = this.totalSections,
+            chineseConversion = chineseConversion,
+            contentRevision = contentRevision,
+        )
+
+        if (targetUrl != null && (activeSlot.sectionIndex != sectionIndex || activeSlot.loadedUrl != targetUrl)) {
+            cancelTransitionOnly()
+            val canPromoteNext = isHorizontalPaginated &&
+                nextSlot.sectionIndex == sectionIndex &&
+                nextSlot.loadedUrl == targetUrl &&
+                nextSlot.isReady &&
+                (pendingAnchor.isNullOrEmpty() || pendingAnchor == "char:0") &&
+                pendingSearchQuery.isNullOrBlank()
+            val canPromotePrev = isHorizontalPaginated &&
+                prevSlot.sectionIndex == sectionIndex &&
+                prevSlot.loadedUrl == targetUrl &&
+                prevSlot.isReady &&
+                pendingAnchor == "__LAST__" &&
+                pendingSearchQuery.isNullOrBlank()
+
+            when {
+                canPromoteNext -> promoteSlotFromExternal(1)
+                canPromotePrev -> promoteSlotFromExternal(-1)
+                else -> {
+                    activeSlot.initialAnchor = pendingAnchor?.takeIf { it.isNotEmpty() } ?: "char:0"
+                    loadSlot(activeSlot, sectionIndex, targetUrl, isActive = true)
+                    setIdleLayout()
+                }
+            }
+        }
+
+        // Propagate updated view settings and section notes to all ready slots.
+        allSlots().forEach { slot ->
+            if (slot.isReady && slot.sectionIndex >= 0) {
+                val slotConfig = configForSection(slot.sectionIndex)
+                if (slot.appliedConfig != slotConfig) {
+                    slot.appliedConfig = slotConfig
+                    controller.applySettingsJsonOn(slot.webView, slotConfig)
+                }
+                val slotNotes = notesForSection(slot.sectionIndex)
+                val notesJson = controller.encodeNotesJson(slotNotes)
+                if (slot.appliedNotesJson != notesJson) {
+                    slot.appliedNotesJson = notesJson
+                    controller.renderHighlightsOn(slot.webView, slotNotes)
+                }
+            }
+        }
+
+        if (!isHorizontalPaginated) {
+            if (wasPaginated) {
+                cancelTransitionOnly()
+                setIdleLayout()
+            }
+            unloadSlot(prevSlot)
+            unloadSlot(nextSlot)
+        } else if (activeSlot.isReady) {
+            ensureAdjacentPreloaded()
+        }
+    }
+
+    private fun loadSlot(slot: WebViewSlot, sectionIndex: Int, url: String, isActive: Boolean) {
+        slot.sectionIndex = sectionIndex
+        slot.loadedUrl = url
+        slot.isReady = false
+        slot.pageCur = 1
+        slot.pageTotal = 1
+        slot.fraction = 0.0
+        slot.locator = if (slot.initialAnchor == "__LAST__") "__LAST__" else "char:0"
+        slot.appliedConfig = ""
+        slot.appliedNotesJson = ""
+        if (isActive) {
+            controller.bridgeReady = false
+        }
+        slot.webView.loadUrl(url)
+    }
+
+    private fun unloadSlot(slot: WebViewSlot) {
+        if (slot.loadedUrl.isEmpty() && slot.sectionIndex < 0) return
+        slot.sectionIndex = -1
+        slot.loadedUrl = ""
+        slot.isReady = false
+        slot.appliedConfig = ""
+        slot.appliedNotesJson = ""
+        slot.webView.loadUrl("about:blank")
+    }
+
+    private fun scheduleAdjacentPreload() {
+        pendingPreloadRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            pendingPreloadRunnable = null
+            if (!destroyed && isHorizontalPaginated && activeSlot.isReady) {
+                ensureAdjacentPreloaded()
+            }
+        }
+        pendingPreloadRunnable = r
+        mainHandler.post(r)
+    }
+
+    private fun ensureAdjacentPreloaded() {
+        if (destroyed || !isHorizontalPaginated || activeSlot.sectionIndex < 0) return
+        val nextSec = activeSlot.sectionIndex + 1
+        val nextUrl = buildChapterUrl(
+            bookId = bookId,
+            format = format,
+            sectionIndex = nextSec,
+            epubSpine = epubSpine,
+            totalSections = totalSections,
+            chineseConversion = chineseConversion,
+            contentRevision = contentRevision,
+        )
+        if (nextUrl != null) {
+            if (nextSlot.sectionIndex != nextSec || nextSlot.loadedUrl != nextUrl) {
+                nextSlot.initialAnchor = "char:0"
+                loadSlot(nextSlot, nextSec, nextUrl, isActive = false)
+            }
+        } else {
+            unloadSlot(nextSlot)
+        }
+
+        val prevSec = activeSlot.sectionIndex - 1
+        val prevUrl = buildChapterUrl(
+            bookId = bookId,
+            format = format,
+            sectionIndex = prevSec,
+            epubSpine = epubSpine,
+            totalSections = totalSections,
+            chineseConversion = chineseConversion,
+            contentRevision = contentRevision,
+        )
+        if (prevUrl != null) {
+            if (prevSlot.sectionIndex != prevSec || prevSlot.loadedUrl != prevUrl) {
+                prevSlot.initialAnchor = "__LAST__"
+                loadSlot(prevSlot, prevSec, prevUrl, isActive = false)
+            }
+        } else {
+            unloadSlot(prevSlot)
+        }
+    }
+
+    private fun setIdleLayout() {
+        currentTransitionTx = 0f
+        prevSlot.webView.translationX = 0f
+        nextSlot.webView.translationX = 0f
+        activeSlot.webView.translationX = 0f
+
+        prevSlot.webView.isFocusable = false
+        prevSlot.webView.isFocusableInTouchMode = false
+        prevSlot.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        nextSlot.webView.isFocusable = false
+        nextSlot.webView.isFocusableInTouchMode = false
+        nextSlot.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+
+        activeSlot.webView.isFocusable = true
+        activeSlot.webView.isFocusableInTouchMode = true
+        activeSlot.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+
+        bringChildToFront(activeSlot.webView)
+    }
+
+    private fun prepareTransitionStack(dir: Int) {
+        val adj = if (dir > 0) nextSlot else prevSlot
+        val other = if (dir > 0) prevSlot else nextSlot
+        val targetSec = activeSlot.sectionIndex + dir
+        val targetUrl = buildChapterUrl(
+            bookId = bookId,
+            format = format,
+            sectionIndex = targetSec,
+            epubSpine = epubSpine,
+            totalSections = totalSections,
+            chineseConversion = chineseConversion,
+            contentRevision = contentRevision,
+        )
+        if (targetUrl != null && (adj.sectionIndex != targetSec || adj.loadedUrl != targetUrl)) {
+            adj.initialAnchor = if (dir < 0) "__LAST__" else "char:0"
+            loadSlot(adj, targetSec, targetUrl, isActive = false)
+        }
+        other.webView.translationX = 0f
+        bringChildToFront(adj.webView)
+        bringChildToFront(activeSlot.webView)
+    }
+
+    private fun updateTransitionTranslations(dir: Int, tx: Float) {
+        val w = width.toFloat().coerceAtLeast(1f)
+        currentTransitionTx = tx
+        activeSlot.webView.translationX = tx
+        val adj = if (dir > 0) nextSlot else prevSlot
+        adj.webView.translationX = (if (dir > 0) w else -w) + tx
+    }
+
+    private fun cancelTransitionOnly() {
+        transitionAnimator?.let { anim ->
+            transitionAnimator = null
+            anim.removeAllListeners()
+            anim.cancel()
+        }
+        isDraggingBoundary = false
+        pointerDown = false
+        currentTransitionTx = 0f
+    }
+
+    private fun finishTransitionImmediately() {
+        val anim = transitionAnimator ?: return
+        anim.end()
+    }
+
+    private fun animateTurnToAdjacent(dir: Int) {
+        val targetSec = activeSlot.sectionIndex + dir
+        if (targetSec !in 0 until totalSections) {
+            onChapterBoundary(dir)
+            return
+        }
+        if (transitionAnimator != null) {
+            finishTransitionImmediately()
+        }
+        if (!animatePageTurn || width <= 0) {
+            prepareTransitionStack(dir)
+            commitSlotSwap(dir)
+            return
+        }
+        prepareTransitionStack(dir)
+        updateTransitionTranslations(dir, 0f)
+        animateSettleTransition(dir = dir, committed = true, fromTx = 0f, isTap = true)
+    }
+
+    private fun animateSettleTransition(
+        dir: Int,
+        committed: Boolean,
+        fromTx: Float,
+        isTap: Boolean,
+    ) {
+        cancelTransitionOnly()
+        val w = width.toFloat().coerceAtLeast(1f)
+        val toTx = if (committed) -dir * w else 0f
+        val remainingFrac = min(1f, abs(toTx - fromTx) / w)
+        val dur = computePageTurnDurationMs(
+            widthDp = w / density,
+            remainingFraction = remainingFrac,
+            isTap = isTap,
+        )
+        if (abs(toTx - fromTx) <= 1f || dur <= 0L) {
+            if (committed) {
+                commitSlotSwap(dir)
+            } else {
+                setIdleLayout()
+            }
+            return
+        }
+
+        val anim = ValueAnimator.ofFloat(fromTx, toTx).apply {
+            duration = dur
+            interpolator = PAGE_TURN_EASING
+            addUpdateListener { va ->
+                val v = va.animatedValue as Float
+                updateTransitionTranslations(dir, v)
+            }
+            addListener(
+                object : AnimatorListenerAdapter() {
+                    private var handled = false
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (handled || destroyed) return
+                        handled = true
+                        if (transitionAnimator === animation) {
+                            transitionAnimator = null
+                        }
+                        if (committed) {
+                            commitSlotSwap(dir)
+                        } else {
+                            setIdleLayout()
+                        }
+                    }
+                },
+            )
+        }
+        transitionAnimator = anim
+        anim.start()
+    }
+
+    private fun rotateSlots(dir: Int) {
+        val oldPrev = prevSlot
+        val oldActive = activeSlot
+        val oldNext = nextSlot
+
+        if (dir > 0) {
+            prevSlot = oldActive
+            activeSlot = oldNext
+            nextSlot = oldPrev
+
+            oldActive.initialAnchor = "__LAST__"
+            oldActive.pageCur = oldActive.pageTotal
+            oldActive.fraction = if (oldActive.pageTotal <= 1) 0.0 else 1.0
+            if (oldActive.isReady) {
+                controller.evalOn(
+                    oldActive.webView,
+                    "window.ReaderBridge && window.ReaderBridge.prepareForBackgroundSlot(true)",
+                )
+            }
+        } else {
+            nextSlot = oldActive
+            activeSlot = oldPrev
+            prevSlot = oldNext
+
+            oldActive.initialAnchor = "char:0"
+            oldActive.pageCur = 1
+            oldActive.fraction = 0.0
+            if (oldActive.isReady) {
+                controller.evalOn(
+                    oldActive.webView,
+                    "window.ReaderBridge && window.ReaderBridge.prepareForBackgroundSlot(false)",
+                )
+            }
+        }
+
+        if (activeSlot.isReady) {
+            controller.evalOn(
+                activeSlot.webView,
+                "window.ReaderBridge && window.ReaderBridge.setPinnedToLast(false)",
+            )
+        }
+        setIdleLayout()
+        controller.attach(activeSlot.webView)
+        controller.bridgeReady = activeSlot.isReady
+        if (activeSlot.isReady) {
+            controller.bridgeReadyTick += 1
+        }
+    }
+
+    private fun commitSlotSwap(dir: Int) {
+        rotateSlots(dir)
+        val promoted = activeSlot
+        onSeamlessChapterTransition(
+            promoted.sectionIndex,
+            promoted.pageCur,
+            promoted.pageTotal,
+            promoted.fraction,
+            promoted.locator,
+        )
+        if (promoted.isReady) {
+            scheduleAdjacentPreload()
+        }
+    }
+
+    private fun promoteSlotFromExternal(dir: Int) {
+        rotateSlots(dir)
+        val promoted = activeSlot
+        if (!pendingAnchor.isNullOrEmpty()) {
+            pendingAnchor = null
+            onAnchorApplied()
+        }
+        if (!pendingSearchQuery.isNullOrBlank()) {
+            pendingSearchQuery = null
+            onSearchHighlightApplied()
+        }
+        onPositionChanged(
+            promoted.pageCur,
+            promoted.pageTotal,
+            promoted.fraction,
+            promoted.locator,
+        )
+        scheduleAdjacentPreload()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w != oldw || h != oldh) {
+            if (transitionAnimator != null) {
+                finishTransitionImmediately()
+            } else if (isDraggingBoundary) {
+                isDraggingBoundary = false
+                pointerDown = false
+                setIdleLayout()
+            }
+        }
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (destroyed || !isHorizontalPaginated || !animatePageTurn || width <= 0) {
+            return false
+        }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (transitionAnimator != null) {
+                    finishTransitionImmediately()
+                }
+                pointerDown = true
+                activePointerId = ev.getPointerId(0)
+                downX = ev.x
+                downY = ev.y
+                downTimeMs = ev.eventTime
+                lastMoveX = ev.x
+                lastMoveTimeMs = ev.eventTime
+                dragVelocityDpPerMs = 0f
+                childClaimedDrag = false
+                isDraggingBoundary = false
+                dragDir = 0
+                interceptOriginX = ev.x
+                return false
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                pointerDown = false
+                childClaimedDrag = true
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!pointerDown || childClaimedDrag || !activeSlot.isReady) return false
+                val idx = ev.findPointerIndex(activePointerId)
+                if (idx < 0) return false
+                val curX = ev.getX(idx)
+                val curY = ev.getY(idx)
+                val dx = curX - downX
+                val dy = curY - downY
+                val dtMove = ev.eventTime - lastMoveTimeMs
+                if (dtMove in 1..119) {
+                    dragVelocityDpPerMs = ((curX - lastMoveX) / density) / dtMove.toFloat()
+                }
+                lastMoveX = curX
+                lastMoveTimeMs = ev.eventTime
+
+                val minDx = if (hasTextSelection) 48f * density else touchSlopPx
+                val ratio = if (hasTextSelection) 1.3f else 1.1f
+                if (abs(dx) < minDx && abs(dy) < touchSlopPx) {
+                    return false
+                }
+                if (abs(dx) <= abs(dy) * ratio) {
+                    if (abs(dy) >= touchSlopPx) {
+                        childClaimedDrag = true
+                    }
+                    return false
+                }
+                if (abs(dx) < minDx) return false
+
+                val dir = if (dx < 0f) 1 else -1
+                val atBoundary = if (dir > 0) {
+                    activeSlot.pageCur >= activeSlot.pageTotal
+                } else {
+                    activeSlot.pageCur <= 1
+                }
+                val hasAdjacent = if (dir > 0) {
+                    activeSlot.sectionIndex + 1 < totalSections
+                } else {
+                    activeSlot.sectionIndex > 0
+                }
+                if (!atBoundary || !hasAdjacent) {
+                    childClaimedDrag = true
+                    return false
+                }
+
+                if (hasTextSelection) {
+                    controller.evalOn(
+                        activeSlot.webView,
+                        "window.ReaderBridge && window.ReaderBridge.clearSelection()",
+                    )
+                }
+                isDraggingBoundary = true
+                dragDir = dir
+                interceptOriginX = curX
+                prepareTransitionStack(dir)
+                parent?.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                pointerDown = false
+                childClaimedDrag = false
+                return false
+            }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (destroyed || !isDraggingBoundary) return super.onTouchEvent(event)
+        val w = width.toFloat().coerceAtLeast(1f)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                isDraggingBoundary = false
+                pointerDown = false
+                animateSettleTransition(dragDir, committed = false, fromTx = currentTransitionTx, isTap = false)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val idx = event.findPointerIndex(activePointerId)
+                if (idx < 0) return true
+                val curX = event.getX(idx)
+                val dtMove = event.eventTime - lastMoveTimeMs
+                if (dtMove in 1..119) {
+                    dragVelocityDpPerMs = ((curX - lastMoveX) / density) / dtMove.toFloat()
+                }
+                lastMoveX = curX
+                lastMoveTimeMs = event.eventTime
+
+                val rawDx = curX - interceptOriginX
+                val isSinglePageChapter = activeSlot.pageTotal <= 1
+                val canCrossNext = activeSlot.sectionIndex + 1 < totalSections
+                val canCrossPrev = activeSlot.sectionIndex > 0
+
+                if (isSinglePageChapter && rawDx != 0f) {
+                    val desiredDir = if (rawDx < 0f) 1 else -1
+                    val canCrossDesired = if (desiredDir > 0) canCrossNext else canCrossPrev
+                    if (desiredDir != dragDir && canCrossDesired) {
+                        val oldAdj = if (dragDir > 0) nextSlot else prevSlot
+                        oldAdj.webView.translationX = 0f
+                        dragDir = desiredDir
+                        prepareTransitionStack(dragDir)
+                    }
+                    val tx = computeCrossChapterDragTranslation(
+                        rawDxPx = rawDx,
+                        widthPx = w,
+                        density = density,
+                        canCrossPrev = canCrossPrev,
+                        canCrossNext = canCrossNext,
+                    )
+                    if ((dragDir > 0 && tx <= 0f) || (dragDir < 0 && tx >= 0f)) {
+                        updateTransitionTranslations(dragDir, tx)
+                    } else {
+                        currentTransitionTx = tx
+                        activeSlot.webView.translationX = tx
+                        val adj = if (dragDir > 0) nextSlot else prevSlot
+                        adj.webView.translationX = if (dragDir > 0) w else -w
+                    }
+                } else {
+                    val tx = if (dragDir > 0) {
+                        rawDx.coerceIn(-w, 0f)
+                    } else {
+                        rawDx.coerceIn(0f, w)
+                    }
+                    updateTransitionTranslations(dragDir, tx)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val idx = event.findPointerIndex(activePointerId)
+                val curX = if (idx >= 0) event.getX(idx) else lastMoveX
+                val totalDx = curX - downX
+                val dt = (event.eventTime - downTimeMs).coerceAtLeast(1L)
+                val dir = dragDir
+                val tx = currentTransitionTx
+                isDraggingBoundary = false
+                pointerDown = false
+                val validDirection = (dir > 0 && tx < 0f) || (dir < 0 && tx > 0f)
+                val committed = validDirection && shouldCommitHorizontalPageTurn(
+                    dir = dir,
+                    totalDxDp = totalDx / density,
+                    velocityDpPerMs = dragVelocityDpPerMs,
+                    widthDp = w / density,
+                    durationMs = dt,
+                )
+                animateSettleTransition(dir = dir, committed = committed, fromTx = tx, isTap = false)
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                val dir = dragDir
+                val tx = currentTransitionTx
+                isDraggingBoundary = false
+                pointerDown = false
+                animateSettleTransition(dir = dir, committed = false, fromTx = tx, isTap = false)
+                return true
+            }
+        }
+        return true
+    }
+
+    fun destroyAll() {
+        if (destroyed) return
+        destroyed = true
+        pendingPreloadRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingPreloadRunnable = null
+        cancelTransitionOnly()
+        controller.detach()
+        allSlots().forEach { slot ->
+            runCatching {
+                slot.webView.stopLoading()
+                slot.webView.removeJavascriptInterface("AndroidReaderBridge")
+                removeView(slot.webView)
+                slot.webView.destroy()
+            }
+        }
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ReflowReaderView(
@@ -692,7 +1795,8 @@ fun ReflowReaderView(
     bookTitle: String,
     format: String,
     sectionIndex: Int,
-    epubChapterHref: String?,
+    epubSpine: List<String>,
+    totalSections: Int,
     chineseConversion: String,
     contentRevision: Int,
     bgHex: String = "#F6EFE1",
@@ -703,10 +1807,14 @@ fun ReflowReaderView(
     notes: List<BookNoteDto>,
     activeTtsText: String? = null,
     ttsAutoFollow: Boolean = true,
+    hasTextSelection: Boolean = false,
+    isHorizontalPaginated: Boolean = true,
+    animatePageTurn: Boolean = true,
     onAnchorApplied: () -> Unit,
     onSearchHighlightApplied: () -> Unit,
     onTap: (Float, Float) -> Unit,
     onChapterBoundary: (Int) -> Unit,
+    onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Unit,
     onPositionChanged: (Int, Int, Double, String) -> Unit,
     onSelectionChanged: (Boolean, Float, Float, Float) -> Unit,
     onHighlightTap: (String) -> Unit,
@@ -715,18 +1823,9 @@ fun ReflowReaderView(
     onInternalLink: (String) -> Unit,
     onRequestReload: () -> Unit = {},
 ) {
-    val latestConv by rememberUpdatedState(chineseConversion)
-    val latestBgHex by rememberUpdatedState(bgHex)
-    val latestFgHex by rememberUpdatedState(fgHex)
-    val latestConfig by rememberUpdatedState(configJson)
-    val latestNotes by rememberUpdatedState(notes)
-    val latestAnchor by rememberUpdatedState(pendingAnchor)
-    val latestSearch by rememberUpdatedState(pendingSearchQuery)
-    val latestTtsText by rememberUpdatedState(activeTtsText)
-    val latestTtsFollow by rememberUpdatedState(ttsAutoFollow)
-
     val latestOnTap by rememberUpdatedState(onTap)
     val latestOnBoundary by rememberUpdatedState(onChapterBoundary)
+    val latestOnSeamlessTransition by rememberUpdatedState(onSeamlessChapterTransition)
     val latestOnPosition by rememberUpdatedState(onPositionChanged)
     val latestOnSelection by rememberUpdatedState(onSelectionChanged)
     val latestOnHighlightTap by rememberUpdatedState(onHighlightTap)
@@ -737,32 +1836,23 @@ fun ReflowReaderView(
     val latestOnSearchApplied by rememberUpdatedState(onSearchHighlightApplied)
     val latestOnRequestReload by rememberUpdatedState(onRequestReload)
 
-    var lastLoadedKey by remember { mutableStateOf("") }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val pagerContainerHolder = remember { arrayOfNulls<ReflowPagerContainer>(1) }
 
-    val targetUrl = remember(bookId, format, sectionIndex, epubChapterHref, chineseConversion, contentRevision) {
-        if (format.equals("TXT", ignoreCase = true)) {
-            "https://$LOCAL_HOST/book/$bookId/txt/$sectionIndex.html?rev=$contentRevision&conv=$chineseConversion"
-        } else {
-            val href = epubChapterHref ?: ""
-            "https://$LOCAL_HOST/book/$bookId/epub/${Uri.encode(href, "/")}?reader_frame=1&sec=$sectionIndex&rev=$contentRevision&conv=$chineseConversion"
-        }
-    }
-
-    LaunchedEffect(configJson, targetUrl) {
-        if (controller.bridgeReady && lastLoadedKey == targetUrl) {
-            controller.applySettingsJson(configJson)
-        }
-    }
-
-    LaunchedEffect(notes) {
-        if (controller.bridgeReady) {
-            controller.renderHighlights(notes)
-        }
+    val targetUrl = remember(bookId, format, sectionIndex, epubSpine, totalSections, chineseConversion, contentRevision) {
+        buildChapterUrl(
+            bookId = bookId,
+            format = format,
+            sectionIndex = sectionIndex,
+            epubSpine = epubSpine,
+            totalSections = totalSections,
+            chineseConversion = chineseConversion,
+            contentRevision = contentRevision,
+        ).orEmpty()
     }
 
     LaunchedEffect(pendingAnchor, pendingSearchQuery, targetUrl, controller.bridgeReadyTick) {
-        if (!controller.bridgeReady || lastLoadedKey != targetUrl) return@LaunchedEffect
+        if (!controller.bridgeReady || targetUrl.isEmpty()) return@LaunchedEffect
         val anchor = pendingAnchor
         val search = pendingSearchQuery
         when {
@@ -783,104 +1873,65 @@ fun ReflowReaderView(
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose { controller.detach() }
+    DisposableEffect(bookId) {
+        onDispose {
+            pagerContainerHolder[0]?.destroyAll()
+            pagerContainerHolder[0] = null
+            controller.detach()
+        }
     }
 
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            ReaderWebView(ctx).apply {
-                layoutParams = ViewGroup.LayoutParams(
+            ReflowPagerContainer(
+                context = ctx,
+                controller = controller,
+                mainHandler = mainHandler,
+                bookId = bookId,
+                bookTitle = bookTitle,
+                format = format,
+                initialBgHex = bgHex,
+            ).also { container ->
+                container.layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 )
-                setBackgroundColor(parseAndroidHexColor(bgHex, Color.TRANSPARENT))
-                isVerticalScrollBarEnabled = false
-                isHorizontalScrollBarEnabled = false
-                bridgeReadyProvider = { controller.bridgeReady }
-                fallbackTapHandler = { nx, ny -> latestOnTap(nx, ny) }
-                requestReloadHandler = { latestOnRequestReload() }
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = false
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    builtInZoomControls = false
-                    displayZoomControls = false
-                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    textZoom = 100
-                }
-                val bridgeObj = NativeJsCallbacks(
-                    mainHandler = mainHandler,
-                    onReadyCallback = {
-                        controller.bridgeReady = true
-                        controller.bridgeReadyTick += 1
-                        val anchor = latestAnchor
-                        val search = latestSearch
-                        controller.initChapter(
-                            configJson = latestConfig,
-                            notes = latestNotes,
-                            anchor = anchor,
-                            searchQuery = search,
-                            ttsSnippet = latestTtsText,
-                            ttsAutoFollow = latestTtsFollow,
-                        )
-                        if (!anchor.isNullOrEmpty()) {
-                            latestOnAnchorApplied()
-                        }
-                        if (!search.isNullOrBlank()) {
-                            latestOnSearchApplied()
-                        }
-                    },
-                    onTapCallback = { x, y -> latestOnTap(x, y) },
-                    onChapterBoundaryCallback = { dir -> latestOnBoundary(dir) },
-                    onPositionChangedCallback = { c, t, f, l -> latestOnPosition(c, t, f, l) },
-                    onSelectionChangedCallback = { has, ax, ty, by -> latestOnSelection(has, ax, ty, by) },
-                    onHighlightTapCallback = { id -> latestOnHighlightTap(id) },
-                    onImageTapCallback = { src -> latestOnImageTap(src) },
-                    onFootnoteTapCallback = { lbl, txt, nx, nt, nb -> latestOnFootnoteTap(lbl, txt, nx, nt, nb) },
-                    onInternalLinkCallback = { href -> latestOnInternalLink(href) },
-                    onTouchHeartbeatCallback = { markJsTouchHeartbeat() },
-                )
-                addJavascriptInterface(bridgeObj, "AndroidReaderBridge")
-                webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(
-                        view: WebView?,
-                        request: WebResourceRequest,
-                    ): WebResourceResponse? = interceptLocalRequest(
-                        context = ctx,
-                        request = request,
-                        bookId = bookId,
-                        bookTitle = bookTitle,
-                        chineseModeProvider = { latestConv },
-                        paletteProvider = { latestBgHex to latestFgHex },
-                    )
-
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        mainHandler.postDelayed(
-                            {
-                                if (!controller.bridgeReady) {
-                                    view?.evaluateJavascript(
-                                        "window.ReaderBridge && window.AndroidReaderBridge && window.AndroidReaderBridge.onBridgeReady()",
-                                        null,
-                                    )
-                                }
-                            },
-                            250L,
-                        )
-                    }
-                }
-                controller.attach(this)
+                container.setBackgroundColor(parseAndroidHexColor(bgHex, Color.TRANSPARENT))
+                pagerContainerHolder[0] = container
             }
         },
-        update = { webView ->
-            webView.setBackgroundColor(parseAndroidHexColor(bgHex, Color.TRANSPARENT))
-            if (lastLoadedKey != targetUrl && (!format.equals("EPUB", ignoreCase = true) || epubChapterHref != null)) {
-                lastLoadedKey = targetUrl
-                controller.bridgeReady = false
-                webView.loadUrl(targetUrl)
-            }
+        update = { container ->
+            container.syncFromCompose(
+                sectionIndex = sectionIndex,
+                epubSpine = epubSpine,
+                totalSections = totalSections,
+                chineseConversion = chineseConversion,
+                contentRevision = contentRevision,
+                bgHex = bgHex,
+                fgHex = fgHex,
+                configJson = configJson,
+                notes = notes,
+                pendingAnchor = pendingAnchor,
+                pendingSearchQuery = pendingSearchQuery,
+                activeTtsText = activeTtsText,
+                ttsAutoFollow = ttsAutoFollow,
+                hasTextSelection = hasTextSelection,
+                isHorizontalPaginated = isHorizontalPaginated,
+                animatePageTurn = animatePageTurn,
+                onAnchorApplied = latestOnAnchorApplied,
+                onSearchHighlightApplied = latestOnSearchApplied,
+                onTap = latestOnTap,
+                onChapterBoundary = latestOnBoundary,
+                onSeamlessChapterTransition = latestOnSeamlessTransition,
+                onPositionChanged = latestOnPosition,
+                onSelectionChanged = latestOnSelection,
+                onHighlightTap = latestOnHighlightTap,
+                onImageTap = latestOnImageTap,
+                onFootnoteTap = latestOnFootnoteTap,
+                onInternalLink = latestOnInternalLink,
+                onRequestReload = latestOnRequestReload,
+            )
         },
     )
 }

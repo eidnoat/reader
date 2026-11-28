@@ -78,6 +78,7 @@
   let hadSelectionAtMouseDown = false;
   let documentRevealed = false;
   let revealTimerId = null;
+  let pinnedToLast = false;
 
   function effectiveAnim() {
     return currentCfg && currentCfg.pageTurnAnimation === "none" ? "none" : "push";
@@ -1106,7 +1107,9 @@
       pageTotal = Math.max(1, Math.ceil(totalCols / activeCols));
       lastRelayoutMetricsKey = winW + "x" + winH + ":" + contentEl.scrollWidth + ":" + fontSizePx;
 
-      if (anchor > 0) {
+      if (pinnedToLast) {
+        pageIndex = Math.max(0, pageTotal - 1);
+      } else if (anchor > 0) {
         const range = rangeForCharOffsets(anchor, anchor + 1);
         if (range) {
           const rect = range.getBoundingClientRect();
@@ -1166,13 +1169,16 @@
 
   function turnPaginatedPage(dir) {
     cancelOngoingAnimation();
+    pinnedToLast = false;
     const animDur = winWidthPx >= 760 ? 250 : 210;
     const targetPage = pageIndex + dir;
     if (targetPage < 0 || targetPage >= pageTotal) {
       const canCross = dir < 0
         ? (!currentCfg || currentCfg.hasPrevChapter !== false)
         : (!currentCfg || currentCfg.hasNextChapter !== false);
-      if (canCross && effectiveAnim() === "push") {
+      if (canCross && currentCfg && currentCfg.nativeChapterPager) {
+        triggerChapterBoundary(dir);
+      } else if (canCross && effectiveAnim() === "push") {
         const fromTx = currentContentTx;
         const toTx = -Math.round(targetPage * stridePx);
         animateContentTo(fromTx, toTx, animDur, () => {
@@ -1324,6 +1330,7 @@
 
   function goToAnchorInternal(locator, silent) {
     cancelOngoingAnimation();
+    pinnedToLast = locator === "__LAST__";
     if (!locator) {
       pageIndex = 0;
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
@@ -1514,9 +1521,16 @@
 
   function applyHorizontalDragOffset(dx) {
     if (effectiveAnim() !== "push") return;
+    pinnedToLast = false;
     const baseTx = -Math.round(pageIndex * stridePx);
     const atPrevBookEdge = pageIndex <= 0 && dx > 0 && currentCfg.hasPrevChapter === false;
     const atNextBookEdge = pageIndex >= pageTotal - 1 && dx < 0 && currentCfg.hasNextChapter === false;
+    const atPrevChapterEdge = pageIndex <= 0 && dx > 0 && currentCfg.hasPrevChapter !== false;
+    const atNextChapterEdge = pageIndex >= pageTotal - 1 && dx < 0 && currentCfg.hasNextChapter !== false;
+    if (currentCfg && currentCfg.nativeChapterPager && (atPrevChapterEdge || atNextChapterEdge)) {
+      setContentTx(baseTx, false);
+      return;
+    }
     if (atPrevBookEdge || atNextBookEdge) {
       const damped = Math.tanh(dx / 140) * 64;
       setContentTx(baseTx + damped, false);
@@ -1531,6 +1545,7 @@
       applyPageTransform(true);
       return;
     }
+    pinnedToLast = false;
     const boundaryPage = pageIndex + dir;
     if (boundaryPage < 0 || boundaryPage >= pageTotal) {
       const canCross = dir < 0
@@ -1543,6 +1558,13 @@
         animateContentTo(currentContentTx, -pageIndex * stridePx, 160, () => {
           applyPageTransform(true);
         });
+        return;
+      }
+      if (currentCfg && currentCfg.nativeChapterPager) {
+        applyPageTransform(true);
+        if (committed) {
+          triggerChapterBoundary(dir);
+        }
         return;
       }
       if (effectiveAnim() === "push" && hadHDrag) {
@@ -2004,6 +2026,7 @@
       boundaryInFlight = false;
       pendingRelayout = false;
       documentRevealed = false;
+      pinnedToLast = anchor === "__LAST__";
       macDragActive = false;
       macDragRawDx = 0;
       lastAppliedConfigStr = "";
@@ -2067,6 +2090,7 @@
     },
 
     goToFraction(frac) {
+      pinnedToLast = false;
       recalcLayout(false, true);
       const clamped = Math.max(0, Math.min(1, Number(frac) || 0));
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
@@ -2143,6 +2167,33 @@
 
     highlightTtsText(snippet, autoFollow) {
       highlightTtsInternal(snippet, autoFollow, false);
+    },
+
+    setPinnedToLast(pin) {
+      pinnedToLast = !!pin;
+    },
+
+    prepareForBackgroundSlot(pinToLast) {
+      if (boundaryTimerId !== null) {
+        clearTimeout(boundaryTimerId);
+        boundaryTimerId = null;
+      }
+      boundaryInFlight = false;
+      cancelOngoingAnimation();
+      resetDragState();
+      hideScrollHint();
+      clearMarks("reader-search-hit");
+      clearMarks("reader-tts-active");
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed) {
+        sel.removeAllRanges();
+      }
+      hadSelectionAtTouchStart = false;
+      pinnedToLast = !!pinToLast;
+      if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
+        pageIndex = pinnedToLast ? Math.max(0, pageTotal - 1) : 0;
+        applyPageTransform(true);
+      }
     },
 
     recoverInputState() {

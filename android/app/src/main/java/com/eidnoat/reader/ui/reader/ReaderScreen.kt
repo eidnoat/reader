@@ -579,11 +579,14 @@ fun ReaderScreen(
                                 onTap = handleTapZone,
                             )
                         } else {
-                            val epubHref = if (book.format.equals("EPUB", ignoreCase = true)) {
-                                state.epubSpine.getOrNull(state.sectionIndex)
-                            } else {
-                                null
+                            val totalSections = when (book.format.uppercase()) {
+                                "EPUB" -> state.epubSpine.size.coerceAtLeast(1)
+                                "TXT" -> (state.book?.pageCount?.toInt() ?: state.toc.size).coerceAtLeast(1)
+                                else -> (state.book?.pageCount?.toInt() ?: 1).coerceAtLeast(1)
                             }
+                            val isHorizontalPaginated =
+                                state.settings.readingFlow == "paginated" &&
+                                    state.settings.writingMode != "vertical-rl"
                             ReflowReaderView(
                                 modifier = Modifier.fillMaxSize(),
                                 controller = webController,
@@ -591,7 +594,8 @@ fun ReaderScreen(
                                 bookTitle = book.title,
                                 format = book.format,
                                 sectionIndex = state.sectionIndex,
-                                epubChapterHref = epubHref,
+                                epubSpine = state.epubSpine,
+                                totalSections = totalSections,
                                 chineseConversion = state.settings.chineseConversion,
                                 contentRevision = state.contentRevision,
                                 bgHex = palette.bgHex,
@@ -602,12 +606,19 @@ fun ReaderScreen(
                                 notes = state.notes,
                                 activeTtsText = activeTtsTextForChapter,
                                 ttsAutoFollow = ttsState.autoFollow,
+                                hasTextSelection = state.hasTextSelection,
+                                isHorizontalPaginated = isHorizontalPaginated,
+                                animatePageTurn = state.settings.pageTurnAnimation != "none",
                                 onAnchorApplied = viewModel::onWebAnchorApplied,
                                 onSearchHighlightApplied = viewModel::onSearchHighlightApplied,
                                 onTap = handleTapZone,
                                 onChapterBoundary = { dir ->
                                     pauseAutoFollowIfTtsActive()
                                     viewModel.onChapterBoundary(dir)
+                                },
+                                onSeamlessChapterTransition = { newSec, cur, tot, frac, loc ->
+                                    pauseAutoFollowIfTtsActive()
+                                    viewModel.onSeamlessChapterTransition(newSec, cur, tot, frac, loc)
                                 },
                                 onPositionChanged = viewModel::onWebPositionChanged,
                                 onSelectionChanged = viewModel::onSelectionChanged,

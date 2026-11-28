@@ -383,6 +383,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             put("marginRightDp", s.marginRightDp)
             put("readingFlow", s.readingFlow)
             put("pageTurnAnimation", if (s.pageTurnAnimation == "none") "none" else "push")
+            put("nativeChapterPager", true)
             put("scrollNextHint", str(R.string.reader_scroll_next_chapter_hint))
             put("scrollPrevHint", str(R.string.reader_scroll_prev_chapter_hint))
             put("effectiveColumns", effCols)
@@ -446,6 +447,46 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 pageTotal = est.pageTotal,
                 overallFraction = est.overallFraction,
                 currentLocator = locator,
+            )
+        }
+        scheduleProgressSave()
+    }
+
+    fun onSeamlessChapterTransition(
+        newSectionIndex: Int,
+        pageCur: Int,
+        pageTot: Int,
+        chapterFraction: Double,
+        locator: String,
+    ) {
+        val state = _uiState.value
+        val book = state.book ?: return
+        val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
+        val clampedSec = newSectionIndex.coerceIn(0, (secTotal - 1).coerceAtLeast(0))
+        val safeChapTotal = pageTot.coerceAtLeast(1)
+        val safeChapCur = pageCur.coerceIn(1, safeChapTotal)
+        val updatedObserved = state.observedSectionPages + (clampedSec to safeChapTotal)
+        val est = estimateWholeBookPagination(
+            sectionWeights = state.sectionWeights,
+            observedSectionPages = updatedObserved,
+            currentSection = clampedSec,
+            chapterPageCurrent = safeChapCur,
+            chapterPageTotal = safeChapTotal,
+        )
+        _uiState.update {
+            it.copy(
+                sectionIndex = clampedSec,
+                observedSectionPages = updatedObserved,
+                chapterPageCurrent = safeChapCur,
+                chapterPageTotal = safeChapTotal,
+                pageCurrent = est.pageCurrent,
+                pageTotal = est.pageTotal,
+                overallFraction = est.overallFraction,
+                currentLocator = locator.ifBlank { "char:0" },
+                pendingWebAnchor = null,
+                pendingSearchQuery = null,
+                hasTextSelection = false,
+                footnotePopup = null,
             )
         }
         scheduleProgressSave()
