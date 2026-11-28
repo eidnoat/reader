@@ -37,14 +37,23 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.eidnoat.reader.R
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import uniffi.reader_ffi.WebDavConfigDto
+
+private val CONFLICT_POLICY_RES = listOf(
+    "silent" to R.string.conflict_silent,
+    "prompt" to R.string.conflict_prompt,
+    "send" to R.string.conflict_send,
+    "receive" to R.string.conflict_receive,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -73,12 +82,31 @@ fun WebDavScreen(
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    stringResource(R.string.sync_provider_label),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = true,
+                        onClick = {},
+                        label = { Text(stringResource(R.string.sync_provider_webdav)) },
+                    )
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SwitchRow("启用 WebDAV 同步", cfg.enabled) { v -> vm.updateConfig { it.copy(enabled = v) } }
+                SwitchRow(stringResource(R.string.sync_enable_webdav), cfg.enabled) { v ->
+                    vm.updateConfig { it.copy(enabled = v) }
+                }
                 OutlinedTextField(
                     value = cfg.serverUrl,
                     onValueChange = { v -> vm.updateConfig { it.copy(serverUrl = v) } },
-                    label = { Text("服务器地址 (https://host/dav)") },
+                    label = { Text(stringResource(R.string.sync_server_url_label)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth(),
@@ -86,14 +114,14 @@ fun WebDavScreen(
                 OutlinedTextField(
                     value = cfg.username,
                     onValueChange = { v -> vm.updateConfig { it.copy(username = v) } },
-                    label = { Text("用户名") },
+                    label = { Text(stringResource(R.string.sync_username_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = cfg.password,
                     onValueChange = { v -> vm.updateConfig { it.copy(password = v) } },
-                    label = { Text("密码 (Keystore 加密保存)") },
+                    label = { Text(stringResource(R.string.sync_password_label)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -102,7 +130,7 @@ fun WebDavScreen(
                 OutlinedTextField(
                     value = cfg.rootPath,
                     onValueChange = { v -> vm.updateConfig { it.copy(rootPath = v) } },
-                    label = { Text("同步根目录 (将创建 <根目录>/Reader)") },
+                    label = { Text(stringResource(R.string.sync_root_path_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -111,17 +139,31 @@ fun WebDavScreen(
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
-                Text("同步内容", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                SwitchRow("阅读进度", cfg.syncProgress) { v -> vm.updateConfig { it.copy(syncProgress = v) } }
-                SwitchRow("笔记与高亮", cfg.syncNotes) { v -> vm.updateConfig { it.copy(syncNotes = v) } }
-                SwitchRow("书籍文件与封面", cfg.syncBooks) { v -> vm.updateConfig { it.copy(syncBooks = v) } }
-                Text("进度冲突策略", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                Text(
+                    stringResource(R.string.sync_content_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                SwitchRow(stringResource(R.string.sync_item_progress), cfg.syncProgress) { v ->
+                    vm.updateConfig { it.copy(syncProgress = v) }
+                }
+                SwitchRow(stringResource(R.string.sync_item_notes), cfg.syncNotes) { v ->
+                    vm.updateConfig { it.copy(syncNotes = v) }
+                }
+                SwitchRow(stringResource(R.string.sync_item_books), cfg.syncBooks) { v ->
+                    vm.updateConfig { it.copy(syncBooks = v) }
+                }
+                Text(
+                    stringResource(R.string.sync_conflict_policy_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    conflictPolicies.forEach { (key, label) ->
+                    CONFLICT_POLICY_RES.forEach { (key, labelRes) ->
                         FilterChip(
                             selected = cfg.conflictPolicy == key,
                             onClick = { vm.updateConfig { it.copy(conflictPolicy = key) } },
-                            label = { Text(label) },
+                            label = { Text(stringResource(labelRes)) },
                         )
                     }
                 }
@@ -129,18 +171,28 @@ fun WebDavScreen(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = vm::save, enabled = !st.busy) { Text("保存") }
-            OutlinedButton(onClick = vm::testConnection, enabled = !st.busy) { Text("测试连接") }
-            Button(onClick = { vm.syncNow(); onLibraryChanged() }, enabled = !st.busy) { Text("立即同步") }
+            OutlinedButton(onClick = vm::save, enabled = !st.busy) {
+                Text(stringResource(R.string.action_save))
+            }
+            OutlinedButton(onClick = vm::testConnection, enabled = !st.busy) {
+                Text(stringResource(R.string.sync_test_btn))
+            }
+            Button(onClick = { vm.syncNow(); onLibraryChanged() }, enabled = !st.busy) {
+                Text(stringResource(R.string.sync_now_btn))
+            }
         }
         OutlinedButton(onClick = vm::openBrowser, enabled = !st.busy, modifier = Modifier.fillMaxWidth()) {
-            Text("浏览远程目录并导入书籍")
+            Text(stringResource(R.string.sync_browse_btn))
         }
 
         if (st.logs.isNotEmpty()) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("同步日志", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        stringResource(R.string.sync_logs_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                     st.logs.take(10).forEach {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -152,16 +204,27 @@ fun WebDavScreen(
     st.conflicts.firstOrNull()?.let { c ->
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("阅读进度冲突") },
+            title = { Text(stringResource(R.string.sync_conflict_dialog_title)) },
             text = {
                 Text(
-                    "《${c.title}》\n本机: ${percent(c.local.fraction)}\n云端: ${percent(c.remote.fraction)}",
+                    stringResource(
+                        R.string.sync_conflict_dialog_body_fmt,
+                        c.title,
+                        percent(c.local.fraction),
+                        percent(c.remote.fraction),
+                    ),
                 )
             },
             confirmButton = {
-                TextButton(onClick = { vm.resolveConflict(c, true); onLibraryChanged() }) { Text("使用云端") }
+                TextButton(onClick = { vm.resolveConflict(c, true); onLibraryChanged() }) {
+                    Text(stringResource(R.string.sync_use_cloud))
+                }
             },
-            dismissButton = { TextButton(onClick = { vm.resolveConflict(c, false) }) { Text("保留本机") } },
+            dismissButton = {
+                TextButton(onClick = { vm.resolveConflict(c, false) }) {
+                    Text(stringResource(R.string.sync_keep_local))
+                }
+            },
         )
     }
 
@@ -207,9 +270,11 @@ fun WebDavScreen(
                 TextButton(onClick = {
                     vm.updateConfig { it.copy(rootPath = b.path) }
                     vm.closeBrowser()
-                }) { Text("设为同步根目录") }
+                }) { Text(stringResource(R.string.sync_set_root_dir)) }
             },
-            dismissButton = { TextButton(onClick = vm::closeBrowser) { Text("关闭") } },
+            dismissButton = {
+                TextButton(onClick = vm::closeBrowser) { Text(stringResource(R.string.action_close)) }
+            },
         )
     }
 }

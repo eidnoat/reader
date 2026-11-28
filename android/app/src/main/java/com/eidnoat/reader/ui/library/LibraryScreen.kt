@@ -59,26 +59,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.eidnoat.reader.R
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.adaptive.libraryGridMinCellDp
 import uniffi.reader_ffi.BookSummaryDto
 
 private val SORT_OPTIONS = listOf(
-    "updated_desc" to "最近阅读",
-    "created_desc" to "最近添加",
-    "title_asc" to "按书名",
-    "author_asc" to "按作者",
+    "updated_desc" to R.string.sort_updated_desc,
+    "created_desc" to R.string.sort_created_desc,
+    "title_asc" to R.string.sort_title_asc,
+    "author_asc" to R.string.sort_author_asc,
 )
 
 private val STATUS_FILTER_OPTIONS = listOf(
-    "reading" to "在读",
-    "unread" to "未读",
-    "finished" to "已读",
+    "reading" to R.string.status_reading,
+    "unread" to R.string.status_unread,
+    "finished" to R.string.status_finished,
 )
 
 private val IMPORT_MIME_TYPES = arrayOf(
@@ -157,7 +159,7 @@ fun LibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "书架",
+                            text = stringResource(R.string.nav_library),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -182,7 +184,7 @@ fun LibraryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "书架",
+                            text = stringResource(R.string.nav_library),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
@@ -217,10 +219,10 @@ fun LibraryScreen(
                                 viewModel.onStatusFilterSelected(null)
                                 viewModel.onGroupFilterSelected(null)
                             },
-                            label = { Text("全部") },
+                            label = { Text(stringResource(R.string.filter_all)) },
                         )
                     }
-                    items(STATUS_FILTER_OPTIONS) { (key, label) ->
+                    items(STATUS_FILTER_OPTIONS) { (key, labelRes) ->
                         FilterChip(
                             selected = state.statusFilter == key,
                             onClick = {
@@ -228,7 +230,7 @@ fun LibraryScreen(
                                     if (state.statusFilter == key) null else key,
                                 )
                             },
-                            label = { Text(label) },
+                            label = { Text(stringResource(labelRes)) },
                         )
                     }
                     items(state.groups) { grp ->
@@ -311,7 +313,7 @@ fun LibraryScreen(
                 .align(Alignment.BottomEnd)
                 .padding(16.dp),
         ) {
-            Icon(Icons.Outlined.Add, contentDescription = "导入书籍")
+            Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.library_import_book))
         }
 
         SnackbarHost(
@@ -369,18 +371,18 @@ private fun LibrarySearchField(
         onValueChange = onQueryChange,
         placeholder = {
             Text(
-                text = "搜索书名或作者",
+                text = stringResource(R.string.library_search_placeholder),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         },
         singleLine = true,
         shape = RoundedCornerShape(24.dp),
-        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = "搜索") },
+        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
         trailingIcon = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Outlined.Close, contentDescription = "清空搜索")
+                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.library_clear_search))
                 }
             }
         },
@@ -406,18 +408,19 @@ private fun LibraryToolbarActions(
             enabled = !isSyncing,
             onClick = onSync,
         ) {
-            Icon(Icons.Outlined.Sync, contentDescription = "WebDAV 快速同步")
+            Icon(Icons.Outlined.Sync, contentDescription = stringResource(R.string.library_quick_sync))
         }
 
         Box {
             IconButton(onClick = { sortMenuExpanded = true }) {
-                Icon(Icons.Outlined.SwapVert, contentDescription = "排序方式")
+                Icon(Icons.Outlined.SwapVert, contentDescription = stringResource(R.string.library_sort))
             }
             DropdownMenu(
                 expanded = sortMenuExpanded,
                 onDismissRequest = { sortMenuExpanded = false },
             ) {
-                SORT_OPTIONS.forEach { (key, label) ->
+                SORT_OPTIONS.forEach { (key, labelRes) ->
+                    val label = stringResource(labelRes)
                     DropdownMenuItem(
                         text = {
                             Text(
@@ -436,7 +439,9 @@ private fun LibraryToolbarActions(
         IconButton(onClick = onToggleViewMode) {
             Icon(
                 imageVector = if (isGridView) Icons.Outlined.ViewAgenda else Icons.Outlined.GridView,
-                contentDescription = if (isGridView) "切换到列表视图" else "切换到网格视图",
+                contentDescription = stringResource(
+                    if (isGridView) R.string.library_view_list else R.string.library_view_grid,
+                ),
             )
         }
     }
@@ -520,17 +525,18 @@ private fun BookListItem(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${book.author} · ${readingStatusLabel(book.readingStatus)}",
+                    text = "${book.author} · ${localizedReadingStatus(book.readingStatus)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val cloudOnlyLabel = stringResource(R.string.library_cloud_only)
                 val subtitle = buildString {
                     append(formatFileSize(book.fileSize.toLong()))
                     book.groupName?.let { append(" · $it") }
                     append(" · ${(book.progressFraction * 100).toInt()}%")
-                    if (!book.hasLocalFile && book.hasFileOnRemote) append(" · 仅云端")
+                    if (!book.hasLocalFile && book.hasFileOnRemote) append(" · $cloudOnlyLabel")
                 }
                 Text(
                     text = subtitle,
@@ -563,7 +569,7 @@ private fun BookActionsMenu(
         ) {
             Icon(
                 Icons.Outlined.MoreVert,
-                contentDescription = "更多操作",
+                contentDescription = stringResource(R.string.library_more_actions),
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -573,7 +579,7 @@ private fun BookActionsMenu(
         ) {
             DropdownMenuItem(
                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null) },
-                text = { Text("书籍详情与目录") },
+                text = { Text(stringResource(R.string.library_action_details)) },
                 onClick = {
                     expanded = false
                     onDetails()
@@ -581,7 +587,7 @@ private fun BookActionsMenu(
             )
             DropdownMenuItem(
                 leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-                text = { Text("编辑信息与封面") },
+                text = { Text(stringResource(R.string.library_action_edit)) },
                 onClick = {
                     expanded = false
                     onEdit()
@@ -589,7 +595,7 @@ private fun BookActionsMenu(
             )
             DropdownMenuItem(
                 leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
-                text = { Text("移除书籍") },
+                text = { Text(stringResource(R.string.library_action_delete)) },
                 onClick = {
                     expanded = false
                     onDelete()
@@ -619,22 +625,22 @@ private fun EmptyLibraryState(
                 tint = MaterialTheme.colorScheme.primary,
             )
             Text(
-                text = if (hasActiveFilter) "没有匹配的书籍" else "书架暂无书籍",
+                text = stringResource(
+                    if (hasActiveFilter) R.string.library_empty_filtered_title else R.string.library_empty_title,
+                ),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = if (hasActiveFilter) {
-                    "请调整筛选条件或清空搜索关键词"
-                } else {
-                    "支持导入本地 TXT、EPUB 与 PDF 电子书"
-                },
+                text = stringResource(
+                    if (hasActiveFilter) R.string.library_empty_filtered_desc else R.string.library_empty_desc,
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (!hasActiveFilter) {
                 Button(onClick = onImportClick) {
-                    Text("导入本地书籍")
+                    Text(stringResource(R.string.library_empty_import_btn))
                 }
             }
         }

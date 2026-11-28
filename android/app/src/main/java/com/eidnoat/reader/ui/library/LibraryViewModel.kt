@@ -1,11 +1,14 @@
 package com.eidnoat.reader.ui.library
 
+import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
-import androidx.lifecycle.ViewModel
+import androidx.annotation.StringRes
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.ui.webdav.WebDavActions
 import kotlinx.coroutines.Dispatchers
@@ -44,9 +47,12 @@ data class LibraryUiState(
     val previewError: String? = null,
 )
 
-class LibraryViewModel : ViewModel() {
+class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val _uiState = MutableStateFlow(LibraryUiState())
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
+
+    private fun str(@StringRes id: Int, vararg args: Any): String =
+        getApplication<Application>().getString(id, *args)
 
     init {
         refreshLibrary()
@@ -84,7 +90,10 @@ class LibraryViewModel : ViewModel() {
                 }
                 .onFailure { err ->
                     _uiState.update {
-                        it.copy(isLoading = false, snackbarMessage = "加载书架失败: ${err.message}")
+                        it.copy(
+                            isLoading = false,
+                            snackbarMessage = str(R.string.library_load_failed_fmt, err.message.orEmpty()),
+                        )
                     }
                 }
         }
@@ -162,17 +171,28 @@ class LibraryViewModel : ViewModel() {
             outcome
                 .onSuccess { res ->
                     val msg = if (res == null) {
-                        "请先在 WebDAV 标签页配置并启用同步"
+                        str(R.string.library_sync_not_configured)
                     } else {
-                        "同步完成: 新增 ${res.booksAdded}, 进度 ↑${res.statesUploaded} ↓${res.statesDownloaded}" +
-                            if (res.conflicts.isNotEmpty()) ", 存在 ${res.conflicts.size} 个冲突请在 WebDAV 页确认" else ""
+                        str(
+                            R.string.library_sync_done_fmt,
+                            res.booksAdded.toInt(),
+                            res.statesUploaded.toInt(),
+                            res.statesDownloaded.toInt(),
+                        ) + if (res.conflicts.isNotEmpty()) {
+                            str(R.string.library_sync_conflicts_fmt, res.conflicts.size)
+                        } else {
+                            ""
+                        }
                     }
                     _uiState.update { it.copy(isSyncing = false, snackbarMessage = msg) }
                     if (res != null) refreshLibrary()
                 }
                 .onFailure { err ->
                     _uiState.update {
-                        it.copy(isSyncing = false, snackbarMessage = "同步失败: ${err.message}")
+                        it.copy(
+                            isSyncing = false,
+                            snackbarMessage = str(R.string.library_sync_failed_fmt, err.message.orEmpty()),
+                        )
                     }
                 }
         }
@@ -196,7 +216,7 @@ class LibraryViewModel : ViewModel() {
                     val tmpFile = File(tmpDir, "${UUID.randomUUID()}_$safeName")
                     try {
                         val input = appContext.contentResolver.openInputStream(uri)
-                            ?: error("无法读取所选文件")
+                            ?: error(str(R.string.library_unreadable_file))
                         input.use { src ->
                             tmpFile.outputStream().use { dst -> src.copyTo(dst) }
                         }
@@ -213,9 +233,9 @@ class LibraryViewModel : ViewModel() {
 
             val (count, lastError) = importedCount
             val message = when {
-                count > 0 && lastError == null -> "已导入 $count 本书籍"
-                count > 0 -> "已导入 $count 本书籍，部分文件失败: $lastError"
-                else -> "导入失败: ${lastError ?: "未知错误"}"
+                count > 0 && lastError == null -> str(R.string.library_imported_ok_fmt, count)
+                count > 0 -> str(R.string.library_imported_partial_fmt, count, lastError.orEmpty())
+                else -> str(R.string.library_import_failed_fmt, lastError ?: str(R.string.library_unknown_error))
             }
             _uiState.update { it.copy(isImporting = false, snackbarMessage = message) }
             refreshLibrary()
@@ -230,7 +250,7 @@ class LibraryViewModel : ViewModel() {
                 val tmpFile = File(tmpDir, "${UUID.randomUUID()}.img")
                 try {
                     val input = appContext.contentResolver.openInputStream(imageUri)
-                        ?: error("无法读取所选图片")
+                        ?: error(str(R.string.library_unreadable_image))
                     input.use { src -> tmpFile.outputStream().use { dst -> src.copyTo(dst) } }
                     runCatching {
                         ReaderCoreHolder.engine().updateBookCover(bookId, tmpFile.absolutePath)
@@ -245,13 +265,15 @@ class LibraryViewModel : ViewModel() {
                         s.copy(
                             editingBook = if (s.editingBook?.bookId == bookId) updated else s.editingBook,
                             previewBook = if (s.previewBook?.bookId == bookId) updated else s.previewBook,
-                            snackbarMessage = "已更新封面",
+                            snackbarMessage = str(R.string.library_cover_updated),
                         )
                     }
                     refreshLibrary()
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(snackbarMessage = "更换封面失败: ${err.message}") }
+                    _uiState.update {
+                        it.copy(snackbarMessage = str(R.string.library_cover_failed_fmt, err.message.orEmpty()))
+                    }
                 }
         }
     }
@@ -281,14 +303,14 @@ class LibraryViewModel : ViewModel() {
                         s.copy(
                             editingBook = null,
                             previewBook = if (s.previewBook?.bookId == bookId) updated else s.previewBook,
-                            snackbarMessage = "已更新书籍信息",
+                            snackbarMessage = str(R.string.library_meta_updated),
                         )
                     }
                     refreshLibrary()
                 }
                 .onFailure { err ->
                     _uiState.update {
-                        it.copy(snackbarMessage = "更新失败: ${err.message}")
+                        it.copy(snackbarMessage = str(R.string.library_meta_failed_fmt, err.message.orEmpty()))
                     }
                 }
         }
@@ -307,14 +329,17 @@ class LibraryViewModel : ViewModel() {
                         it.copy(
                             deletingBook = null,
                             previewBook = if (it.previewBook?.bookId == book.bookId) null else it.previewBook,
-                            snackbarMessage = "已移除《${book.title}》",
+                            snackbarMessage = str(R.string.library_removed_fmt, book.title),
                         )
                     }
                     refreshLibrary()
                 }
                 .onFailure { err ->
                     _uiState.update {
-                        it.copy(deletingBook = null, snackbarMessage = "删除失败: ${err.message}")
+                        it.copy(
+                            deletingBook = null,
+                            snackbarMessage = str(R.string.library_remove_failed_fmt, err.message.orEmpty()),
+                        )
                     }
                 }
         }
@@ -336,7 +361,7 @@ class LibraryViewModel : ViewModel() {
                 runCatching {
                     val engine = ReaderCoreHolder.engine()
                     if (!book.hasLocalFile) {
-                        return@runCatching Triple(emptyList<TocItemDto>(), "书籍尚未下载到本地，点击卡片即可从 WebDAV 下载后阅读。", null)
+                        return@runCatching Triple(emptyList<TocItemDto>(), str(R.string.library_cloud_download_hint), null)
                     }
                     val toc = runCatching { engine.getBookToc(book.bookId) }.getOrDefault(emptyList())
                     var snippet: String? = null
@@ -391,7 +416,7 @@ class LibraryViewModel : ViewModel() {
                         if (it.previewBook?.bookId == book.bookId) {
                             it.copy(
                                 previewLoading = false,
-                                previewError = err.message ?: "预览加载失败",
+                                previewError = err.message ?: str(R.string.library_preview_failed),
                             )
                         } else {
                             it

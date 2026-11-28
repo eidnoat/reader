@@ -1,8 +1,10 @@
 package com.eidnoat.reader.ui.webdav
 
 import android.app.Application
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +47,9 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(WebDavUiState())
     val state: StateFlow<WebDavUiState> = _state.asStateFlow()
 
+    private fun str(@StringRes id: Int, vararg args: Any): String =
+        getApplication<Application>().getString(id, *args)
+
     init {
         viewModelScope.launch {
             val cfg = runCatching { WebDavActions.loadConfig(getApplication()) }.getOrNull()
@@ -64,39 +69,47 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(logs = logs.reversed()) }
     }
 
-    private fun run(label: String, block: suspend () -> String) {
+    private fun run(@StringRes labelRes: Int, block: suspend () -> String) {
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, message = null) }
         viewModelScope.launch {
-            val msg = runCatching { block() }.getOrElse { "$label 失败: ${it.message}" }
+            val label = str(labelRes)
+            val msg = runCatching { block() }.getOrElse {
+                str(R.string.sync_failed_fmt, label, it.message.orEmpty())
+            }
             _state.update { it.copy(busy = false, message = msg) }
             refreshLogs()
         }
     }
 
-    fun save() = run("保存") {
+    fun save() = run(R.string.sync_label_save) {
         WebDavActions.saveConfig(getApplication(), _state.value.config)
-        "已保存"
+        str(R.string.sync_saved)
     }
 
-    fun testConnection() = run("连接测试") {
+    fun testConnection() = run(R.string.sync_label_test) {
         ReaderCoreHolder.engine().testWebdavConnection(_state.value.config)
-        "连接成功"
+        str(R.string.sync_test_ok)
     }
 
-    fun syncNow() = run("同步") {
+    fun syncNow() = run(R.string.sync_label_sync) {
         WebDavActions.saveConfig(getApplication(), _state.value.config)
         val o = WebDavActions.syncNow(getApplication())
         _state.update { it.copy(conflicts = o.conflicts) }
-        "同步完成: 共 ${o.totalBooks} 本, 新增 ${o.booksAdded}, 上传文件 ${o.filesUploaded}, " +
-            "进度/笔记 ↑${o.statesUploaded} ↓${o.statesDownloaded}" +
-            if (o.failures.isNotEmpty()) ", 失败 ${o.failures.size}" else ""
+        str(
+            R.string.sync_done_fmt,
+            o.totalBooks.toInt(),
+            o.booksAdded.toInt(),
+            o.filesUploaded.toInt(),
+            o.statesUploaded.toInt(),
+            o.statesDownloaded.toInt(),
+        ) + if (o.failures.isNotEmpty()) str(R.string.sync_done_failures_fmt, o.failures.size) else ""
     }
 
-    fun resolveConflict(c: ProgressConflictDto, useRemote: Boolean) = run("冲突处理") {
+    fun resolveConflict(c: ProgressConflictDto, useRemote: Boolean) = run(R.string.sync_label_conflict) {
         ReaderCoreHolder.engine().resolveSyncConflict(_state.value.config, c.bookId, useRemote)
         _state.update { s -> s.copy(conflicts = s.conflicts.filterNot { it.bookId == c.bookId }) }
-        "已应用${if (useRemote) "云端" else "本机"}进度"
+        str(if (useRemote) R.string.sync_applied_cloud else R.string.sync_applied_local)
     }
 
     // ---- remote directory browser ----
@@ -134,7 +147,10 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     browser = it.browser?.copy(importing = false),
-                    message = res.fold({ b -> "已导入《${b.title}》" }, { e -> "导入失败: ${e.message}" }),
+                    message = res.fold(
+                        { b -> str(R.string.sync_imported_fmt, b.title) },
+                        { e -> str(R.string.sync_import_failed_fmt, e.message.orEmpty()) },
+                    ),
                 )
             }
             if (res.isSuccess) onImported()

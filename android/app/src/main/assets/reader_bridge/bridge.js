@@ -12,6 +12,7 @@
 
   let clipEl = null;
   let contentEl = null;
+  let overlayEl = null;
   let currentCfg = null;
   let pageIndex = 0;
   let pageTotal = 1;
@@ -19,29 +20,100 @@
   let colWidthPx = 1;
   let gapPx = 24;
   let activeCols = 1;
+  let clipWidthPx = 1;
+  let clipHeightPx = 1;
   let pendingNotes = [];
   let touchStartX = 0;
   let touchStartY = 0;
   let touchStartTime = 0;
+  let isPointerDown = false;
+  let dragMode = null; // null | "hscroll"
+  let dragAxisLocked = false;
+  let dragIsHorizontal = false;
+  let dragOrigPage = 0;
+  let dragTargetPage = 0;
+  let dragDir = 0;
+  let dragAnimKind = "none";
+  let dragProgress = 0;
+  let animRafId = null;
+  let activeAnimFinalize = null;
+  let turnDom = null;
   let selectionTimer = null;
   let mediaRelayoutTimer = null;
+  let lastTtsNormIdx = 0;
 
   function ensureStage() {
-    if (contentEl && clipEl) return;
-    clipEl = document.createElement("div");
-    clipEl.id = "reader-clip";
-    contentEl = document.createElement("div");
-    contentEl.id = "reader-content";
-    while (document.body.firstChild) {
-      const node = document.body.firstChild;
-      if (node.tagName === "SCRIPT") {
-        document.body.removeChild(node);
+    if (!clipEl || !contentEl) {
+      clipEl = document.createElement("div");
+      clipEl.id = "reader-clip";
+      contentEl = document.createElement("div");
+      contentEl.id = "reader-content";
+      while (document.body.firstChild) {
+        const node = document.body.firstChild;
+        if (node.tagName === "SCRIPT") {
+          document.body.removeChild(node);
+        } else {
+          contentEl.appendChild(node);
+        }
+      }
+      clipEl.appendChild(contentEl);
+      document.body.appendChild(clipEl);
+    }
+    if (!overlayEl) {
+      overlayEl = document.createElement("div");
+      overlayEl.id = "reader-turn-overlay";
+      document.body.appendChild(overlayEl);
+    }
+    classifyImages();
+  }
+
+  function classifyImages() {
+    if (!contentEl) return;
+    const media = contentEl.querySelectorAll("img, svg");
+    for (const el of media) {
+      if (el.closest("#reader-turn-overlay")) continue;
+      const anchor = el.closest("a");
+      const inSupSub = !!el.closest("sup, sub");
+      const rawClass = (el.getAttribute("class") || "") + " " + (anchor ? anchor.getAttribute("class") || "" : "");
+      const hasNoteClass = /footnote|noteref|note|icon|duokan/i.test(rawClass);
+      const rect = el.getBoundingClientRect();
+      const natW = el.naturalWidth || 0;
+      const natH = el.naturalHeight || 0;
+      const wAttr = parseInt(el.getAttribute("width") || "0", 10) || 0;
+      const hAttr = parseInt(el.getAttribute("height") || "0", 10) || 0;
+      const looksSmall =
+        (natW > 0 && natW <= 96 && natH <= 96) ||
+        (wAttr > 0 && wAttr <= 48) ||
+        (hAttr > 0 && hAttr <= 48) ||
+        (rect.width > 0 && rect.width <= 44 && rect.height > 0 && rect.height <= 44);
+
+      const blockParent = el.closest("p, li, blockquote, h1, h2, h3, h4, h5, h6");
+      let parentHasText = false;
+      if (blockParent) {
+        const txt = (blockParent.textContent || "").replace(/[\s\u00A0\u200B-\u200D\uFEFF]/g, "");
+        parentHasText = txt.length > 0;
+      }
+
+      const inAnchorFootnote =
+        !!anchor &&
+        ((anchor.getAttribute("href") || "").includes("#") || hasNoteClass) &&
+        (looksSmall || parentHasText || natW === 0);
+
+      const isInline =
+        inSupSub ||
+        hasNoteClass ||
+        inAnchorFootnote ||
+        (parentHasText && (looksSmall || (natW <= 128 && natH <= 128)));
+
+      el.classList.remove("reader-inline-img", "reader-block-img");
+      if (isInline) {
+        el.classList.add("reader-inline-img");
+        if (anchor) anchor.classList.add("reader-inline-link");
       } else {
-        contentEl.appendChild(node);
+        el.classList.add("reader-block-img");
+        if (anchor) anchor.classList.remove("reader-inline-link");
       }
     }
-    clipEl.appendChild(contentEl);
-    document.body.appendChild(clipEl);
   }
 
   function callNative(fn, ...args) {
@@ -206,6 +278,9 @@
     };
     const all = contentEl.querySelectorAll("*");
     for (const el of all) {
+      if (el.classList.contains("reader-inline-img") || el.classList.contains("reader-inline-link")) {
+        continue;
+      }
       const cs = window.getComputedStyle(el);
       const rep = map[cs.display];
       if (rep && el.getBoundingClientRect().height > maxHeightPx) {
@@ -214,8 +289,130 @@
     }
   }
 
+  function cancelOngoingAnimation() {
+    if (animRafId !== null) {
+      cancelAnimationFrame(animRafId);
+      animRafId = null;
+    }
+    if (activeAnimFinalize) {
+      const fin = activeAnimFinalize;
+      activeAnimFinalize = null;
+      fin();
+    } else {
+      clearTurnOverlay();
+    }
+  }
+
+  function clearTurnOverlay() {
+    turnDom = null;
+    if (overlayEl) {
+      overlayEl.style.display = "none";
+      overlayEl.innerHTML = "";
+    }
+  }
+
+  function buildTurnPageClone(forPageIndex) {
+    const clone = contentEl.cloneNode(true);
+    clone.removeAttribute("id");
+    clone.className = "turn-page-clone";
+    clone.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+    clone.style.transform = "translate3d(" + (-Math.round(forPageIndex * stridePx)) + "px, 0, 0)";
+    return clone;
+  }
+
+  function setupTurnOverlay(animKind, snapshotPageIndex) {
+    clearTurnOverlay();
+    if (!overlayEl || animKind === "push" || animKind === "none") return null;
+
+    if (animKind === "slide") {
+      const sheet = document.createElement("div");
+      sheet.className = "turn-slide-sheet";
+      sheet.appendChild(buildTurnPageClone(snapshotPageIndex));
+      overlayEl.appendChild(sheet);
+      overlayEl.style.display = "block";
+      return { kind: "slide", sheet };
+    }
+
+    if (animKind === "curl") {
+      const frontClip = document.createElement("div");
+      frontClip.className = "turn-front-clip";
+      frontClip.appendChild(buildTurnPageClone(snapshotPageIndex));
+
+      const curlBack = document.createElement("div");
+      curlBack.className = "turn-curl-back";
+      const backInner = document.createElement("div");
+      backInner.className = "turn-curl-back-inner";
+      backInner.style.width = clipWidthPx + "px";
+      backInner.appendChild(buildTurnPageClone(snapshotPageIndex));
+      const sheen = document.createElement("div");
+      sheen.className = "turn-curl-sheen";
+      curlBack.appendChild(backInner);
+      curlBack.appendChild(sheen);
+
+      const curlShadow = document.createElement("div");
+      curlShadow.className = "turn-curl-shadow";
+
+      overlayEl.appendChild(frontClip);
+      overlayEl.appendChild(curlBack);
+      overlayEl.appendChild(curlShadow);
+      overlayEl.style.display = "block";
+      return { kind: "curl", frontClip, curlBack, backInner, curlShadow };
+    }
+    return null;
+  }
+
+  function renderTurnOverlayProgress(dom, dir, p) {
+    if (!dom) return;
+    const W = clipWidthPx;
+    const clamped = Math.max(0, Math.min(1, p));
+    if (dom.kind === "slide") {
+      const tx = dir > 0 ? -clamped * W : -(1 - clamped) * W;
+      dom.sheet.style.transform = "translate3d(" + tx.toFixed(1) + "px, 0, 0)";
+      return;
+    }
+    if (dom.kind === "curl") {
+      const foldX = dir > 0 ? W * (1 - clamped) : W * clamped;
+      const peeled = W - foldX;
+      const curlW = Math.max(0, Math.min(W * 0.25, peeled * 0.48));
+      const shadowW = Math.max(0, Math.min(44, Math.max(12, curlW * 0.55), W - foldX));
+      const shadowOpacity = Math.max(0, Math.min(1, Math.min(foldX / 36, (W - foldX) / 20)));
+
+      dom.frontClip.style.width = Math.max(0, foldX).toFixed(1) + "px";
+      dom.curlBack.style.left = (foldX - curlW).toFixed(1) + "px";
+      dom.curlBack.style.width = curlW.toFixed(1) + "px";
+      dom.curlShadow.style.left = foldX.toFixed(1) + "px";
+      dom.curlShadow.style.width = shadowW.toFixed(1) + "px";
+      dom.curlShadow.style.opacity = shadowOpacity.toFixed(2);
+    }
+  }
+
+  function animateTurnTransition(animKind, dom, dir, fromP, toP, commitFinal, onDone) {
+    const duration = animKind === "curl" ? 290 : 210;
+    const startTs = performance.now();
+    activeAnimFinalize = () => {
+      onDone(commitFinal);
+      clearTurnOverlay();
+    };
+    const tick = (now) => {
+      const t = Math.min(1, (now - startTs) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const curP = fromP + (toP - fromP) * eased;
+      renderTurnOverlayProgress(dom, dir, curP);
+      if (t < 1) {
+        animRafId = requestAnimationFrame(tick);
+      } else {
+        animRafId = null;
+        const fin = activeAnimFinalize;
+        activeAnimFinalize = null;
+        if (fin) fin();
+      }
+    };
+    animRafId = requestAnimationFrame(tick);
+  }
+
   function recalcLayout(preserveOffset, silent) {
     if (!currentCfg || !clipEl || !contentEl) return;
+    cancelOngoingAnimation();
     const anchor = preserveOffset ? currentAnchorOffset() : -1;
     const winW = Math.max(300, Math.floor(window.innerWidth));
     const winH = Math.max(200, Math.floor(window.innerHeight));
@@ -251,14 +448,24 @@
         : rawAvailH;
       const topPx = Math.max(0, mTop + Math.floor((rawAvailH - exactClipH) / 2));
 
+      clipWidthPx = exactClipW;
+      clipHeightPx = exactClipH + 6;
+
       // Leave 6px bottom clip buffer below the multicol container so descenders/subpixel baselines never slice mid-character.
       clipEl.style.position = "fixed";
       clipEl.style.left = leftPx + "px";
       clipEl.style.top = topPx + "px";
-      clipEl.style.width = exactClipW + "px";
-      clipEl.style.height = (exactClipH + 6) + "px";
+      clipEl.style.width = clipWidthPx + "px";
+      clipEl.style.height = clipHeightPx + "px";
       clipEl.style.right = "";
       clipEl.style.bottom = "";
+
+      if (overlayEl) {
+        overlayEl.style.left = leftPx + "px";
+        overlayEl.style.top = topPx + "px";
+        overlayEl.style.width = clipWidthPx + "px";
+        overlayEl.style.height = clipHeightPx + "px";
+      }
 
       contentEl.style.width = exactClipW + "px";
       contentEl.style.height = exactClipH + "px";
@@ -275,6 +482,7 @@
       document.documentElement.style.setProperty("--reader-col-width", colWidthPx + "px");
       document.documentElement.style.setProperty("--reader-col-height", Math.max(80, exactClipH - 8) + "px");
 
+      classifyImages();
       demoteTallUnfragmentable(exactClipH);
 
       stridePx = exactClipW + gapPx;
@@ -305,6 +513,7 @@
       clipEl.style.right = "";
       clipEl.style.width = "";
       clipEl.style.height = "";
+      if (overlayEl) overlayEl.style.display = "none";
       contentEl.style.width = "";
       contentEl.style.height = "";
       contentEl.style.columnCount = "auto";
@@ -317,6 +526,7 @@
       contentEl.style.padding = mTop + "px " + mRightBase + "px " + mBottom + "px " + mLeftBase + "px";
       document.documentElement.style.setProperty("--reader-col-width", Math.max(200, winW - mLeftBase - mRightBase) + "px");
       document.documentElement.style.setProperty("--reader-col-height", Math.max(160, winH - mTop - mBottom) + "px");
+      classifyImages();
       pageTotal = Math.max(1, Math.ceil((isVertical ? document.documentElement.scrollWidth : document.documentElement.scrollHeight) / winH));
       if (!silent) notifyPosition();
     }
@@ -324,12 +534,51 @@
 
   function applyPageTransform(animate, silent) {
     if (!contentEl) return;
-    const animClass = "anim-" + (animate && currentCfg ? currentCfg.pageTurnAnimation || "push" : "none");
+    const animClass = animate ? "anim-push" : "anim-none";
     contentEl.className = animClass;
     pageIndex = Math.max(0, Math.min(pageIndex, pageTotal - 1));
     const tx = -Math.round(pageIndex * stridePx);
     contentEl.style.transform = "translate3d(" + tx + "px, 0, 0)";
     if (!silent) notifyPosition();
+  }
+
+  function turnPaginatedPage(dir) {
+    const targetPage = pageIndex + dir;
+    if (targetPage < 0) {
+      callNative("onChapterBoundary", -1);
+      return;
+    }
+    if (targetPage >= pageTotal) {
+      callNative("onChapterBoundary", 1);
+      return;
+    }
+
+    cancelOngoingAnimation();
+    const anim = currentCfg ? currentCfg.pageTurnAnimation || "push" : "push";
+    if (anim === "none" || anim === "push") {
+      pageIndex = targetPage;
+      applyPageTransform(anim === "push", false);
+      return;
+    }
+
+    const origPage = pageIndex;
+    const snapshotPage = dir > 0 ? origPage : targetPage;
+    const dom = setupTurnOverlay(anim, snapshotPage);
+    if (!dom) {
+      pageIndex = targetPage;
+      applyPageTransform(true, false);
+      return;
+    }
+
+    if (dir > 0) {
+      pageIndex = targetPage;
+      applyPageTransform(false, true);
+    }
+    renderTurnOverlayProgress(dom, dir, 0);
+    animateTurnTransition(anim, dom, dir, 0, 1, true, () => {
+      pageIndex = targetPage;
+      applyPageTransform(false, false);
+    });
   }
 
   function notifyPosition() {
@@ -405,6 +654,7 @@
 
   function jumpToRangeInternal(range, silent) {
     if (!clipEl || !contentEl) return;
+    cancelOngoingAnimation();
     const rect = range.getBoundingClientRect();
     if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
       const clipRect = clipEl.getBoundingClientRect();
@@ -431,7 +681,13 @@
     }
     if (locator === "__LAST__") {
       pageIndex = Math.max(0, pageTotal - 1);
-      applyPageTransform(false, silent);
+      if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
+        applyPageTransform(false, silent);
+      } else {
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        window.scrollTo(0, maxScroll);
+        if (!silent) notifyPosition();
+      }
       return;
     }
     if (locator.startsWith("char:")) {
@@ -480,34 +736,221 @@
     }
   }
 
+  function highlightTtsInternal(snippet, autoFollow, silent) {
+    clearMarks("reader-tts-active");
+    if (!snippet || !contentEl) return;
+    const nodes = collectTextNodes(contentEl);
+    let normAll = "";
+    const normToRawStart = [];
+    const normToRawEnd = [];
+    let rawPos = 0;
+    for (const n of nodes) {
+      const s = n.nodeValue;
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (!/[\s\u200B-\u200D\uFEFF]/.test(ch)) {
+          normAll += ch.toLowerCase();
+          normToRawStart.push(rawPos + i);
+          normToRawEnd.push(rawPos + i + 1);
+        }
+      }
+      rawPos += s.length;
+    }
+    const target = String(snippet).replace(/[\s\u200B-\u200D\uFEFF]+/g, "").toLowerCase();
+    if (!target) return;
+
+    const searchFrom = Math.max(0, lastTtsNormIdx - 40);
+    let idx = normAll.indexOf(target, searchFrom);
+    if (idx < 0) idx = normAll.indexOf(target);
+    let matchLen = target.length;
+
+    if (idx < 0) {
+      for (const probeLen of [18, 10, 5]) {
+        if (target.length < probeLen) continue;
+        const probe = target.slice(0, probeLen);
+        idx = normAll.indexOf(probe, searchFrom);
+        if (idx < 0) idx = normAll.indexOf(probe);
+        if (idx >= 0) {
+          matchLen = probe.length;
+          break;
+        }
+      }
+    }
+
+    if (idx >= 0 && idx + matchLen <= normToRawEnd.length) {
+      lastTtsNormIdx = idx;
+      const rawStart = normToRawStart[idx];
+      const rawEnd = normToRawEnd[idx + matchLen - 1];
+      wrapCharRange(rawStart, rawEnd, "reader-tts-active", null);
+      if (autoFollow) {
+        const hit = contentEl.querySelector("mark.reader-tts-active");
+        if (hit) {
+          const r = document.createRange();
+          r.selectNodeContents(hit);
+          jumpToRangeInternal(r, silent);
+        }
+      }
+    }
+  }
+
+  function resetDragState() {
+    isPointerDown = false;
+    dragMode = null;
+    dragAxisLocked = false;
+    dragIsHorizontal = false;
+    turnDom = null;
+    dragProgress = 0;
+  }
+
   function setupListeners() {
     document.addEventListener("touchstart", (e) => {
-      if (e.touches.length !== 1) return;
+      if (e.touches.length !== 1) {
+        resetDragState();
+        return;
+      }
       touchStartX = e.touches[0].clientX;
       touchStartY = e.touches[0].clientY;
       touchStartTime = Date.now();
+      isPointerDown = true;
+      dragMode = null;
+      dragAxisLocked = false;
+      dragIsHorizontal = false;
+      dragProgress = 0;
     }, { passive: true });
 
-    document.addEventListener("touchend", (e) => {
-      if (!e.changedTouches || e.changedTouches.length !== 1) return;
-      const dx = e.changedTouches[0].clientX - touchStartX;
-      const dy = e.changedTouches[0].clientY - touchStartY;
-      const dt = Date.now() - touchStartTime;
+    document.addEventListener("touchmove", (e) => {
+      if (!isPointerDown || e.touches.length !== 1) return;
+      if (!currentCfg || currentCfg.readingFlow !== "paginated" || currentCfg.writingMode === "vertical-rl") return;
 
       const sel = window.getSelection();
       if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
         return;
       }
 
-      if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
-        if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.4 && dt < 600) {
-          if (dx < 0) window.ReaderBridge.nextPage();
-          else window.ReaderBridge.prevPage();
-          return;
+      const dx = e.touches[0].clientX - touchStartX;
+      const dy = e.touches[0].clientY - touchStartY;
+      if (!dragAxisLocked) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        dragAxisLocked = true;
+        dragIsHorizontal = Math.abs(dx) > Math.abs(dy) * 1.1;
+        if (!dragIsHorizontal) return;
+      }
+      if (!dragIsHorizontal) return;
+
+      const dir = dx < 0 ? 1 : -1;
+      const targetPage = pageIndex + dir;
+      if (!dragMode) {
+        dragAnimKind = currentCfg.pageTurnAnimation || "push";
+        dragOrigPage = pageIndex;
+        dragTargetPage = targetPage;
+        dragDir = dir;
+        dragMode = "hscroll";
+        if (targetPage >= 0 && targetPage < pageTotal && (dragAnimKind === "curl" || dragAnimKind === "slide")) {
+          cancelOngoingAnimation();
+          const snapshotPage = dir > 0 ? dragOrigPage : dragTargetPage;
+          turnDom = setupTurnOverlay(dragAnimKind, snapshotPage);
+          if (dir > 0) {
+            pageIndex = dragTargetPage;
+            applyPageTransform(false, true);
+          }
         }
       }
 
-      if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 350) {
+      if (dragTargetPage < 0 || dragTargetPage >= pageTotal) {
+        // Gentle edge resistance at chapter boundary
+        if (dragAnimKind !== "none") {
+          contentEl.className = "anim-none";
+          const damped = Math.max(-42, Math.min(42, dx * 0.28));
+          contentEl.style.transform = "translate3d(" + (-Math.round(dragOrigPage * stridePx) + damped) + "px, 0, 0)";
+        }
+        return;
+      }
+
+      if (dragAnimKind === "push") {
+        contentEl.className = "anim-none";
+        const clampedDx = dragDir > 0 ? Math.min(0, dx) : Math.max(0, dx);
+        const tx = -Math.round(dragOrigPage * stridePx) + clampedDx;
+        contentEl.style.transform = "translate3d(" + tx.toFixed(1) + "px, 0, 0)";
+      } else if (turnDom) {
+        const directedDx = dragDir > 0 ? Math.max(0, -dx) : Math.max(0, dx);
+        dragProgress = Math.max(0, Math.min(1, directedDx / Math.max(1, clipWidthPx)));
+        renderTurnOverlayProgress(turnDom, dragDir, dragProgress);
+      }
+    }, { passive: true });
+
+    document.addEventListener("touchend", (e) => {
+      if (!e.changedTouches || e.changedTouches.length !== 1) {
+        resetDragState();
+        return;
+      }
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      const dt = Date.now() - touchStartTime;
+      const hadHDrag = dragMode === "hscroll";
+      const curDom = turnDom;
+      const curAnim = dragAnimKind;
+      const curOrig = dragOrigPage;
+      const curTarget = dragTargetPage;
+      const curDir = dragDir;
+      const curProgress = dragProgress;
+      resetDragState();
+
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+        return;
+      }
+
+      const paginated = currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl";
+      if (paginated && (hadHDrag || (Math.abs(dx) > 32 && Math.abs(dx) > Math.abs(dy) * 1.15 && dt < 1200))) {
+        const dir = hadHDrag ? curDir : (dx < 0 ? 1 : -1);
+        const committed = Math.abs(dx) > 36 || (dt < 260 && Math.abs(dx) > 16);
+        const boundaryPage = hadHDrag ? curTarget : (pageIndex + dir);
+
+        if (boundaryPage < 0 || boundaryPage >= pageTotal) {
+          if (hadHDrag && curOrig >= 0) {
+            pageIndex = curOrig;
+            applyPageTransform(true, true);
+          }
+          if (committed) {
+            callNative("onChapterBoundary", dir);
+          }
+          return;
+        }
+
+        if (hadHDrag && curDom) {
+          const domRef = curDom;
+          if (committed) {
+            animateTurnTransition(curAnim, domRef, curDir, curProgress, 1, true, () => {
+              pageIndex = curTarget;
+              applyPageTransform(false, false);
+            });
+          } else {
+            animateTurnTransition(curAnim, domRef, curDir, curProgress, 0, false, () => {
+              pageIndex = curOrig;
+              applyPageTransform(false, true);
+            });
+          }
+          return;
+        }
+
+        if (committed) {
+          if (hadHDrag && curAnim === "push") {
+            pageIndex = curTarget;
+            applyPageTransform(true, false);
+          } else if (hadHDrag) {
+            pageIndex = curOrig;
+            turnPaginatedPage(dir);
+          } else {
+            turnPaginatedPage(dir);
+          }
+        } else if (hadHDrag) {
+          pageIndex = curOrig;
+          applyPageTransform(true, true);
+        }
+        return;
+      }
+
+      if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 380) {
         const target = e.target;
         if (target && target.closest) {
           const hl = target.closest("mark.reader-hl");
@@ -515,20 +958,32 @@
             callNative("onHighlightTap", hl.dataset.noteId);
             return;
           }
-          const img = target.closest("img");
-          if (img && img.src) {
-            callNative("onImageTap", img.src);
-            return;
-          }
           const link = target.closest("a[href]");
           if (link) {
             return;
+          }
+          const img = target.closest("img");
+          if (img && img.src && !img.classList.contains("reader-inline-img")) {
+            const rect = img.getBoundingClientRect();
+            if (rect.width >= 48 || rect.height >= 48) {
+              callNative("onImageTap", img.src);
+              return;
+            }
           }
         }
         const nx = e.changedTouches[0].clientX / Math.max(1, window.innerWidth);
         const ny = e.changedTouches[0].clientY / Math.max(1, window.innerHeight);
         callNative("onTap", nx, ny);
       }
+    }, { passive: true });
+
+    document.addEventListener("touchcancel", () => {
+      if (dragMode === "hscroll") {
+        clearTurnOverlay();
+        pageIndex = Math.max(0, Math.min(pageTotal - 1, dragOrigPage));
+        applyPageTransform(false, true);
+      }
+      resetDragState();
     }, { passive: true });
 
     document.addEventListener("click", (e) => {
@@ -541,12 +996,23 @@
         const target = document.getElementById(id);
         if (target) {
           const epubType = (target.getAttribute("epub:type") || link.getAttribute("epub:type") || "").toLowerCase();
+          const cls = ((link.getAttribute("class") || "") + " " + (target.getAttribute("class") || "")).toLowerCase();
+          const hasInlineIcon = !!link.querySelector("img.reader-inline-img, svg.reader-inline-img");
+          const isFootnoteId = /(?:^|[_-])(?:fn|ftn|note|zhushi|endnote|footnote)/i.test(id);
           const text = (target.innerText || "").trim();
           if (
-            (epubType.includes("footnote") || epubType.includes("noteref") || target.closest("aside")) &&
+            (epubType.includes("footnote") ||
+              epubType.includes("noteref") ||
+              cls.includes("footnote") ||
+              cls.includes("noteref") ||
+              cls.includes("note") ||
+              !!target.closest("aside") ||
+              !!link.closest("sup, sub") ||
+              (hasInlineIcon && text.length <= 2000) ||
+              (isFootnoteId && text.length <= 2000)) &&
             text.length > 0
           ) {
-            callNative("onFootnoteTap", (link.innerText || "注释").trim(), text);
+            callNative("onFootnoteTap", (link.innerText || "").trim(), text);
             return;
           }
           window.ReaderBridge.goToAnchor(id);
@@ -589,6 +1055,7 @@
     for (const img of imgs) {
       if (!img.complete) {
         img.addEventListener("load", () => {
+          classifyImages();
           if (mediaRelayoutTimer) clearTimeout(mediaRelayoutTimer);
           mediaRelayoutTimer = setTimeout(() => {
             if (currentCfg) recalcLayout(true, false);
@@ -599,13 +1066,15 @@
   }
 
   window.ReaderBridge = {
-    initChapter(configJson, notesJson, anchor, searchQuery) {
+    initChapter(configJson, notesJson, anchor, searchQuery, ttsSnippet, ttsAutoFollow) {
+      lastTtsNormIdx = 0;
       ensureStage();
       const notes = typeof notesJson === "string" ? JSON.parse(notesJson || "[]") : (notesJson || []);
       pendingNotes = notes;
       applySettingsInternal(configJson, false, true);
       goToAnchorInternal(anchor || "", true);
       if (searchQuery) scrollToSearchInternal(searchQuery, true);
+      if (ttsSnippet) highlightTtsInternal(ttsSnippet, ttsAutoFollow !== false, true);
       notifyPosition();
     },
 
@@ -615,27 +1084,26 @@
 
     nextPage() {
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
-        if (pageIndex < pageTotal - 1) {
-          pageIndex += 1;
-          applyPageTransform(true, false);
-        } else {
-          callNative("onChapterBoundary", 1);
-        }
+        turnPaginatedPage(1);
       } else {
-        window.scrollBy({ top: window.innerHeight * 0.88, behavior: "smooth" });
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        if ((window.scrollY || 0) >= maxScroll - 4) {
+          callNative("onChapterBoundary", 1);
+        } else {
+          window.scrollBy({ top: window.innerHeight * 0.88, behavior: "smooth" });
+        }
       }
     },
 
     prevPage() {
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
-        if (pageIndex > 0) {
-          pageIndex -= 1;
-          applyPageTransform(true, false);
-        } else {
-          callNative("onChapterBoundary", -1);
-        }
+        turnPaginatedPage(-1);
       } else {
-        window.scrollBy({ top: -window.innerHeight * 0.88, behavior: "smooth" });
+        if ((window.scrollY || 0) <= 4) {
+          callNative("onChapterBoundary", -1);
+        } else {
+          window.scrollBy({ top: -window.innerHeight * 0.88, behavior: "smooth" });
+        }
       }
     },
 
@@ -687,6 +1155,25 @@
       });
     },
 
+    getVisibleAnchorSnippet() {
+      if (!contentEl || !clipEl) return "";
+      const start = currentAnchorOffset();
+      const nodes = collectTextNodes(contentEl);
+      let acc = 0;
+      let buf = "";
+      for (const n of nodes) {
+        const len = n.nodeValue.length;
+        const end = acc + len;
+        if (end > start) {
+          const sliceStart = Math.max(0, start - acc);
+          buf += n.nodeValue.slice(sliceStart);
+          if (buf.replace(/\s+/g, "").length >= 40) break;
+        }
+        acc = end;
+      }
+      return buf.trim().slice(0, 60);
+    },
+
     clearSelection() {
       const sel = window.getSelection();
       if (sel) sel.removeAllRanges();
@@ -698,33 +1185,7 @@
     },
 
     highlightTtsText(snippet, autoFollow) {
-      clearMarks("reader-tts-active");
-      if (!snippet || !contentEl) return;
-      const nodes = collectTextNodes(contentEl);
-      const rawAll = nodes.map((n) => n.nodeValue).join("");
-      const lowerAll = rawAll.toLowerCase();
-      const target = String(snippet).trim().toLowerCase();
-      if (!target) return;
-      let idx = lowerAll.indexOf(target);
-      let matchLen = target.length;
-      if (idx < 0) {
-        const probe = target.replace(/\s+/g, " ").slice(0, 16).trim();
-        if (probe.length >= 2) {
-          idx = lowerAll.indexOf(probe);
-          matchLen = probe.length;
-        }
-      }
-      if (idx >= 0) {
-        wrapCharRange(idx, idx + matchLen, "reader-tts-active", null);
-        if (autoFollow) {
-          const hit = contentEl.querySelector("mark.reader-tts-active");
-          if (hit) {
-            const r = document.createRange();
-            r.selectNodeContents(hit);
-            jumpToRangeInternal(r, false);
-          }
-        }
-      }
+      highlightTtsInternal(snippet, autoFollow, false);
     },
   };
 

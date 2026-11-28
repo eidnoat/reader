@@ -15,8 +15,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -58,29 +58,50 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.eidnoat.reader.R
+import uniffi.reader_ffi.CustomAssetDto
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
+
+@Composable
+fun themePresetLabel(presetId: String): String = when (presetId) {
+    "white" -> stringResource(R.string.theme_white)
+    "sepia" -> stringResource(R.string.theme_sepia)
+    "grass" -> stringResource(R.string.theme_grass)
+    "gray" -> stringResource(R.string.theme_gray)
+    "darkgray" -> stringResource(R.string.theme_darkgray)
+    "oledblack" -> stringResource(R.string.theme_oledblack)
+    else -> presetId
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderSettingsPanel(
     state: ReaderUiState,
     isTabletDocked: Boolean,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-    onEnableBookOverride: (Boolean) -> Unit,
+    onResetToDefaults: () -> Unit,
     onImportCustomAsset: (String, Uri) -> Unit,
-    onDeleteCustomAsset: (uniffi.reader_ffi.CustomAssetDto) -> Unit,
+    onDeleteCustomAsset: (CustomAssetDto) -> Unit,
     onTxtEncodingChange: (String) -> Unit,
     onTxtReindexRegex: (String?) -> Unit,
     onTogglePdfFitWidth: () -> Unit,
     onTogglePdfKeepCover: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val isPdf = state.book?.format.equals("PDF", ignoreCase = true)
+    val isTxt = state.book?.format.equals("TXT", ignoreCase = true)
+
     if (isTabletDocked) {
         Surface(
+            color = containerColor,
+            contentColor = contentColor,
             tonalElevation = 3.dp,
             shadowElevation = 6.dp,
             modifier = Modifier
@@ -90,11 +111,23 @@ fun ReaderSettingsPanel(
                 .padding(top = 12.dp, bottom = 12.dp, end = 12.dp)
                 .clip(RoundedCornerShape(16.dp)),
         ) {
-            SettingsPanelBody(
-                state = state,
-                isTabletDocked = true,
+            ViewSettingsEditor(
+                settings = state.settings,
+                customFonts = state.customFonts,
+                customTextures = state.customTextures,
+                isGlobalDefaultMode = false,
+                isTablet = state.isTablet,
+                hasBookOverride = state.hasBookOverride,
+                isTxt = isTxt,
+                isPdf = isPdf,
+                txtEncoding = state.txtEncoding,
+                txtCustomRegex = state.txtCustomRegex,
+                pdfFitWidth = state.pdfFitWidth,
+                pdfKeepCoverSpread = state.pdfKeepCoverSpread,
+                containerColor = containerColor,
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(),
                 onUpdateSettings = onUpdateSettings,
-                onEnableBookOverride = onEnableBookOverride,
+                onResetToDefaults = onResetToDefaults,
                 onImportCustomAsset = onImportCustomAsset,
                 onDeleteCustomAsset = onDeleteCustomAsset,
                 onTxtEncodingChange = onTxtEncodingChange,
@@ -106,12 +139,32 @@ fun ReaderSettingsPanel(
         }
     } else {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-        ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-            SettingsPanelBody(
-                state = state,
-                isTabletDocked = false,
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            containerColor = containerColor,
+            contentColor = contentColor,
+        ) {
+            ViewSettingsEditor(
+                settings = state.settings,
+                customFonts = state.customFonts,
+                customTextures = state.customTextures,
+                isGlobalDefaultMode = false,
+                isTablet = state.isTablet,
+                hasBookOverride = state.hasBookOverride,
+                isTxt = isTxt,
+                isPdf = isPdf,
+                txtEncoding = state.txtEncoding,
+                txtCustomRegex = state.txtCustomRegex,
+                pdfFitWidth = state.pdfFitWidth,
+                pdfKeepCoverSpread = state.pdfKeepCoverSpread,
+                containerColor = containerColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.88f)
+                    .navigationBarsPadding(),
                 onUpdateSettings = onUpdateSettings,
-                onEnableBookOverride = onEnableBookOverride,
+                onResetToDefaults = onResetToDefaults,
                 onImportCustomAsset = onImportCustomAsset,
                 onDeleteCustomAsset = onDeleteCustomAsset,
                 onTxtEncodingChange = onTxtEncodingChange,
@@ -125,31 +178,40 @@ fun ReaderSettingsPanel(
 }
 
 @Composable
-private fun SettingsPanelBody(
-    state: ReaderUiState,
-    isTabletDocked: Boolean,
+fun ViewSettingsEditor(
+    settings: ViewSettingsState,
+    customFonts: List<CustomAssetDto>,
+    customTextures: List<CustomAssetDto>,
+    isGlobalDefaultMode: Boolean,
+    isTablet: Boolean,
+    hasBookOverride: Boolean = false,
+    isTxt: Boolean = false,
+    isPdf: Boolean = false,
+    txtEncoding: String = "UTF-8",
+    txtCustomRegex: String? = null,
+    pdfFitWidth: Boolean = true,
+    pdfKeepCoverSpread: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    modifier: Modifier = Modifier,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-    onEnableBookOverride: (Boolean) -> Unit,
+    onResetToDefaults: (() -> Unit)? = null,
     onImportCustomAsset: (String, Uri) -> Unit,
-    onDeleteCustomAsset: (uniffi.reader_ffi.CustomAssetDto) -> Unit,
-    onTxtEncodingChange: (String) -> Unit,
-    onTxtReindexRegex: (String?) -> Unit,
-    onTogglePdfFitWidth: () -> Unit,
-    onTogglePdfKeepCover: () -> Unit,
-    onDismiss: (() -> Unit)?,
+    onDeleteCustomAsset: (CustomAssetDto) -> Unit,
+    onTxtEncodingChange: (String) -> Unit = {},
+    onTxtReindexRegex: (String?) -> Unit = {},
+    onTogglePdfFitWidth: () -> Unit = {},
+    onTogglePdfKeepCover: () -> Unit = {},
+    onDismiss: (() -> Unit)? = null,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("排版", "主题", "版面", "交互")
-    val isPdf = state.book?.format.equals("PDF", ignoreCase = true)
-    val isTxt = state.book?.format.equals("TXT", ignoreCase = true)
+    val tabs = listOf(
+        R.string.settings_tab_typography,
+        R.string.settings_tab_theme,
+        R.string.settings_tab_layout,
+        R.string.settings_tab_interaction,
+    )
 
-    Column(
-        modifier = if (isTabletDocked) {
-            Modifier.fillMaxWidth().fillMaxHeight()
-        } else {
-            Modifier.fillMaxWidth().heightIn(max = 520.dp)
-        },
-    ) {
+    Column(modifier = modifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -157,34 +219,47 @@ private fun SettingsPanelBody(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = !state.hasBookOverride,
-                    onClick = { if (state.hasBookOverride) onEnableBookOverride(false) },
-                    label = { Text(if (state.isTablet) "平板全局" else "手机全局") },
+            if (isGlobalDefaultMode) {
+                Text(
+                    text = stringResource(
+                        if (isTablet) R.string.settings_global_banner_tablet else R.string.settings_global_banner_phone,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
-                FilterChip(
-                    selected = state.hasBookOverride,
-                    onClick = { if (!state.hasBookOverride) onEnableBookOverride(true) },
-                    label = { Text("仅本书设置") },
+            } else {
+                Text(
+                    text = stringResource(
+                        if (hasBookOverride) {
+                            R.string.settings_scope_book_custom
+                        } else {
+                            R.string.settings_scope_book_following_default
+                        },
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
                 )
+                if (hasBookOverride && onResetToDefaults != null) {
+                    TextButton(onClick = onResetToDefaults) {
+                        Text(stringResource(R.string.settings_reset_default_btn))
+                    }
+                }
             }
             if (onDismiss != null) {
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Outlined.Close, contentDescription = "关闭设置")
+                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_close))
                 }
             }
         }
 
-        TabRow(selectedTabIndex = selectedTab) {
-            tabs.forEachIndexed { idx, title ->
+        TabRow(selectedTabIndex = selectedTab, containerColor = containerColor) {
+            tabs.forEachIndexed { idx, titleRes ->
                 Tab(
                     selected = selectedTab == idx,
                     onClick = { selectedTab = idx },
-                    text = { Text(title) },
+                    text = { Text(stringResource(titleRes)) },
                 )
             }
         }
@@ -192,15 +267,20 @@ private fun SettingsPanelBody(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when (selectedTab) {
                 0 -> TypographyTab(
-                    state = state,
+                    settings = settings,
+                    customFonts = customFonts,
+                    isGlobalDefaultMode = isGlobalDefaultMode,
                     isTxt = isTxt,
                     isPdf = isPdf,
+                    txtEncoding = txtEncoding,
+                    txtCustomRegex = txtCustomRegex,
                     onUpdateSettings = onUpdateSettings,
                     onImportCustomAsset = onImportCustomAsset,
                     onDeleteCustomAsset = onDeleteCustomAsset,
@@ -208,19 +288,23 @@ private fun SettingsPanelBody(
                     onTxtReindexRegex = onTxtReindexRegex,
                 )
                 1 -> ThemeTab(
-                    state = state,
+                    settings = settings,
+                    customTextures = customTextures,
                     onUpdateSettings = onUpdateSettings,
                     onImportCustomAsset = onImportCustomAsset,
                 )
                 2 -> LayoutTab(
-                    state = state,
+                    settings = settings,
+                    isGlobalDefaultMode = isGlobalDefaultMode,
                     isPdf = isPdf,
+                    pdfFitWidth = pdfFitWidth,
+                    pdfKeepCoverSpread = pdfKeepCoverSpread,
                     onUpdateSettings = onUpdateSettings,
                     onTogglePdfFitWidth = onTogglePdfFitWidth,
                     onTogglePdfKeepCover = onTogglePdfKeepCover,
                 )
                 3 -> InteractionTab(
-                    state = state,
+                    settings = settings,
                     onUpdateSettings = onUpdateSettings,
                 )
             }
@@ -231,35 +315,47 @@ private fun SettingsPanelBody(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TypographyTab(
-    state: ReaderUiState,
+    settings: ViewSettingsState,
+    customFonts: List<CustomAssetDto>,
+    isGlobalDefaultMode: Boolean,
     isTxt: Boolean,
     isPdf: Boolean,
+    txtEncoding: String,
+    txtCustomRegex: String?,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
     onImportCustomAsset: (String, Uri) -> Unit,
-    onDeleteCustomAsset: (uniffi.reader_ffi.CustomAssetDto) -> Unit,
+    onDeleteCustomAsset: (CustomAssetDto) -> Unit,
     onTxtEncodingChange: (String) -> Unit,
     onTxtReindexRegex: (String?) -> Unit,
 ) {
-    val s = state.settings
+    val s = settings
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImportCustomAsset("font", uri)
     }
 
-    if (isPdf) {
-        Text("PDF 为固定版式文档，字排选项仅适用于 TXT / EPUB。", style = MaterialTheme.typography.bodySmall)
+    if (!isGlobalDefaultMode && isPdf) {
+        Text(stringResource(R.string.settings_pdf_fixed_layout_note), style = MaterialTheme.typography.bodySmall)
         return
     }
 
-    Text("字体与导入字体", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    Text(
+        stringResource(R.string.settings_font_section),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("serif" to "系统衬线", "sans-serif" to "无衬线", "monospace" to "等宽").forEach { (id, lbl) ->
+        listOf(
+            "serif" to R.string.settings_font_serif,
+            "sans-serif" to R.string.settings_font_sans,
+            "monospace" to R.string.settings_font_mono,
+        ).forEach { (id, lblRes) ->
             FilterChip(
                 selected = s.customFontId == null && s.fontFamily == id,
                 onClick = { onUpdateSettings { it.copy(customFontId = null, fontFamily = id) } },
-                label = { Text(lbl) },
+                label = { Text(stringResource(lblRes)) },
             )
         }
-        state.customFonts.forEach { font ->
+        customFonts.forEach { font ->
             FilterChip(
                 selected = s.customFontId == font.assetId,
                 onClick = { onUpdateSettings { it.copy(customFontId = font.assetId) } },
@@ -267,7 +363,7 @@ private fun TypographyTab(
                 trailingIcon = {
                     Icon(
                         Icons.Outlined.Close,
-                        contentDescription = "删除字体",
+                        contentDescription = stringResource(R.string.settings_font_delete_cd),
                         modifier = Modifier
                             .size(16.dp)
                             .clickable { onDeleteCustomAsset(font) },
@@ -278,14 +374,14 @@ private fun TypographyTab(
         OutlinedButton(onClick = { fontPicker.launch(arrayOf("font/*", "*/*")) }) {
             Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
-            Text("导入字体")
+            Text(stringResource(R.string.settings_font_import))
         }
     }
 
-    LabeledSlider("字号", "${s.fontSizeSp.roundToInt()} sp", s.fontSizeSp, 12f..40f) { v ->
+    LabeledSlider(stringResource(R.string.settings_font_size), "${s.fontSizeSp.roundToInt()} sp", s.fontSizeSp, 12f..40f) { v ->
         onUpdateSettings { it.copy(fontSizeSp = v.roundToInt().toFloat()) }
     }
-    Text("字重", style = MaterialTheme.typography.labelMedium)
+    Text(stringResource(R.string.settings_font_weight), style = MaterialTheme.typography.labelMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(300, 400, 500, 600, 700).forEach { w ->
             FilterChip(
@@ -295,16 +391,16 @@ private fun TypographyTab(
             )
         }
     }
-    LabeledSlider("行高", String.format(Locale.US, "%.2f", s.lineHeight), s.lineHeight, 1.1f..2.4f) { v ->
+    LabeledSlider(stringResource(R.string.settings_line_height), String.format(Locale.US, "%.2f", s.lineHeight), s.lineHeight, 1.1f..2.4f) { v ->
         onUpdateSettings { it.copy(lineHeight = (v * 20).roundToInt() / 20f) }
     }
-    LabeledSlider("段距", String.format(Locale.US, "%.1f em", s.paragraphSpacingEm), s.paragraphSpacingEm, 0f..2.0f) { v ->
+    LabeledSlider(stringResource(R.string.settings_para_spacing), String.format(Locale.US, "%.1f em", s.paragraphSpacingEm), s.paragraphSpacingEm, 0f..2.0f) { v ->
         onUpdateSettings { it.copy(paragraphSpacingEm = (v * 10).roundToInt() / 10f) }
     }
-    LabeledSlider("字间距", String.format(Locale.US, "%.1f px", s.letterSpacingPx), s.letterSpacingPx, -0.5f..4.0f) { v ->
+    LabeledSlider(stringResource(R.string.settings_letter_spacing), String.format(Locale.US, "%.1f px", s.letterSpacingPx), s.letterSpacingPx, -0.5f..4.0f) { v ->
         onUpdateSettings { it.copy(letterSpacingPx = (v * 10).roundToInt() / 10f) }
     }
-    Text("首行缩进", style = MaterialTheme.typography.labelMedium)
+    Text(stringResource(R.string.settings_first_indent), style = MaterialTheme.typography.labelMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         (0..3).forEach { em ->
             FilterChip(
@@ -318,55 +414,75 @@ private fun TypographyTab(
         FilterChip(
             selected = s.textAlignment == "justify",
             onClick = { onUpdateSettings { it.copy(textAlignment = "justify") } },
-            label = { Text("两端对齐") },
+            label = { Text(stringResource(R.string.settings_align_justify)) },
         )
         FilterChip(
             selected = s.textAlignment == "left",
             onClick = { onUpdateSettings { it.copy(textAlignment = "left") } },
-            label = { Text("左对齐") },
+            label = { Text(stringResource(R.string.settings_align_left)) },
         )
     }
-    SwitchRow("英文连字符 (Hyphens)", s.hyphenation) { c -> onUpdateSettings { it.copy(hyphenation = c) } }
+    SwitchRow(stringResource(R.string.settings_hyphenation), s.hyphenation) { c -> onUpdateSettings { it.copy(hyphenation = c) } }
 
-    Text("简繁转换", style = MaterialTheme.typography.labelMedium)
+    Text(stringResource(R.string.settings_zh_conv), style = MaterialTheme.typography.labelMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("none" to "原样", "t2s" to "繁转简", "s2t" to "简转繁").forEach { (k, l) ->
+        listOf(
+            "none" to R.string.settings_zh_none,
+            "t2s" to R.string.settings_zh_t2s,
+            "s2t" to R.string.settings_zh_s2t,
+        ).forEach { (k, labelRes) ->
             FilterChip(
                 selected = s.chineseConversion == k,
                 onClick = { onUpdateSettings { it.copy(chineseConversion = k) } },
-                label = { Text(l) },
+                label = { Text(stringResource(labelRes)) },
             )
         }
     }
 
-    if (!isTxt) {
+    if (isGlobalDefaultMode || !isTxt) {
         HorizontalDivider()
-        Text("EPUB 原书样式覆盖", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-        SwitchRow("覆盖原书字体", s.overrideBookFont) { c -> onUpdateSettings { it.copy(overrideBookFont = c) } }
-        SwitchRow("覆盖原书行距/段落排版", s.overrideBookLayout) { c -> onUpdateSettings { it.copy(overrideBookLayout = c) } }
-        SwitchRow("覆盖原书颜色", s.overrideBookColor) { c -> onUpdateSettings { it.copy(overrideBookColor = c) } }
-    } else {
+        Text(
+            stringResource(R.string.settings_epub_overrides),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
+        SwitchRow(stringResource(R.string.settings_override_font), s.overrideBookFont) { c ->
+            onUpdateSettings { it.copy(overrideBookFont = c) }
+        }
+        SwitchRow(stringResource(R.string.settings_override_layout), s.overrideBookLayout) { c ->
+            onUpdateSettings { it.copy(overrideBookLayout = c) }
+        }
+        SwitchRow(stringResource(R.string.settings_override_color), s.overrideBookColor) { c ->
+            onUpdateSettings { it.copy(overrideBookColor = c) }
+        }
+    }
+
+    if (!isGlobalDefaultMode && isTxt) {
         HorizontalDivider()
-        Text("TXT 编码 (${state.txtEncoding})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Text(
+            stringResource(R.string.settings_txt_encoding_fmt, txtEncoding),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("UTF-8", "GB18030", "Big5", "Shift_JIS", "UTF-16LE").forEach { enc ->
                 FilterChip(
-                    selected = state.txtEncoding.equals(enc, ignoreCase = true),
+                    selected = txtEncoding.equals(enc, ignoreCase = true),
                     onClick = { onTxtEncodingChange(enc) },
                     label = { Text(enc) },
                 )
             }
         }
-        var regexInput by remember(state.txtCustomRegex) { mutableStateOf(state.txtCustomRegex.orEmpty()) }
+        var regexInput by remember(txtCustomRegex) { mutableStateOf(txtCustomRegex.orEmpty()) }
         OutlinedTextField(
             value = regexInput,
             onValueChange = { regexInput = it },
-            label = { Text("自定义分章正则（留空使用内置规则）") },
+            label = { Text(stringResource(R.string.settings_txt_regex_label)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         Button(onClick = { onTxtReindexRegex(regexInput) }) {
-            Text("应用并重新分章")
+            Text(stringResource(R.string.settings_txt_reindex_btn))
         }
     }
 }
@@ -374,28 +490,42 @@ private fun TypographyTab(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ThemeTab(
-    state: ReaderUiState,
+    settings: ViewSettingsState,
+    customTextures: List<CustomAssetDto>,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
     onImportCustomAsset: (String, Uri) -> Unit,
 ) {
-    val s = state.settings
+    val s = settings
     var showCustomThemeDialog by remember { mutableStateOf(false) }
     val texPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImportCustomAsset("texture", uri)
     }
 
-    Text("色彩模式", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    Text(
+        stringResource(R.string.settings_color_mode),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色", "oled" to "OLED黑").forEach { (k, l) ->
+        listOf(
+            "system" to R.string.settings_color_system,
+            "light" to R.string.settings_color_light,
+            "dark" to R.string.settings_color_dark,
+            "oled" to R.string.settings_color_oled,
+        ).forEach { (k, labelRes) ->
             FilterChip(
                 selected = s.colorMode == k,
                 onClick = { onUpdateSettings { it.copy(colorMode = k) } },
-                label = { Text(l) },
+                label = { Text(stringResource(labelRes)) },
             )
         }
     }
 
-    Text("精选主题与自定义主题", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    Text(
+        stringResource(R.string.settings_theme_presets),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         BUILTIN_THEME_PRESETS.forEach { preset ->
             val selected = s.themePreset == preset.id
@@ -425,7 +555,7 @@ private fun ThemeTab(
                 ) {
                     Text("Aa", color = parseHexColor(preset.fgHex), style = MaterialTheme.typography.labelMedium)
                 }
-                Text(preset.name, style = MaterialTheme.typography.labelSmall)
+                Text(themePresetLabel(preset.id), style = MaterialTheme.typography.labelSmall)
             }
         }
         s.customThemes.forEach { ct ->
@@ -447,25 +577,36 @@ private fun ThemeTab(
         OutlinedButton(onClick = { showCustomThemeDialog = true }) {
             Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
-            Text("新建主题")
+            Text(stringResource(R.string.settings_theme_new))
         }
     }
 
-    SwitchRow("夜间柔光降低图片亮度", s.dimImagesInDark) { c -> onUpdateSettings { it.copy(dimImagesInDark = c) } }
-    SwitchRow("透明底图夜间反色", s.invertTransparentImagesInDark) { c ->
+    SwitchRow(stringResource(R.string.settings_dim_images), s.dimImagesInDark) { c ->
+        onUpdateSettings { it.copy(dimImagesInDark = c) }
+    }
+    SwitchRow(stringResource(R.string.settings_invert_transparent), s.invertTransparentImagesInDark) { c ->
         onUpdateSettings { it.copy(invertTransparentImagesInDark = c) }
     }
 
-    Text("纸张背景纹理", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    Text(
+        stringResource(R.string.settings_paper_texture),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("none" to "无", "paper-warm" to "暖纹纸", "linen" to "布纹", "kraft" to "牛皮纸").forEach { (id, label) ->
+        listOf(
+            "none" to R.string.settings_tex_none,
+            "paper-warm" to R.string.settings_tex_warm,
+            "linen" to R.string.settings_tex_linen,
+            "kraft" to R.string.settings_tex_kraft,
+        ).forEach { (id, labelRes) ->
             FilterChip(
                 selected = s.backgroundTextureId == id,
                 onClick = { onUpdateSettings { it.copy(backgroundTextureId = id) } },
-                label = { Text(label) },
+                label = { Text(stringResource(labelRes)) },
             )
         }
-        state.customTextures.forEach { tex ->
+        customTextures.forEach { tex ->
             FilterChip(
                 selected = s.backgroundTextureId == tex.assetId,
                 onClick = { onUpdateSettings { it.copy(backgroundTextureId = tex.assetId) } },
@@ -473,12 +614,12 @@ private fun ThemeTab(
             )
         }
         OutlinedButton(onClick = { texPicker.launch(arrayOf("image/*")) }) {
-            Text("自定义底图")
+            Text(stringResource(R.string.settings_tex_custom_btn))
         }
     }
     if (s.backgroundTextureId != "none") {
         LabeledSlider(
-            "纹理不透明度",
+            stringResource(R.string.settings_tex_opacity),
             "${(s.backgroundTextureOpacity * 100).roundToInt()}%",
             s.backgroundTextureOpacity,
             0.05f..1.0f,
@@ -506,117 +647,145 @@ private fun ThemeTab(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LayoutTab(
-    state: ReaderUiState,
+    settings: ViewSettingsState,
+    isGlobalDefaultMode: Boolean,
     isPdf: Boolean,
+    pdfFitWidth: Boolean,
+    pdfKeepCoverSpread: Boolean,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
     onTogglePdfFitWidth: () -> Unit,
     onTogglePdfKeepCover: () -> Unit,
 ) {
-    val s = state.settings
-    Text("阅读流与翻页", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    val s = settings
+    Text(
+        stringResource(R.string.settings_reading_flow),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(
             selected = s.readingFlow == "paginated",
             onClick = { onUpdateSettings { it.copy(readingFlow = "paginated") } },
-            label = { Text("左右分页") },
+            label = { Text(stringResource(R.string.settings_flow_paginated)) },
         )
         FilterChip(
             selected = s.readingFlow == "scrolled",
             onClick = { onUpdateSettings { it.copy(readingFlow = "scrolled") } },
-            label = { Text("上下滚动") },
+            label = { Text(stringResource(R.string.settings_flow_scrolled)) },
         )
     }
 
-    if (isPdf) {
-        SwitchRow("适配屏幕宽度", state.pdfFitWidth) { onTogglePdfFitWidth() }
-        SwitchRow("双页对开保持首页封面单页", state.pdfKeepCoverSpread) { onTogglePdfKeepCover() }
+    if (!isGlobalDefaultMode && isPdf) {
+        SwitchRow(stringResource(R.string.settings_pdf_fit_width), pdfFitWidth) { onTogglePdfFitWidth() }
+        SwitchRow(stringResource(R.string.settings_pdf_cover_solo), pdfKeepCoverSpread) { onTogglePdfKeepCover() }
     } else {
-        Text("翻页动画", style = MaterialTheme.typography.labelMedium)
+        Text(stringResource(R.string.settings_page_turn_anim), style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("push" to "平移", "slide" to "覆盖", "curl" to "仿真", "none" to "无").forEach { (k, l) ->
+            listOf(
+                "push" to R.string.settings_anim_push,
+                "slide" to R.string.settings_anim_slide,
+                "curl" to R.string.settings_anim_curl,
+                "none" to R.string.settings_anim_none,
+            ).forEach { (k, labelRes) ->
                 FilterChip(
                     selected = s.pageTurnAnimation == k,
                     onClick = { onUpdateSettings { it.copy(pageTurnAnimation = k) } },
-                    label = { Text(l) },
+                    label = { Text(stringResource(labelRes)) },
                 )
             }
         }
 
-        Text("分栏与排版方向", style = MaterialTheme.typography.labelMedium)
+        Text(stringResource(R.string.settings_columns_writing), style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("auto" to "横屏自动双栏", "single" to "单栏", "double" to "双栏").forEach { (k, l) ->
+            listOf(
+                "auto" to R.string.settings_col_auto,
+                "single" to R.string.settings_col_single,
+                "double" to R.string.settings_col_double,
+            ).forEach { (k, labelRes) ->
                 FilterChip(
                     selected = s.columnMode == k,
                     onClick = { onUpdateSettings { it.copy(columnMode = k) } },
-                    label = { Text(l) },
+                    label = { Text(stringResource(labelRes)) },
                 )
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("auto" to "横排自适应", "horizontal-tb" to "强制横排", "vertical-rl" to "传统竖排").forEach { (k, l) ->
+            listOf(
+                "auto" to R.string.settings_write_auto,
+                "horizontal-tb" to R.string.settings_write_htb,
+                "vertical-rl" to R.string.settings_write_vrl,
+            ).forEach { (k, labelRes) ->
                 FilterChip(
                     selected = s.writingMode == k,
                     onClick = { onUpdateSettings { it.copy(writingMode = k) } },
-                    label = { Text(l) },
+                    label = { Text(stringResource(labelRes)) },
                 )
             }
         }
 
-        LabeledSlider("中栏间距", "${s.columnGapDp} dp", s.columnGapDp.toFloat(), 12f..72f) { v ->
+        LabeledSlider(stringResource(R.string.settings_col_gap), "${s.columnGapDp} dp", s.columnGapDp.toFloat(), 12f..72f) { v ->
             onUpdateSettings { it.copy(columnGapDp = v.roundToInt()) }
         }
-        LabeledSlider("最大行宽", "${s.maxLineWidthDp} dp", s.maxLineWidthDp.toFloat(), 480f..1080f) { v ->
+        LabeledSlider(stringResource(R.string.settings_max_line_width), "${s.maxLineWidthDp} dp", s.maxLineWidthDp.toFloat(), 480f..1080f) { v ->
             onUpdateSettings { it.copy(maxLineWidthDp = v.roundToInt()) }
         }
 
-        Text("页边距 (上/下/左/右)", style = MaterialTheme.typography.labelMedium)
+        Text(stringResource(R.string.settings_margins), style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = false,
                 onClick = { onUpdateSettings { it.copy(marginTopDp = 16, marginBottomDp = 16, marginLeftDp = 12, marginRightDp = 12) } },
-                label = { Text("紧凑") },
+                label = { Text(stringResource(R.string.settings_margin_compact)) },
             )
             FilterChip(
                 selected = false,
                 onClick = { onUpdateSettings { it.copy(marginTopDp = 28, marginBottomDp = 24, marginLeftDp = 18, marginRightDp = 18) } },
-                label = { Text("标准") },
+                label = { Text(stringResource(R.string.settings_margin_standard)) },
             )
             FilterChip(
                 selected = false,
                 onClick = { onUpdateSettings { it.copy(marginTopDp = 44, marginBottomDp = 36, marginLeftDp = 34, marginRightDp = 34) } },
-                label = { Text("宽松") },
+                label = { Text(stringResource(R.string.settings_margin_wide)) },
             )
         }
-        LabeledSlider("上边距", "${s.marginTopDp} dp", s.marginTopDp.toFloat(), 8f..72f) { v ->
+        LabeledSlider(stringResource(R.string.settings_margin_top), "${s.marginTopDp} dp", s.marginTopDp.toFloat(), 8f..72f) { v ->
             onUpdateSettings { it.copy(marginTopDp = v.roundToInt()) }
         }
-        LabeledSlider("下边距", "${s.marginBottomDp} dp", s.marginBottomDp.toFloat(), 8f..72f) { v ->
+        LabeledSlider(stringResource(R.string.settings_margin_bottom), "${s.marginBottomDp} dp", s.marginBottomDp.toFloat(), 8f..72f) { v ->
             onUpdateSettings { it.copy(marginBottomDp = v.roundToInt()) }
         }
-        LabeledSlider("左边距", "${s.marginLeftDp} dp", s.marginLeftDp.toFloat(), 8f..72f) { v ->
+        LabeledSlider(stringResource(R.string.settings_margin_left), "${s.marginLeftDp} dp", s.marginLeftDp.toFloat(), 8f..72f) { v ->
             onUpdateSettings { it.copy(marginLeftDp = v.roundToInt()) }
         }
-        LabeledSlider("右边距", "${s.marginRightDp} dp", s.marginRightDp.toFloat(), 8f..72f) { v ->
+        LabeledSlider(stringResource(R.string.settings_margin_right), "${s.marginRightDp} dp", s.marginRightDp.toFloat(), 8f..72f) { v ->
             onUpdateSettings { it.copy(marginRightDp = v.roundToInt()) }
         }
     }
 
     HorizontalDivider()
-    Text("页眉与页脚信息", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-    SwitchRow("显示页眉（书名/章节）", s.showHeader) { c -> onUpdateSettings { it.copy(showHeader = c) } }
-    SwitchRow("显示页脚（进度/时间/电量）", s.showFooter) { c -> onUpdateSettings { it.copy(showFooter = c) } }
+    Text(
+        stringResource(R.string.settings_header_footer),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+    )
+    SwitchRow(stringResource(R.string.settings_show_header), s.showHeader) { c -> onUpdateSettings { it.copy(showHeader = c) } }
+    SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter) { c -> onUpdateSettings { it.copy(showFooter = c) } }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("percentage" to "百分比", "fraction" to "页码分数", "remainingpages" to "剩余页").forEach { (k, l) ->
+        listOf(
+            "percentage" to R.string.settings_progress_pct,
+            "fraction" to R.string.settings_progress_fraction,
+            "remainingpages" to R.string.settings_progress_remaining,
+        ).forEach { (k, labelRes) ->
             FilterChip(
                 selected = s.progressDisplayStyle == k,
                 onClick = { onUpdateSettings { it.copy(progressDisplayStyle = k) } },
-                label = { Text(l) },
+                label = { Text(stringResource(labelRes)) },
             )
         }
     }
-    SwitchRow("页脚显示时钟", s.showClock) { c -> onUpdateSettings { it.copy(showClock = c) } }
-    SwitchRow("页脚显示电量", s.showBattery) { c -> onUpdateSettings { it.copy(showBattery = c) } }
-    LabeledSlider("页眉页脚字号", "${s.headerFooterFontSizeSp.roundToInt()} sp", s.headerFooterFontSizeSp, 10f..18f) { v ->
+    SwitchRow(stringResource(R.string.settings_show_clock), s.showClock) { c -> onUpdateSettings { it.copy(showClock = c) } }
+    SwitchRow(stringResource(R.string.settings_show_battery), s.showBattery) { c -> onUpdateSettings { it.copy(showBattery = c) } }
+    LabeledSlider(stringResource(R.string.settings_hf_font_size), "${s.headerFooterFontSizeSp.roundToInt()} sp", s.headerFooterFontSizeSp, 10f..18f) { v ->
         onUpdateSettings { it.copy(headerFooterFontSizeSp = v.roundToInt().toFloat()) }
     }
 }
@@ -624,33 +793,53 @@ private fun LayoutTab(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InteractionTab(
-    state: ReaderUiState,
+    settings: ViewSettingsState,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
 ) {
-    val s = state.settings
-    Text("点击翻页热区", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    val s = settings
+    Text(
+        stringResource(R.string.settings_tap_zones),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("threezone" to "左前/中菜单/右后", "fullscreennext" to "全屏点按下一页", "swapped" to "左右互换").forEach { (k, l) ->
+        listOf(
+            "threezone" to R.string.settings_tap_three,
+            "fullscreennext" to R.string.settings_tap_full_next,
+            "swapped" to R.string.settings_tap_swapped,
+        ).forEach { (k, labelRes) ->
             FilterChip(
                 selected = s.tapZoneMode == k,
                 onClick = { onUpdateSettings { it.copy(tapZoneMode = k) } },
-                label = { Text(l) },
+                label = { Text(stringResource(labelRes)) },
             )
         }
     }
-    SwitchRow("音量键上下翻页", s.volumeKeysToFlip) { c -> onUpdateSettings { it.copy(volumeKeysToFlip = c) } }
-    SwitchRow("屏幕左侧上下滑动调节亮度", s.leftEdgeBrightnessGesture) { c ->
+    SwitchRow(stringResource(R.string.settings_volume_flip), s.volumeKeysToFlip) { c ->
+        onUpdateSettings { it.copy(volumeKeysToFlip = c) }
+    }
+    SwitchRow(stringResource(R.string.settings_left_brightness), s.leftEdgeBrightnessGesture) { c ->
         onUpdateSettings { it.copy(leftEdgeBrightnessGesture = c) }
     }
-    SwitchRow("阅读时保持屏幕常亮", s.keepScreenOn) { c -> onUpdateSettings { it.copy(keepScreenOn = c) } }
+    SwitchRow(stringResource(R.string.settings_keep_screen_on), s.keepScreenOn) { c ->
+        onUpdateSettings { it.copy(keepScreenOn = c) }
+    }
 
-    Text("屏幕方向锁定", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    Text(
+        stringResource(R.string.settings_orientation_lock),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("auto" to "跟随系统", "portrait" to "锁定竖屏", "landscape" to "锁定横屏").forEach { (k, l) ->
+        listOf(
+            "auto" to R.string.settings_orient_auto,
+            "portrait" to R.string.settings_orient_portrait,
+            "landscape" to R.string.settings_orient_landscape,
+        ).forEach { (k, labelRes) ->
             FilterChip(
                 selected = s.orientationLock == k,
                 onClick = { onUpdateSettings { it.copy(orientationLock = k) } },
-                label = { Text(l) },
+                label = { Text(stringResource(labelRes)) },
             )
         }
     }
@@ -697,7 +886,8 @@ private fun CustomThemeCreatorDialog(
     onDismiss: () -> Unit,
     onCreate: (CustomThemeItem) -> Unit,
 ) {
-    var name by remember { mutableStateOf("护眼自定义") }
+    val defaultName = stringResource(R.string.custom_theme_default_name)
+    var name by remember { mutableStateOf(defaultName) }
     var bgHex by remember { mutableStateOf("#F2EAD8") }
     var fgHex by remember { mutableStateOf("#2E261E") }
     var accentHex by remember { mutableStateOf("#FF7F00") }
@@ -705,14 +895,14 @@ private fun CustomThemeCreatorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("创建自定义主题") },
+        title = { Text(stringResource(R.string.custom_theme_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("主题名称") }, singleLine = true)
-                OutlinedTextField(value = bgHex, onValueChange = { bgHex = it }, label = { Text("背景色 Hex") }, singleLine = true)
-                OutlinedTextField(value = fgHex, onValueChange = { fgHex = it }, label = { Text("文字色 Hex") }, singleLine = true)
-                OutlinedTextField(value = accentHex, onValueChange = { accentHex = it }, label = { Text("强调色 Hex") }, singleLine = true)
-                SwitchRow("属于深色模式", isDark) { isDark = it }
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.custom_theme_name_label)) }, singleLine = true)
+                OutlinedTextField(value = bgHex, onValueChange = { bgHex = it }, label = { Text(stringResource(R.string.custom_theme_bg_label)) }, singleLine = true)
+                OutlinedTextField(value = fgHex, onValueChange = { fgHex = it }, label = { Text(stringResource(R.string.custom_theme_fg_label)) }, singleLine = true)
+                OutlinedTextField(value = accentHex, onValueChange = { accentHex = it }, label = { Text(stringResource(R.string.custom_theme_accent_label)) }, singleLine = true)
+                SwitchRow(stringResource(R.string.custom_theme_dark_switch), isDark) { isDark = it }
             }
         },
         confirmButton = {
@@ -721,7 +911,7 @@ private fun CustomThemeCreatorDialog(
                     onCreate(
                         CustomThemeItem(
                             id = UUID.randomUUID().toString().take(8),
-                            name = name.trim().ifEmpty { "自定义" },
+                            name = name.trim().ifEmpty { defaultName },
                             backgroundHex = bgHex.trim(),
                             textHex = fgHex.trim(),
                             accentHex = accentHex.trim(),
@@ -730,10 +920,10 @@ private fun CustomThemeCreatorDialog(
                     )
                 },
             ) {
-                Text("保存")
+                Text(stringResource(R.string.action_save))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
 

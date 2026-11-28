@@ -702,26 +702,22 @@ pub fn xhtml_to_plain_text(xhtml: &str) -> String {
                 let local = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
                 if matches!(local.as_str(), "script" | "style" | "head") {
                     skip_depth += 1;
-                } else if skip_depth == 0
-                    && matches!(
-                        local.as_str(),
-                        "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li" | "br"
-                    )
-                {
-                    raw.push(' ');
+                } else if skip_depth == 0 && is_block_boundary_tag(&local) {
+                    raw.push('\n');
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                let local = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
+                if skip_depth == 0 && matches!(local.as_str(), "br" | "hr") {
+                    raw.push('\n');
                 }
             }
             Ok(Event::End(e)) => {
                 let local = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
                 if matches!(local.as_str(), "script" | "style" | "head") {
                     skip_depth = skip_depth.saturating_sub(1);
-                } else if skip_depth == 0
-                    && matches!(
-                        local.as_str(),
-                        "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li"
-                    )
-                {
-                    raw.push(' ');
+                } else if skip_depth == 0 && is_block_boundary_tag(&local) {
+                    raw.push('\n');
                 }
             }
             Ok(Event::Text(e)) if skip_depth == 0 => {
@@ -737,7 +733,39 @@ pub fn xhtml_to_plain_text(xhtml: &str) -> String {
         }
     }
 
-    collapse_ws(&raw)
+    collapse_ws_preserve_newlines(&raw)
+}
+
+fn is_block_boundary_tag(local: &str) -> bool {
+    matches!(
+        local,
+        "p" | "div"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "li"
+            | "br"
+            | "blockquote"
+            | "tr"
+            | "section"
+            | "article"
+            | "aside"
+            | "dt"
+            | "dd"
+            | "figcaption"
+    )
+}
+
+fn collapse_ws_preserve_newlines(input: &str) -> String {
+    input
+        .lines()
+        .map(collapse_ws)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn collapse_ws(input: &str) -> String {
@@ -879,8 +907,22 @@ mod tests {
         assert!(String::from_utf8_lossy(&bytes).contains("Hello EPUB world!"));
 
         let plain = extract_epub_spine_plain_text(&path, 0).unwrap();
-        assert_eq!(plain, "Chapter One Hello EPUB world!");
+        assert_eq!(plain, "Chapter One\nHello EPUB world!");
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn xhtml_plain_text_preserves_paragraph_breaks_and_keeps_inline_text_intact() {
+        let html = r##"<html><body>
+            <h1>第十三章 标题</h1>
+            <p>第一段话<a href="#fn1"><img src="icon.png"/></a>继续内容。</p>
+            <p>第二段话<br/>换行文本。</p>
+        </body></html>"##;
+        let plain = xhtml_to_plain_text(html);
+        assert_eq!(
+            plain,
+            "第十三章 标题\n第一段话继续内容。\n第二段话\n换行文本。"
+        );
     }
 }

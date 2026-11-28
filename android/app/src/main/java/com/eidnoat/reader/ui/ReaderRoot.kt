@@ -3,13 +3,15 @@ package com.eidnoat.reader.ui
 import android.net.Uri
 import android.view.KeyEvent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -33,6 +35,7 @@ import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.ui.adaptive.rememberDeviceLayoutClass
 import com.eidnoat.reader.ui.library.LibraryScreen
 import com.eidnoat.reader.ui.reader.ReaderScreen
+import com.eidnoat.reader.ui.settings.DefaultReadingLayoutScreen
 import com.eidnoat.reader.ui.settings.SettingsScreen
 import com.eidnoat.reader.ui.webdav.WebDavActions
 import com.eidnoat.reader.ui.webdav.WebDavScreen
@@ -48,8 +51,13 @@ enum class RootTab(
     val icon: ImageVector,
 ) {
     Library(R.string.nav_library, Icons.Outlined.AutoStories),
-    WebDav(R.string.nav_webdav, Icons.Outlined.CloudSync),
     Settings(R.string.nav_settings, Icons.Outlined.Settings),
+}
+
+enum class SettingsSubPage {
+    Main,
+    CloudSync,
+    DefaultReadingSettings,
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,6 +68,7 @@ fun ReaderRoot(
     onRegisterVolumeKeyHandler: ((KeyEvent) -> Boolean) -> Unit = {},
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(RootTab.Library) }
+    var settingsSubPage by rememberSaveable { mutableStateOf(SettingsSubPage.Main) }
     var activeBook by remember { mutableStateOf<BookSummaryDto?>(null) }
     var libraryRefreshSignal by remember { mutableIntStateOf(0) }
     var coreHealth by remember { mutableStateOf<CoreHealthDto?>(null) }
@@ -68,7 +77,7 @@ fun ReaderRoot(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    LaunchedEffect(selectedTab, activeBook) {
+    LaunchedEffect(selectedTab, activeBook, settingsSubPage) {
         if (activeBook == null) {
             withContext(Dispatchers.IO) {
                 runCatching { ReaderCoreHolder.healthCheck() }
@@ -76,7 +85,7 @@ fun ReaderRoot(
                         coreHealth = it
                         coreError = null
                     }
-                    .onFailure { coreError = it.message ?: "Rust core init failed" }
+                    .onFailure { coreError = it.message ?: context.getString(R.string.rust_core_init_failed) }
             }
         }
     }
@@ -85,6 +94,7 @@ fun ReaderRoot(
         if (incomingUri != null) {
             activeBook = null
             selectedTab = RootTab.Library
+            settingsSubPage = SettingsSubPage.Main
         }
     }
 
@@ -107,12 +117,23 @@ fun ReaderRoot(
         return
     }
 
+    if (selectedTab == RootTab.Settings && settingsSubPage != SettingsSubPage.Main) {
+        BackHandler {
+            settingsSubPage = SettingsSubPage.Main
+        }
+    }
+
     NavigationSuiteScaffold(
         navigationSuiteItems = {
             RootTab.entries.forEach { tab ->
                 item(
                     selected = selectedTab == tab,
-                    onClick = { selectedTab = tab },
+                    onClick = {
+                        if (selectedTab == tab && tab == RootTab.Settings) {
+                            settingsSubPage = SettingsSubPage.Main
+                        }
+                        selectedTab = tab
+                    },
                     icon = { Icon(tab.icon, contentDescription = stringResource(tab.labelRes)) },
                     label = { Text(stringResource(tab.labelRes)) },
                 )
@@ -122,10 +143,25 @@ fun ReaderRoot(
         Scaffold(
             topBar = {
                 if (selectedTab != RootTab.Library) {
+                    val titleRes = when (settingsSubPage) {
+                        SettingsSubPage.CloudSync -> R.string.cloud_sync_title
+                        SettingsSubPage.DefaultReadingSettings -> R.string.default_reading_settings_title
+                        SettingsSubPage.Main -> selectedTab.labelRes
+                    }
                     TopAppBar(
+                        navigationIcon = {
+                            if (settingsSubPage != SettingsSubPage.Main) {
+                                IconButton(onClick = { settingsSubPage = SettingsSubPage.Main }) {
+                                    Icon(
+                                        Icons.AutoMirrored.Outlined.ArrowBack,
+                                        contentDescription = stringResource(R.string.action_back),
+                                    )
+                                }
+                            }
+                        },
                         title = {
                             Text(
-                                stringResource(selectedTab.labelRes),
+                                stringResource(titleRes),
                                 fontWeight = FontWeight.SemiBold,
                             )
                         },
@@ -144,32 +180,47 @@ fun ReaderRoot(
                             activeBook = b
                         } else if (b.hasFileOnRemote) {
                             scope.launch {
-                                Toast.makeText(context, "正在从 WebDAV 下载…", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.downloading_from_cloud),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                                 runCatching { WebDavActions.downloadBook(context, b.bookId) }
                                     .onSuccess {
                                         libraryRefreshSignal += 1
                                         activeBook = it
                                     }
                                     .onFailure {
-                                        Toast.makeText(context, "下载失败: ${it.message}", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.download_failed_fmt, it.message.orEmpty()),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
                                     }
                             }
                         }
                     },
                     refreshSignal = libraryRefreshSignal,
                 )
-                RootTab.WebDav -> WebDavScreen(
-                    modifier = Modifier.padding(innerPadding),
-                    layoutClass = layoutClass,
-                    onLibraryChanged = { libraryRefreshSignal += 1 },
-                )
-                RootTab.Settings -> SettingsScreen(
-                    modifier = Modifier.padding(innerPadding),
-                    layoutClass = layoutClass,
-                    health = coreHealth,
-                    error = coreError,
-                    onOpenWebDav = { selectedTab = RootTab.WebDav },
-                )
+                RootTab.Settings -> when (settingsSubPage) {
+                    SettingsSubPage.Main -> SettingsScreen(
+                        modifier = Modifier.padding(innerPadding),
+                        layoutClass = layoutClass,
+                        health = coreHealth,
+                        error = coreError,
+                        onOpenCloudSync = { settingsSubPage = SettingsSubPage.CloudSync },
+                        onOpenDefaultReadingLayout = { settingsSubPage = SettingsSubPage.DefaultReadingSettings },
+                    )
+                    SettingsSubPage.CloudSync -> WebDavScreen(
+                        modifier = Modifier.padding(innerPadding),
+                        layoutClass = layoutClass,
+                        onLibraryChanged = { libraryRefreshSignal += 1 },
+                    )
+                    SettingsSubPage.DefaultReadingSettings -> DefaultReadingLayoutScreen(
+                        modifier = Modifier.padding(innerPadding),
+                        layoutClass = layoutClass,
+                    )
+                }
             }
         }
     }

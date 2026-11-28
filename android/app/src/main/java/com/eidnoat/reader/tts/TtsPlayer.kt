@@ -5,8 +5,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -50,8 +52,8 @@ data class TtsSettings(val voiceId: String, val lang: String, val rate: Double)
 /** Process-wide TTS controller: synthesizes sentences at 1.0x via Rust and applies local ExoPlayer speed. */
 object TtsPlayer {
     private const val PREFS = "reader_tts_prefs"
-    private const val MAX_AHEAD = 3
-    private const val MAX_CONSECUTIVE_FAILURES = 3
+    private const val MAX_AHEAD = 5
+    private const val MAX_CONSECUTIVE_FAILURES = 5
 
     private val _state = MutableStateFlow(TtsState())
     val state: StateFlow<TtsState> = _state.asStateFlow()
@@ -73,6 +75,16 @@ object TtsPlayer {
                     sentence = idx,
                     currentText = mediaItem.mediaMetadata.title?.toString().orEmpty(),
                 )
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            _state.update { it.copy(error = error.message ?: "Playback error") }
+            val p = playerFlow.value ?: return
+            if (p.hasNextMediaItem()) {
+                p.seekToNextMediaItem()
+                p.prepare()
+                p.playWhenReady = true
             }
         }
     }
@@ -145,7 +157,7 @@ object TtsPlayer {
         val app = ctx.applicationContext
         app.startService(Intent(app, TtsPlaybackService::class.java))
         val sample = previewSampleText(lang)
-        val speed = loadSettings(ctx).rate
+        val speed = loadSettings(app).rate
         val previous = job
         job = scope.launch {
             previous?.cancelAndJoin()
@@ -161,7 +173,9 @@ object TtsPlayer {
             }
             runCatching {
                 val player = playerFlow.filterNotNull().first()
-                val audio = ReaderCoreHolder.engine().ttsSynthesize(sample, voiceId, lang, 1.0)
+                val audio = withContext(Dispatchers.IO) {
+                    ReaderCoreHolder.engine().ttsSynthesize(sample, voiceId, lang, 1.0)
+                }
                 withContext(Dispatchers.Main) {
                     player.stop()
                     player.clearMediaItems()
@@ -187,7 +201,7 @@ object TtsPlayer {
                 }
             }.onFailure { e ->
                 if (e !is CancellationException) {
-                    _state.update { it.copy(error = e.message ?: "试听失败") }
+                    _state.update { it.copy(error = e.message ?: app.getString(R.string.tts_preview_failed)) }
                 }
             }
             withContext(Dispatchers.Main) { playerFlow.value?.stop() }
@@ -195,7 +209,14 @@ object TtsPlayer {
         }
     }
 
-    fun start(ctx: Context, bookId: String, bookTitle: String, section: Int, settings: TtsSettings) {
+    fun start(
+        ctx: Context,
+        bookId: String,
+        bookTitle: String,
+        section: Int,
+        settings: TtsSettings,
+        startSnippet: String? = null,
+    ) {
         val app = ctx.applicationContext
         val sanitized = settings.copy(rate = clampTtsRate(settings.rate))
         saveSettings(app, sanitized)
@@ -217,10 +238,10 @@ object TtsPlayer {
                 sleepRemainingMs = curRemaining,
                 autoFollow = true,
             )
-            runCatching { produce(bookId, bookTitle, section, sanitized) }
+            runCatching { produce(app, bookId, bookTitle, section, startSnippet, sanitized) }
                 .onFailure { e ->
                     if (e !is CancellationException) {
-                        _state.update { it.copy(error = e.message ?: "朗读失败") }
+                        _state.update { it.copy(error = e.message ?: app.getString(R.string.tts_playback_failed)) }
                     }
                 }
             withContext(Dispatchers.Main) { playerFlow.value?.stop() }
@@ -228,46 +249,71 @@ object TtsPlayer {
         }
     }
 
-    private suspend fun produce(bookId: String, bookTitle: String, firstSection: Int, s: TtsSettings) {
+    private suspend fun produce(
+        app: Context,
+        bookId: String,
+        bookTitle: String,
+        firstSection: Int,
+        startSnippet: String?,
+        s: TtsSettings,
+    ) {
         val engine = ReaderCoreHolder.engine()
         val player = playerFlow.filterNotNull().first()
         var section = firstSection
         var emptySections = 0
         var failures = 0
         while (scope.isActive && job?.isActive != false) {
-            val sentences = runCatching { engine.ttsSectionSentences(bookId, section.toUInt()) }
-                .getOrNull() ?: return
+            val sentences = withContext(Dispatchers.IO) {
+                runCatching { engine.ttsSectionSentences(bookId, section.toUInt()) }.getOrNull()
+            } ?: return
             if (sentences.isEmpty()) {
-                if (++emptySections > 3) return
+                if (++emptySections > 5) return
                 section += 1
                 continue
             }
             emptySections = 0
-            _state.update { it.copy(section = section, total = sentences.size, sentence = 0) }
-            val liveSpeed = clampTtsRate(_state.value.rate).toFloat()
+            val startIdx = if (section == firstSection) findStartingSentenceIndex(sentences, startSnippet) else 0
+            val initialText = sentences[startIdx]
+
             withContext(Dispatchers.Main) {
+                player.stop()
                 player.clearMediaItems()
-                player.setPlaybackSpeed(liveSpeed)
-                player.prepare()
-                player.playWhenReady = true
             }
-            for ((index, text) in sentences.withIndex()) {
-                while (true) {
+            _state.update {
+                it.copy(
+                    section = section,
+                    total = sentences.size,
+                    sentence = startIdx,
+                    currentText = initialText,
+                    preparing = true,
+                )
+            }
+
+            var queuedAny = false
+            for (index in startIdx until sentences.size) {
+                if (!scope.isActive || job?.isActive == false) return
+                val text = sentences[index]
+                while (scope.isActive && job?.isActive != false) {
                     val ahead = withContext(Dispatchers.Main) {
-                        player.mediaItemCount - player.currentMediaItemIndex
+                        (player.mediaItemCount - player.currentMediaItemIndex).coerceAtLeast(0)
                     }
                     if (ahead < MAX_AHEAD) break
-                    delay(250)
+                    delay(250L)
                 }
-                val audio = runCatching { engine.ttsSynthesize(text, s.voiceId, s.lang, 1.0) }
-                    .onFailure { e -> _state.update { it.copy(error = e.message) } }
-                    .getOrNull()
+
+                val synthRes = withContext(Dispatchers.IO) {
+                    runCatching { engine.ttsSynthesize(text, s.voiceId, s.lang, 1.0) }
+                }
+                val audio = synthRes.getOrNull()
                 if (audio == null) {
+                    val errMsg = synthRes.exceptionOrNull()?.message ?: app.getString(R.string.tts_synth_failed)
+                    _state.update { it.copy(error = errMsg) }
                     if (++failures >= MAX_CONSECUTIVE_FAILURES) return
+                    delay(400L)
                     continue
                 }
                 failures = 0
-                _state.update { it.copy(preparing = false, error = null) }
+
                 val item = MediaItem.Builder()
                     .setMediaId(index.toString())
                     .setUri(Uri.fromFile(File(audio.audioPath)))
@@ -275,17 +321,52 @@ object TtsPlayer {
                         MediaMetadata.Builder().setTitle(text).setArtist(bookTitle).build(),
                     )
                     .build()
+
+                val liveSpeed = clampTtsRate(_state.value.rate).toFloat()
                 withContext(Dispatchers.Main) {
-                    player.addMediaItem(item)
-                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                    val wasEmpty = player.mediaItemCount == 0
+                    val wasEnded = player.playbackState == Player.STATE_ENDED
+                    val newPos = player.mediaItemCount
+                    if (wasEmpty) {
+                        player.setPlaybackSpeed(liveSpeed)
+                        player.setMediaItem(item)
+                        player.prepare()
+                        player.playWhenReady = true
+                    } else {
+                        player.addMediaItem(item)
+                        if (wasEnded) {
+                            player.seekTo(newPos, 0L)
+                            player.prepare()
+                            player.playWhenReady = true
+                        } else if (player.playbackState == Player.STATE_IDLE) {
+                            player.prepare()
+                        }
+                    }
+                }
+                if (!queuedAny) {
+                    queuedAny = true
+                    _state.update {
+                        it.copy(
+                            sentence = index,
+                            currentText = text,
+                            preparing = false,
+                            error = null,
+                        )
+                    }
+                } else {
+                    _state.update { it.copy(preparing = false, error = null) }
                 }
             }
-            while (true) {
-                val finished = withContext(Dispatchers.Main) {
-                    player.playbackState == Player.STATE_ENDED || player.mediaItemCount == 0
+
+            if (queuedAny) {
+                while (scope.isActive && job?.isActive != false) {
+                    val finished = withContext(Dispatchers.Main) {
+                        player.playbackState == Player.STATE_ENDED ||
+                            (player.playbackState == Player.STATE_IDLE && player.mediaItemCount == 0)
+                    }
+                    if (finished) break
+                    delay(300L)
                 }
-                if (finished) break
-                delay(300)
             }
             if (_state.value.sleepMode == "chapter") {
                 _state.update { it.copy(sleepMode = "off", sleepRemainingMs = null) }

@@ -20,9 +20,25 @@ use reader_storage::Storage;
 pub use reader_storage::{LibraryQuery, LibrarySort};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Once, OnceLock};
 
 static CRYPTO_INIT: Once = Once::new();
+static TTS_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
+fn tts_runtime() -> ReaderResult<&'static tokio::runtime::Runtime> {
+    if let Some(rt) = TTS_RUNTIME.get() {
+        return Ok(rt);
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|e| ReaderError::Tts(e.to_string()))?;
+    let _ = TTS_RUNTIME.set(rt);
+    TTS_RUNTIME
+        .get()
+        .ok_or_else(|| ReaderError::Tts("failed to initialize TTS runtime".to_string()))
+}
 const MAX_TXT_FTS_CHAPTERS: usize = 500;
 const MAX_EPUB_FTS_SPINES: usize = 300;
 const MAX_PDF_FTS_PAGES: u32 = 100;
@@ -1043,19 +1059,22 @@ impl AppCore {
                 return Ok(hit);
             }
         }
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| ReaderError::Tts(e.to_string()))?;
+        let rt = tts_runtime()?;
+        const BACKOFF_MS: [u64; 2] = [250, 600];
         let mut last_err = None;
         let mut audio = None;
-        for _ in 0..3 {
+        for attempt in 0..3 {
             match rt.block_on(reader_tts::synthesize(text, voice_id, lang, 1.0)) {
                 Ok(a) => {
                     audio = Some(a);
                     break;
                 }
-                Err(e) => last_err = Some(e),
+                Err(e) => {
+                    last_err = Some(e);
+                    if let Some(&delay_ms) = BACKOFF_MS.get(attempt) {
+                        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                    }
+                }
             }
         }
         let audio = audio.ok_or_else(|| {

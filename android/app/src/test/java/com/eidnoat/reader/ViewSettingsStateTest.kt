@@ -3,6 +3,7 @@ package com.eidnoat.reader
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.reader.BUILTIN_THEME_PRESETS
 import com.eidnoat.reader.ui.reader.CustomThemeItem
+import com.eidnoat.reader.ui.reader.NativeJsCallbacks
 import com.eidnoat.reader.ui.reader.TocRef
 import com.eidnoat.reader.ui.reader.ViewSettingsState
 import com.eidnoat.reader.ui.reader.findCurrentTocIndex
@@ -101,5 +102,63 @@ class ViewSettingsStateTest {
             TocRef(1, "1", 1),
         )
         assertEquals(1, findCurrentTocIndex("TXT", 1, 0, emptyList(), txtToc))
+    }
+
+    @Test
+    fun nativeJsCallbacksDispatchesEveryBridgeEventWithoutRecursion() {
+        var readyCount = 0
+        var tapped = 0f to 0f
+        var boundaryDir = 0
+        var posCur = 0
+        var posTotal = 0
+        var posFraction = 0.0
+        var posLocator = ""
+        var selection = false
+        var hlId = ""
+        var imgSrc = ""
+        var fnPair = "" to ""
+        var linkHref = ""
+
+        val cb = NativeJsCallbacks(
+            dispatch = { it() },
+            onReadyCallback = { readyCount += 1 },
+            onTapCallback = { x, y -> tapped = x to y },
+            onChapterBoundaryCallback = { boundaryDir = it },
+            onPositionChangedCallback = { c, t, f, l ->
+                posCur = c
+                posTotal = t
+                posFraction = f
+                posLocator = l
+            },
+            onSelectionChangedCallback = { selection = it },
+            onHighlightTapCallback = { hlId = it },
+            onImageTapCallback = { imgSrc = it },
+            onFootnoteTapCallback = { l, b -> fnPair = l to b },
+            onInternalLinkCallback = { linkHref = it },
+        )
+
+        cb.onBridgeReady()
+        cb.onTap(0.5, 0.25)
+        cb.onChapterBoundary(1)
+        cb.onPositionChanged(3, 10, 0.222, "char:120")
+        cb.onSelectionChanged(true)
+        cb.onHighlightTap("note-42")
+        cb.onImageTap("https://reader.local/a.png")
+        cb.onFootnoteTap("fn", "detail")
+        cb.onInternalLink("ch2.xhtml#s1")
+
+        assertEquals(1, readyCount)
+        assertEquals(0.5f, tapped.first, 1e-4f)
+        assertEquals(0.25f, tapped.second, 1e-4f)
+        assertEquals(1, boundaryDir)
+        assertEquals(3, posCur)
+        assertEquals(10, posTotal)
+        assertEquals(0.222, posFraction, 1e-6)
+        assertEquals("char:120", posLocator)
+        assertTrue(selection)
+        assertEquals("note-42", hlId)
+        assertEquals("https://reader.local/a.png", imgSrc)
+        assertEquals("fn" to "detail", fnPair)
+        assertEquals("ch2.xhtml#s1", linkHref)
     }
 }

@@ -1,10 +1,13 @@
 package com.eidnoat.reader.ui.reader
 
+import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import androidx.lifecycle.ViewModel
+import androidx.annotation.StringRes
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,12 +78,15 @@ data class ReaderUiState(
     val exportedMarkdown: String? = null,
 )
 
-class ReaderViewModel : ViewModel() {
+class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     private val _uiState = MutableStateFlow(ReaderUiState())
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
 
     private var initializedBookId: String? = null
     private var saveProgressJob: Job? = null
+
+    private fun str(@StringRes id: Int, vararg args: Any): String =
+        getApplication<Application>().getString(id, *args)
 
     fun openBook(book: BookSummaryDto, isTablet: Boolean) {
         if (initializedBookId == book.bookId) {
@@ -184,7 +190,7 @@ class ReaderViewModel : ViewModel() {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = err.message ?: "无法打开书籍",
+                            errorMessage = err.message ?: str(R.string.reader_unable_to_open),
                         )
                     }
                 }
@@ -200,6 +206,9 @@ class ReaderViewModel : ViewModel() {
         "TXT" -> (book.pageCount?.toInt() ?: toc.size).coerceAtLeast(1)
         else -> (book.pageCount?.toInt() ?: 1).coerceAtLeast(1)
     }
+
+    private fun estimateSectionFraction(sectionIndex: Int, totalSections: Int): Double =
+        if (totalSections <= 1) 0.0 else (sectionIndex.toDouble() / totalSections.toDouble()).coerceIn(0.0, 1.0)
 
     private fun reloadEffectiveSettings(bookId: String, isTablet: Boolean) {
         viewModelScope.launch {
@@ -269,37 +278,28 @@ class ReaderViewModel : ViewModel() {
         }.toString()
     }
 
+    /** Per-book edits inside the reader always detach into `book:<bookId>` and never touch global defaults. */
     fun updateSettings(transform: (ViewSettingsState) -> ViewSettingsState) {
         val state = _uiState.value
         val updated = transform(state.settings)
-        _uiState.update { it.copy(settings = updated) }
         val bookId = state.book?.bookId ?: return
-        val scope = when {
-            state.hasBookOverride -> "book:$bookId"
-            state.isTablet -> "global:tablet"
-            else -> "global:phone"
-        }
+        _uiState.update { it.copy(settings = updated, hasBookOverride = true) }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { ReaderCoreHolder.engine().saveViewSettingsJson(scope, updated.toJson()) }
+            runCatching {
+                ReaderCoreHolder.engine().saveViewSettingsJson("book:$bookId", updated.toJson())
+            }
         }
     }
 
-    fun enableBookOverride(enable: Boolean) {
+    fun resetToGlobalDefaults() {
         val state = _uiState.value
         val bookId = state.book?.bookId ?: return
-        if (enable) {
-            _uiState.update { it.copy(hasBookOverride = true, snackbarMessage = "已启用本书独立排版配置") }
-            viewModelScope.launch(Dispatchers.IO) {
-                runCatching { ReaderCoreHolder.engine().saveViewSettingsJson("book:$bookId", state.settings.toJson()) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { ReaderCoreHolder.engine().clearBookViewSettings(bookId) }
             }
-        } else {
-            viewModelScope.launch {
-                withContext(Dispatchers.IO) {
-                    runCatching { ReaderCoreHolder.engine().clearBookViewSettings(bookId) }
-                }
-                reloadEffectiveSettings(bookId, state.isTablet)
-                _uiState.update { it.copy(snackbarMessage = "已恢复跟随全局默认配置") }
-            }
+            reloadEffectiveSettings(bookId, state.isTablet)
+            _uiState.update { it.copy(snackbarMessage = str(R.string.reader_reset_to_defaults_done)) }
         }
     }
 
@@ -337,11 +337,11 @@ class ReaderViewModel : ViewModel() {
         val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
         val nextSec = state.sectionIndex + dir
         if (nextSec < 0) {
-            _uiState.update { it.copy(snackbarMessage = "已经是第一章") }
+            _uiState.update { it.copy(snackbarMessage = str(R.string.reader_first_chapter)) }
             return
         }
         if (nextSec >= secTotal) {
-            _uiState.update { it.copy(snackbarMessage = "已读到全书末尾") }
+            _uiState.update { it.copy(snackbarMessage = str(R.string.reader_last_chapter)) }
             return
         }
         _uiState.update {
@@ -349,6 +349,7 @@ class ReaderViewModel : ViewModel() {
                 sectionIndex = nextSec,
                 pendingWebAnchor = if (dir < 0) "__LAST__" else "char:0",
                 pageCurrent = 1,
+                overallFraction = estimateSectionFraction(nextSec, secTotal),
             )
         }
     }
@@ -372,7 +373,7 @@ class ReaderViewModel : ViewModel() {
     fun nextPdfPage(step: Int = 1) {
         val state = _uiState.value
         if (state.pdfPageIndex + step >= state.pdfPageCount) {
-            _uiState.update { it.copy(snackbarMessage = "已是最后一页") }
+            _uiState.update { it.copy(snackbarMessage = str(R.string.reader_last_page)) }
             return
         }
         onPdfPageChanged(state.pdfPageIndex + step)
@@ -381,7 +382,7 @@ class ReaderViewModel : ViewModel() {
     fun prevPdfPage(step: Int = 1) {
         val state = _uiState.value
         if (state.pdfPageIndex - step < 0) {
-            _uiState.update { it.copy(snackbarMessage = "已是第一页") }
+            _uiState.update { it.copy(snackbarMessage = str(R.string.reader_first_page)) }
             return
         }
         onPdfPageChanged(state.pdfPageIndex - step)
@@ -421,6 +422,7 @@ class ReaderViewModel : ViewModel() {
                 it.copy(
                     sectionIndex = snap.sectionIndex,
                     pendingWebAnchor = snap.locator,
+                    overallFraction = snap.fraction,
                 )
             }
         }
@@ -445,6 +447,7 @@ class ReaderViewModel : ViewModel() {
                 sectionIndex = clamped,
                 pendingWebAnchor = "char:0",
                 pageCurrent = 1,
+                overallFraction = estimateSectionFraction(clamped, secTotal),
             )
         }
     }
@@ -452,24 +455,26 @@ class ReaderViewModel : ViewModel() {
     fun jumpToTocItem(item: TocItemDto) {
         val state = _uiState.value
         val book = state.book ?: return
-        pushUndoSnapshot("目录跳转前")
+        val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
+        pushUndoSnapshot(str(R.string.reader_jump_before_toc))
         when (book.format.uppercase()) {
             "PDF" -> {
                 val targetPage = item.page?.toInt() ?: 0
                 onPdfPageChanged(targetPage)
             }
             "TXT" -> {
-                val targetSec = item.page?.toInt() ?: item.index.toInt()
+                val targetSec = (item.page?.toInt() ?: item.index.toInt()).coerceIn(0, (secTotal - 1).coerceAtLeast(0))
                 _uiState.update {
                     it.copy(
                         sectionIndex = targetSec,
                         pendingWebAnchor = "char:0",
+                        overallFraction = estimateSectionFraction(targetSec, secTotal),
                         showToc = false,
                     )
                 }
             }
             "EPUB" -> {
-                jumpToEpubHref(item.href)
+                jumpToEpubHref(item.href, webController = null)
                 _uiState.update { it.copy(showToc = false) }
                 return
             }
@@ -477,18 +482,24 @@ class ReaderViewModel : ViewModel() {
         _uiState.update { it.copy(showToc = false) }
     }
 
-    fun jumpToEpubHref(href: String) {
+    fun jumpToEpubHref(href: String, webController: ReflowWebController? = null) {
         val state = _uiState.value
         val basePath = href.substringBefore('#').trimStart('/')
         val frag = href.substringAfter('#', "").ifBlank { "char:0" }
         val idx = state.epubSpine.indexOfFirst { it == basePath || it.endsWith("/$basePath") || basePath.endsWith("/$it") }
         if (idx >= 0) {
-            pushUndoSnapshot("跳转前")
-            _uiState.update {
-                it.copy(
-                    sectionIndex = idx,
-                    pendingWebAnchor = frag,
-                )
+            pushUndoSnapshot(str(R.string.reader_jump_before_link))
+            if (idx == state.sectionIndex && webController != null) {
+                webController.goToAnchor(frag)
+            } else {
+                val secTotal = state.epubSpine.size.coerceAtLeast(1)
+                _uiState.update {
+                    it.copy(
+                        sectionIndex = idx,
+                        pendingWebAnchor = frag,
+                        overallFraction = estimateSectionFraction(idx, secTotal),
+                    )
+                }
             }
         }
     }
@@ -497,7 +508,7 @@ class ReaderViewModel : ViewModel() {
         val state = _uiState.value
         val book = state.book ?: return
         val clamped = targetFraction.coerceIn(0.0, 1.0)
-        pushUndoSnapshot("拖动进度条前")
+        pushUndoSnapshot(str(R.string.reader_jump_before_slider))
 
         if (book.format.equals("PDF", ignoreCase = true)) {
             val targetPage = (clamped * (state.pdfPageCount - 1).coerceAtLeast(0)).toInt()
@@ -519,6 +530,7 @@ class ReaderViewModel : ViewModel() {
                     it.copy(
                         sectionIndex = targetSec,
                         pendingWebAnchor = "char:0",
+                        overallFraction = clamped,
                     )
                 }
             }
@@ -529,17 +541,20 @@ class ReaderViewModel : ViewModel() {
         val state = _uiState.value
         val book = state.book ?: return
         val q = state.searchQuery.trim()
-        pushUndoSnapshot("搜索跳转前")
+        pushUndoSnapshot(str(R.string.reader_jump_before_search))
         _uiState.update { it.copy(showSearch = false) }
         if (book.format.equals("PDF", ignoreCase = true)) {
             onPdfPageChanged(hit.sectionIndex.toInt())
             _uiState.update { it.copy(pendingSearchQuery = q) }
         } else {
+            val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
+            val targetSec = hit.sectionIndex.toInt()
             _uiState.update {
                 it.copy(
-                    sectionIndex = hit.sectionIndex.toInt(),
+                    sectionIndex = targetSec,
                     pendingSearchQuery = q,
-                    pendingWebAnchor = if (state.sectionIndex != hit.sectionIndex.toInt()) "char:0" else null,
+                    overallFraction = if (state.sectionIndex != targetSec) estimateSectionFraction(targetSec, secTotal) else it.overallFraction,
+                    pendingWebAnchor = if (state.sectionIndex != targetSec) "char:0" else null,
                 )
             }
         }
@@ -548,15 +563,18 @@ class ReaderViewModel : ViewModel() {
     fun jumpToNote(note: BookNoteDto) {
         val state = _uiState.value
         val book = state.book ?: return
-        pushUndoSnapshot("批注跳转前")
+        pushUndoSnapshot(str(R.string.reader_jump_before_note))
         _uiState.update { it.copy(showNotes = false) }
         if (book.format.equals("PDF", ignoreCase = true)) {
             val pageIdx = note.locator.removePrefix("page:").toIntOrNull() ?: note.sectionIndex.toInt()
             onPdfPageChanged(pageIdx)
         } else {
+            val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
+            val targetSec = note.sectionIndex.toInt()
             _uiState.update {
                 it.copy(
-                    sectionIndex = note.sectionIndex.toInt(),
+                    sectionIndex = targetSec,
+                    overallFraction = estimateSectionFraction(targetSec, secTotal),
                     pendingWebAnchor = note.locator,
                 )
             }
@@ -579,12 +597,12 @@ class ReaderViewModel : ViewModel() {
                     runCatching { ReaderCoreHolder.engine().deleteNote(existing.noteId) }
                 }
                 refreshNotes(book.bookId)
-                _uiState.update { it.copy(snackbarMessage = "已取消书签") }
+                _uiState.update { it.copy(snackbarMessage = str(R.string.reader_bookmark_removed)) }
             } else {
                 val label = if (isPdf) {
-                    "第 ${state.pdfPageIndex + 1} 页书签"
+                    str(R.string.reader_pdf_bookmark_fmt, state.pdfPageIndex + 1)
                 } else {
-                    "第 ${state.pageCurrent} 页书签"
+                    str(R.string.reader_section_bookmark_fmt, state.pageCurrent)
                 }
                 val dto = BookNoteDto(
                     noteId = "",
@@ -603,7 +621,7 @@ class ReaderViewModel : ViewModel() {
                     runCatching { ReaderCoreHolder.engine().upsertNote(dto) }
                 }
                 refreshNotes(book.bookId)
-                _uiState.update { it.copy(snackbarMessage = "已添加书签") }
+                _uiState.update { it.copy(snackbarMessage = str(R.string.reader_bookmark_added)) }
             }
         }
     }
@@ -638,7 +656,9 @@ class ReaderViewModel : ViewModel() {
                 it.copy(
                     hasTextSelection = false,
                     pendingNoteEdit = null,
-                    snackbarMessage = if (noteText.isNullOrBlank()) "已添加高亮" else "已保存笔记",
+                    snackbarMessage = str(
+                        if (noteText.isNullOrBlank()) R.string.reader_highlight_added else R.string.reader_note_saved,
+                    ),
                 )
             }
         }
@@ -656,7 +676,7 @@ class ReaderViewModel : ViewModel() {
                 runCatching { ReaderCoreHolder.engine().upsertNote(updated) }
             }
             refreshNotes(note.bookId)
-            _uiState.update { it.copy(pendingNoteEdit = null, snackbarMessage = "已更新批注") }
+            _uiState.update { it.copy(pendingNoteEdit = null, snackbarMessage = str(R.string.reader_note_updated)) }
         }
     }
 
@@ -666,7 +686,7 @@ class ReaderViewModel : ViewModel() {
                 runCatching { ReaderCoreHolder.engine().deleteNote(note.noteId) }
             }
             refreshNotes(note.bookId)
-            _uiState.update { it.copy(snackbarMessage = "已删除批注") }
+            _uiState.update { it.copy(snackbarMessage = str(R.string.reader_note_deleted)) }
         }
     }
 
@@ -677,7 +697,9 @@ class ReaderViewModel : ViewModel() {
                 runCatching { ReaderCoreHolder.engine().exportNotesMarkdown(bookId) }
             }
             md.onSuccess { text -> _uiState.update { it.copy(exportedMarkdown = text) } }
-                .onFailure { err -> _uiState.update { it.copy(snackbarMessage = "导出失败: ${err.message}") } }
+                .onFailure { err ->
+                    _uiState.update { it.copy(snackbarMessage = str(R.string.reader_export_failed_fmt, err.message.orEmpty())) }
+                }
         }
     }
 
@@ -726,11 +748,13 @@ class ReaderViewModel : ViewModel() {
                         txtEncoding = encodingName,
                         sectionIndex = it.sectionIndex.coerceIn(0, (toc.size - 1).coerceAtLeast(0)),
                         contentRevision = it.contentRevision + 1,
-                        snackbarMessage = "已切换编码为 $encodingName",
+                        snackbarMessage = str(R.string.reader_encoding_switched_fmt, encodingName),
                     )
                 }
             }.onFailure { err ->
-                _uiState.update { it.copy(snackbarMessage = "切换编码失败: ${err.message}") }
+                _uiState.update {
+                    it.copy(snackbarMessage = str(R.string.reader_encoding_failed_fmt, err.message.orEmpty()))
+                }
             }
         }
     }
@@ -756,11 +780,13 @@ class ReaderViewModel : ViewModel() {
                         sectionIndex = 0,
                         pendingWebAnchor = "char:0",
                         contentRevision = it.contentRevision + 1,
-                        snackbarMessage = "重分章完成，共 ${toc.size} 节",
+                        snackbarMessage = str(R.string.reader_reindexed_fmt, toc.size),
                     )
                 }
             }.onFailure { err ->
-                _uiState.update { it.copy(snackbarMessage = "正则无效: ${err.message}") }
+                _uiState.update {
+                    it.copy(snackbarMessage = str(R.string.reader_regex_invalid_fmt, err.message.orEmpty()))
+                }
             }
         }
     }
@@ -774,7 +800,8 @@ class ReaderViewModel : ViewModel() {
                     val tmpDir = File(appContext.cacheDir, "asset_tmp").apply { mkdirs() }
                     val tmpFile = File(tmpDir, "${UUID.randomUUID()}_$name")
                     try {
-                        val input = appContext.contentResolver.openInputStream(uri) ?: error("无法读取文件")
+                        val input = appContext.contentResolver.openInputStream(uri)
+                            ?: error(str(R.string.library_unreadable_file))
                         input.use { src -> tmpFile.outputStream().use { dst -> src.copyTo(dst) } }
                         ReaderCoreHolder.engine().importCustomAsset(kind, tmpFile.absolutePath, name)
                     } finally {
@@ -790,12 +817,12 @@ class ReaderViewModel : ViewModel() {
                     if (kind == "font") {
                         it.copy(
                             customFonts = list,
-                            snackbarMessage = "已导入字体「${asset.name}」",
+                            snackbarMessage = str(R.string.reader_font_imported_fmt, asset.name),
                         )
                     } else {
                         it.copy(
                             customTextures = list,
-                            snackbarMessage = "已导入纹理「${asset.name}」",
+                            snackbarMessage = str(R.string.reader_texture_imported_fmt, asset.name),
                         )
                     }
                 }
@@ -805,7 +832,9 @@ class ReaderViewModel : ViewModel() {
                     updateSettings { it.copy(backgroundTextureId = asset.assetId) }
                 }
             }.onFailure { err ->
-                _uiState.update { it.copy(snackbarMessage = "导入失败: ${err.message}") }
+                _uiState.update {
+                    it.copy(snackbarMessage = str(R.string.library_import_failed_fmt, err.message.orEmpty()))
+                }
             }
         }
     }
@@ -844,9 +873,11 @@ class ReaderViewModel : ViewModel() {
                 }
             }
             res.onSuccess { text ->
-                _uiState.update { it.copy(pdfExtractedText = text.ifBlank { "当前页无可提取文本" }) }
+                _uiState.update { it.copy(pdfExtractedText = text.ifBlank { str(R.string.reader_pdf_page_empty) }) }
             }.onFailure { err ->
-                _uiState.update { it.copy(snackbarMessage = "文本提取失败: ${err.message}") }
+                _uiState.update {
+                    it.copy(snackbarMessage = str(R.string.reader_pdf_extract_failed_fmt, err.message.orEmpty()))
+                }
             }
         }
     }

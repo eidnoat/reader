@@ -23,11 +23,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.eidnoat.reader.R
 import uniffi.reader_ffi.BookSummaryDto
 import java.io.File
 
@@ -125,7 +127,9 @@ fun CloudStatusBadge(
     ) {
         Icon(
             imageVector = if (remoteOnly) Icons.Outlined.CloudDownload else Icons.Outlined.CloudDone,
-            contentDescription = if (remoteOnly) "云端书籍，点击下载" else "已同步到云端",
+            contentDescription = stringResource(
+                if (remoteOnly) R.string.cover_cloud_download_cd else R.string.cover_cloud_synced_cd,
+            ),
             tint = Color.White,
             modifier = Modifier
                 .padding(horizontal = 4.dp, vertical = 2.dp)

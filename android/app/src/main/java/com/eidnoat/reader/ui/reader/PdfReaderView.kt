@@ -47,7 +47,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -319,7 +321,7 @@ fun PdfReaderView(
                 contentAlignment = Alignment.Center,
             ) {
                 if (activeSpread == null) {
-                    Text("无可渲染 PDF 页面", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.reader_pdf_no_pages), style = MaterialTheme.typography.bodyMedium)
                 } else if (activeSpread.rightPage != null) {
                     Row(
                         modifier = Modifier.fillMaxSize(),
@@ -409,14 +411,14 @@ private fun PdfSinglePageCanvas(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator()
                 Text(
-                    text = "第 ${pageIndex + 1} 页渲染中...",
+                    text = stringResource(R.string.reader_pdf_rendering_page_fmt, pageIndex + 1),
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
         } else {
             Image(
                 bitmap = bmp.asImageBitmap(),
-                contentDescription = "PDF 第 ${pageIndex + 1} 页",
+                contentDescription = stringResource(R.string.reader_pdf_page_cd_fmt, pageIndex + 1),
                 contentScale = if (fitWidth) ContentScale.FillWidth else ContentScale.Fit,
                 colorFilter = colorFilter,
                 modifier = Modifier.fillMaxSize(),

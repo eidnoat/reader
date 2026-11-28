@@ -53,17 +53,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.eidnoat.reader.R
 import uniffi.reader_ffi.BookSummaryDto
 import uniffi.reader_ffi.TocItemDto
 
-private val STATUS_OPTIONS = listOf(
-    "unread" to "未读",
-    "reading" to "在读",
-    "finished" to "已读",
-    "abandoned" to "弃读",
+private val STATUS_OPTION_KEYS = listOf(
+    "unread" to R.string.status_unread,
+    "reading" to R.string.status_reading,
+    "finished" to R.string.status_finished,
+    "abandoned" to R.string.status_abandoned,
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -88,7 +90,7 @@ fun EditBookMetaDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("编辑书籍信息") },
+        title = { Text(stringResource(R.string.edit_book_title)) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -100,27 +102,27 @@ fun EditBookMetaDialog(
                 ) {
                     BookCoverCard(book = book, modifier = Modifier.width(64.dp))
                     OutlinedButton(onClick = { coverPicker.launch("image/*") }) {
-                        Text("更换封面")
+                        Text(stringResource(R.string.edit_book_change_cover))
                     }
                 }
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("书名") },
+                    label = { Text(stringResource(R.string.edit_book_name_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = author,
                     onValueChange = { author = it },
-                    label = { Text("作者") },
+                    label = { Text(stringResource(R.string.edit_book_author_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = group,
                     onValueChange = { group = it },
-                    label = { Text("书架分组（可选）") },
+                    label = { Text(stringResource(R.string.edit_book_group_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -135,13 +137,13 @@ fun EditBookMetaDialog(
                         }
                     }
                 }
-                Text("阅读状态", style = MaterialTheme.typography.labelMedium)
+                Text(stringResource(R.string.edit_book_status_label), style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    STATUS_OPTIONS.forEach { (key, label) ->
+                    STATUS_OPTION_KEYS.forEach { (key, labelRes) ->
                         FilterChip(
                             selected = status == key,
                             onClick = { status = key },
-                            label = { Text(label) },
+                            label = { Text(stringResource(labelRes)) },
                         )
                     }
                 }
@@ -152,12 +154,12 @@ fun EditBookMetaDialog(
                 enabled = title.trim().isNotEmpty(),
                 onClick = { onSave(title, author, group, status) },
             ) {
-                Text("保存")
+                Text(stringResource(R.string.action_save))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消")
+                Text(stringResource(R.string.action_cancel))
             }
         },
     )
@@ -173,10 +175,10 @@ fun DeleteBookDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("移除书籍") },
+        title = { Text(stringResource(R.string.delete_book_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("确定要从书架移除《${book.title}》吗？")
+                Text(stringResource(R.string.delete_book_confirm_fmt, book.title))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
@@ -186,7 +188,7 @@ fun DeleteBookDialog(
                         onCheckedChange = { deleteLocalFile = it },
                     )
                     Text(
-                        text = "同时删除本地缓存电子书文件",
+                        text = stringResource(R.string.delete_book_local_checkbox),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -199,12 +201,12 @@ fun DeleteBookDialog(
                 ),
                 onClick = { onConfirm(deleteLocalFile) },
             ) {
-                Text("移除")
+                Text(stringResource(R.string.action_remove))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消")
+                Text(stringResource(R.string.action_cancel))
             }
         },
     )
@@ -279,9 +281,13 @@ fun BookDetailSidePane(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("书籍详情", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    stringResource(R.string.book_details_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Outlined.Close, contentDescription = "关闭详情")
+                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.book_details_close))
                 }
             }
             BookDetailContent(
@@ -341,13 +347,20 @@ private fun BookDetailContent(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val countLabel = book.pageCount?.let { count ->
+                    if (book.format == "PDF") {
+                        stringResource(R.string.unit_pages_fmt, count.toInt())
+                    } else {
+                        stringResource(R.string.unit_sections_fmt, count.toInt())
+                    }
+                }
                 val metaSummary = buildString {
                     append(book.format)
                     append(" · ")
                     append(formatFileSize(book.fileSize.toLong()))
-                    book.pageCount?.let { count ->
+                    if (countLabel != null) {
                         append(" · ")
-                        append(if (book.format == "PDF") "$count 页" else "$count 节")
+                        append(countLabel)
                     }
                 }
                 Text(
@@ -356,7 +369,11 @@ private fun BookDetailContent(
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = "状态: ${readingStatusLabel(book.readingStatus)} · 进度 ${(book.progressFraction * 100).toInt()}%",
+                    text = stringResource(
+                        R.string.book_status_progress_fmt,
+                        localizedReadingStatus(book.readingStatus),
+                        (book.progressFraction * 100).toInt(),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -365,13 +382,17 @@ private fun BookDetailContent(
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onOpen) {
-                Text(if (book.hasLocalFile) "继续阅读" else "下载并阅读")
+                Text(
+                    stringResource(
+                        if (book.hasLocalFile) R.string.book_continue_reading else R.string.book_download_and_read,
+                    ),
+                )
             }
             if (onEdit != null) {
-                OutlinedButton(onClick = onEdit) { Text("编辑") }
+                OutlinedButton(onClick = onEdit) { Text(stringResource(R.string.action_edit)) }
             }
             if (onDelete != null) {
-                TextButton(onClick = onDelete) { Text("移除") }
+                TextButton(onClick = onDelete) { Text(stringResource(R.string.action_remove)) }
             }
         }
 
@@ -386,7 +407,7 @@ private fun BookDetailContent(
             }
         } else if (error != null) {
             Text(
-                text = "内容预览暂不可用：$error",
+                text = stringResource(R.string.book_preview_unavailable_fmt, error),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -394,7 +415,7 @@ private fun BookDetailContent(
             pdfBitmap?.let { bmp ->
                 Image(
                     bitmap = bmp.asImageBitmap(),
-                    contentDescription = "${book.title} 首页预览",
+                    contentDescription = stringResource(R.string.book_first_page_preview_fmt, book.title),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 260.dp)
@@ -416,7 +437,7 @@ private fun BookDetailContent(
         if (toc.isNotEmpty()) {
             HorizontalDivider()
             Text(
-                text = "目录 (${toc.size})",
+                text = stringResource(R.string.toc_title_count_fmt, toc.size),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )

@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,16 +53,21 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -76,18 +80,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.eidnoat.reader.R
 import com.eidnoat.reader.tts.TtsPanel
 import com.eidnoat.reader.tts.TtsPlayer
 import com.eidnoat.reader.tts.TtsState
@@ -131,6 +138,54 @@ fun ReaderScreen(
     val palette = resolveReaderPalette(state.settings, isSystemDark)
     val bgColor = parseHexColor(palette.bgHex)
     val fgColor = parseHexColor(palette.fgHex)
+    val accentColor = parseHexColor(palette.accentHex, fallback = Color(0xFFFF7F00))
+    val barBgColor = lerp(bgColor, fgColor, if (palette.isDark) 0.07f else 0.04f)
+    val surfaceHighColor = lerp(bgColor, fgColor, if (palette.isDark) 0.13f else 0.08f)
+    val onAccentColor = if (accentColor.luminance() > 0.55f) Color.Black else Color.White
+    val readerColorScheme = remember(palette.id, bgColor, fgColor, accentColor, barBgColor, surfaceHighColor) {
+        if (palette.isDark) {
+            darkColorScheme(
+                primary = accentColor,
+                onPrimary = onAccentColor,
+                primaryContainer = accentColor.copy(alpha = 0.22f),
+                onPrimaryContainer = fgColor,
+                secondaryContainer = accentColor.copy(alpha = 0.20f),
+                onSecondaryContainer = fgColor,
+                background = bgColor,
+                onBackground = fgColor,
+                surface = barBgColor,
+                onSurface = fgColor,
+                surfaceContainerLow = barBgColor,
+                surfaceContainer = barBgColor,
+                surfaceContainerHigh = surfaceHighColor,
+                surfaceVariant = surfaceHighColor,
+                onSurfaceVariant = fgColor.copy(alpha = 0.72f),
+                outline = fgColor.copy(alpha = 0.28f),
+                outlineVariant = fgColor.copy(alpha = 0.14f),
+            )
+        } else {
+            lightColorScheme(
+                primary = accentColor,
+                onPrimary = onAccentColor,
+                primaryContainer = accentColor.copy(alpha = 0.16f),
+                onPrimaryContainer = fgColor,
+                secondaryContainer = accentColor.copy(alpha = 0.18f),
+                onSecondaryContainer = fgColor,
+                background = bgColor,
+                onBackground = fgColor,
+                surface = barBgColor,
+                onSurface = fgColor,
+                surfaceContainerLow = barBgColor,
+                surfaceContainer = barBgColor,
+                surfaceContainerHigh = surfaceHighColor,
+                surfaceVariant = surfaceHighColor,
+                onSurfaceVariant = fgColor.copy(alpha = 0.70f),
+                outline = fgColor.copy(alpha = 0.28f),
+                outlineVariant = fgColor.copy(alpha = 0.14f),
+            )
+        }
+    }
+
     val chromeColor = fgColor.copy(alpha = 0.62f)
     val pdfTwoPage = isPdf &&
         layoutClass == DeviceLayoutClass.TabletExpanded &&
@@ -149,6 +204,17 @@ fun ReaderScreen(
             epubSpine = state.epubSpine,
             toc = tocRefs,
         )
+    }
+
+    val activeTtsTextForChapter = if (
+        ttsState.active &&
+        ttsState.bookId == book.bookId &&
+        ttsState.section == state.sectionIndex &&
+        ttsState.currentText.isNotBlank()
+    ) {
+        ttsState.currentText
+    } else {
+        null
     }
 
     LaunchedEffect(book.bookId, layoutClass) {
@@ -198,21 +264,22 @@ fun ReaderScreen(
         val md = state.exportedMarkdown ?: return@LaunchedEffect
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "${book.title} - 阅读笔记")
+            putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.reader_notes_export_subject_fmt, book.title))
             putExtra(Intent.EXTRA_TEXT, md)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "导出 Markdown 笔记"))
+        context.startActivity(
+            Intent.createChooser(shareIntent, context.getString(R.string.reader_notes_export_chooser)),
+        )
         viewModel.clearExportedMarkdown()
     }
 
-    // Keep system bars hidden in reading mode (swipe edge for transient bars) so HUD toggle never resizes WebView.
+    // Keep system status and navigation bars always visible, matching the reading theme's icon contrast.
     LaunchedEffect(palette.isDark, state.settings.orientationLock) {
         val activity = context.findActivity() ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(activity.window, view)
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.show(WindowInsetsCompat.Type.systemBars())
         controller.isAppearanceLightStatusBars = !palette.isDark
         controller.isAppearanceLightNavigationBars = !palette.isDark
-        controller.hide(WindowInsetsCompat.Type.systemBars())
         activity.requestedOrientation = when (state.settings.orientationLock) {
             "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -225,13 +292,15 @@ fun ReaderScreen(
         onDispose { view.keepScreenOn = false }
     }
 
-    DisposableEffect(book.bookId) {
+    DisposableEffect(book.bookId, isSystemDark) {
         val activity = context.findActivity()
         onDispose {
             viewModel.flushProgress()
             if (activity != null) {
-                WindowCompat.getInsetsController(activity.window, view)
-                    .show(WindowInsetsCompat.Type.systemBars())
+                val controller = WindowCompat.getInsetsController(activity.window, view)
+                controller.show(WindowInsetsCompat.Type.systemBars())
+                controller.isAppearanceLightStatusBars = !isSystemDark
+                controller.isAppearanceLightNavigationBars = !isSystemDark
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
         }
@@ -335,448 +404,486 @@ fun ReaderScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bgColor),
-    ) {
-        if (state.isLoading) {
-            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-        } else if (state.errorMessage != null) {
-            Column(
-                modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(state.errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
-                AssistChip(onClick = onBack, label = { Text("返回书架") })
-            }
-        } else {
-            // Strict 3-row layout so header & footer never overlap text or collide with WebView columns.
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.displayCutout),
-            ) {
-                if (state.settings.showHeader) {
-                    val activeChap = currentSectionTitle(state, currentTocIdx)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = book.title,
-                            color = chromeColor,
-                            fontSize = state.settings.headerFooterFontSizeSp.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (activeChap.isNotBlank()) {
-                            Spacer(Modifier.width(12.dp))
+    MaterialTheme(colorScheme = readerColorScheme) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bgColor),
+        ) {
+            if (state.isLoading) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            } else if (state.errorMessage != null) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(state.errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
+                    AssistChip(onClick = onBack, label = { Text(stringResource(R.string.reader_back_to_library)) })
+                }
+            } else {
+                // Strict 3-row layout padded by permanent system safeDrawing insets.
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing),
+                ) {
+                    if (state.settings.showHeader) {
+                        val activeChap = currentSectionTitle(state, currentTocIdx)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                text = activeChap,
+                                text = book.title,
                                 color = chromeColor,
                                 fontSize = state.settings.headerFooterFontSizeSp.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
-                        }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                ) {
-                    if (isPdf) {
-                        PdfReaderView(
-                            modifier = Modifier.fillMaxSize(),
-                            bookId = book.bookId,
-                            pageCount = state.pdfPageCount,
-                            currentPage = state.pdfPageIndex,
-                            isContinuousScroll = state.settings.readingFlow == "scrolled",
-                            isTwoPageSpread = pdfTwoPage,
-                            keepCoverSolo = state.pdfKeepCoverSpread,
-                            fitWidth = state.pdfFitWidth,
-                            isDarkInvert = palette.isDark,
-                            highlightQuery = state.pendingSearchQuery,
-                            onPageSelected = viewModel::onPdfPageChanged,
-                            onPrevPage = {
-                                pauseAutoFollowIfTtsActive()
-                                viewModel.prevPdfPage(if (pdfTwoPage) 2 else 1)
-                            },
-                            onNextPage = {
-                                pauseAutoFollowIfTtsActive()
-                                viewModel.nextPdfPage(if (pdfTwoPage) 2 else 1)
-                            },
-                            onTap = handleTapZone,
-                        )
-                    } else {
-                        val epubHref = if (book.format.equals("EPUB", ignoreCase = true)) {
-                            state.epubSpine.getOrNull(state.sectionIndex)
-                        } else {
-                            null
-                        }
-                        ReflowReaderView(
-                            modifier = Modifier.fillMaxSize(),
-                            controller = webController,
-                            bookId = book.bookId,
-                            bookTitle = book.title,
-                            format = book.format,
-                            sectionIndex = state.sectionIndex,
-                            epubChapterHref = epubHref,
-                            chineseConversion = state.settings.chineseConversion,
-                            contentRevision = state.contentRevision,
-                            configJson = configJson,
-                            pendingAnchor = state.pendingWebAnchor,
-                            pendingSearchQuery = state.pendingSearchQuery,
-                            notes = state.notes,
-                            onAnchorApplied = viewModel::onWebAnchorApplied,
-                            onSearchHighlightApplied = viewModel::onSearchHighlightApplied,
-                            onTap = handleTapZone,
-                            onChapterBoundary = { dir ->
-                                pauseAutoFollowIfTtsActive()
-                                viewModel.onChapterBoundary(dir)
-                            },
-                            onPositionChanged = viewModel::onWebPositionChanged,
-                            onSelectionChanged = viewModel::onSelectionChanged,
-                            onHighlightTap = viewModel::onHighlightTap,
-                            onImageTap = viewModel::showFullscreenImage,
-                            onFootnoteTap = viewModel::showFootnote,
-                            onInternalLink = viewModel::jumpToEpubHref,
-                        )
-                    }
-
-                    // Left-edge vertical brightness swipe zone
-                    if (state.settings.leftEdgeBrightnessGesture &&
-                        !state.showHud &&
-                        !state.showSettings &&
-                        !state.showToc
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .fillMaxHeight(0.75f)
-                                .width(24.dp)
-                                .pointerInput(Unit) {
-                                    detectVerticalDragGestures(
-                                        onDragEnd = { brightnessHudText = null },
-                                        onDragCancel = { brightnessHudText = null },
-                                    ) { _, dragAmount ->
-                                        val activity = context.findActivity() ?: return@detectVerticalDragGestures
-                                        val win = activity.window
-                                        val lp = win.attributes
-                                        val cur = if (lp.screenBrightness in 0.01f..1.0f) lp.screenBrightness else currentBrightness
-                                        val next = (cur - dragAmount / 700f).coerceIn(0.05f, 1.0f)
-                                        currentBrightness = next
-                                        lp.screenBrightness = next
-                                        win.attributes = lp
-                                        brightnessHudText = "亮度 ${(next * 100).roundToInt()}%"
-                                    }
-                                },
-                        )
-                    }
-
-                    brightnessHudText?.let { txt ->
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color.Black.copy(alpha = 0.72f),
-                            modifier = Modifier.align(Alignment.Center),
-                        ) {
-                            Text(
-                                text = txt,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            )
+                            if (activeChap.isNotBlank()) {
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = activeChap,
+                                    color = chromeColor,
+                                    fontSize = state.settings.headerFooterFontSizeSp.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
 
-                    if (state.hasTextSelection && !isPdf) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 12.dp),
-                        ) {
-                            SelectionActionPill(
-                                onHighlightColor = { color, style ->
-                                    webController.extractSelection { payload ->
-                                        if (payload != null) {
-                                            viewModel.saveSelectionHighlight(payload, color, style, null)
-                                            webController.clearSelection()
-                                        }
-                                    }
-                                },
-                                onAddNote = {
-                                    webController.extractSelection { payload ->
-                                        if (payload != null) {
-                                            viewModel.openNoteCreator(payload)
-                                            webController.clearSelection()
-                                        }
-                                    }
-                                },
-                                onCopy = {
-                                    webController.extractSelection { payload ->
-                                        if (payload != null) {
-                                            copyToClipboard(context, payload.quote)
-                                            webController.clearSelection()
-                                        }
-                                    }
-                                },
-                                onDismiss = { webController.clearSelection() },
-                            )
-                        }
-                    }
-                }
-
-                if (state.settings.showFooter) {
-                    val progressText = formatFooterProgress(state)
-                    val metaRight = buildList {
-                        batteryPct?.takeIf { state.settings.showBattery }?.let { add("$it%") }
-                        clockText.takeIf { state.settings.showClock && it.isNotEmpty() }?.let { add(it) }
-                    }.joinToString(" · ")
-
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .weight(1f)
+                            .fillMaxWidth(),
                     ) {
-                        Text(
-                            text = progressText,
-                            color = chromeColor,
-                            fontSize = state.settings.headerFooterFontSizeSp.sp,
-                        )
-                        if (metaRight.isNotEmpty()) {
+                        if (isPdf) {
+                            PdfReaderView(
+                                modifier = Modifier.fillMaxSize(),
+                                bookId = book.bookId,
+                                pageCount = state.pdfPageCount,
+                                currentPage = state.pdfPageIndex,
+                                isContinuousScroll = state.settings.readingFlow == "scrolled",
+                                isTwoPageSpread = pdfTwoPage,
+                                keepCoverSolo = state.pdfKeepCoverSpread,
+                                fitWidth = state.pdfFitWidth,
+                                isDarkInvert = palette.isDark,
+                                highlightQuery = state.pendingSearchQuery,
+                                onPageSelected = viewModel::onPdfPageChanged,
+                                onPrevPage = {
+                                    pauseAutoFollowIfTtsActive()
+                                    viewModel.prevPdfPage(if (pdfTwoPage) 2 else 1)
+                                },
+                                onNextPage = {
+                                    pauseAutoFollowIfTtsActive()
+                                    viewModel.nextPdfPage(if (pdfTwoPage) 2 else 1)
+                                },
+                                onTap = handleTapZone,
+                            )
+                        } else {
+                            val epubHref = if (book.format.equals("EPUB", ignoreCase = true)) {
+                                state.epubSpine.getOrNull(state.sectionIndex)
+                            } else {
+                                null
+                            }
+                            ReflowReaderView(
+                                modifier = Modifier.fillMaxSize(),
+                                controller = webController,
+                                bookId = book.bookId,
+                                bookTitle = book.title,
+                                format = book.format,
+                                sectionIndex = state.sectionIndex,
+                                epubChapterHref = epubHref,
+                                chineseConversion = state.settings.chineseConversion,
+                                contentRevision = state.contentRevision,
+                                configJson = configJson,
+                                pendingAnchor = state.pendingWebAnchor,
+                                pendingSearchQuery = state.pendingSearchQuery,
+                                notes = state.notes,
+                                activeTtsText = activeTtsTextForChapter,
+                                ttsAutoFollow = ttsState.autoFollow,
+                                onAnchorApplied = viewModel::onWebAnchorApplied,
+                                onSearchHighlightApplied = viewModel::onSearchHighlightApplied,
+                                onTap = handleTapZone,
+                                onChapterBoundary = { dir ->
+                                    pauseAutoFollowIfTtsActive()
+                                    viewModel.onChapterBoundary(dir)
+                                },
+                                onPositionChanged = viewModel::onWebPositionChanged,
+                                onSelectionChanged = viewModel::onSelectionChanged,
+                                onHighlightTap = viewModel::onHighlightTap,
+                                onImageTap = viewModel::showFullscreenImage,
+                                onFootnoteTap = viewModel::showFootnote,
+                                onInternalLink = { href -> viewModel.jumpToEpubHref(href, webController) },
+                            )
+                        }
+
+                        if (state.settings.leftEdgeBrightnessGesture &&
+                            !state.showHud &&
+                            !state.showSettings &&
+                            !state.showToc
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .fillMaxHeight(0.75f)
+                                    .width(24.dp)
+                                    .pointerInput(Unit) {
+                                        detectVerticalDragGestures(
+                                            onDragEnd = { brightnessHudText = null },
+                                            onDragCancel = { brightnessHudText = null },
+                                        ) { _, dragAmount ->
+                                            val activity = context.findActivity() ?: return@detectVerticalDragGestures
+                                            val win = activity.window
+                                            val lp = win.attributes
+                                            val cur = if (lp.screenBrightness in 0.01f..1.0f) lp.screenBrightness else currentBrightness
+                                            val next = (cur - dragAmount / 700f).coerceIn(0.05f, 1.0f)
+                                            currentBrightness = next
+                                            lp.screenBrightness = next
+                                            win.attributes = lp
+                                            brightnessHudText = context.getString(
+                                                R.string.reader_brightness_fmt,
+                                                (next * 100).roundToInt(),
+                                            )
+                                        }
+                                    },
+                            )
+                        }
+
+                        brightnessHudText?.let { txt ->
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color.Black.copy(alpha = 0.72f),
+                                modifier = Modifier.align(Alignment.Center),
+                            ) {
+                                Text(
+                                    text = txt,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+
+                        if (state.hasTextSelection && !isPdf) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 12.dp),
+                            ) {
+                                SelectionActionPill(
+                                    onHighlightColor = { color, style ->
+                                        webController.extractSelection { payload ->
+                                            if (payload != null) {
+                                                viewModel.saveSelectionHighlight(payload, color, style, null)
+                                                webController.clearSelection()
+                                            }
+                                        }
+                                    },
+                                    onAddNote = {
+                                        webController.extractSelection { payload ->
+                                            if (payload != null) {
+                                                viewModel.openNoteCreator(payload)
+                                                webController.clearSelection()
+                                            }
+                                        }
+                                    },
+                                    onCopy = {
+                                        webController.extractSelection { payload ->
+                                            if (payload != null) {
+                                                copyToClipboard(context, payload.quote)
+                                                webController.clearSelection()
+                                            }
+                                        }
+                                    },
+                                    onDismiss = { webController.clearSelection() },
+                                )
+                            }
+                        }
+                    }
+
+                    if (state.settings.showFooter) {
+                        val progressText = formatFooterProgress(state)
+                        val metaRight = buildList {
+                            batteryPct?.takeIf { state.settings.showBattery }?.let { add("$it%") }
+                            clockText.takeIf { state.settings.showClock && it.isNotEmpty() }?.let { add(it) }
+                        }.joinToString(" · ")
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             Text(
-                                text = metaRight,
+                                text = progressText,
                                 color = chromeColor,
                                 fontSize = state.settings.headerFooterFontSizeSp.sp,
                             )
+                            if (metaRight.isNotEmpty()) {
+                                Text(
+                                    text = metaRight,
+                                    color = chromeColor,
+                                    fontSize = state.settings.headerFooterFontSizeSp.sp,
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            if (showTts) {
-                TtsPanel(
-                    bookId = book.bookId,
-                    bookTitle = book.title,
-                    section = if (isPdf) state.pdfPageIndex else state.sectionIndex,
-                    onDismiss = { showTts = false },
-                )
-            }
-
-            // Top & Bottom HUD
-            AnimatedVisibility(
-                visible = state.showHud,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                ReaderHudOverlay(
-                    book = book,
-                    state = state,
-                    isPdf = isPdf,
-                    onBack = {
-                        viewModel.flushProgress()
-                        onBack()
-                    },
-                    onDismissHud = viewModel::hideHud,
-                    onToggleBookmark = viewModel::toggleBookmark,
-                    onOpenSearch = { viewModel.setShowSearch(true) },
-                    onOpenNotes = { viewModel.setShowNotes(true) },
-                    onOpenToc = { viewModel.setShowToc(true) },
-                    onOpenSettings = { viewModel.setShowSettings(true) },
-                    onOpenTts = { showTts = true },
-                    onUndoJump = viewModel::undoLastJump,
-                    onDismissUndo = viewModel::dismissUndoJump,
-                    onJumpFraction = { f ->
-                        pauseAutoFollowIfTtsActive()
-                        viewModel.jumpToOverallFraction(f, webController)
-                    },
-                    onPrevStep = {
-                        pauseAutoFollowIfTtsActive()
-                        if (isPdf) viewModel.prevPdfPage(if (pdfTwoPage) 2 else 1)
-                        else viewModel.onChapterBoundary(-1)
-                    },
-                    onNextStep = {
-                        pauseAutoFollowIfTtsActive()
-                        if (isPdf) viewModel.nextPdfPage(if (pdfTwoPage) 2 else 1)
-                        else viewModel.onChapterBoundary(1)
-                    },
-                    onExtractPdfText = viewModel::extractCurrentPdfPageText,
-                )
-            }
-
-            if (state.showSettings && dockSettings) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { viewModel.setShowSettings(false) },
+                AnimatedVisibility(
+                    visible = state.showHud,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
+                    ReaderHudOverlay(
+                        book = book,
+                        state = state,
+                        isPdf = isPdf,
+                        barBgColor = barBgColor,
+                        barFgColor = fgColor,
+                        accentColor = accentColor,
+                        onBack = {
+                            viewModel.flushProgress()
+                            onBack()
+                        },
+                        onDismissHud = viewModel::hideHud,
+                        onToggleBookmark = viewModel::toggleBookmark,
+                        onOpenSearch = { viewModel.setShowSearch(true) },
+                        onOpenNotes = { viewModel.setShowNotes(true) },
+                        onOpenToc = { viewModel.setShowToc(true) },
+                        onOpenSettings = { viewModel.setShowSettings(true) },
+                        onOpenTts = { showTts = true },
+                        onUndoJump = viewModel::undoLastJump,
+                        onDismissUndo = viewModel::dismissUndoJump,
+                        onJumpFraction = { f ->
+                            pauseAutoFollowIfTtsActive()
+                            viewModel.jumpToOverallFraction(f, webController)
+                        },
+                        onPrevStep = {
+                            pauseAutoFollowIfTtsActive()
+                            if (isPdf) viewModel.prevPdfPage(if (pdfTwoPage) 2 else 1)
+                            else viewModel.onChapterBoundary(-1)
+                        },
+                        onNextStep = {
+                            pauseAutoFollowIfTtsActive()
+                            if (isPdf) viewModel.nextPdfPage(if (pdfTwoPage) 2 else 1)
+                            else viewModel.onChapterBoundary(1)
+                        },
+                        onExtractPdfText = viewModel::extractCurrentPdfPageText,
+                    )
+                }
+
+                if (state.showSettings && dockSettings) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.CenterEnd)
+                            .fillMaxSize()
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                            ) {},
+                            ) { viewModel.setShowSettings(false) },
                     ) {
-                        ReaderSettingsPanel(
-                            state = state,
-                            isTabletDocked = true,
-                            onUpdateSettings = viewModel::updateSettings,
-                            onEnableBookOverride = viewModel::enableBookOverride,
-                            onImportCustomAsset = { kind, uri -> viewModel.importCustomAsset(context, kind, uri) },
-                            onDeleteCustomAsset = viewModel::deleteCustomAsset,
-                            onTxtEncodingChange = viewModel::setTxtEncoding,
-                            onTxtReindexRegex = viewModel::reindexTxtWithRegex,
-                            onTogglePdfFitWidth = viewModel::togglePdfFitWidth,
-                            onTogglePdfKeepCover = viewModel::togglePdfKeepCoverSpread,
-                            onDismiss = { viewModel.setShowSettings(false) },
-                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {},
+                        ) {
+                            ReaderSettingsPanel(
+                                state = state,
+                                isTabletDocked = true,
+                                containerColor = barBgColor,
+                                contentColor = fgColor,
+                                onUpdateSettings = viewModel::updateSettings,
+                                onResetToDefaults = viewModel::resetToGlobalDefaults,
+                                onImportCustomAsset = { kind, uri -> viewModel.importCustomAsset(context, kind, uri) },
+                                onDeleteCustomAsset = viewModel::deleteCustomAsset,
+                                onTxtEncodingChange = viewModel::setTxtEncoding,
+                                onTxtReindexRegex = viewModel::reindexTxtWithRegex,
+                                onTogglePdfFitWidth = viewModel::togglePdfFitWidth,
+                                onTogglePdfKeepCover = viewModel::togglePdfKeepCoverSpread,
+                                onDismiss = { viewModel.setShowSettings(false) },
+                            )
+                        }
                     }
                 }
-            }
 
-            if (ttsState.active &&
-                ttsState.bookId == book.bookId &&
-                !state.showHud &&
-                !state.showSettings &&
-                !state.showToc
-            ) {
-                val activeSec = if (isPdf) state.pdfPageIndex else state.sectionIndex
-                val detached = !ttsState.autoFollow || ttsState.section != activeSec
-                TtsMiniBar(
-                    ttsState = ttsState,
-                    detachedFromReading = detached,
-                    onJumpBackToReading = {
-                        TtsPlayer.setAutoFollow(true)
-                        viewModel.jumpToSection(ttsState.section)
-                        if (!isPdf && ttsState.currentText.isNotBlank()) {
-                            webController.highlightTtsText(ttsState.currentText, true)
-                        }
-                    },
-                    onOpenTtsPanel = { showTts = true },
-                    onStop = { TtsPlayer.stop(context) },
+                if (ttsState.active &&
+                    ttsState.bookId == book.bookId &&
+                    !state.showHud &&
+                    !state.showSettings &&
+                    !state.showToc
+                ) {
+                    val activeSec = if (isPdf) state.pdfPageIndex else state.sectionIndex
+                    val detached = !ttsState.autoFollow || ttsState.section != activeSec
+                    TtsMiniBar(
+                        ttsState = ttsState,
+                        detachedFromReading = detached,
+                        containerColor = barBgColor,
+                        contentColor = fgColor,
+                        onJumpBackToReading = {
+                            TtsPlayer.setAutoFollow(true)
+                            viewModel.jumpToSection(ttsState.section)
+                            if (!isPdf && ttsState.currentText.isNotBlank()) {
+                                webController.highlightTtsText(ttsState.currentText, true)
+                            }
+                        },
+                        onOpenTtsPanel = { showTts = true },
+                        onStop = { TtsPlayer.stop(context) },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
+                            .padding(horizontal = 16.dp, vertical = 28.dp),
+                    )
+                }
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(horizontal = 16.dp, vertical = 28.dp),
+                        .padding(bottom = 16.dp),
                 )
             }
+        }
 
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(bottom = 16.dp),
+        if (showTts) {
+            TtsPanel(
+                bookId = book.bookId,
+                bookTitle = book.title,
+                section = if (isPdf) state.pdfPageIndex else state.sectionIndex,
+                containerColor = barBgColor,
+                contentColor = fgColor,
+                onStartFromCurrentPage = { ttsSettings ->
+                    if (isPdf) {
+                        TtsPlayer.start(context, book.bookId, book.title, state.pdfPageIndex, ttsSettings, null)
+                    } else {
+                        webController.getVisibleAnchorSnippet { snippet ->
+                            TtsPlayer.start(
+                                context,
+                                book.bookId,
+                                book.title,
+                                state.sectionIndex,
+                                ttsSettings,
+                                snippet,
+                            )
+                        }
+                    }
+                },
+                onDismiss = { showTts = false },
             )
         }
-    }
 
-    if (state.showSettings && !dockSettings) {
-        ReaderSettingsPanel(
-            state = state,
-            isTabletDocked = false,
-            onUpdateSettings = viewModel::updateSettings,
-            onEnableBookOverride = viewModel::enableBookOverride,
-            onImportCustomAsset = { kind, uri -> viewModel.importCustomAsset(context, kind, uri) },
-            onDeleteCustomAsset = viewModel::deleteCustomAsset,
-            onTxtEncodingChange = viewModel::setTxtEncoding,
-            onTxtReindexRegex = viewModel::reindexTxtWithRegex,
-            onTogglePdfFitWidth = viewModel::togglePdfFitWidth,
-            onTogglePdfKeepCover = viewModel::togglePdfKeepCoverSpread,
-            onDismiss = { viewModel.setShowSettings(false) },
-        )
-    }
+        if (state.showSettings && !dockSettings) {
+            ReaderSettingsPanel(
+                state = state,
+                isTabletDocked = false,
+                containerColor = barBgColor,
+                contentColor = fgColor,
+                onUpdateSettings = viewModel::updateSettings,
+                onResetToDefaults = viewModel::resetToGlobalDefaults,
+                onImportCustomAsset = { kind, uri -> viewModel.importCustomAsset(context, kind, uri) },
+                onDeleteCustomAsset = viewModel::deleteCustomAsset,
+                onTxtEncodingChange = viewModel::setTxtEncoding,
+                onTxtReindexRegex = viewModel::reindexTxtWithRegex,
+                onTogglePdfFitWidth = viewModel::togglePdfFitWidth,
+                onTogglePdfKeepCover = viewModel::togglePdfKeepCoverSpread,
+                onDismiss = { viewModel.setShowSettings(false) },
+            )
+        }
 
-    if (state.showToc) {
-        ReaderTocSheet(
-            toc = state.toc,
-            currentTocIndex = currentTocIdx,
-            isPdf = isPdf,
-            onSelect = viewModel::jumpToTocItem,
-            onDismiss = { viewModel.setShowToc(false) },
-        )
-    }
+        if (state.showToc) {
+            ReaderTocSheet(
+                toc = state.toc,
+                currentTocIndex = currentTocIdx,
+                isPdf = isPdf,
+                containerColor = barBgColor,
+                contentColor = fgColor,
+                onSelect = viewModel::jumpToTocItem,
+                onDismiss = { viewModel.setShowToc(false) },
+            )
+        }
 
-    if (state.showSearch) {
-        ReaderSearchSheet(
-            query = state.searchQuery,
-            results = state.searchResults,
-            isSearching = state.isSearching,
-            isPdf = isPdf,
-            toc = state.toc,
-            onQueryChange = viewModel::runSearch,
-            onSelectHit = viewModel::jumpToSearchHit,
-            onDismiss = { viewModel.setShowSearch(false) },
-        )
-    }
+        if (state.showSearch) {
+            ReaderSearchSheet(
+                query = state.searchQuery,
+                results = state.searchResults,
+                isSearching = state.isSearching,
+                isPdf = isPdf,
+                toc = state.toc,
+                containerColor = barBgColor,
+                contentColor = fgColor,
+                onQueryChange = viewModel::runSearch,
+                onSelectHit = viewModel::jumpToSearchHit,
+                onDismiss = { viewModel.setShowSearch(false) },
+            )
+        }
 
-    if (state.showNotes) {
-        ReaderNotesSheet(
-            notes = state.notes,
-            toc = state.toc,
-            isPdf = isPdf,
-            onJump = viewModel::jumpToNote,
-            onDelete = viewModel::deleteNote,
-            onExportMarkdown = viewModel::exportNotesMarkdown,
-            onDismiss = { viewModel.setShowNotes(false) },
-        )
-    }
+        if (state.showNotes) {
+            ReaderNotesSheet(
+                notes = state.notes,
+                toc = state.toc,
+                isPdf = isPdf,
+                containerColor = barBgColor,
+                contentColor = fgColor,
+                onJump = viewModel::jumpToNote,
+                onDelete = viewModel::deleteNote,
+                onExportMarkdown = viewModel::exportNotesMarkdown,
+                onDismiss = { viewModel.setShowNotes(false) },
+            )
+        }
 
-    state.pendingNoteEdit?.let { (selectionPayload, existingNote, _) ->
-        NoteEditorDialog(
-            quote = selectionPayload?.quote,
-            existingNote = existingNote,
-            onDismiss = viewModel::dismissNoteEditor,
-            onSave = { color, style, body ->
-                if (existingNote != null) {
-                    viewModel.updateExistingNote(existingNote, color, style, body)
-                } else if (selectionPayload != null) {
-                    viewModel.saveSelectionHighlight(selectionPayload, color, style, body)
-                }
-            },
-            onDeleteExisting = existingNote?.let {
-                {
-                    viewModel.deleteNote(it)
-                    viewModel.dismissNoteEditor()
-                }
-            },
-        )
-    }
+        state.pendingNoteEdit?.let { (selectionPayload, existingNote, _) ->
+            NoteEditorDialog(
+                quote = selectionPayload?.quote,
+                existingNote = existingNote,
+                onDismiss = viewModel::dismissNoteEditor,
+                onSave = { color, style, body ->
+                    if (existingNote != null) {
+                        viewModel.updateExistingNote(existingNote, color, style, body)
+                    } else if (selectionPayload != null) {
+                        viewModel.saveSelectionHighlight(selectionPayload, color, style, body)
+                    }
+                },
+                onDeleteExisting = existingNote?.let {
+                    {
+                        viewModel.deleteNote(it)
+                        viewModel.dismissNoteEditor()
+                    }
+                },
+            )
+        }
 
-    state.footnotePopup?.let { (title, body) ->
-        FootnoteDialog(title = title, body = body, onDismiss = viewModel::dismissFootnote)
-    }
+        state.footnotePopup?.let { (title, body) ->
+            FootnoteDialog(title = title, body = body, onDismiss = viewModel::dismissFootnote)
+        }
 
-    state.fullscreenImageUrl?.let { url ->
-        EpubImageLightboxDialog(
-            imageUrl = url,
-            bookId = book.bookId,
-            onDismiss = viewModel::dismissFullscreenImage,
-        )
-    }
+        state.fullscreenImageUrl?.let { url ->
+            EpubImageLightboxDialog(
+                imageUrl = url,
+                bookId = book.bookId,
+                onDismiss = viewModel::dismissFullscreenImage,
+            )
+        }
 
-    state.pdfExtractedText?.let { text ->
-        PdfPageTextDialog(
-            text = text,
-            onCopy = {
-                copyToClipboard(context, text)
-                viewModel.dismissPdfExtractedText()
-            },
-            onDismiss = viewModel::dismissPdfExtractedText,
-        )
+        state.pdfExtractedText?.let { text ->
+            PdfPageTextDialog(
+                text = text,
+                onCopy = {
+                    copyToClipboard(context, text)
+                    viewModel.dismissPdfExtractedText()
+                },
+                onDismiss = viewModel::dismissPdfExtractedText,
+            )
+        }
     }
 }
 
@@ -784,6 +891,8 @@ fun ReaderScreen(
 private fun TtsMiniBar(
     ttsState: TtsState,
     detachedFromReading: Boolean,
+    containerColor: Color,
+    contentColor: Color,
     onJumpBackToReading: () -> Unit,
     onOpenTtsPanel: () -> Unit,
     onStop: () -> Unit,
@@ -791,6 +900,8 @@ private fun TtsMiniBar(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
+        color = containerColor,
+        contentColor = contentColor,
         shape = RoundedCornerShape(16.dp),
         tonalElevation = 6.dp,
         shadowElevation = 6.dp,
@@ -802,21 +913,25 @@ private fun TtsMiniBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 IconButton(onClick = TtsPlayer::prevSentence) {
-                    Icon(Icons.Outlined.SkipPrevious, contentDescription = "上一句")
+                    Icon(Icons.Outlined.SkipPrevious, contentDescription = stringResource(R.string.tts_prev_sentence))
                 }
                 IconButton(onClick = TtsPlayer::togglePause) {
                     Icon(
                         imageVector = if (ttsState.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                        contentDescription = if (ttsState.playing) "暂停朗读" else "继续朗读",
+                        contentDescription = stringResource(if (ttsState.playing) R.string.tts_pause else R.string.tts_resume),
                     )
                 }
                 IconButton(onClick = TtsPlayer::nextSentence) {
-                    Icon(Icons.Outlined.SkipNext, contentDescription = "下一句")
+                    Icon(Icons.Outlined.SkipNext, contentDescription = stringResource(R.string.tts_next_sentence))
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = ttsState.currentText.ifBlank {
-                            if (ttsState.preparing) "正在合成语音…" else "第 ${ttsState.section + 1} 节朗读中"
+                            if (ttsState.preparing) {
+                                stringResource(R.string.tts_synthesizing)
+                            } else {
+                                stringResource(R.string.tts_minibar_reading_sec_fmt, ttsState.section + 1)
+                            }
                         },
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
@@ -826,19 +941,19 @@ private fun TtsMiniBar(
                     Text(
                         text = "${ttsState.sentence + 1}/${ttsState.total.coerceAtLeast(1)} · ${rateLabel}x",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = contentColor.copy(alpha = 0.7f),
                     )
                 }
                 if (detachedFromReading) {
                     TextButton(onClick = onJumpBackToReading) {
-                        Text("回到朗读")
+                        Text(stringResource(R.string.tts_minibar_back_to_reading))
                     }
                 }
                 IconButton(onClick = onOpenTtsPanel) {
-                    Icon(Icons.Outlined.Tune, contentDescription = "朗读设置")
+                    Icon(Icons.Outlined.Tune, contentDescription = stringResource(R.string.tts_minibar_settings))
                 }
                 IconButton(onClick = onStop) {
-                    Icon(Icons.Outlined.Stop, contentDescription = "停止朗读")
+                    Icon(Icons.Outlined.Stop, contentDescription = stringResource(R.string.tts_stop))
                 }
             }
         }
@@ -851,6 +966,9 @@ private fun ReaderHudOverlay(
     book: BookSummaryDto,
     state: ReaderUiState,
     isPdf: Boolean,
+    barBgColor: Color,
+    barFgColor: Color,
+    accentColor: Color,
     onBack: () -> Unit,
     onDismissHud: () -> Unit,
     onToggleBookmark: () -> Unit,
@@ -880,39 +998,57 @@ private fun ReaderHudOverlay(
     Column(
         modifier = Modifier.fillMaxSize(),
     ) {
-        Surface(tonalElevation = 4.dp, shadowElevation = 4.dp) {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回书架")
-                    }
-                },
-                title = {
-                    Text(
-                        text = book.title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                },
-                actions = {
-                    IconButton(onClick = onToggleBookmark) {
-                        Icon(
-                            imageVector = if (isBookmarked) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
-                            contentDescription = if (isBookmarked) "取消书签" else "添加书签",
+        Surface(
+            color = barBgColor,
+            contentColor = barFgColor,
+            shadowElevation = 2.dp,
+        ) {
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = barBgColor,
+                        titleContentColor = barFgColor,
+                        navigationIconContentColor = barFgColor,
+                        actionIconContentColor = barFgColor,
+                    ),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = stringResource(R.string.reader_back_to_library),
+                            )
+                        }
+                    },
+                    title = {
+                        Text(
+                            text = book.title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.SemiBold,
                         )
-                    }
-                    IconButton(onClick = onOpenSearch) {
-                        Icon(Icons.Outlined.Search, contentDescription = "搜索")
-                    }
-                    IconButton(onClick = onOpenTts) {
-                        Icon(Icons.Outlined.RecordVoiceOver, contentDescription = "语音朗读")
-                    }
-                    IconButton(onClick = onOpenNotes) {
-                        Icon(Icons.Outlined.Bookmarks, contentDescription = "书签与笔记")
-                    }
-                },
-            )
+                    },
+                    actions = {
+                        IconButton(onClick = onToggleBookmark) {
+                            Icon(
+                                imageVector = if (isBookmarked) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                                contentDescription = stringResource(
+                                    if (isBookmarked) R.string.reader_hud_bookmark_remove else R.string.reader_hud_bookmark_add,
+                                ),
+                            )
+                        }
+                        IconButton(onClick = onOpenSearch) {
+                            Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.reader_hud_search))
+                        }
+                        IconButton(onClick = onOpenTts) {
+                            Icon(Icons.Outlined.RecordVoiceOver, contentDescription = stringResource(R.string.reader_hud_tts))
+                        }
+                        IconButton(onClick = onOpenNotes) {
+                            Icon(Icons.Outlined.Bookmarks, contentDescription = stringResource(R.string.reader_hud_notes))
+                        }
+                    },
+                )
+                HorizontalDivider(color = barFgColor.copy(alpha = 0.12f))
+            }
         }
 
         Box(
@@ -926,83 +1062,112 @@ private fun ReaderHudOverlay(
                 ),
         )
 
-        Surface(tonalElevation = 4.dp, shadowElevation = 6.dp) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                state.undoSnapshot?.let { snap ->
+        Surface(
+            color = barBgColor,
+            contentColor = barFgColor,
+            shadowElevation = 4.dp,
+        ) {
+            Column {
+                HorizontalDivider(color = barFgColor.copy(alpha = 0.12f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    state.undoSnapshot?.let { snap ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AssistChip(
+                                onClick = onUndoJump,
+                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = null) },
+                                label = { Text(stringResource(R.string.reader_return_undo_fmt, snap.label)) },
+                            )
+                            TextButton(onClick = onDismissUndo) {
+                                Text(stringResource(R.string.reader_dismiss), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        AssistChip(
-                            onClick = onUndoJump,
-                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = null) },
-                            label = { Text("返回「${snap.label}」") },
+                        IconButton(onClick = onPrevStep) {
+                            Icon(
+                                Icons.Outlined.ChevronLeft,
+                                contentDescription = stringResource(
+                                    if (isPdf) R.string.reader_hud_prev_page else R.string.reader_hud_prev_chapter,
+                                ),
+                            )
+                        }
+                        Slider(
+                            value = dragFraction.coerceIn(0f, 1f),
+                            onValueChange = {
+                                dragging = true
+                                dragFraction = it
+                            },
+                            onValueChangeFinished = {
+                                dragging = false
+                                onJumpFraction(dragFraction.toDouble())
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = accentColor,
+                                activeTrackColor = accentColor,
+                                inactiveTrackColor = barFgColor.copy(alpha = 0.22f),
+                            ),
+                            modifier = Modifier.weight(1f),
                         )
-                        IconButton(onClick = onDismissUndo) {
-                            Text("忽略", style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            text = if (isPdf && state.pdfPageCount > 0) {
+                                val previewPage = ((dragFraction * (state.pdfPageCount - 1)).roundToInt() + 1)
+                                "$previewPage/${state.pdfPageCount}"
+                            } else {
+                                "${(dragFraction * 100).roundToInt()}%"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = barFgColor,
+                        )
+                        IconButton(onClick = onNextStep) {
+                            Icon(
+                                Icons.Outlined.ChevronRight,
+                                contentDescription = stringResource(
+                                    if (isPdf) R.string.reader_hud_next_page else R.string.reader_hud_next_chapter,
+                                ),
+                            )
                         }
                     }
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    IconButton(onClick = onPrevStep) {
-                        Icon(Icons.Outlined.ChevronLeft, contentDescription = if (isPdf) "上一页" else "上一章")
-                    }
-                    Slider(
-                        value = dragFraction.coerceIn(0f, 1f),
-                        onValueChange = {
-                            dragging = true
-                            dragFraction = it
-                        },
-                        onValueChangeFinished = {
-                            dragging = false
-                            onJumpFraction(dragFraction.toDouble())
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = if (isPdf && state.pdfPageCount > 0) {
-                            val previewPage = ((dragFraction * (state.pdfPageCount - 1)).roundToInt() + 1)
-                            "$previewPage/${state.pdfPageCount}"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        IconButton(onClick = onOpenToc) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.FormatListBulleted,
+                                contentDescription = stringResource(R.string.reader_hud_toc),
+                            )
+                        }
+                        if (isPdf) {
+                            IconButton(onClick = onExtractPdfText) {
+                                Icon(
+                                    Icons.AutoMirrored.Outlined.TextSnippet,
+                                    contentDescription = stringResource(R.string.reader_hud_extract_text),
+                                )
+                            }
                         } else {
-                            "${(dragFraction * 100).roundToInt()}%"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    IconButton(onClick = onNextStep) {
-                        Icon(Icons.Outlined.ChevronRight, contentDescription = if (isPdf) "下一页" else "下一章")
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                ) {
-                    IconButton(onClick = onOpenToc) {
-                        Icon(Icons.AutoMirrored.Outlined.FormatListBulleted, contentDescription = "目录")
-                    }
-                    if (isPdf) {
-                        IconButton(onClick = onExtractPdfText) {
-                            Icon(Icons.AutoMirrored.Outlined.TextSnippet, contentDescription = "提取本页文字")
+                            IconButton(onClick = onOpenNotes) {
+                                Icon(Icons.Outlined.Bookmarks, contentDescription = stringResource(R.string.reader_hud_notes_tab))
+                            }
                         }
-                    } else {
-                        IconButton(onClick = onOpenNotes) {
-                            Icon(Icons.Outlined.Bookmarks, contentDescription = "笔记")
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Outlined.Tune, contentDescription = stringResource(R.string.reader_hud_settings))
                         }
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Outlined.Tune, contentDescription = "排版与主题设置")
                     }
                 }
             }
@@ -1010,6 +1175,7 @@ private fun ReaderHudOverlay(
     }
 }
 
+@Composable
 private fun currentSectionTitle(state: ReaderUiState, currentTocIdx: Int): String {
     val book = state.book ?: return ""
     if (book.format.equals("PDF", ignoreCase = true)) {
@@ -1017,15 +1183,19 @@ private fun currentSectionTitle(state: ReaderUiState, currentTocIdx: Int): Strin
         return if (tocTitle != null) {
             "$tocTitle · ${state.pdfPageIndex + 1}/${state.pdfPageCount}"
         } else {
-            "第 ${state.pdfPageIndex + 1} / ${state.pdfPageCount} 页"
+            stringResource(R.string.reader_pdf_page_of_fmt, state.pdfPageIndex + 1, state.pdfPageCount)
         }
     }
     return if (currentTocIdx in state.toc.indices) state.toc[currentTocIdx].title else ""
 }
 
+@Composable
 private fun formatFooterProgress(state: ReaderUiState): String = when (state.settings.progressDisplayStyle) {
     "fraction" -> "${state.pageCurrent} / ${state.pageTotal}"
-    "remainingpages" -> "余 ${(state.pageTotal - state.pageCurrent).coerceAtLeast(0)} 页"
+    "remainingpages" -> stringResource(
+        R.string.reader_remaining_pages_fmt,
+        (state.pageTotal - state.pageCurrent).coerceAtLeast(0),
+    )
     else -> String.format(Locale.US, "%.1f%%", state.overallFraction * 100.0)
 }
 

@@ -3,6 +3,7 @@ package com.eidnoat.reader
 import com.eidnoat.reader.tts.MAX_TTS_RATE
 import com.eidnoat.reader.tts.MIN_TTS_RATE
 import com.eidnoat.reader.tts.clampTtsRate
+import com.eidnoat.reader.tts.findStartingSentenceIndex
 import com.eidnoat.reader.tts.formatRemainingTimer
 import com.eidnoat.reader.tts.previewSampleText
 import com.eidnoat.reader.tts.sleepDurationMs
@@ -39,5 +40,18 @@ class TtsHelpersTest {
         assertEquals("其他", voiceLocaleGroup("de-DE"))
         assertTrue(previewSampleText("zh-TW").isNotBlank())
         assertTrue(previewSampleText("en-US").contains("Hello"))
+    }
+
+    @Test
+    fun findsStartingSentenceFromVisibleSnippet() {
+        val sentences = listOf(
+            "第一章 启程。",
+            "唐肃宗应该以大军坐镇关中平原最西边的凤翔。",
+            "随后以山西为根基，利用山地势进行机动战。",
+        )
+        assertEquals(0, findStartingSentenceIndex(sentences, null))
+        assertEquals(1, findStartingSentenceIndex(sentences, "坐镇 关中 平原 最西边 的 凤翔"))
+        assertEquals(2, findStartingSentenceIndex(sentences, "随后以山西为根基"))
+        assertEquals(0, findStartingSentenceIndex(sentences, "完全不匹配的片段"))
     }
 }

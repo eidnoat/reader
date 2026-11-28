@@ -76,12 +76,21 @@ class ReflowWebController {
         eval("window.ReaderBridge && window.ReaderBridge.goToAnchor($quoted)")
     }
 
-    fun initChapter(configJson: String, notes: List<BookNoteDto>, anchor: String?, searchQuery: String?) {
+    fun initChapter(
+        configJson: String,
+        notes: List<BookNoteDto>,
+        anchor: String?,
+        searchQuery: String?,
+        ttsSnippet: String? = null,
+        ttsAutoFollow: Boolean = true,
+    ) {
         val qCfg = JSONObject.quote(configJson)
         val qNotes = JSONObject.quote(encodeNotesJson(notes))
         val qAnchor = JSONObject.quote(anchor.orEmpty())
         val qSearch = JSONObject.quote(searchQuery.orEmpty())
-        eval("window.ReaderBridge && window.ReaderBridge.initChapter($qCfg, $qNotes, $qAnchor, $qSearch)")
+        val qTts = JSONObject.quote(ttsSnippet.orEmpty())
+        val follow = if (ttsAutoFollow) "true" else "false"
+        eval("window.ReaderBridge && window.ReaderBridge.initChapter($qCfg, $qNotes, $qAnchor, $qSearch, $qTts, $follow)")
     }
 
     fun applySettingsJson(configJson: String) {
@@ -149,6 +158,16 @@ class ReflowWebController {
         eval("window.ReaderBridge && window.ReaderBridge.clearTtsHighlight()")
     }
 
+    fun getVisibleAnchorSnippet(onResult: (String) -> Unit) {
+        val wv = webViewRef?.get() ?: return onResult("")
+        wv.evaluateJavascript("window.ReaderBridge ? window.ReaderBridge.getVisibleAnchorSnippet() : ''") { raw ->
+            val snippet = runCatching {
+                (JSONTokener(raw ?: "\"\"").nextValue() as? String).orEmpty()
+            }.getOrDefault("")
+            onResult(snippet)
+        }
+    }
+
     private fun eval(script: String) {
         val wv = webViewRef?.get() ?: return
         wv.post { wv.evaluateJavascript(script, null) }
@@ -157,60 +176,84 @@ class ReflowWebController {
 
 @Keep
 class NativeJsCallbacks(
-    private val mainHandler: Handler,
-    private val onReady: () -> Unit,
-    private val onTap: (Float, Float) -> Unit,
-    private val onChapterBoundary: (Int) -> Unit,
-    private val onPositionChanged: (Int, Int, Double, String) -> Unit,
-    private val onSelectionChanged: (Boolean) -> Unit,
-    private val onHighlightTap: (String) -> Unit,
-    private val onImageTap: (String) -> Unit,
-    private val onFootnoteTap: (String, String) -> Unit,
-    private val onInternalLink: (String) -> Unit,
+    private val dispatch: (() -> Unit) -> Unit,
+    private val onReadyCallback: () -> Unit,
+    private val onTapCallback: (Float, Float) -> Unit,
+    private val onChapterBoundaryCallback: (Int) -> Unit,
+    private val onPositionChangedCallback: (Int, Int, Double, String) -> Unit,
+    private val onSelectionChangedCallback: (Boolean) -> Unit,
+    private val onHighlightTapCallback: (String) -> Unit,
+    private val onImageTapCallback: (String) -> Unit,
+    private val onFootnoteTapCallback: (String, String) -> Unit,
+    private val onInternalLinkCallback: (String) -> Unit,
 ) {
+    constructor(
+        mainHandler: Handler,
+        onReadyCallback: () -> Unit,
+        onTapCallback: (Float, Float) -> Unit,
+        onChapterBoundaryCallback: (Int) -> Unit,
+        onPositionChangedCallback: (Int, Int, Double, String) -> Unit,
+        onSelectionChangedCallback: (Boolean) -> Unit,
+        onHighlightTapCallback: (String) -> Unit,
+        onImageTapCallback: (String) -> Unit,
+        onFootnoteTapCallback: (String, String) -> Unit,
+        onInternalLinkCallback: (String) -> Unit,
+    ) : this(
+        dispatch = { block -> mainHandler.post(block) },
+        onReadyCallback = onReadyCallback,
+        onTapCallback = onTapCallback,
+        onChapterBoundaryCallback = onChapterBoundaryCallback,
+        onPositionChangedCallback = onPositionChangedCallback,
+        onSelectionChangedCallback = onSelectionChangedCallback,
+        onHighlightTapCallback = onHighlightTapCallback,
+        onImageTapCallback = onImageTapCallback,
+        onFootnoteTapCallback = onFootnoteTapCallback,
+        onInternalLinkCallback = onInternalLinkCallback,
+    )
+
     @JavascriptInterface
     fun onBridgeReady() {
-        mainHandler.post(onReady)
+        dispatch { onReadyCallback() }
     }
 
     @JavascriptInterface
     fun onTap(normX: Double, normY: Double) {
-        mainHandler.post { onTap(normX.toFloat(), normY.toFloat()) }
+        dispatch { onTapCallback(normX.toFloat(), normY.toFloat()) }
     }
 
     @JavascriptInterface
     fun onChapterBoundary(dir: Int) {
-        mainHandler.post { onChapterBoundary(dir) }
+        dispatch { onChapterBoundaryCallback(dir) }
     }
 
     @JavascriptInterface
     fun onPositionChanged(pageCur: Int, pageTotal: Int, fraction: Double, locator: String) {
-        mainHandler.post { onPositionChanged(pageCur, pageTotal, fraction, locator) }
+        dispatch { onPositionChangedCallback(pageCur, pageTotal, fraction, locator) }
     }
 
     @JavascriptInterface
     fun onSelectionChanged(hasSelection: Boolean) {
-        mainHandler.post { onSelectionChanged(hasSelection) }
+        dispatch { onSelectionChangedCallback(hasSelection) }
     }
 
     @JavascriptInterface
     fun onHighlightTap(noteId: String) {
-        mainHandler.post { onHighlightTap(noteId) }
+        dispatch { onHighlightTapCallback(noteId) }
     }
 
     @JavascriptInterface
     fun onImageTap(src: String) {
-        mainHandler.post { onImageTap(src) }
+        dispatch { onImageTapCallback(src) }
     }
 
     @JavascriptInterface
     fun onFootnoteTap(label: String, text: String) {
-        mainHandler.post { onFootnoteTap(label, text) }
+        dispatch { onFootnoteTapCallback(label, text) }
     }
 
     @JavascriptInterface
     fun onInternalLink(href: String) {
-        mainHandler.post { onInternalLink(href) }
+        dispatch { onInternalLinkCallback(href) }
     }
 }
 
@@ -351,6 +394,8 @@ fun ReflowReaderView(
     pendingAnchor: String?,
     pendingSearchQuery: String?,
     notes: List<BookNoteDto>,
+    activeTtsText: String? = null,
+    ttsAutoFollow: Boolean = true,
     onAnchorApplied: () -> Unit,
     onSearchHighlightApplied: () -> Unit,
     onTap: (Float, Float) -> Unit,
@@ -367,6 +412,8 @@ fun ReflowReaderView(
     val latestNotes by rememberUpdatedState(notes)
     val latestAnchor by rememberUpdatedState(pendingAnchor)
     val latestSearch by rememberUpdatedState(pendingSearchQuery)
+    val latestTtsText by rememberUpdatedState(activeTtsText)
+    val latestTtsFollow by rememberUpdatedState(ttsAutoFollow)
 
     val latestOnTap by rememberUpdatedState(onTap)
     val latestOnBoundary by rememberUpdatedState(onChapterBoundary)
@@ -438,7 +485,7 @@ fun ReflowReaderView(
                 }
                 val bridgeObj = NativeJsCallbacks(
                     mainHandler = mainHandler,
-                    onReady = {
+                    onReadyCallback = {
                         controller.bridgeReady = true
                         val anchor = latestAnchor
                         val search = latestSearch
@@ -447,6 +494,8 @@ fun ReflowReaderView(
                             notes = latestNotes,
                             anchor = anchor,
                             searchQuery = search,
+                            ttsSnippet = latestTtsText,
+                            ttsAutoFollow = latestTtsFollow,
                         )
                         if (!anchor.isNullOrEmpty()) {
                             latestOnAnchorApplied()
@@ -455,14 +504,14 @@ fun ReflowReaderView(
                             latestOnSearchApplied()
                         }
                     },
-                    onTap = { x, y -> latestOnTap(x, y) },
-                    onChapterBoundary = { dir -> latestOnBoundary(dir) },
-                    onPositionChanged = { c, t, f, l -> latestOnPosition(c, t, f, l) },
-                    onSelectionChanged = { has -> latestOnSelection(has) },
-                    onHighlightTap = { id -> latestOnHighlightTap(id) },
-                    onImageTap = { src -> latestOnImageTap(src) },
-                    onFootnoteTap = { lbl, txt -> latestOnFootnoteTap(lbl, txt) },
-                    onInternalLink = { href -> latestOnInternalLink(href) },
+                    onTapCallback = { x, y -> latestOnTap(x, y) },
+                    onChapterBoundaryCallback = { dir -> latestOnBoundary(dir) },
+                    onPositionChangedCallback = { c, t, f, l -> latestOnPosition(c, t, f, l) },
+                    onSelectionChangedCallback = { has -> latestOnSelection(has) },
+                    onHighlightTapCallback = { id -> latestOnHighlightTap(id) },
+                    onImageTapCallback = { src -> latestOnImageTap(src) },
+                    onFootnoteTapCallback = { lbl, txt -> latestOnFootnoteTap(lbl, txt) },
+                    onInternalLinkCallback = { href -> latestOnInternalLink(href) },
                 )
                 addJavascriptInterface(bridgeObj, "AndroidReaderBridge")
                 webViewClient = object : WebViewClient() {

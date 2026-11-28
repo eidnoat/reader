@@ -1,5 +1,8 @@
 package com.eidnoat.reader.ui.library
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import com.eidnoat.reader.R
 import java.util.Locale
 
 private val HTML_TAG_REGEX = Regex("<[^>]+>")
@@ -49,6 +52,14 @@ fun readingStatusLabel(status: String): String = when (status.lowercase(Locale.R
     "finished" -> "已读"
     "abandoned" -> "弃读"
     else -> "未读"
+}
+
+@Composable
+fun localizedReadingStatus(status: String): String = when (status.lowercase(Locale.ROOT)) {
+    "reading" -> stringResource(R.string.status_reading)
+    "finished" -> stringResource(R.string.status_finished)
+    "abandoned" -> stringResource(R.string.status_abandoned)
+    else -> stringResource(R.string.status_unread)
 }
 
 fun stripHtmlTagsForPreview(xhtml: String, maxChars: Int = 500): String {

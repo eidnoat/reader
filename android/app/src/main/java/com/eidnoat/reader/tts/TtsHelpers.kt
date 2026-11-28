@@ -54,3 +54,21 @@ fun formatRemainingTimer(ms: Long): String {
     val ss = if (secs < 10L) "0$secs" else "$secs"
     return "$mm:$ss"
 }
+
+private val TTS_NORM_REGEX = Regex("[\\s\\u200B-\\u200D\\uFEFF]+")
+
+fun findStartingSentenceIndex(sentences: List<String>, visibleSnippet: String?): Int {
+    if (sentences.isEmpty() || visibleSnippet.isNullOrBlank()) return 0
+    val normSnippet = visibleSnippet.replace(TTS_NORM_REGEX, "").lowercase()
+    if (normSnippet.length < 2) return 0
+    val probes = listOf(16, 10, 5)
+        .filter { normSnippet.length >= it }
+        .map { normSnippet.take(it) } + listOf(normSnippet)
+
+    val normSentences = sentences.map { it.replace(TTS_NORM_REGEX, "").lowercase() }
+    for (probe in probes) {
+        val exact = normSentences.indexOfFirst { it.contains(probe) }
+        if (exact >= 0) return exact
+    }
+    return 0
+}
