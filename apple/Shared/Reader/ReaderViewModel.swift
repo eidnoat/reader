@@ -163,7 +163,7 @@ final class ReaderViewModel: ObservableObject {
                     ? estimateWholeBookPagination(sectionWeights: weights, observedSectionPages: [:], currentSection: clampedSec, chapterPageCurrent: 1, chapterPageTotal: 1)
                     : nil
                 let initialPageCur = isPdf ? (pdfPage + 1) : (initialEst?.pageCurrent ?? Int(progress?.pageCurrent ?? 1))
-                let initialPageTot = isPdf ? pdfTotal : (initialEst?.pageTotal ?? Int(progress?.pageTotal ?? Int(freshBook.pageCount ?? 1)))
+                let initialPageTot = isPdf ? pdfTotal : (initialEst?.pageTotal ?? Int(progress?.pageTotal ?? freshBook.pageCount ?? 1))
                 let initialFraction: Double = {
                     if isPdf {
                         return pdfTotal <= 1 ? 0.0 : Double(pdfPage) / Double(pdfTotal - 1)
