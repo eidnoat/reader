@@ -79,9 +79,9 @@ final class PaginationHelpersTests: XCTestCase {
     }
 
     func testPaginationLayoutKeyIgnoresThemeColorsAndChangesOnLayout() {
-        let lightCfg = #"{"bgHex":"#F6EFE1","fgHex":"#3A2E21","fontSizeSp":19,"lineHeight":1.6,"effectiveColumns":1,"hasNextChapter":true}"#
-        let darkCfg = #"{"bgHex":"#1D1F21","fgHex":"#D4D7DC","fontSizeSp":19,"lineHeight":1.6,"effectiveColumns":1,"hasNextChapter":false}"#
-        let biggerCfg = #"{"bgHex":"#F6EFE1","fgHex":"#3A2E21","fontSizeSp":22,"lineHeight":1.6,"effectiveColumns":1,"hasNextChapter":true}"#
+        let lightCfg = ##"{"bgHex":"#F6EFE1","fgHex":"#3A2E21","fontSizeSp":19,"lineHeight":1.6,"effectiveColumns":1,"hasNextChapter":true}"##
+        let darkCfg = ##"{"bgHex":"#1D1F21","fgHex":"#D4D7DC","fontSizeSp":19,"lineHeight":1.6,"effectiveColumns":1,"hasNextChapter":false}"##
+        let biggerCfg = ##"{"bgHex":"#F6EFE1","fgHex":"#3A2E21","fontSizeSp":22,"lineHeight":1.6,"effectiveColumns":1,"hasNextChapter":true}"##
 
         let kLight = computePaginationLayoutKey(bookId: "b1", contentRevision: 0, chineseConversion: "none", viewportWidthPx: 390, viewportHeightPx: 780, bridgeConfigJson: lightCfg)
         let kDark = computePaginationLayoutKey(bookId: "b1", contentRevision: 0, chineseConversion: "none", viewportWidthPx: 390, viewportHeightPx: 780, bridgeConfigJson: darkCfg)
