@@ -464,13 +464,14 @@ private fun interceptLocalRequest(
 private class ReaderWebView(context: Context) : WebView(context) {
     @Volatile
     private var lastJsTouchHeartbeatMs: Long = 0L
+    @Volatile
+    private var missedJsTouchCount = 0
     var bridgeReadyProvider: () -> Boolean = { false }
-    var onFallbackTap: (Float, Float) -> Unit = { _, _ -> }
-    var onRequestReload: () -> Unit = {}
+    var fallbackTapHandler: (Float, Float) -> Unit = { _, _ -> }
+    var requestReloadHandler: () -> Unit = {}
 
     private var pointerStreamActive = false
     private var suppressUntilStreamEnds = false
-    private var missedJsTouchCount = 0
     private var gestureValidSinglePointer = false
     private var gestureDownTimeMs = 0L
     private var gestureDownX = 0f
@@ -614,7 +615,7 @@ private class ReaderWebView(context: Context) : WebView(context) {
                                 null,
                             )
                         } else {
-                            onFallbackTap(
+                            fallbackTapHandler(
                                 (upX / width.toFloat()).coerceIn(0f, 1f),
                                 (upY / height.toFloat()).coerceIn(0f, 1f),
                             )
@@ -622,7 +623,7 @@ private class ReaderWebView(context: Context) : WebView(context) {
 
                         if (missedJsTouchCount >= 2) {
                             missedJsTouchCount = 0
-                            onRequestReload()
+                            requestReloadHandler()
                         } else {
                             recoverFromScreenshot(forcePauseResume = true)
                         }
@@ -784,8 +785,8 @@ fun ReflowReaderView(
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
                 bridgeReadyProvider = { controller.bridgeReady }
-                onFallbackTap = { nx, ny -> latestOnTap(nx, ny) }
-                onRequestReload = { latestOnRequestReload() }
+                fallbackTapHandler = { nx, ny -> latestOnTap(nx, ny) }
+                requestReloadHandler = { latestOnRequestReload() }
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = false
