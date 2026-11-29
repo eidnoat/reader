@@ -263,6 +263,17 @@ fun TtsPanel(
                             .clickable {
                                 settings = settings.copy(voiceId = v.id, lang = v.lang)
                                 TtsPlayer.saveSettings(ctx, settings)
+                                val activeBook = st.bookId
+                                if (st.active && activeBook != null) {
+                                    TtsPlayer.start(
+                                        ctx = ctx,
+                                        bookId = activeBook,
+                                        bookTitle = st.bookTitle,
+                                        section = st.section,
+                                        settings = settings,
+                                        startSnippet = st.currentText.ifBlank { null },
+                                    )
+                                }
                             }
                             .padding(vertical = 4.dp),
                     ) {

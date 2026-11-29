@@ -381,13 +381,30 @@ pub fn download_book(
     book_id: &str,
     books_dir: &Path,
 ) -> ReaderResult<PathBuf> {
+    download_book_with_progress(storage, cfg, book_id, books_dir, |_, _| {})
+}
+
+/// Download the remote file (and cover) of a remote-only book with byte-level progress updates.
+pub fn download_book_with_progress<F>(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    book_id: &str,
+    books_dir: &Path,
+    on_progress: F,
+) -> ReaderResult<PathBuf>
+where
+    F: FnMut(u64, Option<u64>),
+{
     let client = WebDavClient::new(cfg)?;
     let mut book = storage
         .get_book(book_id)?
         .ok_or_else(|| ReaderError::NotFound(book_id.to_string()))?;
     let base = build_sync_base_path(cfg);
     let ext = ext_of(book.format);
-    let bytes = client.get(&format!("{}/{book_id}.{ext}", book_dir(&base, book_id)))?;
+    let bytes = client.get_with_progress(
+        &format!("{}/{book_id}.{ext}", book_dir(&base, book_id)),
+        on_progress,
+    )?;
     std::fs::create_dir_all(books_dir)?;
     let dest = books_dir.join(format!("{book_id}.{ext}"));
     std::fs::write(&dest, &bytes)?;

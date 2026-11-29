@@ -1,9 +1,15 @@
 package com.eidnoat.reader
 
 import android.app.Application
+import android.content.Context
+import com.eidnoat.reader.core.AppLocaleManager
 import com.eidnoat.reader.core.ReaderCoreHolder
 
 class ReaderApp : Application() {
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(AppLocaleManager.wrapContext(base))
+    }
+
     override fun onCreate() {
         super.onCreate()
         ReaderCoreHolder.initialize(

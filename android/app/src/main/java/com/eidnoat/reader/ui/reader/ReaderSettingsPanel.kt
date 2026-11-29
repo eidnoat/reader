@@ -703,25 +703,6 @@ private fun LayoutTab(
         )
     }
 
-    val activeAnim = if (s.pageTurnAnimation == "none") "none" else "push"
-    Text(stringResource(R.string.settings_page_turn_anim), style = MaterialTheme.typography.labelMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "push" to R.string.settings_anim_push,
-            "none" to R.string.settings_anim_none,
-        ).forEach { (k, labelRes) ->
-            FilterChip(
-                selected = activeAnim == k,
-                onClick = { onUpdateSettings { it.copy(pageTurnAnimation = k) } },
-                label = {
-                    Text(
-                        text = stringResource(labelRes),
-                        fontWeight = if (activeAnim == k) FontWeight.Bold else FontWeight.Normal,
-                    )
-                },
-            )
-        }
-    }
     if (!isGlobalDefaultMode && isPdf) {
         SwitchRow(stringResource(R.string.settings_pdf_fit_width), pdfFitWidth) { onTogglePdfFitWidth() }
         SwitchRow(stringResource(R.string.settings_pdf_cover_solo), pdfKeepCoverSpread) { onTogglePdfKeepCover() }

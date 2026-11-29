@@ -179,7 +179,7 @@ fun PdfReaderView(
             null
         }
     }
-    val containerBg = if (isDarkInvert) darkBgColor else Color(0xFFE9E4DC)
+    val containerBg = darkBgColor
 
     BoxWithConstraints(
         modifier = modifier

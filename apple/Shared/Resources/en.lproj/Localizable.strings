@@ -361,3 +361,11 @@
 "tts_preview_failed" = "Voice preview failed";
 "tts_playback_failed" = "Read aloud failed";
 "tts_synth_failed" = "Speech synthesis failed";
+"settings_language_title" = "Language";
+"settings_language_system" = "Follow System";
+"settings_language_zh" = "简体中文";
+"settings_language_en" = "English";
+"settings_section_general" = "General";
+"settings_section_storage" = "Storage & Cache";
+"settings_alignment" = "Alignment";
+"action_done" = "Done";

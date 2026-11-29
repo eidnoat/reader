@@ -37,13 +37,15 @@ struct PdfReaderView: View {
 
     @State private var zoomScale: CGFloat = 1.0
     @State private var lastScrollReportedPage: Int = -1
+    @State private var selectedSpreadIdx: Int = 0
+    @State private var macDragOffset: CGFloat = 0
 
     private var darkPaletteKey: String {
         isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
     }
 
     var body: some View {
-        let backdropColor = isDarkTheme ? Color(hex: darkBgHex) : Color(hex: "#E9E4DC")
+        let backdropColor = Color(hex: darkBgHex)
 
         GeometryReader { geo in
             let safeW = max(320, Int(geo.size.width.rounded()))
@@ -103,38 +105,100 @@ struct PdfReaderView: View {
                 } else {
                     let spreads = buildPdfSpreads(pageCount: pageCount, twoPage: twoPageSpread, keepCoverSingle: keepCoverSingle)
                     let spreadIdx = spreads.firstIndex { $0.leftPage == currentPage || $0.rightPage == currentPage } ?? 0
-                    let activeSpread = spreadIdx < spreads.count ? spreads[spreadIdx] : spreads[0]
 
-                    ZStack {
-                        HStack(spacing: 8) {
-                            PdfSinglePageView(
-                                bookId: bookId,
-                                pageIndex: activeSpread.leftPage,
-                                renderWidthPx: renderBucket,
-                                fitWidth: fitWidth,
-                                isDarkTheme: isDarkTheme,
-                                darkBgHex: darkBgHex,
-                                darkFgHex: darkFgHex,
-                                highlightQuery: highlightQuery
-                            )
-                            if let right = activeSpread.rightPage {
-                                PdfSinglePageView(
+                    #if os(iOS)
+                    TabView(selection: $selectedSpreadIdx) {
+                        ForEach(Array(spreads.enumerated()), id: \.offset) { idx, sp in
+                            pdfSpreadContent(spread: sp, renderBucket: renderBucket)
+                                .scaleEffect(idx == selectedSpreadIdx ? zoomScale : 1.0)
+                                .padding(.horizontal, 6)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    MagnificationGesture()
+                                        .onChanged { val in
+                                            zoomScale = min(4.0, max(1.0, val))
+                                        }
+                                )
+                                .simultaneousGesture(
+                                    SpatialTapGesture(count: 2).onEnded { _ in
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            zoomScale = zoomScale > 1.2 ? 1.0 : 2.0
+                                        }
+                                    }
+                                )
+                                .simultaneousGesture(
+                                    SpatialTapGesture(count: 1).onEnded { value in
+                                        let nx = Float(value.location.x / max(1, geo.size.width))
+                                        let ny = Float(value.location.y / max(1, geo.size.height))
+                                        onTap(zoomScale <= 1.05 ? nx : 0.5, ny)
+                                    }
+                                )
+                                .tag(idx)
+                        }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .onAppear {
+                        selectedSpreadIdx = spreadIdx
+                    }
+                    .onChange(of: spreadIdx) { target in
+                        if selectedSpreadIdx != target {
+                            let isAdjacent = abs(target - selectedSpreadIdx) == 1
+                            if isAdjacent {
+                                withAnimation(.easeInOut(duration: 0.24)) {
+                                    selectedSpreadIdx = target
+                                }
+                            } else {
+                                selectedSpreadIdx = target
+                            }
+                        }
+                    }
+                    .onChange(of: selectedSpreadIdx) { newIdx in
+                        zoomScale = 1.0
+                        guard newIdx >= 0 && newIdx < spreads.count else { return }
+                        let sp = spreads[newIdx]
+                        if sp.leftPage != currentPage && sp.rightPage != currentPage {
+                            onPageSelected(sp.leftPage)
+                        }
+                    }
+                    .task(id: "\(selectedSpreadIdx)|\(darkPaletteKey)") {
+                        let clamped = min(max(0, selectedSpreadIdx), max(0, spreads.count - 1))
+                        guard clamped < spreads.count else { return }
+                        let activeSpread = spreads[clamped]
+                        let next = (activeSpread.rightPage ?? activeSpread.leftPage) + 1
+                        let prev = activeSpread.leftPage - 1
+                        let dark = isDarkTheme
+                        let bg = darkBgHex
+                        let fg = darkFgHex
+                        for prefetch in [next, prev] where prefetch >= 0 && prefetch < pageCount {
+                            Task.detached(priority: .utility) {
+                                await loadOrRenderPdfPage(
                                     bookId: bookId,
-                                    pageIndex: right,
-                                    renderWidthPx: renderBucket,
-                                    fitWidth: fitWidth,
-                                    isDarkTheme: isDarkTheme,
-                                    darkBgHex: darkBgHex,
-                                    darkFgHex: darkFgHex,
-                                    highlightQuery: highlightQuery
+                                    pageIndex: prefetch,
+                                    widthPx: renderBucket,
+                                    isDarkTheme: dark,
+                                    darkBgHex: bg,
+                                    darkFgHex: fg
                                 )
                             }
                         }
-                        .scaleEffect(zoomScale)
-                        .padding(.horizontal, 6)
+                    }
+                    #else
+                    let activeSpread = spreadIdx < spreads.count ? spreads[spreadIdx] : spreads[0]
+                    ZStack {
+                        pdfSpreadContent(spread: activeSpread, renderBucket: renderBucket)
+                            .id(spreadIdx)
+                            .scaleEffect(zoomScale)
+                            .offset(x: macDragOffset)
+                            .padding(.horizontal, 6)
+                            .transition(.asymmetric(
+                                insertion: .move(edge: .trailing),
+                                removal: .move(edge: .leading)
+                            ))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
+                    .animation(.easeInOut(duration: 0.22), value: spreadIdx)
                     .gesture(
                         MagnificationGesture()
                             .onChanged { val in
@@ -156,16 +220,29 @@ struct PdfReaderView: View {
                         }
                     )
                     .simultaneousGesture(
-                        DragGesture(minimumDistance: 36).onEnded { val in
-                            guard zoomScale <= 1.05,
-                                  abs(val.translation.width) > abs(val.translation.height) * 1.2
-                            else { return }
-                            if val.translation.width < 0 {
-                                onNextPage()
-                            } else {
-                                onPrevPage()
+                        DragGesture(minimumDistance: 24)
+                            .onChanged { val in
+                                guard zoomScale <= 1.05,
+                                      abs(val.translation.width) > abs(val.translation.height) * 1.1
+                                else { return }
+                                macDragOffset = val.translation.width
                             }
-                        }
+                            .onEnded { val in
+                                defer {
+                                    withAnimation(.easeOut(duration: 0.18)) {
+                                        macDragOffset = 0
+                                    }
+                                }
+                                guard zoomScale <= 1.05,
+                                      abs(val.translation.width) > abs(val.translation.height) * 1.2,
+                                      abs(val.translation.width) > 48
+                                else { return }
+                                if val.translation.width < 0 {
+                                    onNextPage()
+                                } else {
+                                    onPrevPage()
+                                }
+                            }
                     )
                     .task(id: "\(spreadIdx)|\(darkPaletteKey)") {
                         zoomScale = 1.0
@@ -187,7 +264,36 @@ struct PdfReaderView: View {
                             }
                         }
                     }
+                    #endif
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pdfSpreadContent(spread: PdfSpread, renderBucket: Int) -> some View {
+        HStack(spacing: 8) {
+            PdfSinglePageView(
+                bookId: bookId,
+                pageIndex: spread.leftPage,
+                renderWidthPx: renderBucket,
+                fitWidth: fitWidth,
+                isDarkTheme: isDarkTheme,
+                darkBgHex: darkBgHex,
+                darkFgHex: darkFgHex,
+                highlightQuery: highlightQuery
+            )
+            if let right = spread.rightPage {
+                PdfSinglePageView(
+                    bookId: bookId,
+                    pageIndex: right,
+                    renderWidthPx: renderBucket,
+                    fitWidth: fitWidth,
+                    isDarkTheme: isDarkTheme,
+                    darkBgHex: darkBgHex,
+                    darkFgHex: darkFgHex,
+                    highlightQuery: highlightQuery
+                )
             }
         }
     }

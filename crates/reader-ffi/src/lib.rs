@@ -700,6 +700,12 @@ impl From<reader_model::ShelfState> for ShelfStateDto {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct DownloadProgressDto {
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct WebDavConfigDto {
     pub enabled: bool,
     pub server_url: String,
@@ -860,6 +866,15 @@ impl ReaderEngine {
     ) -> Result<(), FfiError> {
         self.blocking(move |core| core.webdav_delete_remote_book(cfg.into(), &book_id))
             .await
+    }
+
+    pub fn get_download_progress(&self, book_id: String) -> Option<DownloadProgressDto> {
+        self.core
+            .get_download_progress(&book_id)
+            .map(|(downloaded_bytes, total_bytes)| DownloadProgressDto {
+                downloaded_bytes,
+                total_bytes,
+            })
     }
 
     pub async fn download_remote_book(

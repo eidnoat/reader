@@ -41,31 +41,58 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        let pad: CGFloat = ReaderEngineHolder.isTabletLike ? 24 : 14
-        ZStack(alignment: .bottom) {
+        #if os(iOS)
+        NavigationStack {
+            libraryContent
+                .navigationTitle(L10n.string("nav_library"))
+                .navigationBarTitleDisplayMode(ReaderEngineHolder.isTabletLike ? .inline : .large)
+                .searchable(
+                    text: Binding(
+                        get: { vm.searchQuery },
+                        set: { vm.onSearchQueryChanged($0) }
+                    ),
+                    placement: .navigationBarDrawer(displayMode: .automatic),
+                    prompt: L10n.string("library_search_placeholder")
+                )
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        groupFilterMenu
+                        sortMenu
+                        Button {
+                            showFileImporter = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel(L10n.string("library_add_books"))
+
+                        Button(action: onOpenSettings) {
+                            Image(systemName: "gearshape")
+                        }
+                        .accessibilityLabel(L10n.string("nav_settings"))
+                    }
+                }
+        }
+        #else
+        libraryContent
+        #endif
+    }
+
+    private var libraryContent: some View {
+        let pad: CGFloat = ReaderEngineHolder.isTabletLike ? 24 : 16
+        return ZStack(alignment: .bottom) {
             HStack(spacing: 16) {
                 VStack(spacing: 10) {
                     if vm.isImporting || (vm.isSyncing && !vm.isRefreshing) {
                         ProgressView()
                             .progressViewStyle(.linear)
-                            .tint(AppTheme.primary(colorScheme))
                     }
 
-                    // Clean header without sidebar, without "Bookshelf" label, and without FAB (Android standard)
-                    if ReaderEngineHolder.isTabletLike {
-                        HStack(spacing: 8) {
-                            searchField
-                            toolbarActions
-                        }
-                    } else {
-                        VStack(spacing: 6) {
-                            HStack {
-                                Spacer()
-                                toolbarActions
-                            }
-                            searchField
-                        }
+                    #if os(macOS)
+                    HStack(spacing: 8) {
+                        searchField
+                        macToolbarActions
                     }
+                    #endif
 
                     if vm.books.isEmpty && !vm.isLoading {
                         ScrollView {
@@ -88,6 +115,7 @@ struct LibraryView: View {
                                     )
                                 }
                             }
+                            .padding(.top, isMacOS ? 0 : 4)
                             .padding(.bottom, 20)
                         }
                         .scrollDismissesKeyboard(.interactively)
@@ -119,23 +147,58 @@ struct LibraryView: View {
                 }
             }
             .padding(.horizontal, pad)
-            .padding(.top, ReaderEngineHolder.isTabletLike ? 12 : 4)
+            .padding(.top, isMacOS ? 12 : 0)
 
             if let downloadingId = vm.downloadingBookId,
                let downloadingBook = vm.books.first(where: { $0.bookId == downloadingId })
             {
+                let total = vm.downloadTotalBytes.flatMap { $0 > 0 ? $0 : nil }
+                let fraction: Double? = total.map { min(1.0, max(0.0, Double(vm.downloadBytes) / Double($0))) }
                 ZStack {
-                    Color.black.opacity(0.28).ignoresSafeArea()
-                    VStack(spacing: 10) {
-                        ProgressView()
-                        Text(downloadingBook.title).font(.headline)
-                        Text(L10n.string("downloading_from_cloud")).font(.caption)
+                    Color.black.opacity(0.32).ignoresSafeArea()
+                    VStack(spacing: 12) {
+                        Text(downloadingBook.title)
+                            .font(.headline)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+
+                        Text(L10n.string("downloading_from_cloud"))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+
+                        if let fraction {
+                            ProgressView(value: fraction)
+                                .progressViewStyle(.linear)
+                        } else {
+                            ProgressView()
+                                .progressViewStyle(.linear)
+                        }
+
+                        HStack {
+                            Text(
+                                total.map { "\(formatFileSize(vm.downloadBytes)) / \(formatFileSize($0))" }
+                                    ?? (vm.downloadBytes > 0 ? formatFileSize(vm.downloadBytes) : "")
+                            )
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .monospacedDigit()
+
+                            Spacer()
+
+                            if let fraction {
+                                Text("\(Int((fraction * 100).rounded()))%")
+                                    .font(.caption2.weight(.semibold))
+                                    .monospacedDigit()
+                            }
+                        }
                     }
-                    .padding(22)
+                    .padding(20)
+                    .frame(width: 280)
                     .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(AppTheme.surface(colorScheme))
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(.regularMaterial)
                     )
+                    .shadow(color: Color.black.opacity(0.18), radius: 16, y: 6)
                 }
             }
 
@@ -160,7 +223,7 @@ struct LibraryView: View {
                     }
             }
         }
-        .background(AppTheme.background(colorScheme).ignoresSafeArea())
+        .background(libraryBackgroundColor.ignoresSafeArea())
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
         }
@@ -227,6 +290,67 @@ struct LibraryView: View {
         }
     }
 
+    private var libraryBackgroundColor: Color {
+        #if os(iOS)
+        return Color(uiColor: .systemBackground)
+        #else
+        return AppTheme.background(colorScheme)
+        #endif
+    }
+
+    private var groupFilterMenu: some View {
+        Menu {
+            Button {
+                vm.onGroupFilterSelected(nil)
+            } label: {
+                if vm.groupFilter == nil {
+                    Label(L10n.string("filter_all"), systemImage: "checkmark")
+                } else {
+                    Text(L10n.string("filter_all"))
+                }
+            }
+            if !vm.groups.isEmpty {
+                Divider()
+                ForEach(vm.groups, id: \.self) { grp in
+                    Button {
+                        vm.onGroupFilterSelected(grp)
+                    } label: {
+                        if vm.groupFilter == grp {
+                            Label(grp, systemImage: "checkmark")
+                        } else {
+                            Text(grp)
+                        }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: vm.groupFilter != nil ? "folder.fill" : "folder")
+        }
+        .readerToolbarMenuStyle()
+        .accessibilityLabel(L10n.string("library_shelf_filter_desc"))
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            ForEach(sortOptions, id: \.key) { opt in
+                Button {
+                    vm.onSortModeChanged(opt.key)
+                } label: {
+                    if vm.sortMode == opt.key {
+                        Label(L10n.string(opt.l10nKey), systemImage: "checkmark")
+                    } else {
+                        Text(L10n.string(opt.l10nKey))
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+        }
+        .readerToolbarMenuStyle()
+        .accessibilityLabel(L10n.string("library_sort"))
+    }
+
+    #if os(macOS)
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
@@ -253,7 +377,7 @@ struct LibraryView: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, isMacOS ? 8 : 10)
+        .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(AppTheme.surfaceLow(colorScheme))
@@ -264,80 +388,40 @@ struct LibraryView: View {
         )
     }
 
-    private func toolbarIcon(_ systemName: String) -> some View {
+    private func macToolbarIcon(_ systemName: String) -> some View {
         Image(systemName: systemName)
-            .font(.system(size: isMacOS ? 15 : 18, weight: .regular))
-            .frame(width: isMacOS ? 32 : 38, height: isMacOS ? 32 : 38)
+            .font(.system(size: 15, weight: .regular))
+            .frame(width: 32, height: 32)
             .contentShape(Rectangle())
     }
 
-    private var toolbarActions: some View {
-        HStack(spacing: isMacOS ? 4 : 2) {
-            // Bookshelf group filter dropdown (persisted locally & synced via WebDAV)
-            Menu {
-                Button {
-                    vm.onGroupFilterSelected(nil)
-                } label: {
-                    if vm.groupFilter == nil {
-                        Label(L10n.string("filter_all"), systemImage: "checkmark")
-                    } else {
-                        Text(L10n.string("filter_all"))
-                    }
-                }
-                if !vm.groups.isEmpty {
-                    Divider()
-                    ForEach(vm.groups, id: \.self) { grp in
-                        Button {
-                            vm.onGroupFilterSelected(grp)
-                        } label: {
-                            if vm.groupFilter == grp {
-                                Label(grp, systemImage: "checkmark")
-                            } else {
-                                Text(grp)
-                            }
-                        }
-                    }
-                }
-            } label: {
-                toolbarIcon(vm.groupFilter != nil ? "folder.fill" : "folder")
-            }
-            .readerToolbarMenuStyle()
-            .help(L10n.string("library_shelf_filter_desc"))
+    private var macToolbarActions: some View {
+        HStack(spacing: 4) {
+            groupFilterMenu
+                .frame(width: 32, height: 32)
+                .help(L10n.string("library_shelf_filter_desc"))
 
-            Menu {
-                ForEach(sortOptions, id: \.key) { opt in
-                    Button {
-                        vm.onSortModeChanged(opt.key)
-                    } label: {
-                        if vm.sortMode == opt.key {
-                            Label(L10n.string(opt.l10nKey), systemImage: "checkmark")
-                        } else {
-                            Text(L10n.string(opt.l10nKey))
-                        }
-                    }
-                }
-            } label: {
-                toolbarIcon("arrow.up.arrow.down")
-            }
-            .readerToolbarMenuStyle()
-            .help(L10n.string("library_sort"))
+            sortMenu
+                .frame(width: 32, height: 32)
+                .help(L10n.string("library_sort"))
 
             Button {
                 showFileImporter = true
             } label: {
-                toolbarIcon("plus")
+                macToolbarIcon("plus")
             }
             .buttonStyle(.plain)
             .help(L10n.string("library_add_books"))
 
             Button(action: onOpenSettings) {
-                toolbarIcon("gearshape")
+                macToolbarIcon("gearshape")
             }
             .buttonStyle(.plain)
             .help(L10n.string("nav_settings"))
         }
         .foregroundColor(AppTheme.onSurface(colorScheme))
     }
+    #endif
 
     private var emptyState: some View {
         let hasActiveFilter = !vm.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.groupFilter != nil
@@ -345,13 +429,12 @@ struct LibraryView: View {
             Spacer()
             Image(systemName: "books.vertical")
                 .font(.system(size: 46))
-                .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
+                .foregroundColor(.secondary)
             Text(L10n.string(hasActiveFilter ? "library_empty_filtered_title" : "library_empty_title"))
                 .font(.title3.weight(.semibold))
-                .foregroundColor(AppTheme.onSurface(colorScheme))
             Text(L10n.string(hasActiveFilter ? "library_empty_filtered_desc" : "library_empty_desc"))
                 .font(.subheadline)
-                .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
+                .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
             if !hasActiveFilter {
                 Button {
@@ -359,12 +442,10 @@ struct LibraryView: View {
                 } label: {
                     Text(L10n.string("library_empty_import_btn"))
                         .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 12)
-                        .background(Capsule(style: .continuous).fill(AppTheme.primary(colorScheme)))
-                        .foregroundColor(AppTheme.onPrimary(colorScheme))
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderedProminent)
                 .padding(.top, 4)
             }
             Spacer()
@@ -420,12 +501,12 @@ private struct BookGridCell: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(book.title)
                         .font(.caption.weight(.semibold))
-                        .foregroundColor(AppTheme.onSurface(colorScheme))
+                        .foregroundColor(.primary)
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(book.author)
                         .font(.caption2)
-                        .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
+                        .foregroundColor(.secondary)
                         .lineLimit(1)
                 }
                 .contentShape(Rectangle())
@@ -436,15 +517,22 @@ private struct BookGridCell: View {
 
             if book.progressFraction > 0.001 {
                 ProgressView(value: min(1.0, max(0.0, book.progressFraction)))
-                    .tint(AppTheme.primary(colorScheme))
             }
         }
         .padding(8)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(AppTheme.surfaceLow(colorScheme))
+                .fill(cellBackgroundColor)
         )
         .contextMenu { menuItems }
+    }
+
+    private var cellBackgroundColor: Color {
+        #if os(iOS)
+        return Color(uiColor: .secondarySystemBackground)
+        #else
+        return AppTheme.surfaceLow(colorScheme)
+        #endif
     }
 
     private var bookMenu: some View {
@@ -453,7 +541,7 @@ private struct BookGridCell: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.caption)
-                .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
+                .foregroundColor(.secondary)
                 .padding(6)
         }
         .readerToolbarMenuStyle()

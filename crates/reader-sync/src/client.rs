@@ -103,6 +103,38 @@ impl WebDavClient {
             .ok_or_else(|| ReaderError::NotFound(path.to_string()))
     }
 
+    pub fn get_with_progress<F>(&self, path: &str, mut on_progress: F) -> ReaderResult<Vec<u8>>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
+        use std::io::Read;
+        let mut resp = self.req("GET", path).send().map_err(net)?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Err(ReaderError::NotFound(path.to_string()));
+        }
+        Self::check(resp.status(), &format!("GET {path}"))?;
+        let total = resp.content_length();
+        let mut out = Vec::with_capacity(total.unwrap_or(0).min(64 * 1024 * 1024) as usize);
+        let mut buf = [0u8; 32 * 1024];
+        let mut downloaded: u64 = 0;
+        let mut last_reported: u64 = 0;
+        on_progress(0, total);
+        loop {
+            let n = resp.read(&mut buf).map_err(net)?;
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+            downloaded += n as u64;
+            if downloaded.saturating_sub(last_reported) >= 64 * 1024 {
+                last_reported = downloaded;
+                on_progress(downloaded, total);
+            }
+        }
+        on_progress(downloaded, total.or(Some(downloaded)));
+        Ok(out)
+    }
+
     pub fn put(&self, path: &str, body: Vec<u8>) -> ReaderResult<()> {
         let resp = self.req("PUT", path).body(body).send().map_err(net)?;
         Self::check(resp.status(), &format!("PUT {path}"))

@@ -38,6 +38,7 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var audioPlayer: AVAudioPlayer?
     private var previewPlayer: AVAudioPlayer?
     private var sessionSeq: UInt64 = 0
+    private var previewSeq: UInt64 = 0
     private var playbackTask: Task<Void, Never>?
     private var sleepTask: Task<Void, Never>?
     private var userPaused = false
@@ -74,9 +75,14 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         resolved.save()
         currentSettings = resolved
 
-        cancelPlaybackTasks()
         sessionSeq &+= 1
         let mySeq = sessionSeq
+        cancelPlaybackTasks()
+        resumeAwaitingContinuation(with: false)
+        audioPlayer?.stop()
+        audioPlayer = nil
+        previewPlayer?.stop()
+        previewPlayer = nil
         sentencesBySection.removeAll()
         userPaused = false
         chapterSleepOriginSection = nil
@@ -190,14 +196,37 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    func changeVoice(voiceId: String, lang: String) {
+        currentSettings.voiceId = voiceId
+        currentSettings.lang = lang
+        currentSettings.save()
+        state.voiceId = voiceId
+        if state.active, let bookId = state.bookId {
+            restartAt(
+                bookId: bookId,
+                bookTitle: state.bookTitle,
+                section: state.section,
+                sentence: state.sentence
+            )
+        }
+    }
+
     func previewVoice(voiceId: String, lang: String) {
         guard !state.active, !state.previewing else { return }
+        previewSeq &+= 1
+        let myPreviewSeq = previewSeq
+        previewPlayer?.stop()
+        previewPlayer = nil
         state.previewing = true
         state.error = nil
 
         Task { [weak self] in
             guard let self else { return }
-            defer { self.state.previewing = false }
+            defer {
+                if self.previewSeq == myPreviewSeq {
+                    self.state.previewing = false
+                }
+            }
             do {
                 let sample = previewSampleText(lang: lang)
                 let dto = try await ReaderEngineHolder.shared.engine().ttsSynthesize(
@@ -206,6 +235,7 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     lang: lang,
                     rate: 1.0
                 )
+                guard self.previewSeq == myPreviewSeq, !self.state.active else { return }
                 self.configureAudioSessionIfNeeded(active: true)
                 self.previewPlayer?.stop()
                 let url = URL(fileURLWithPath: dto.audioPath)
@@ -216,7 +246,9 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 self.previewPlayer = player
                 player.play()
             } catch {
-                self.state.error = L10n.string("tts_preview_failed")
+                if self.previewSeq == myPreviewSeq {
+                    self.state.error = L10n.string("tts_preview_failed")
+                }
             }
         }
     }
@@ -279,14 +311,16 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func restartAt(bookId: String, bookTitle: String, section: Int, sentence: Int) {
+        sessionSeq &+= 1
+        let mySeq = sessionSeq
         playbackTask?.cancel()
         playbackTask = nil
         resumeAwaitingContinuation(with: false)
         audioPlayer?.stop()
         audioPlayer = nil
+        previewPlayer?.stop()
+        previewPlayer = nil
 
-        sessionSeq &+= 1
-        let mySeq = sessionSeq
         let settings = currentSettings
 
         playbackTask = Task { [weak self] in
@@ -481,10 +515,12 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         sentence: Int,
         total: Int
     ) async -> Bool {
-        guard seq == sessionSeq else { return false }
+        guard seq == sessionSeq, !Task.isCancelled else { return false }
         let url = URL(fileURLWithPath: dto.audioPath)
         do {
             let player = try AVAudioPlayer(contentsOf: url)
+            guard seq == sessionSeq, !Task.isCancelled else { return false }
+            audioPlayer?.stop()
             player.delegate = self
             player.enableRate = true
             player.rate = Float(clampTtsRate(currentSettings.rate))

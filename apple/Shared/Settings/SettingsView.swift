@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var langManager = AppLanguageManager.shared
     var onBack: () -> Void
     var onLibraryChanged: () -> Void
 
@@ -14,149 +15,118 @@ struct SettingsView: View {
     @State private var statusMessage: String? = nil
 
     var body: some View {
-        let isTablet = ReaderEngineHolder.isTabletLike
-        let pad: CGFloat = isTablet ? 24 : 16
-
-        ScrollView {
-            VStack(spacing: 14) {
-                if let statusMessage {
+        Form {
+            if let statusMessage {
+                Section {
                     Text(statusMessage)
-                        .font(.caption)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(AppTheme.surface(colorScheme))
-                        )
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Section(L10n.string("settings_section_general")) {
+                Picker(L10n.string("settings_language_title"), selection: $langManager.language) {
+                    Text(L10n.string("settings_language_system")).tag(AppLanguage.system)
+                    Text(L10n.string("settings_language_zh")).tag(AppLanguage.zhHans)
+                    Text(L10n.string("settings_language_en")).tag(AppLanguage.en)
                 }
 
-                // Default Reading Layout
-                settingsCard {
-                    VStack(alignment: .leading, spacing: 8) {
+                NavigationLink {
+                    DefaultReadingLayoutView()
+                } label: {
+                    let ds = defaultSettings ?? ViewSettingsState()
+                    let flowLabel = L10n.string(ds.readingFlow == "scrolled" ? "settings_flow_scrolled" : "settings_flow_paginated")
+                    let themeLabel = themePresetLabel(ds.themePreset)
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(L10n.string("settings_default_layout_title"))
-                            .font(.subheadline.weight(.semibold))
-
-                        let ds = defaultSettings ?? ViewSettingsState()
-                        let flowLabel = L10n.string(ds.readingFlow == "scrolled" ? "settings_flow_scrolled" : "settings_flow_paginated")
-                        let themeLabel = themePresetLabel(ds.themePreset)
                         Text(L10n.format("settings_default_layout_desc_fmt", themeLabel, Int(ds.fontSizeSp.rounded()), flowLabel))
                             .font(.caption)
-                            .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
-
-                        NavigationLink {
-                            DefaultReadingLayoutView()
-                        } label: {
-                            Text(L10n.string("settings_default_layout_btn"))
-                                .font(.subheadline.weight(.medium))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(AppTheme.primary(colorScheme)))
-                                .foregroundColor(AppTheme.onPrimary(colorScheme))
-                        }
-                        .buttonStyle(.plain)
+                            .foregroundColor(.secondary)
                     }
+                    .padding(.vertical, 2)
                 }
+            }
 
-                // Cloud Sync
-                settingsCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L10n.string("settings_cloud_sync_title"))
-                            .font(.subheadline.weight(.semibold))
-
-                        let provider = L10n.string("sync_provider_webdav")
-                        let summary: String = {
-                            if let wd = webdav, wd.enabled, !wd.serverUrl.isEmpty {
-                                return L10n.format("settings_cloud_sync_enabled_fmt", provider, wd.serverUrl, wd.rootPath)
-                            } else if let wd = webdav, !wd.serverUrl.isEmpty {
-                                return L10n.format("settings_cloud_sync_saved_fmt", provider, wd.serverUrl)
-                            } else {
-                                return L10n.string("settings_cloud_sync_unconfigured")
-                            }
-                        }()
+            Section(L10n.string("settings_cloud_sync_title")) {
+                NavigationLink {
+                    WebDavSyncView(onLibraryChanged: onLibraryChanged)
+                } label: {
+                    let provider = L10n.string("sync_provider_webdav")
+                    let summary: String = {
+                        if let wd = webdav, wd.enabled, !wd.serverUrl.isEmpty {
+                            return L10n.format("settings_cloud_sync_enabled_fmt", provider, wd.serverUrl, wd.rootPath)
+                        } else if let wd = webdav, !wd.serverUrl.isEmpty {
+                            return L10n.format("settings_cloud_sync_saved_fmt", provider, wd.serverUrl)
+                        } else {
+                            return L10n.string("settings_cloud_sync_unconfigured")
+                        }
+                    }()
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L10n.string("settings_cloud_sync_btn"))
                         Text(summary)
                             .font(.caption)
-                            .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
-
-                        NavigationLink {
-                            WebDavSyncView(onLibraryChanged: onLibraryChanged)
-                        } label: {
-                            Text(L10n.string("settings_cloud_sync_btn"))
-                                .font(.subheadline.weight(.medium))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(AppTheme.primary(colorScheme)))
-                                .foregroundColor(AppTheme.onPrimary(colorScheme))
-                        }
-                        .buttonStyle(.plain)
+                            .foregroundColor(.secondary)
                     }
+                    .padding(.vertical, 2)
+                }
+            }
+
+            Section(L10n.string("settings_section_storage")) {
+                LabeledContent(L10n.string("settings_tts_cache_title")) {
+                    Text(
+                        ttsStats.map {
+                            L10n.format("settings_tts_cache_stats_fmt", formatFileSize(Int64($0.totalBytes)), Int($0.entryCount))
+                        } ?? L10n.string("settings_tts_cache_loading")
+                    )
+                    .font(.caption)
+                    .foregroundColor(.secondary)
                 }
 
-                // TTS Cache
-                settingsCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L10n.string("settings_tts_cache_title"))
-                            .font(.subheadline.weight(.semibold))
-                        Text(
-                            ttsStats.map {
-                                L10n.format("settings_tts_cache_stats_fmt", formatFileSize(Int64($0.totalBytes)), Int($0.entryCount))
-                            } ?? L10n.string("settings_tts_cache_loading")
-                        )
-                        .font(.caption)
-                        .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
-
-                        Button(L10n.string("settings_tts_cache_clear")) {
-                            Task {
-                                let removed = (try? await ReaderEngineHolder.shared.engine().clearTtsCache()) ?? 0
-                                statusMessage = L10n.format("settings_tts_cache_cleared_fmt", Int(removed))
-                                await reload()
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled((ttsStats?.entryCount ?? 0) == 0)
+                Button(role: .destructive) {
+                    Task {
+                        let removed = (try? await ReaderEngineHolder.shared.engine().clearTtsCache()) ?? 0
+                        statusMessage = L10n.format("settings_tts_cache_cleared_fmt", Int(removed))
+                        await reload()
                     }
+                } label: {
+                    Text(L10n.string("settings_tts_cache_clear"))
                 }
+                .disabled((ttsStats?.entryCount ?? 0) == 0)
+            }
 
-                // Custom Fonts & Paper Textures
-                settingsCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L10n.string("settings_custom_assets_title"))
-                            .font(.subheadline.weight(.semibold))
-
-                        if fonts.isEmpty && textures.isEmpty {
-                            Text(L10n.string("settings_custom_assets_empty"))
-                                .font(.caption)
-                                .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
-                        } else {
-                            ForEach(fonts + textures, id: \.assetId) { asset in
-                                HStack {
-                                    let tag = L10n.string(asset.kind == "font" ? "settings_asset_font_tag" : "settings_asset_texture_tag")
-                                    Text("[\(tag)] \(asset.name)")
-                                        .font(.caption)
-                                    Spacer()
-                                    Button(role: .destructive) {
-                                        Task {
-                                            try? await ReaderEngineHolder.shared.engine().deleteCustomAsset(assetId: asset.assetId)
-                                            statusMessage = L10n.format("settings_asset_deleted_fmt", asset.name)
-                                            await reload()
-                                        }
-                                    } label: {
-                                        Image(systemName: "trash")
-                                            .font(.caption)
-                                    }
-                                    .buttonStyle(.borderless)
+            Section(L10n.string("settings_custom_assets_title")) {
+                if fonts.isEmpty && textures.isEmpty {
+                    Text(L10n.string("settings_custom_assets_empty"))
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(fonts + textures, id: \.assetId) { asset in
+                        HStack {
+                            let tag = L10n.string(asset.kind == "font" ? "settings_asset_font_tag" : "settings_asset_texture_tag")
+                            Text("[\(tag)] \(asset.name)")
+                                .font(.subheadline)
+                            Spacer()
+                            Button(role: .destructive) {
+                                Task {
+                                    try? await ReaderEngineHolder.shared.engine().deleteCustomAsset(assetId: asset.assetId)
+                                    statusMessage = L10n.format("settings_asset_deleted_fmt", asset.name)
+                                    await reload()
                                 }
+                            } label: {
+                                Image(systemName: "trash")
                             }
+                            .buttonStyle(.borderless)
                         }
                     }
                 }
             }
-            .padding(.horizontal, pad)
-            .padding(.vertical, 12)
         }
-        .background(AppTheme.background(colorScheme).ignoresSafeArea())
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
         .navigationTitle(L10n.string("nav_settings"))
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         #endif
         .toolbar {
             #if os(macOS)
@@ -166,7 +136,7 @@ struct SettingsView: View {
                 }
             }
             #else
-            ToolbarItem(placement: .navigationBarLeading) {
+            ToolbarItem(placement: .topBarLeading) {
                 Button(action: onBack) {
                     Label(L10n.string("action_back"), systemImage: "chevron.left")
                 }
@@ -185,17 +155,6 @@ struct SettingsView: View {
         if let raw = try? engine.getViewSettingsJson(isTablet: ReaderEngineHolder.isTabletLike, bookId: nil) {
             defaultSettings = ViewSettingsState.fromJson(raw)
         }
-    }
-
-    @ViewBuilder
-    private func settingsCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(AppTheme.surface(colorScheme))
-            )
     }
 }
 
@@ -221,11 +180,11 @@ struct DefaultReadingLayoutView: View {
             hasBookOverride: false,
             isTxt: false,
             isPdf: false,
+            showInlineHeader: false,
             onUpdateSettings: updateGlobal,
             onImportCustomAsset: importCustomAsset,
             onDeleteCustomAsset: deleteCustomAsset
         )
-        .background(AppTheme.background(colorScheme).ignoresSafeArea())
         .navigationTitle(L10n.string("default_reading_settings_title"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

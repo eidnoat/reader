@@ -81,7 +81,19 @@
   let pinnedToLast = false;
 
   function effectiveAnim() {
-    return currentCfg && currentCfg.pageTurnAnimation === "none" ? "none" : "push";
+    return "push";
+  }
+
+  function measureViewport() {
+    const docW = document.documentElement ? document.documentElement.clientWidth : 0;
+    const docH = document.documentElement ? document.documentElement.clientHeight : 0;
+    const stageW = stageEl ? stageEl.clientWidth : 0;
+    const stageH = stageEl ? stageEl.clientHeight : 0;
+    const rawW = stageW > 0 ? stageW : (docW > 0 ? docW : window.innerWidth);
+    const rawH = stageH > 0 ? stageH : (docH > 0 ? docH : window.innerHeight);
+    const winW = Math.max(300, Math.floor(window.innerWidth > 0 ? Math.min(window.innerWidth, rawW) : rawW));
+    const winH = Math.max(200, Math.floor(window.innerHeight > 0 ? Math.min(window.innerHeight, rawH) : rawH));
+    return { winW, winH };
   }
 
   function updateSpineTransform(tx, snap) {
@@ -1014,15 +1026,16 @@
     cancelOngoingAnimation();
     hideScrollHint();
     const anchor = preserveOffset ? currentAnchorOffset() : -1;
-    const winW = Math.max(300, Math.floor(window.innerWidth));
-    const winH = Math.max(200, Math.floor(window.innerHeight));
+    const { winW, winH } = measureViewport();
     winWidthPx = winW;
     winHeightPx = winH;
 
     const fontSizePx = Math.max(12, Math.round(currentCfg.fontSizeSp || 20));
     const lineHeightPx = Math.max(fontSizePx + 4, Math.round(fontSizePx * (currentCfg.lineHeight || 1.55)));
+    const paraSpacingPx = Math.max(0, Math.round(fontSizePx * (currentCfg.paragraphSpacingEm ?? 0.6)));
     document.documentElement.style.setProperty("--reader-font-size", fontSizePx + "px");
     document.documentElement.style.setProperty("--reader-line-height", lineHeightPx + "px");
+    document.documentElement.style.setProperty("--reader-para-spacing", paraSpacingPx + "px");
 
     const mTop = Math.max(0, Math.round(currentCfg.marginTopDp ?? 12));
     const mBottom = Math.max(0, Math.round(currentCfg.marginBottomDp ?? 12));
@@ -1064,12 +1077,17 @@
       clipHeightPx = exactClipH;
 
       window.scrollTo(0, 0);
-      if (stageEl) stageEl.scrollLeft = 0;
+      if (stageEl) {
+        stageEl.scrollLeft = 0;
+        stageEl.scrollTop = 0;
+      }
       clipEl.scrollLeft = 0;
+      clipEl.scrollTop = 0;
 
       const useFullBleedClip = activeCols === 1 || gapPx >= Math.max(leftPx, rightPx);
-      const clipBandTop = Math.max(0, topPx - 4);
-      const clipBandH = Math.min(winH - clipBandTop, exactClipH + 8);
+      const topExtra = Math.min(2, topPx);
+      const clipBandTop = topPx - topExtra;
+      const clipBandH = Math.min(winH - clipBandTop, exactClipH + topExtra);
       clipEl.style.position = "absolute";
       clipEl.style.top = clipBandTop + "px";
       clipEl.style.height = clipBandH + "px";
@@ -1086,13 +1104,14 @@
       clipEl.style.bottom = "";
 
       contentEl.style.left = contentLeftPx + "px";
-      contentEl.style.top = (topPx - clipBandTop) + "px";
+      contentEl.style.top = topExtra + "px";
       contentEl.style.width = exactClipW + "px";
       contentEl.style.height = exactClipH + "px";
       contentEl.style.padding = "0";
       contentEl.style.maxWidth = "none";
-      contentEl.style.columnCount = String(activeCols);
-      contentEl.style.webkitColumnCount = String(activeCols);
+      const colCountVal = activeCols === 2 ? "2" : "auto";
+      contentEl.style.columnCount = colCountVal;
+      contentEl.style.webkitColumnCount = colCountVal;
       contentEl.style.columnWidth = colWidthPx + "px";
       contentEl.style.webkitColumnWidth = colWidthPx + "px";
       contentEl.style.columnGap = gapPx + "px";
@@ -2049,6 +2068,20 @@
         recalcLayout(true, false);
       }
     });
+
+    if (typeof ResizeObserver !== "undefined" && stageEl) {
+      const ro = new ResizeObserver(() => {
+        if (!currentCfg) return;
+        const { winW, winH } = measureViewport();
+        if (winW === winWidthPx && winH === winHeightPx) return;
+        if (isPointerDown || animRafId !== null) {
+          pendingRelayout = true;
+        } else {
+          recalcLayout(true, false);
+        }
+      });
+      ro.observe(stageEl);
+    }
 
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(() => {

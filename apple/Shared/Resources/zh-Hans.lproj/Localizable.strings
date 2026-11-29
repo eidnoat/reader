@@ -361,3 +361,11 @@
 "tts_preview_failed" = "试听失败";
 "tts_playback_failed" = "朗读失败";
 "tts_synth_failed" = "语音合成失败";
+"settings_language_title" = "语言";
+"settings_language_system" = "跟随系统";
+"settings_language_zh" = "简体中文";
+"settings_language_en" = "English";
+"settings_section_general" = "通用";
+"settings_section_storage" = "存储与缓存";
+"settings_alignment" = "对齐方式";
+"action_done" = "完成";

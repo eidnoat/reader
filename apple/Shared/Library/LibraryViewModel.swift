@@ -15,6 +15,8 @@ final class LibraryViewModel: ObservableObject {
     @Published var isSyncing: Bool = false
     @Published var cloudSyncEnabled: Bool = false
     @Published var downloadingBookId: String? = nil
+    @Published var downloadBytes: Int64 = 0
+    @Published var downloadTotalBytes: Int64? = nil
     @Published var snackbarMessage: String? = nil
 
     @Published var editingBook: BookSummaryDto? = nil
@@ -249,10 +251,31 @@ final class LibraryViewModel: ObservableObject {
         }
         guard downloadingBookId == nil else { return }
         downloadingBookId = book.bookId
+        downloadBytes = 0
+        downloadTotalBytes = book.fileSize > 0 ? Int64(book.fileSize) : nil
+        let targetId = book.bookId
         Task {
-            defer { self.downloadingBookId = nil }
+            let pollTask = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    if let engine = try? ReaderEngineHolder.shared.engine(),
+                       let prog = engine.getDownloadProgress(bookId: targetId)
+                    {
+                        self?.downloadBytes = Int64(prog.downloadedBytes)
+                        if let tot = prog.totalBytes, tot > 0 {
+                            self?.downloadTotalBytes = Int64(tot)
+                        }
+                    }
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                }
+            }
+            defer {
+                pollTask.cancel()
+                self.downloadingBookId = nil
+                self.downloadBytes = 0
+                self.downloadTotalBytes = nil
+            }
             do {
-                let updated = try await WebDavActions.downloadBook(bookId: book.bookId)
+                let updated = try await WebDavActions.downloadBook(bookId: targetId)
                 self.refreshLibrary()
                 onReady(updated)
             } catch {

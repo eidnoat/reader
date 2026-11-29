@@ -169,7 +169,7 @@ struct ReaderView: View {
                                     activeTtsText: activeTtsText,
                                     ttsAutoFollow: tts.state.autoFollow,
                                     hasTextSelection: vm.hasTextSelection,
-                                    animatePageTurn: vm.settings.pageTurnAnimation != "none",
+                                    animatePageTurn: true,
                                     controller: webController,
                                     onTap: { nx, ny in
                                         handleReaderTap(normX: nx, normY: ny, pdfTwoPage: false)
@@ -555,31 +555,51 @@ struct ReaderView: View {
             set: { if !$0 { vm.showSettings = false } }
         )) {
             let activeBook = vm.book ?? initialBook
-            ViewSettingsEditor(
-                settings: vm.settings,
-                customFonts: vm.customFonts,
-                customTextures: vm.customTextures,
-                isGlobalDefaultMode: false,
-                isTablet: vm.isTablet,
-                hasBookOverride: vm.hasBookOverride,
-                isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
-                isPdf: isPdf,
-                txtEncoding: vm.txtEncoding,
-                txtCustomRegex: vm.txtCustomRegex,
-                pdfFitWidth: vm.pdfFitWidth,
-                pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
-                onUpdateSettings: { vm.updateSettings($0) },
-                onResetToDefaults: { vm.resetToGlobalDefaults() },
-                onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
-                onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
-                onTxtEncodingChange: { vm.setTxtEncoding($0) },
-                onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
-                onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
-                onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
-                onDismiss: { vm.showSettings = false }
-            )
-            .background(barBgColor.ignoresSafeArea())
-            .presentationDetents([.fraction(0.62), .large])
+            NavigationStack {
+                ViewSettingsEditor(
+                    settings: vm.settings,
+                    customFonts: vm.customFonts,
+                    customTextures: vm.customTextures,
+                    isGlobalDefaultMode: false,
+                    isTablet: vm.isTablet,
+                    hasBookOverride: vm.hasBookOverride,
+                    isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
+                    isPdf: isPdf,
+                    txtEncoding: vm.txtEncoding,
+                    txtCustomRegex: vm.txtCustomRegex,
+                    pdfFitWidth: vm.pdfFitWidth,
+                    pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
+                    showInlineHeader: false,
+                    onUpdateSettings: { vm.updateSettings($0) },
+                    onResetToDefaults: { vm.resetToGlobalDefaults() },
+                    onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
+                    onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
+                    onTxtEncodingChange: { vm.setTxtEncoding($0) },
+                    onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
+                    onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
+                    onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
+                    onDismiss: { vm.showSettings = false }
+                )
+                .navigationTitle(L10n.string(vm.hasBookOverride ? "settings_scope_book_custom" : "settings_scope_book_following_default"))
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    if vm.hasBookOverride {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(L10n.string("settings_reset_default_btn")) {
+                                vm.resetToGlobalDefaults()
+                            }
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(L10n.string("action_done")) {
+                            vm.showSettings = false
+                        }
+                    }
+                }
+            }
+            .presentationDetents([.fraction(0.65), .large])
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $vm.showToc) {

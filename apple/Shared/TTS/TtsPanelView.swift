@@ -183,14 +183,7 @@ struct TtsPanelView: View {
                             settings.voiceId = voice.id
                             settings.lang = voice.lang
                             settings.save()
-                            if tts.state.active, let activeBook = tts.state.bookId {
-                                tts.start(
-                                    bookId: activeBook,
-                                    bookTitle: tts.state.bookTitle,
-                                    startSection: tts.state.section,
-                                    settings: settings
-                                )
-                            }
+                            tts.changeVoice(voiceId: voice.id, lang: voice.lang)
                         } label: {
                             HStack {
                                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")

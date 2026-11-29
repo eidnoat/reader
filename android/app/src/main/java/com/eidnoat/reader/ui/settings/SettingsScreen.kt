@@ -6,6 +6,8 @@ import android.provider.OpenableColumns
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +40,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
+import com.eidnoat.reader.core.AppLanguage
+import com.eidnoat.reader.core.AppLocaleManager
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
@@ -55,6 +60,7 @@ import java.io.File
 import java.util.UUID
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     modifier: Modifier = Modifier,
@@ -97,6 +103,35 @@ fun SettingsScreen(
         statusMessage?.let { msg ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Text(msg, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        var selectedLang by remember { mutableStateOf(AppLocaleManager.getLanguage(ctx)) }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.settings_language_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        AppLanguage.SYSTEM to R.string.settings_language_system,
+                        AppLanguage.ZH to R.string.settings_language_zh,
+                        AppLanguage.EN to R.string.settings_language_en,
+                    ).forEach { (lang, labelRes) ->
+                        FilterChip(
+                            selected = selectedLang == lang,
+                            onClick = {
+                                if (selectedLang != lang) {
+                                    selectedLang = lang
+                                    AppLocaleManager.setLanguage(ctx, lang)
+                                }
+                            },
+                            label = { Text(stringResource(labelRes)) },
+                        )
+                    }
+                }
             }
         }
 

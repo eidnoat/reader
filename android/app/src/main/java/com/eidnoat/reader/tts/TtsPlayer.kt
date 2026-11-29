@@ -449,6 +449,12 @@ object TtsPlayer {
         saveSettings(app, sanitized)
         startPlaybackService(app)
         val token = sessionSeq.incrementAndGet()
+        scope.launch(Dispatchers.Main) {
+            playerFlow.value?.run {
+                stop()
+                clearMediaItems()
+            }
+        }
         val previous = job
         job = scope.launch {
             previous?.cancelAndJoin()

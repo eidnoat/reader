@@ -63,6 +63,7 @@ pub struct AppCore {
     cache_dir: PathBuf,
     storage: Arc<Storage>,
     sync_mutex: std::sync::Mutex<()>,
+    download_progress: std::sync::Mutex<std::collections::HashMap<String, (u64, Option<u64>)>>,
 }
 
 fn now_epoch_ms() -> i64 {
@@ -128,6 +129,7 @@ impl AppCore {
             cache_dir,
             storage,
             sync_mutex: std::sync::Mutex::new(()),
+            download_progress: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -1170,10 +1172,46 @@ impl AppCore {
         reader_sync::resolve_conflict(&self.storage, &cfg, book_id, use_remote)
     }
 
+    pub fn get_download_progress(&self, book_id: &str) -> Option<(u64, Option<u64>)> {
+        self.download_progress
+            .lock()
+            .ok()
+            .and_then(|map| map.get(book_id).copied())
+    }
+
     pub fn webdav_download_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<Book> {
+        struct ProgressGuard<'a> {
+            map: &'a std::sync::Mutex<std::collections::HashMap<String, (u64, Option<u64>)>>,
+            book_id: String,
+        }
+        impl Drop for ProgressGuard<'_> {
+            fn drop(&mut self) {
+                if let Ok(mut m) = self.map.lock() {
+                    m.remove(&self.book_id);
+                }
+            }
+        }
+
+        if let Ok(mut m) = self.download_progress.lock() {
+            m.insert(book_id.to_string(), (0, None));
+        }
+        let _guard = ProgressGuard {
+            map: &self.download_progress,
+            book_id: book_id.to_string(),
+        };
+
         let cfg = self.webdav_with_device(cfg)?;
-        let local_path =
-            reader_sync::download_book(&self.storage, &cfg, book_id, &self.data_dir.join("books"))?;
+        let local_path = reader_sync::download_book_with_progress(
+            &self.storage,
+            &cfg,
+            book_id,
+            &self.data_dir.join("books"),
+            |downloaded, total| {
+                if let Ok(mut m) = self.download_progress.lock() {
+                    m.insert(book_id.to_string(), (downloaded, total));
+                }
+            },
+        )?;
         let mut book = self
             .storage
             .get_book(book_id)?

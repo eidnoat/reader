@@ -4,13 +4,20 @@ import android.net.Uri
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -18,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,9 +35,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
+import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.ui.adaptive.rememberDeviceLayoutClass
 import com.eidnoat.reader.ui.library.LibraryScreen
+import com.eidnoat.reader.ui.library.formatFileSize
 import com.eidnoat.reader.ui.reader.ReaderScreen
 import com.eidnoat.reader.ui.settings.DefaultReadingLayoutScreen
 import com.eidnoat.reader.ui.settings.SettingsScreen
@@ -55,6 +66,9 @@ fun ReaderRoot(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var settingsSubPage by rememberSaveable { mutableStateOf(SettingsSubPage.Main) }
     var activeBook by remember { mutableStateOf<BookSummaryDto?>(null) }
+    var downloadingBook by remember { mutableStateOf<BookSummaryDto?>(null) }
+    var downloadBytes by remember { mutableLongStateOf(0L) }
+    var downloadTotalBytes by remember { mutableStateOf<Long?>(null) }
     var libraryRefreshSignal by remember { mutableIntStateOf(0) }
     val layoutClass = rememberDeviceLayoutClass()
     val scope = rememberCoroutineScope()
@@ -138,25 +152,45 @@ fun ReaderRoot(
                 onOpenBook = { b ->
                     if (b.hasLocalFile) {
                         activeBook = b
-                    } else if (b.hasFileOnRemote) {
+                    } else if (b.hasFileOnRemote && downloadingBook == null) {
+                        downloadingBook = b
+                        downloadBytes = 0L
+                        downloadTotalBytes = b.fileSize.toLong().takeIf { it > 0L }
                         scope.launch {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.downloading_from_cloud),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                            runCatching { WebDavActions.downloadBook(context, b.bookId) }
-                                .onSuccess {
-                                    libraryRefreshSignal += 1
-                                    activeBook = it
+                            val pollJob = launch {
+                                while (true) {
+                                    val prog = runCatching {
+                                        ReaderCoreHolder.engine().getDownloadProgress(b.bookId)
+                                    }.getOrNull()
+                                    if (prog != null) {
+                                        downloadBytes = prog.downloadedBytes.toLong()
+                                        val tot = prog.totalBytes?.toLong()
+                                        if (tot != null && tot > 0L) {
+                                            downloadTotalBytes = tot
+                                        }
+                                    }
+                                    delay(150)
                                 }
-                                .onFailure {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.download_failed_fmt, it.message.orEmpty()),
-                                        Toast.LENGTH_LONG,
-                                    ).show()
-                                }
+                            }
+                            try {
+                                runCatching { WebDavActions.downloadBook(context, b.bookId) }
+                                    .onSuccess {
+                                        libraryRefreshSignal += 1
+                                        activeBook = it
+                                    }
+                                    .onFailure {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.download_failed_fmt, it.message.orEmpty()),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                            } finally {
+                                pollJob.cancel()
+                                downloadingBook = null
+                                downloadBytes = 0L
+                                downloadTotalBytes = null
+                            }
                         }
                     }
                 },
@@ -185,5 +219,62 @@ fun ReaderRoot(
                 )
             }
         }
+    }
+
+    val dlBook = downloadingBook
+    if (dlBook != null) {
+        val total = downloadTotalBytes?.takeIf { it > 0L }
+        val fraction = if (total != null) (downloadBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
+        AlertDialog(
+            onDismissRequest = {},
+            title = {
+                Text(
+                    text = dlBook.title,
+                    maxLines = 2,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.downloading_from_cloud),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (fraction != null) {
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (total != null) {
+                                "${formatFileSize(downloadBytes)} / ${formatFileSize(total)}"
+                            } else if (downloadBytes > 0L) {
+                                formatFileSize(downloadBytes)
+                            } else {
+                                ""
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (fraction != null) {
+                            Text(
+                                text = "${(fraction * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+        )
     }
 }

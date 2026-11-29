@@ -290,7 +290,7 @@ final class ReaderViewModel: ObservableObject {
             "marginLeftDp": settings.marginLeftDp,
             "marginRightDp": settings.marginRightDp,
             "readingFlow": settings.readingFlow,
-            "pageTurnAnimation": settings.pageTurnAnimation == "none" ? "none" : "push",
+            "pageTurnAnimation": "push",
             "nativeChapterPager": true,
             "scrollNextHint": L10n.string("reader_scroll_next_chapter_hint"),
             "scrollPrevHint": L10n.string("reader_scroll_prev_chapter_hint"),
