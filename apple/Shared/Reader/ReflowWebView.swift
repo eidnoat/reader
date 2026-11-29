@@ -900,9 +900,11 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
 
         #if os(iOS)
         let bg = platformThemeColor(hex: bgHex)
-        wv.isOpaque = true
-        wv.backgroundColor = bg
-        wv.scrollView.backgroundColor = bg
+        wv.isOpaque = false
+        wv.backgroundColor = .clear
+        wv.scrollView.backgroundColor = .clear
+        wv.underPageBackgroundColor = bg
+        wv.alpha = 0
         wv.scrollView.bounces = false
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.scrollView.isScrollEnabled = !isHorizontalPaginated
@@ -911,6 +913,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         wv.setValue(false, forKey: "drawsBackground")
         wv.wantsLayer = true
         wv.layer?.backgroundColor = bg.cgColor
+        wv.alphaValue = 0
         wv.isPaginated = isHorizontalPaginated
         wv.webController = controller
         wv.pagerCoordinator = self
@@ -1285,8 +1288,10 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         let color = platformThemeColor(hex: hex)
         containerView?.backgroundColor = color
         for slot in allSlots() {
-            slot.webView.backgroundColor = color
-            slot.webView.scrollView.backgroundColor = color
+            slot.webView.isOpaque = false
+            slot.webView.backgroundColor = .clear
+            slot.webView.scrollView.backgroundColor = .clear
+            slot.webView.underPageBackgroundColor = color
         }
         #else
         let cg = platformThemeColor(hex: hex).cgColor
@@ -1294,6 +1299,21 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         for slot in allSlots() {
             slot.webView.layer?.backgroundColor = cg
         }
+        #endif
+    }
+
+    private func setSlotVisible(_ slot: WebViewSlot, visible: Bool, animated: Bool) {
+        #if os(iOS)
+        let target: CGFloat = visible ? 1.0 : 0.0
+        if animated && abs(slot.webView.alpha - target) > 0.01 {
+            UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                slot.webView.alpha = target
+            }
+        } else {
+            slot.webView.alpha = target
+        }
+        #else
+        slot.webView.alphaValue = visible ? 1.0 : 0.0
         #endif
     }
 
@@ -1308,10 +1328,15 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         slot.locator = slot.initialAnchor == "__LAST__" ? "__LAST__" : "char:0"
         slot.appliedConfig = ""
         slot.appliedNotesJson = ""
+        setSlotVisible(slot, visible: false, animated: false)
         if isActive {
             controller.bridgeReady = false
         }
         slot.webView.load(URLRequest(url: url))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self, weak slot] in
+            guard let self, let slot, !self.destroyed, slot.loadedUrl == urlString else { return }
+            self.setSlotVisible(slot, visible: true, animated: slot === self.activeSlot)
+        }
     }
 
     private func unloadSlot(_ slot: WebViewSlot) {
@@ -1412,6 +1437,9 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             #else
             slot.webView.frame = b
             #endif
+            if slot.isReady {
+                setSlotVisible(slot, visible: true, animated: false)
+            }
         }
         bringSlotToFront(activeSlot)
     }
@@ -1923,6 +1951,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         slot.appliedConfig = slotConfig
         slot.appliedNotesJson = controller.encodeNotesJson(slotNotes)
 
+        let expectedUrl = slot.loadedUrl
         if slot === activeSlot {
             let anchor = (pendingAnchor?.isEmpty == false) ? pendingAnchor! : slot.initialAnchor
             let search = pendingSearchQuery
@@ -1947,6 +1976,10 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                 pendingSearchQuery = nil
                 onSearchHighlightApplied()
             }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self, weak slot] in
+                guard let self, let slot, !self.destroyed, slot.loadedUrl == expectedUrl else { return }
+                self.setSlotVisible(slot, visible: true, animated: true)
+            }
             scheduleAdjacentPreload()
         } else {
             let anchor = (slot === prevSlot) ? "__LAST__" : "char:0"
@@ -1960,6 +1993,10 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                 ttsSnippet: nil,
                 ttsAutoFollow: false
             )
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self, weak slot] in
+                guard let self, let slot, !self.destroyed, slot.loadedUrl == expectedUrl else { return }
+                self.setSlotVisible(slot, visible: true, animated: false)
+            }
         }
     }
 

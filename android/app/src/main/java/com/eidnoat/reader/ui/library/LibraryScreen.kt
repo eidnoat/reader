@@ -429,7 +429,6 @@ private fun LibraryToolbarActions(
                     },
                 )
                 if (groups.isNotEmpty()) {
-                    HorizontalDivider()
                     groups.forEach { grp ->
                         val isSelected = selectedGroup == grp
                         DropdownMenuItem(
@@ -595,7 +594,6 @@ private fun LibraryCompactOverflowMenu(
                 },
             )
             if (groups.isNotEmpty()) {
-                HorizontalDivider()
                 groups.forEach { grp ->
                     val isSelected = selectedGroup == grp
                     DropdownMenuItem(

@@ -25,6 +25,11 @@ struct LibraryView: View {
     @Binding var showFileImporter: Bool
 
     @State private var isDropTargeted = false
+    #if os(iOS)
+    @State private var showOverflowPopover = false
+    @State private var showPadGroupPopover = false
+    @State private var showPadSortPopover = false
+    #endif
 
     private var isMacOS: Bool {
         #if os(macOS)
@@ -44,122 +49,166 @@ struct LibraryView: View {
     var body: some View {
         #if os(iOS)
         libraryContent
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(
-                text: Binding(
-                    get: { vm.searchQuery },
-                    set: { vm.onSearchQueryChanged($0) }
-                ),
-                placement: .navigationBarDrawer(displayMode: .automatic),
-                prompt: L10n.string("library_search_placeholder")
-            )
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Text(L10n.string("nav_library"))
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.primary)
-                }
-                if ReaderEngineHolder.isTabletLike {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        groupFilterMenu
-                        sortMenu
-                        Button {
-                            showFileImporter = true
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .accessibilityLabel(L10n.string("library_add_books"))
-
-                        Button(action: onOpenSettings) {
-                            Image(systemName: "gearshape")
-                        }
-                        .accessibilityLabel(L10n.string("nav_settings"))
-                    }
-                } else {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        compactOverflowMenu
-                    }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
         #else
         libraryContent
         #endif
     }
 
     #if os(iOS)
-    private var compactOverflowMenu: some View {
-        Menu {
-            Menu {
-                Button {
-                    vm.onGroupFilterSelected(nil)
-                } label: {
-                    if vm.groupFilter == nil {
-                        Label(L10n.string("filter_all"), systemImage: "checkmark")
-                    } else {
-                        Text(L10n.string("filter_all"))
-                    }
-                }
-                if !vm.groups.isEmpty {
-                    Divider()
-                    ForEach(vm.groups, id: \.self) { grp in
-                        Button {
-                            vm.onGroupFilterSelected(grp)
-                        } label: {
-                            if vm.groupFilter == grp {
-                                Label(grp, systemImage: "checkmark")
-                            } else {
-                                Text(grp)
-                            }
-                        }
-                    }
-                }
-            } label: {
-                Label(
-                    vm.groupFilter ?? L10n.string("library_shelf_filter_desc"),
-                    systemImage: vm.groupFilter != nil ? "folder.fill" : "folder"
+    private var iosSearchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.secondary)
+
+            TextField(
+                L10n.string("library_search_placeholder"),
+                text: Binding(
+                    get: { vm.searchQuery },
+                    set: { vm.onSearchQueryChanged($0) }
                 )
-            }
+            )
+            .font(.subheadline)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.search)
 
-            Menu {
-                ForEach(sortOptions, id: \.key) { opt in
-                    Button {
-                        vm.onSortModeChanged(opt.key)
-                    } label: {
-                        if vm.sortMode == opt.key {
-                            Label(L10n.string(opt.l10nKey), systemImage: "checkmark")
-                        } else {
-                            Text(L10n.string(opt.l10nKey))
-                        }
+            if !vm.searchQuery.isEmpty {
+                Button {
+                    vm.onSearchQueryChanged("")
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.string("library_clear_search"))
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 42)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color(uiColor: .secondarySystemFill))
+        )
+    }
+
+    private var iosCompactOverflowButton: some View {
+        Button {
+            showOverflowPopover.toggle()
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 42, height: 42)
+                .iosCircleChromeSurface()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L10n.string("library_more_actions"))
+        .popover(isPresented: $showOverflowPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            LibraryOverflowPopoverContent(
+                groups: vm.groups,
+                selectedGroup: vm.groupFilter,
+                sortMode: vm.sortMode,
+                onSelectGroup: { grp in
+                    showOverflowPopover = false
+                    vm.onGroupFilterSelected(grp)
+                },
+                onSelectSort: { mode in
+                    showOverflowPopover = false
+                    vm.onSortModeChanged(mode)
+                },
+                onImportBooks: {
+                    showOverflowPopover = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                        showFileImporter = true
+                    }
+                },
+                onOpenSettings: {
+                    showOverflowPopover = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        onOpenSettings()
                     }
                 }
+            )
+            .readerCompactPopover()
+        }
+    }
+
+    private var iosPadToolbarActions: some View {
+        HStack(spacing: 8) {
+            Button {
+                showPadGroupPopover.toggle()
             } label: {
-                Label(L10n.string("library_sort"), systemImage: "arrow.up.arrow.down")
+                Image(systemName: vm.groupFilter != nil ? "folder.fill" : "folder")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(vm.groupFilter != nil ? Color.accentColor : Color.primary)
+                    .frame(width: 40, height: 40)
+                    .iosCircleChromeSurface()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.string("library_shelf_filter_desc"))
+            .popover(isPresented: $showPadGroupPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                LibraryShelfFilterList(
+                    groups: vm.groups,
+                    selectedGroup: vm.groupFilter,
+                    onSelect: { grp in
+                        showPadGroupPopover = false
+                        vm.onGroupFilterSelected(grp)
+                    }
+                )
+                .frame(width: 220)
+                .padding(.vertical, 6)
+                .readerCompactPopover()
             }
 
-            Divider()
+            Button {
+                showPadSortPopover.toggle()
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .frame(width: 40, height: 40)
+                    .iosCircleChromeSurface()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.string("library_sort"))
+            .popover(isPresented: $showPadSortPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                LibrarySortList(
+                    sortMode: vm.sortMode,
+                    onSelect: { mode in
+                        showPadSortPopover = false
+                        vm.onSortModeChanged(mode)
+                    }
+                )
+                .frame(width: 220)
+                .padding(.vertical, 6)
+                .readerCompactPopover()
+            }
 
             Button {
                 showFileImporter = true
             } label: {
-                Label(L10n.string("library_add_books"), systemImage: "plus")
+                Image(systemName: "plus")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .frame(width: 40, height: 40)
+                    .iosCircleChromeSurface()
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.string("library_add_books"))
 
             Button(action: onOpenSettings) {
-                Label(L10n.string("nav_settings"), systemImage: "gearshape")
-            }
-        } label: {
-            if #available(iOS 26.0, *) {
-                Image(systemName: "ellipsis")
-            } else {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 14, weight: .semibold))
+                Image(systemName: "gearshape")
+                    .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.primary)
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(Color(uiColor: .secondarySystemFill)))
+                    .frame(width: 40, height: 40)
+                    .iosCircleChromeSurface()
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.string("nav_settings"))
         }
-        .accessibilityLabel(L10n.string("library_more_actions"))
     }
     #endif
 
@@ -178,6 +227,17 @@ struct LibraryView: View {
                         searchField
                         macToolbarActions
                     }
+                    #else
+                    HStack(alignment: .center, spacing: 10) {
+                        iosSearchBar
+                        if ReaderEngineHolder.isTabletLike {
+                            iosPadToolbarActions
+                        } else {
+                            iosCompactOverflowButton
+                        }
+                    }
+                    .padding(.top, 8)
+                    .padding(.bottom, 2)
                     #endif
 
                     if vm.books.isEmpty && !vm.isLoading {
@@ -185,6 +245,7 @@ struct LibraryView: View {
                             emptyState
                                 .frame(maxWidth: .infinity, minHeight: 360)
                         }
+                        .clipped()
                         .refreshable {
                             await vm.pullToRefresh()
                         }
@@ -206,6 +267,7 @@ struct LibraryView: View {
                             .padding(.top, isMacOS ? 4 : 8)
                             .padding(.bottom, 24)
                         }
+                        .clipped()
                         .scrollDismissesKeyboard(.interactively)
                         .refreshable {
                             await vm.pullToRefresh()
@@ -398,7 +460,6 @@ struct LibraryView: View {
                 }
             }
             if !vm.groups.isEmpty {
-                Divider()
                 ForEach(vm.groups, id: \.self) { grp in
                     Button {
                         vm.onGroupFilterSelected(grp)
@@ -683,4 +744,235 @@ private extension View {
         self
         #endif
     }
+
+    #if os(iOS)
+    @ViewBuilder
+    func iosCircleChromeSurface() -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            self.background(Circle().fill(Color(uiColor: .secondarySystemFill)))
+        }
+    }
+
+    @ViewBuilder
+    func readerCompactPopover() -> some View {
+        if #available(iOS 16.4, *) {
+            self.presentationCompactAdaptation(.popover)
+        } else {
+            self
+        }
+    }
+    #endif
 }
+
+#if os(iOS)
+private struct LibraryOverflowPopoverContent: View {
+    let groups: [String]
+    let selectedGroup: String?
+    let sortMode: String
+    var onSelectGroup: (String?) -> Void
+    var onSelectSort: (String) -> Void
+    var onImportBooks: () -> Void
+    var onOpenSettings: () -> Void
+
+    @State private var expandedSection: ExpandedSection? = nil
+
+    private enum ExpandedSection {
+        case shelf
+        case sort
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Button {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                    expandedSection = (expandedSection == .shelf) ? nil : .shelf
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: selectedGroup != nil ? "folder.fill" : "folder")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(selectedGroup != nil ? Color.accentColor : Color.primary)
+                        .frame(width: 20)
+                    Text(selectedGroup ?? L10n.string("library_shelf_filter_desc"))
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expandedSection == .shelf ? 90 : 0))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expandedSection == .shelf {
+                LibraryShelfFilterList(
+                    groups: groups,
+                    selectedGroup: selectedGroup,
+                    indentLeading: true,
+                    onSelect: onSelectGroup
+                )
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            Button {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                    expandedSection = (expandedSection == .sort) ? nil : .sort
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 20)
+                    Text(L10n.string("library_sort"))
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expandedSection == .sort ? 90 : 0))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expandedSection == .sort {
+                LibrarySortList(
+                    sortMode: sortMode,
+                    indentLeading: true,
+                    onSelect: onSelectSort
+                )
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            Divider()
+                .padding(.vertical, 4)
+                .padding(.horizontal, 12)
+
+            Button(action: onImportBooks) {
+                HStack(spacing: 10) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 20)
+                    Text(L10n.string("library_add_books"))
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onOpenSettings) {
+                HStack(spacing: 10) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 20)
+                    Text(L10n.string("nav_settings"))
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 8)
+        .frame(width: 240)
+    }
+}
+
+private struct LibraryShelfFilterList: View {
+    let groups: [String]
+    let selectedGroup: String?
+    var indentLeading: Bool = false
+    var onSelect: (String?) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            shelfRow(title: L10n.string("filter_all"), isSelected: selectedGroup == nil) {
+                onSelect(nil)
+            }
+            ForEach(groups, id: \.self) { grp in
+                shelfRow(title: grp, isSelected: selectedGroup == grp) {
+                    onSelect(grp)
+                }
+            }
+        }
+    }
+
+    private func shelfRow(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text(title)
+                    .font(indentLeading ? .subheadline.weight(isSelected ? .semibold : .regular) : .body.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 12)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.leading, indentLeading ? 44 : 16)
+            .padding(.trailing, 16)
+            .padding(.vertical, indentLeading ? 9 : 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct LibrarySortList: View {
+    let sortMode: String
+    var indentLeading: Bool = false
+    var onSelect: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(sortOptions, id: \.key) { opt in
+                let isSelected = sortMode == opt.key
+                Button {
+                    onSelect(opt.key)
+                } label: {
+                    HStack(spacing: 10) {
+                        Text(L10n.string(opt.l10nKey))
+                            .font(indentLeading ? .subheadline.weight(isSelected ? .semibold : .regular) : .body.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 12)
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    .padding(.leading, indentLeading ? 44 : 16)
+                    .padding(.trailing, 16)
+                    .padding(.vertical, indentLeading ? 9 : 11)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+#endif

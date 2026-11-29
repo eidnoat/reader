@@ -184,8 +184,7 @@ struct ReaderRootView: View {
         }
     }
 
-    #if os(macOS)
-    private func resolveMacPaperBg(bookId: String) -> Color {
+    private func resolvePaperBg(bookId: String) -> Color {
         if let engine = try? ReaderEngineHolder.shared.engine(),
            let json = try? engine.getViewSettingsJson(isTablet: ReaderEngineHolder.isTabletLike, bookId: bookId) {
             let settings = ViewSettingsState.fromJson(json)
@@ -193,6 +192,11 @@ struct ReaderRootView: View {
             return Color(hex: palette.bgHex)
         }
         return AppTheme.background(colorScheme)
+    }
+
+    #if os(macOS)
+    private func resolveMacPaperBg(bookId: String) -> Color {
+        resolvePaperBg(bookId: bookId)
     }
 
     private func revealMacReaderIfReady(token: UUID) {
@@ -284,6 +288,7 @@ struct ReaderRootView: View {
     #if os(iOS)
     @ViewBuilder
     private func readerContainer(for book: BookSummaryDto, libVm: LibraryViewModel) -> some View {
+        let paperBg = resolvePaperBg(bookId: book.bookId)
         let reader = ReaderView(
             initialBook: book,
             systemColorScheme: colorScheme,
@@ -296,6 +301,9 @@ struct ReaderRootView: View {
                 }
             }
         )
+        .background(paperBg.ignoresSafeArea())
+        .readerPresentationBackground(paperBg)
+
         if #available(iOS 18.0, *) {
             reader.navigationTransition(.zoom(sourceID: book.bookId, in: bookZoomNamespace))
         } else {
@@ -304,3 +312,16 @@ struct ReaderRootView: View {
     }
     #endif
 }
+
+#if os(iOS)
+private extension View {
+    @ViewBuilder
+    func readerPresentationBackground(_ color: Color) -> some View {
+        if #available(iOS 16.4, *) {
+            self.presentationBackground(color)
+        } else {
+            self
+        }
+    }
+}
+#endif

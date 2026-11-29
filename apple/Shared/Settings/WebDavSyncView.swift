@@ -81,15 +81,21 @@ struct WebDavSyncView: View {
                     Label(L10n.string("action_save"), systemImage: "square.and.arrow.down")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .disabled(!vm.config.enabled || vm.busy)
+                .disabled(!vm.config.enabled)
 
                 Button {
                     vm.testConnection()
                 } label: {
-                    Label(L10n.string("sync_test_btn"), systemImage: "network")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack {
+                        Label(L10n.string("sync_test_btn"), systemImage: "network")
+                        Spacer()
+                        if vm.activeAction == .test {
+                            ProgressView()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .disabled(!vm.config.enabled || vm.busy)
+                .disabled(!vm.config.enabled)
 
                 Button {
                     vm.syncNow(onSynced: onLibraryChanged)
@@ -97,14 +103,15 @@ struct WebDavSyncView: View {
                     HStack {
                         Label(L10n.string("sync_now_btn"), systemImage: "arrow.triangle.2.circlepath")
                         Spacer()
-                        if vm.busy {
+                        if vm.activeAction == .sync {
                             ProgressView()
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .disabled(!vm.config.enabled || vm.busy)
+                .disabled(!vm.config.enabled)
             }
+            .animation(nil, value: vm.activeAction)
 
             Section(L10n.string("sync_content_title")) {
                 Toggle(isOn: binding(\.syncProgress)) {

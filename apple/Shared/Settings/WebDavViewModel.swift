@@ -1,5 +1,12 @@
 import Foundation
 
+enum WebDavAction: Equatable {
+    case save
+    case test
+    case sync
+    case conflict
+}
+
 @MainActor
 final class WebDavViewModel: ObservableObject {
     @Published var config = WebDavConfigDto(
@@ -16,9 +23,11 @@ final class WebDavViewModel: ObservableObject {
         conflictPolicy: "silent"
     )
     @Published var loaded = false
-    @Published var busy = false
+    @Published var activeAction: WebDavAction? = nil
     @Published var toastMessage: String?
     @Published var conflicts: [ProgressConflictDto] = []
+
+    var busy: Bool { activeAction != nil }
 
     init() {
         Task {
@@ -38,21 +47,21 @@ final class WebDavViewModel: ObservableObject {
     }
 
     func save() {
-        runAction(labelKey: "sync_label_save") {
+        runAction(.save, labelKey: "sync_label_save") {
             try await WebDavActions.saveConfig(self.config)
             return L10n.string("sync_saved")
         }
     }
 
     func testConnection() {
-        runAction(labelKey: "sync_label_test") {
+        runAction(.test, labelKey: "sync_label_test") {
             try await ReaderEngineHolder.shared.engine().testWebdavConnection(cfg: self.config)
             return L10n.string("sync_test_ok")
         }
     }
 
     func syncNow(onSynced: @escaping () -> Void = {}) {
-        runAction(labelKey: "sync_label_sync", onSuccess: onSynced) {
+        runAction(.sync, labelKey: "sync_label_sync", onSuccess: onSynced) {
             try await WebDavActions.saveConfig(self.config)
             let outcome = try await WebDavActions.syncNow()
             self.conflicts = outcome.conflicts
@@ -72,7 +81,7 @@ final class WebDavViewModel: ObservableObject {
     }
 
     func resolveConflict(_ conflict: ProgressConflictDto, useRemote: Bool, onResolved: @escaping () -> Void = {}) {
-        runAction(labelKey: "sync_label_conflict", onSuccess: onResolved) {
+        runAction(.conflict, labelKey: "sync_label_conflict", onSuccess: onResolved) {
             try await ReaderEngineHolder.shared.engine().resolveSyncConflict(
                 cfg: self.config,
                 bookId: conflict.bookId,
@@ -84,14 +93,15 @@ final class WebDavViewModel: ObservableObject {
     }
 
     private func runAction(
+        _ action: WebDavAction,
         labelKey: String,
         onSuccess: (() -> Void)? = nil,
         block: @escaping () async throws -> String
     ) {
-        guard !busy else { return }
-        busy = true
+        guard activeAction == nil else { return }
+        activeAction = action
         Task {
-            defer { self.busy = false }
+            defer { self.activeAction = nil }
             let label = L10n.string(labelKey)
             do {
                 let message = try await block()

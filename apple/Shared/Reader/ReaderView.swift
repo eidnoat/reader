@@ -394,6 +394,9 @@ struct ReaderView: View {
                             vm: vm,
                             isPdf: isPdf,
                             pdfTwoPage: pdfTwoPage,
+                            isDarkPalette: palette.isDark,
+                            isTtsActive: tts.state.active && tts.state.bookId == book.bookId,
+                            pageBgColor: bgColor,
                             barBgColor: barBgColor,
                             barFgColor: fgColor,
                             onBack: requestExitReader,
@@ -1037,6 +1040,9 @@ private struct ReaderHudOverlayView: View {
     @ObservedObject var vm: ReaderViewModel
     let isPdf: Bool
     let pdfTwoPage: Bool
+    let isDarkPalette: Bool
+    let isTtsActive: Bool
+    let pageBgColor: Color
     let barBgColor: Color
     let barFgColor: Color
     var onBack: () -> Void
@@ -1055,107 +1061,140 @@ private struct ReaderHudOverlayView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top bar
+            // Top floating glass chrome bar
             HStack(spacing: 10) {
                 Button(action: onBack) {
                     Image(systemName: "chevron.left")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 34, height: 34)
-                        .contentShape(Rectangle())
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(barFgColor)
+                        .frame(width: 40, height: 40)
+                        .readerHudCircleChrome(isDark: isDarkPalette, bgColor: barBgColor, fgColor: barFgColor)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ReaderHudPressStyle())
                 .help(L10n.string("reader_back_to_library"))
 
                 Text(book.title)
-                    .font(.headline)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(barFgColor)
                     .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                Spacer()
-
-                Button { vm.toggleBookmark() } label: {
-                    Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
-                        .font(.system(size: 16))
-                        .frame(width: 34, height: 34)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string(isBookmarked ? "reader_hud_bookmark_remove" : "reader_hud_bookmark_add"))
-
-                Button { vm.showSearch = true } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 16))
-                        .frame(width: 34, height: 34)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string("reader_hud_search"))
-
-                Button(action: onOpenTts) {
-                    Image(systemName: "speaker.wave.2")
-                        .font(.system(size: 16))
-                        .frame(width: 34, height: 34)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string("reader_hud_tts"))
-
-                if isPdf {
-                    Button { vm.extractCurrentPdfPageText() } label: {
-                        Image(systemName: "doc.text.viewfinder")
-                            .font(.system(size: 16))
-                            .frame(width: 34, height: 34)
-                            .contentShape(Rectangle())
+                HStack(spacing: 2) {
+                    Button { vm.toggleBookmark() } label: {
+                        Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                            .font(.system(size: 15.5, weight: .medium))
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(isBookmarked ? Color.orange : barFgColor)
+                            .frame(width: 38, height: 38)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
-                    .help(L10n.string("reader_hud_extract_text"))
+                    .buttonStyle(ReaderHudPressStyle())
+                    .help(L10n.string(isBookmarked ? "reader_hud_bookmark_remove" : "reader_hud_bookmark_add"))
+
+                    Button { vm.showSearch = true } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 15.5, weight: .medium))
+                            .foregroundStyle(barFgColor)
+                            .frame(width: 38, height: 38)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(ReaderHudPressStyle())
+                    .help(L10n.string("reader_hud_search"))
+
+                    Button(action: onOpenTts) {
+                        Image(systemName: isTtsActive ? "waveform" : "speaker.wave.2")
+                            .font(.system(size: 15.5, weight: .medium))
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(isTtsActive ? Color.accentColor : barFgColor)
+                            .frame(width: 38, height: 38)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(ReaderHudPressStyle())
+                    .help(L10n.string("reader_hud_tts"))
+
+                    if isPdf {
+                        Button { vm.extractCurrentPdfPageText() } label: {
+                            Image(systemName: "doc.text.viewfinder")
+                                .font(.system(size: 15.5, weight: .medium))
+                                .foregroundStyle(barFgColor)
+                                .frame(width: 38, height: 38)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(ReaderHudPressStyle())
+                        .help(L10n.string("reader_hud_extract_text"))
+                    }
                 }
+                .padding(.horizontal, 4)
+                .frame(height: 40)
+                .readerHudCapsuleChrome(isDark: isDarkPalette, bgColor: barBgColor, fgColor: barFgColor)
             }
-            .foregroundColor(barFgColor)
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(barBgColor.ignoresSafeArea(edges: .top))
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+            .background(
+                LinearGradient(
+                    colors: [
+                        pageBgColor.opacity(0.95),
+                        pageBgColor.opacity(0.76),
+                        pageBgColor.opacity(0.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea(edges: .top)
+            )
 
-            Divider()
-
-            Color.black.opacity(0.01)
+            Color.black.opacity(0.001)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture { vm.showHud = false }
 
-            Divider()
-
-            VStack(spacing: 8) {
-                if let snap = vm.undoSnapshot {
-                    HStack {
-                        Button {
-                            vm.undoLastJump()
-                        } label: {
-                            Label(L10n.format("reader_return_undo_fmt", snap.label), systemImage: "arrow.uturn.backward")
+            // Floating undo pill above dock
+            if let snap = vm.undoSnapshot {
+                HStack(spacing: 8) {
+                    Button {
+                        vm.undoLastJump()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.caption.weight(.semibold))
+                            Text(L10n.format("reader_return_undo_fmt", snap.label))
                                 .font(.caption.weight(.medium))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(barFgColor.opacity(0.12)))
                         }
-                        .buttonStyle(.plain)
-
-                        Spacer()
-
-                        Button(L10n.string("reader_dismiss")) {
-                            vm.dismissUndoJump()
-                        }
-                        .font(.caption)
-                        .buttonStyle(.plain)
+                        .foregroundStyle(barFgColor)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
                     }
-                }
+                    .buttonStyle(ReaderHudPressStyle())
 
+                    Button {
+                        vm.dismissUndoJump()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(barFgColor.opacity(0.55))
+                            .padding(.trailing, 10)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .readerHudCapsuleChrome(isDark: isDarkPalette, bgColor: barBgColor, fgColor: barFgColor)
+                .padding(.bottom, 10)
+            }
+
+            // Bottom floating reading dock
+            VStack(spacing: 12) {
                 HStack(spacing: 10) {
                     Button(action: onPrevStep) {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 16))
-                            .frame(width: 34, height: 34)
-                            .contentShape(Rectangle())
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(barFgColor)
+                            .frame(width: 32, height: 32)
+                            .background(
+                                Circle()
+                                    .fill(barFgColor.opacity(isDarkPalette ? 0.11 : 0.07))
+                            )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ReaderHudPressStyle())
 
                     Slider(
                         value: $dragFraction,
@@ -1174,72 +1213,58 @@ private struct ReaderHudOverlayView: View {
                             ? "\(Int((dragFraction * Double(vm.pdfPageCount - 1)).rounded()) + 1)/\(vm.pdfPageCount)"
                             : "\(Int((dragFraction * 100).rounded()))%"
                     )
-                    .font(.caption.weight(.medium))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(barFgColor.opacity(0.88))
                     .monospacedDigit()
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(barFgColor.opacity(isDarkPalette ? 0.10 : 0.07))
+                    )
 
                     Button(action: onNextStep) {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 16))
-                            .frame(width: 34, height: 34)
-                            .contentShape(Rectangle())
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(barFgColor)
+                            .frame(width: 32, height: 32)
+                            .background(
+                                Circle()
+                                    .fill(barFgColor.opacity(isDarkPalette ? 0.11 : 0.07))
+                            )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ReaderHudPressStyle())
                 }
 
-                HStack {
-                    Spacer()
-                    Button { vm.showToc = true } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: "list.bullet")
-                                .font(.system(size: 17))
-                            Text(L10n.string("reader_hud_toc"))
-                                .font(.caption2)
-                        }
-                        .frame(minWidth: 56, minHeight: 38)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.string("reader_hud_toc"))
+                HStack(spacing: 10) {
+                    dockActionButton(
+                        icon: "list.bullet",
+                        title: L10n.string("reader_hud_toc"),
+                        helpKey: "reader_hud_toc",
+                        action: { vm.showToc = true }
+                    )
 
-                    Spacer()
+                    dockActionButton(
+                        icon: "highlighter",
+                        title: L10n.string("reader_hud_annotations"),
+                        helpKey: "reader_hud_notes",
+                        action: { vm.showNotes = true }
+                    )
 
-                    Button { vm.showNotes = true } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: "note.text")
-                                .font(.system(size: 17))
-                            Text(L10n.string("reader_hud_annotations"))
-                                .font(.caption2)
-                        }
-                        .frame(minWidth: 56, minHeight: 38)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.string("reader_hud_notes"))
-
-                    Spacer()
-
-                    Button { vm.showSettings = true } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 17))
-                            Text(L10n.string("reader_hud_settings_short"))
-                                .font(.caption2)
-                        }
-                        .frame(minWidth: 56, minHeight: 38)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.string("reader_hud_settings"))
-
-                    Spacer()
+                    dockActionButton(
+                        icon: "textformat.size",
+                        title: L10n.string("reader_hud_settings_short"),
+                        helpKey: "reader_hud_settings",
+                        action: { vm.showSettings = true }
+                    )
                 }
-                .padding(.top, 2)
             }
-            .foregroundColor(barFgColor)
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 10)
-            .background(barBgColor.ignoresSafeArea(edges: .bottom))
+            .foregroundStyle(barFgColor)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .readerHudCardChrome(cornerRadius: 24, isDark: isDarkPalette, bgColor: barBgColor, fgColor: barFgColor)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
         }
         .onAppear {
             dragFraction = vm.overallFraction
@@ -1247,6 +1272,121 @@ private struct ReaderHudOverlayView: View {
         .onChange(of: vm.overallFraction) { newVal in
             if !dragging { dragFraction = newVal }
         }
+    }
+
+    private func dockActionButton(
+        icon: String,
+        title: String,
+        helpKey: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(barFgColor)
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(barFgColor.opacity(isDarkPalette ? 0.09 : 0.055))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(ReaderHudPressStyle())
+        .help(L10n.string(helpKey))
+    }
+}
+
+private struct ReaderHudPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.93 : 1.0)
+            .opacity(configuration.isPressed ? 0.78 : 1.0)
+            .animation(.easeOut(duration: 0.13), value: configuration.isPressed)
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func readerHudCircleChrome(isDark: Bool, bgColor: Color, fgColor: Color) -> some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            self.background(
+                Circle()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Circle().fill(bgColor.opacity(isDark ? 0.45 : 0.55)))
+                    .overlay(Circle().stroke(fgColor.opacity(isDark ? 0.16 : 0.10), lineWidth: 0.5))
+                    .shadow(color: Color.black.opacity(isDark ? 0.34 : 0.12), radius: 8, y: 3)
+            )
+        }
+        #else
+        self.background(
+            Circle()
+                .fill(.ultraThinMaterial)
+                .overlay(Circle().fill(bgColor.opacity(isDark ? 0.50 : 0.62)))
+                .overlay(Circle().stroke(fgColor.opacity(isDark ? 0.16 : 0.10), lineWidth: 0.5))
+                .shadow(color: Color.black.opacity(isDark ? 0.30 : 0.12), radius: 8, y: 3)
+        )
+        #endif
+    }
+
+    @ViewBuilder
+    func readerHudCapsuleChrome(isDark: Bool, bgColor: Color, fgColor: Color) -> some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: Capsule())
+        } else {
+            self.background(
+                Capsule(style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(Capsule(style: .continuous).fill(bgColor.opacity(isDark ? 0.45 : 0.55)))
+                    .overlay(Capsule(style: .continuous).stroke(fgColor.opacity(isDark ? 0.16 : 0.10), lineWidth: 0.5))
+                    .shadow(color: Color.black.opacity(isDark ? 0.34 : 0.12), radius: 8, y: 3)
+            )
+        }
+        #else
+        self.background(
+            Capsule(style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule(style: .continuous).fill(bgColor.opacity(isDark ? 0.50 : 0.62)))
+                .overlay(Capsule(style: .continuous).stroke(fgColor.opacity(isDark ? 0.16 : 0.10), lineWidth: 0.5))
+                .shadow(color: Color.black.opacity(isDark ? 0.30 : 0.12), radius: 8, y: 3)
+        )
+        #endif
+    }
+
+    @ViewBuilder
+    func readerHudCardChrome(cornerRadius: CGFloat, isDark: Bool, bgColor: Color, fgColor: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: shape)
+        } else {
+            self.background(
+                shape
+                    .fill(.ultraThinMaterial)
+                    .overlay(shape.fill(bgColor.opacity(isDark ? 0.52 : 0.66)))
+                    .overlay(shape.stroke(fgColor.opacity(isDark ? 0.16 : 0.10), lineWidth: 0.5))
+                    .shadow(color: Color.black.opacity(isDark ? 0.40 : 0.14), radius: 14, y: 6)
+            )
+        }
+        #else
+        self.background(
+            shape
+                .fill(.ultraThinMaterial)
+                .overlay(shape.fill(bgColor.opacity(isDark ? 0.58 : 0.72)))
+                .overlay(shape.stroke(fgColor.opacity(isDark ? 0.16 : 0.10), lineWidth: 0.5))
+                .shadow(color: Color.black.opacity(isDark ? 0.36 : 0.14), radius: 14, y: 6)
+        )
+        #endif
     }
 }
 

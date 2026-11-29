@@ -43,49 +43,53 @@ final class LibraryViewModel: ObservableObject {
 
     func refreshLibrary(applyRemoteShelfState: Bool = false, animated: Bool = false) {
         Task {
-            if books.isEmpty {
-                isLoading = true
-            }
-            if applyRemoteShelfState {
-                await applyShelfState()
-            }
-            let querySnapshot = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-            let groupSnapshot = groupFilter
-            let sortSnapshot = sortMode
-            do {
-                let engine = try ReaderEngineHolder.shared.engine()
-                let fetchedGroups = try await engine.listGroups()
-                let effectiveGroup = groupSnapshot.flatMap { fetchedGroups.contains($0) ? $0 : nil }
-                let filter = LibraryFilterDto(
-                    search: querySnapshot.isEmpty ? nil : querySnapshot,
-                    format: nil,
-                    status: nil,
-                    groupName: effectiveGroup,
-                    sort: sortSnapshot
-                )
-                let fetchedBooks = try await engine.listBooksFiltered(filter: filter)
-                let syncOn = await WebDavActions.isCloudSyncEnabled()
+            await performRefreshLibrary(applyRemoteShelfState: applyRemoteShelfState, animated: animated)
+        }
+    }
 
-                if animated && !self.books.isEmpty {
-                    withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
-                        self.books = fetchedBooks
-                    }
-                } else {
+    private func performRefreshLibrary(applyRemoteShelfState: Bool = false, animated: Bool = false) async {
+        if books.isEmpty {
+            isLoading = true
+        }
+        if applyRemoteShelfState {
+            await applyShelfState()
+        }
+        let querySnapshot = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let groupSnapshot = groupFilter
+        let sortSnapshot = sortMode
+        do {
+            let engine = try ReaderEngineHolder.shared.engine()
+            let fetchedGroups = try await engine.listGroups()
+            let effectiveGroup = groupSnapshot.flatMap { fetchedGroups.contains($0) ? $0 : nil }
+            let filter = LibraryFilterDto(
+                search: querySnapshot.isEmpty ? nil : querySnapshot,
+                format: nil,
+                status: nil,
+                groupName: effectiveGroup,
+                sort: sortSnapshot
+            )
+            let fetchedBooks = try await engine.listBooksFiltered(filter: filter)
+            let syncOn = await WebDavActions.isCloudSyncEnabled()
+
+            if animated && !self.books.isEmpty {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
                     self.books = fetchedBooks
                 }
-                self.groups = fetchedGroups
-                if self.groupFilter == groupSnapshot {
-                    self.groupFilter = effectiveGroup
-                }
-                self.cloudSyncEnabled = syncOn
-                if let pb = self.previewBook, let updated = fetchedBooks.first(where: { $0.bookId == pb.bookId }) {
-                    self.previewBook = updated
-                }
-                self.isLoading = false
-            } catch {
-                self.isLoading = false
-                self.snackbarMessage = L10n.format("library_load_failed_fmt", error.localizedDescription)
+            } else {
+                self.books = fetchedBooks
             }
+            self.groups = fetchedGroups
+            if self.groupFilter == groupSnapshot {
+                self.groupFilter = effectiveGroup
+            }
+            self.cloudSyncEnabled = syncOn
+            if let pb = self.previewBook, let updated = fetchedBooks.first(where: { $0.bookId == pb.bookId }) {
+                self.previewBook = updated
+            }
+            self.isLoading = false
+        } catch {
+            self.isLoading = false
+            self.snackbarMessage = L10n.format("library_load_failed_fmt", error.localizedDescription)
         }
     }
 
@@ -167,9 +171,9 @@ final class LibraryViewModel: ObservableObject {
                     msg += L10n.format("library_sync_failures_fmt", res.failures.count)
                 }
                 self.snackbarMessage = msg
-                self.refreshLibrary(applyRemoteShelfState: true)
+                await self.performRefreshLibrary(applyRemoteShelfState: true, animated: true)
             } else {
-                self.refreshLibrary(applyRemoteShelfState: false)
+                await self.performRefreshLibrary(applyRemoteShelfState: false, animated: true)
             }
         } catch {
             self.snackbarMessage = L10n.format("library_sync_failed_fmt", error.localizedDescription)

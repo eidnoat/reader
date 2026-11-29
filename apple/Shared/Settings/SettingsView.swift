@@ -199,7 +199,8 @@ struct SettingsView: View {
         #endif
         .navigationTitle(L10n.string("nav_settings"))
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         #endif
         .task { await reload() }
     }
