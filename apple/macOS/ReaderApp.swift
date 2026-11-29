@@ -12,11 +12,12 @@ struct ReaderMacApp: App {
                 pendingOpenUrl: pendingOpenUrl,
                 onConsumeOpenUrl: { pendingOpenUrl = nil }
             )
-            .frame(minWidth: 820, minHeight: 580)
+            .frame(minWidth: 880, minHeight: 600)
             .onOpenURL { url in
                 pendingOpenUrl = url
             }
         }
+        .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(after: .newItem) {
                 Button(L10n.string("library_add_books")) {
@@ -24,6 +25,12 @@ struct ReaderMacApp: App {
                 }
                 .keyboardShortcut("o", modifiers: .command)
             }
+        }
+
+        Settings {
+            MacSettingsView(onLibraryChanged: {
+                NotificationCenter.default.post(name: .readerLibraryDidChange, object: nil)
+            })
         }
     }
 }

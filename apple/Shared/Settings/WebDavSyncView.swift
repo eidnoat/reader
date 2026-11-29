@@ -27,16 +27,55 @@ struct WebDavSyncView: View {
             }
 
             Section(L10n.string("sync_provider_webdav")) {
+                #if os(macOS)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(L10n.string("sync_server_url_label"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    TextField("", text: $vm.config.serverUrl, prompt: Text("https://host/dav"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                }
+                .padding(.vertical, 3)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(L10n.string("sync_username_label"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    TextField("", text: $vm.config.username, prompt: Text(L10n.string("sync_username_label")))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                }
+                .padding(.vertical, 3)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(L10n.string("sync_password_label"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    SecureField("", text: $vm.config.password, prompt: Text(L10n.string("sync_password_label")))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                }
+                .padding(.vertical, 3)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(L10n.string("sync_root_path_label"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    TextField("", text: $vm.config.rootPath, prompt: Text("/Reader"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                }
+                .padding(.vertical, 3)
+                #else
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L10n.string("sync_server_url_label"))
                         .font(.caption)
                         .foregroundColor(.secondary)
                     TextField("https://host/dav", text: $vm.config.serverUrl)
-                        #if os(iOS)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        #endif
                 }
                 .padding(.vertical, 2)
 
@@ -45,10 +84,8 @@ struct WebDavSyncView: View {
                         .font(.caption)
                         .foregroundColor(.secondary)
                     TextField(L10n.string("sync_username_label"), text: $vm.config.username)
-                        #if os(iOS)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        #endif
                 }
                 .padding(.vertical, 2)
 
@@ -65,16 +102,17 @@ struct WebDavSyncView: View {
                         .font(.caption)
                         .foregroundColor(.secondary)
                     TextField("/Reader", text: $vm.config.rootPath)
-                        #if os(iOS)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        #endif
                 }
                 .padding(.vertical, 2)
+                #endif
             }
             .disabled(!vm.config.enabled)
 
             Section {
+                let btnHeight: CGFloat = isMacOS ? 34 : 44
+                let btnRadius: CGFloat = isMacOS ? 8 : 12
                 HStack(spacing: 10) {
                     Button {
                         vm.save()
@@ -85,12 +123,12 @@ struct WebDavSyncView: View {
                             .minimumScaleFactor(0.85)
                             .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 44)
+                            .frame(height: btnHeight)
                             .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                RoundedRectangle(cornerRadius: btnRadius, style: .continuous)
                                     .fill(secondaryActionFill)
                             )
-                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
                     }
                     .buttonStyle(WebDavCompactButtonStyle())
                     .disabled(!vm.config.enabled)
@@ -110,12 +148,12 @@ struct WebDavSyncView: View {
                         }
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 44)
+                        .frame(height: btnHeight)
                         .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: btnRadius, style: .continuous)
                                 .fill(secondaryActionFill)
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
                     }
                     .buttonStyle(WebDavCompactButtonStyle())
                     .disabled(!vm.config.enabled)
@@ -136,12 +174,12 @@ struct WebDavSyncView: View {
                         }
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 44)
+                        .frame(height: btnHeight)
                         .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: btnRadius, style: .continuous)
                                 .fill(Color.accentColor)
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
                     }
                     .buttonStyle(WebDavCompactButtonStyle())
                     .disabled(!vm.config.enabled)
@@ -205,6 +243,8 @@ struct WebDavSyncView: View {
         }
         #if os(macOS)
         .formStyle(.grouped)
+        .toggleStyle(.switch)
+        .tint(.accentColor)
         #endif
         .navigationTitle(L10n.string("cloud_sync_title"))
         #if os(iOS)
@@ -242,6 +282,14 @@ struct WebDavSyncView: View {
                 )
             )
         }
+    }
+
+    private var isMacOS: Bool {
+        #if os(macOS)
+        return true
+        #else
+        return false
+        #endif
     }
 
     private var secondaryActionFill: Color {

@@ -41,16 +41,24 @@ struct ReaderRootView: View {
     var body: some View {
         GeometryReader { rootGeo in
             ZStack {
+                #if os(macOS)
+                MacLibraryView(
+                    vm: libraryVM,
+                    isReaderOpen: openedBook != nil,
+                    activeReaderTitle: openedBook?.book.title ?? "",
+                    onOpenBook: { book in
+                        openBookMac(book)
+                    },
+                    showFileImporter: $showFileImporter
+                )
+                .toolbar(openedBook == nil ? .visible : .hidden, for: .windowToolbar)
+                #else
                 NavigationStack(path: $navPath) {
                     LibraryView(
                         vm: libraryVM,
                         bookZoomNamespace: bookZoomNamespace,
                         onOpenBook: { book in
-                            #if os(iOS)
                             openedBook = IdentifiableOpenBook(book: book)
-                            #else
-                            openBookMac(book)
-                            #endif
                         },
                         onOpenSettings: {
                             navPath.append(.settings)
@@ -66,7 +74,6 @@ struct ReaderRootView: View {
                         }
                     }
                 }
-                #if os(iOS)
                 .fullScreenCover(item: $openedBook, onDismiss: {
                     let libVm = libraryVM
                     // Refresh & smoothly reorder strictly after the zoom-back-to-cover animation settles.
@@ -163,7 +170,9 @@ struct ReaderRootView: View {
         .id(langManager.language.rawValue)
         .environment(\.locale, langManager.locale)
         #if os(macOS)
-        .tint(AppTheme.primary(colorScheme))
+        .onReceive(NotificationCenter.default.publisher(for: .readerLibraryDidChange)) { _ in
+            libraryVM.refreshLibrary(applyRemoteShelfState: true)
+        }
         #endif
         .onChange(of: pendingOpenUrl) { newUrl in
             if let newUrl {

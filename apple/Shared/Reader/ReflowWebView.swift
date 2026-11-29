@@ -601,6 +601,15 @@ private final class ReaderMacWebView: WKWebView {
     private var velocityX: CGFloat = 0
     private var lastWheelFlipTime: TimeInterval = 0
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        // Suppress native WKWebView right-click menu so only our custom SelectionActionPill appears.
+        return nil
+    }
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        menu.removeAllItems()
+    }
+
     override func scrollWheel(with event: NSEvent) {
         guard isPaginated else {
             super.scrollWheel(with: event)
@@ -961,6 +970,12 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.scrollView.isScrollEnabled = !isHorizontalPaginated
         #else
+        let suppressContextMenuScript = WKUserScript(
+            source: "document.addEventListener('contextmenu', function(e) { e.preventDefault(); }, true);",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        )
+        config.userContentController.addUserScript(suppressContextMenuScript)
         let bg = platformThemeColor(hex: bgHex)
         wv.setValue(false, forKey: "drawsBackground")
         wv.wantsLayer = true

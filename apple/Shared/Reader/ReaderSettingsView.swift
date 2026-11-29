@@ -304,7 +304,18 @@ struct ViewSettingsEditor: View {
                         }
                     }
 
+                    #if os(macOS)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(L10n.string("settings_txt_regex_label"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("", text: $regexInput, prompt: Text(L10n.string("settings_txt_regex_label")))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    #else
                     TextField(L10n.string("settings_txt_regex_label"), text: $regexInput)
+                    #endif
                     Button(L10n.string("settings_txt_reindex_btn")) {
                         onTxtReindexRegex(regexInput)
                     }

@@ -371,3 +371,24 @@
 "settings_section_storage" = "存储与缓存";
 "settings_alignment" = "对齐方式";
 "action_done" = "完成";
+
+/* macOS 原生界面 */
+"mac_sidebar_library" = "书库";
+"mac_sidebar_all_books" = "全部书籍";
+"mac_sidebar_reading" = "在读";
+"mac_sidebar_finished" = "已读完";
+"mac_sidebar_formats" = "格式";
+"mac_sidebar_shelves" = "书架分组";
+"mac_books_count_fmt" = "共 %1$ld 本书";
+"mac_book_count_single" = "共 1 本书";
+"mac_drop_to_import" = "拖放电子书文件以导入";
+"mac_view_grid" = "网格";
+"mac_view_list" = "列表";
+"mac_inspector_toggle" = "书籍详情栏";
+"mac_reader_sidebar_toggle" = "显示/隐藏侧边栏";
+"mac_settings_tab_general" = "通用";
+"mac_settings_tab_layout" = "默认排版";
+"mac_settings_tab_sync" = "云同步";
+"mac_settings_tab_storage" = "存储与资源";
+"mac_book_unread" = "未读";
+"mac_book_open" = "打开阅读";

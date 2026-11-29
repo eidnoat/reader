@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class LibraryViewModel: ObservableObject {
     @Published var books: [BookSummaryDto] = []
+    @Published var allBooksSnapshot: [BookSummaryDto] = []
     @Published var groups: [String] = []
     @Published var searchQuery: String = ""
     @Published var groupFilter: String? = nil
@@ -69,6 +70,12 @@ final class LibraryViewModel: ObservableObject {
                 sort: sortSnapshot
             )
             let fetchedBooks = try await engine.listBooksFiltered(filter: filter)
+            let fetchedAllBooks: [BookSummaryDto]
+            if querySnapshot.isEmpty && effectiveGroup == nil {
+                fetchedAllBooks = fetchedBooks
+            } else {
+                fetchedAllBooks = (try? await engine.listBooks(query: nil)) ?? fetchedBooks
+            }
             let syncOn = await WebDavActions.isCloudSyncEnabled()
 
             if animated && !self.books.isEmpty {
@@ -78,6 +85,7 @@ final class LibraryViewModel: ObservableObject {
             } else {
                 self.books = fetchedBooks
             }
+            self.allBooksSnapshot = fetchedAllBooks
             self.groups = fetchedGroups
             if self.groupFilter == groupSnapshot {
                 self.groupFilter = effectiveGroup

@@ -690,7 +690,7 @@ private struct BookGridCell: View {
                     Text(book.title)
                         .font(.caption.weight(.semibold))
                         .foregroundColor(.primary)
-                        .lineLimit(2)
+                        .lineLimit(2, reservesSpace: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture(perform: onOpen)
@@ -698,25 +698,25 @@ private struct BookGridCell: View {
                     bookMenu
                 }
 
-                Text(book.author)
+                Text(book.author.isEmpty ? " " : book.author)
                     .font(.caption2)
                     .foregroundColor(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(1, reservesSpace: true)
 
-                if book.progressFraction > 0.001 {
-                    let frac = min(1.0, max(0.0, book.progressFraction))
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule(style: .continuous)
-                                .fill(Color.primary.opacity(0.10))
-                            Capsule(style: .continuous)
-                                .fill(Color.primary.opacity(0.62))
-                                .frame(width: max(3, geo.size.width * CGFloat(frac)))
-                        }
+                let hasProgress = book.progressFraction > 0.001
+                let frac = min(1.0, max(0.0, book.progressFraction))
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule(style: .continuous)
+                            .fill(Color.primary.opacity(0.10))
+                        Capsule(style: .continuous)
+                            .fill(Color.primary.opacity(0.62))
+                            .frame(width: max(3, geo.size.width * CGFloat(frac)))
                     }
-                    .frame(height: 3)
-                    .padding(.top, 2)
                 }
+                .frame(height: 3)
+                .padding(.top, 2)
+                .opacity(hasProgress ? 1 : 0)
             }
             .padding(.horizontal, 2)
         }
@@ -771,7 +771,9 @@ private extension View {
     @ViewBuilder
     func readerToolbarMenuStyle() -> some View {
         #if os(macOS)
-        self.menuStyle(.borderlessButton)
+        self
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
         #else
         self
         #endif

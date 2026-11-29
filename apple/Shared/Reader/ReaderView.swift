@@ -29,8 +29,21 @@ struct ReaderView: View {
     @State private var showDelayedSpinner = false
     #if os(macOS)
     @State private var keyMonitor: Any? = nil
+    @State private var mouseMonitor: Any? = nil
     @State private var hoverLeftEdge = false
     @State private var hoverRightEdge = false
+    @State private var showMacSidebar = false
+    @State private var macSidebarTab: MacReaderSidebarTab = .toc
+    @State private var hoverMacTopChrome = false
+    @State private var hoverMacBottomChrome = false
+
+    private var isMacTopBarVisible: Bool {
+        vm.showHud || showMacSidebar || vm.showSettings || showTts || hoverMacTopChrome
+    }
+
+    private var isMacBottomBarVisible: Bool {
+        vm.showHud || hoverMacBottomChrome
+    }
     #endif
 
     init(
@@ -102,7 +115,9 @@ struct ReaderView: View {
 
         GeometryReader { geo in
             let wide = geo.size.width >= 760
+            #if os(iOS)
             let dockSettings = ReaderEngineHolder.isTabletLike && wide
+            #endif
             let pdfTwoPage = isPdf && ReaderEngineHolder.isTabletLike && wide && vm.settings.readingFlow != "scrolled"
 
             ZStack {
@@ -127,23 +142,56 @@ struct ReaderView: View {
                     .padding()
                 } else if let book = vm.book {
                     let isReaderChromeVisible = isPdf || webController.hasPaintedActiveSlot
-                    VStack(spacing: 0) {
-                        if vm.settings.showHeader {
-                            HStack(spacing: 12) {
-                                Text(book.title)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(currentSectionTitle)
-                                    .lineLimit(1)
-                            }
-                            .font(.system(size: vm.settings.headerFooterFontSizeSp))
-                            .foregroundColor(chromeColor)
-                            .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
-                            .padding(.top, 4)
-                            .padding(.bottom, 2)
-                            .opacity(isReaderChromeVisible ? 1 : 0)
-                            .animation(.easeOut(duration: 0.14), value: isReaderChromeVisible)
+                    #if os(macOS)
+                    let hideHeaderForMacChrome = isMacTopBarVisible
+                    let hideFooterForMacChrome = isMacBottomBarVisible
+                    #else
+                    let hideHeaderForMacChrome = false
+                    let hideFooterForMacChrome = false
+                    #endif
+
+                    HStack(spacing: 0) {
+                        #if os(macOS)
+                        if showMacSidebar {
+                            MacReaderSidebar(
+                                vm: vm,
+                                currentTocIndex: currentTocIdx,
+                                isPdf: isPdf,
+                                isDarkPalette: palette.isDark,
+                                selectedTab: $macSidebarTab,
+                                onEditNote: { note in
+                                    vm.onHighlightTap(note.noteId)
+                                },
+                                onCopyExported: { text in
+                                    copyToPlatformClipboard(text)
+                                }
+                            )
+                            .padding(.top, 42)
+                            .transition(.move(edge: .leading))
+                            Divider()
+                                .padding(.top, 42)
                         }
+                        #endif
+
+                        ZStack {
+                            VStack(spacing: 0) {
+                                if vm.settings.showHeader {
+                                    HStack(spacing: 12) {
+                                        Text(book.title)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text(currentSectionTitle)
+                                            .lineLimit(1)
+                                    }
+                                    .font(.system(size: vm.settings.headerFooterFontSizeSp))
+                                    .foregroundColor(chromeColor)
+                                    .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
+                                    .padding(.top, 4)
+                                    .padding(.bottom, 2)
+                                    .opacity((isReaderChromeVisible && !hideHeaderForMacChrome) ? 1 : 0)
+                                    .animation(.easeOut(duration: 0.14), value: isReaderChromeVisible)
+                                    .animation(.easeOut(duration: 0.14), value: hideHeaderForMacChrome)
+                                }
 
                         ZStack {
                             if isPdf {
@@ -356,8 +404,9 @@ struct ReaderView: View {
                             .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
                             .padding(.bottom, 4)
                             .padding(.top, 2)
-                            .opacity(isReaderChromeVisible ? 1 : 0)
+                            .opacity((isReaderChromeVisible && !hideFooterForMacChrome) ? 1 : 0)
                             .animation(.easeOut(duration: 0.14), value: isReaderChromeVisible)
+                            .animation(.easeOut(duration: 0.14), value: hideFooterForMacChrome)
                         }
                     }
 
@@ -392,7 +441,78 @@ struct ReaderView: View {
                         }
                     }
 
-                    // HUD Overlay
+                    #if os(macOS)
+                    if !vm.showSettings && !showTts && !vm.hasTextSelection && vm.footnotePopup == nil {
+                        MacEdgePageButtons(
+                            fgColor: fgColor,
+                            bgColor: barBgColor,
+                            hoverLeft: $hoverLeftEdge,
+                            hoverRight: $hoverRightEdge,
+                            onPrev: { handlePrevKey(pdfStep: pdfTwoPage ? 2 : 1) },
+                            onNext: { handleNextKey(pdfStep: pdfTwoPage ? 2 : 1) }
+                        )
+                    }
+
+                    if isMacBottomBarVisible {
+                        VStack {
+                            Spacer()
+                            MacReaderBottomScrubber(
+                                vm: vm,
+                                isPdf: isPdf,
+                                isDarkPalette: palette.isDark,
+                                onJumpFraction: { f in
+                                    pauseAutoFollowIfTtsActive()
+                                    vm.jumpToOverallFraction(f, webController: webController)
+                                },
+                                onPrevStep: {
+                                    pauseAutoFollowIfTtsActive()
+                                    if isPdf { vm.prevPdfPage(step: pdfTwoPage ? 2 : 1) }
+                                    else { vm.onChapterBoundary(-1) }
+                                },
+                                onNextStep: {
+                                    pauseAutoFollowIfTtsActive()
+                                    if isPdf { vm.nextPdfPage(step: pdfTwoPage ? 2 : 1) }
+                                    else { vm.onChapterBoundary(1) }
+                                }
+                            )
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 14)
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    #endif
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .animation(.easeInOut(duration: 0.18), value: hideHeaderForMacChrome)
+                    .animation(.easeInOut(duration: 0.18), value: hideFooterForMacChrome)
+
+                    #if os(macOS)
+                    VStack(spacing: 0) {
+                        MacReaderTopBar(
+                            book: book,
+                            currentSectionTitle: currentSectionTitle,
+                            vm: vm,
+                            isPdf: isPdf,
+                            isTtsActive: tts.state.active && tts.state.bookId == book.bookId,
+                            isDarkPalette: palette.isDark,
+                            showSidebar: $showMacSidebar,
+                            sidebarTab: $macSidebarTab,
+                            showTts: $showTts,
+                            onBack: requestExitReader,
+                            onStartTtsFromCurrentPage: { ttsSettings in
+                                startTtsFromCurrentPage(activeBook: book, ttsSettings: ttsSettings)
+                            }
+                        )
+                        Spacer()
+                    }
+                    .offset(y: isMacTopBarVisible ? 0 : -44)
+                    .opacity(isMacTopBarVisible ? 1 : 0)
+                    .allowsHitTesting(isMacTopBarVisible)
+                    .animation(.easeInOut(duration: 0.18), value: isMacTopBarVisible)
+                    .zIndex(20)
+                    #else
+                    // HUD Overlay (iOS / iPadOS)
                     if vm.showHud {
                         ReaderHudOverlayView(
                             book: book,
@@ -424,7 +544,7 @@ struct ReaderView: View {
                         .transition(.opacity)
                     }
 
-                    // Docked Settings on Wide Tablet / macOS
+                    // Docked Settings on Wide iPad
                     if vm.showSettings && dockSettings {
                         HStack {
                             Color.black.opacity(0.01)
@@ -459,18 +579,6 @@ struct ReaderView: View {
                             .shadow(color: Color.black.opacity(0.24), radius: 12)
                             .padding(12)
                         }
-                    }
-
-                    #if os(macOS)
-                    if !vm.showHud && !vm.showSettings && !vm.hasTextSelection && vm.footnotePopup == nil {
-                        MacEdgePageButtons(
-                            fgColor: fgColor,
-                            bgColor: barBgColor,
-                            hoverLeft: $hoverLeftEdge,
-                            hoverRight: $hoverRightEdge,
-                            onPrev: { handlePrevKey(pdfStep: pdfTwoPage ? 2 : 1) },
-                            onNext: { handleNextKey(pdfStep: pdfTwoPage ? 2 : 1) }
-                        )
                     }
                     #endif
                 }
@@ -516,7 +624,11 @@ struct ReaderView: View {
             #elseif os(macOS)
             hoverLeftEdge = false
             hoverRightEdge = false
+            showMacSidebar = false
+            hoverMacTopChrome = false
+            hoverMacBottomChrome = false
             installKeyMonitorIfNeeded()
+            installMouseMonitorIfNeeded()
             #endif
         }
         .onDisappear {
@@ -527,6 +639,10 @@ struct ReaderView: View {
             if let monitor = keyMonitor {
                 NSEvent.removeMonitor(monitor)
                 keyMonitor = nil
+            }
+            if let monitor = mouseMonitor {
+                NSEvent.removeMonitor(monitor)
+                mouseMonitor = nil
             }
             #endif
         }
@@ -571,6 +687,7 @@ struct ReaderView: View {
         .onChange(of: vm.notes.count) { _ in
             refreshOverlappingSelectionNotes()
         }
+        #if os(iOS)
         .sheet(isPresented: $showTts) {
             let activeBook = vm.book ?? initialBook
             TtsPanelView(
@@ -578,24 +695,7 @@ struct ReaderView: View {
                 bookTitle: activeBook.title,
                 section: isPdf ? vm.pdfPageIndex : vm.sectionIndex,
                 onStartFromCurrentPage: { ttsSettings in
-                    if isPdf {
-                        tts.start(
-                            bookId: activeBook.bookId,
-                            bookTitle: activeBook.title,
-                            startSection: vm.pdfPageIndex,
-                            settings: ttsSettings
-                        )
-                    } else {
-                        webController.getVisibleAnchorSnippet { snippet in
-                            tts.start(
-                                bookId: activeBook.bookId,
-                                bookTitle: activeBook.title,
-                                startSection: vm.sectionIndex,
-                                settings: ttsSettings,
-                                visibleSnippet: snippet
-                            )
-                        }
-                    }
+                    startTtsFromCurrentPage(activeBook: activeBook, ttsSettings: ttsSettings)
                 },
                 onDismiss: { showTts = false }
             )
@@ -631,9 +731,7 @@ struct ReaderView: View {
                     onDismiss: { vm.showSettings = false }
                 )
                 .navigationTitle(L10n.string(vm.hasBookOverride ? "settings_scope_book_custom" : "settings_scope_book_following_default"))
-                #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
-                #endif
                 .toolbar {
                     if vm.hasBookOverride {
                         ToolbarItem(placement: .cancellationAction) {
@@ -651,9 +749,7 @@ struct ReaderView: View {
             }
             .presentationDetents([.fraction(0.65), .large])
             .presentationDragIndicator(.visible)
-            #if os(iOS)
             .readerSettingsSheetChrome()
-            #endif
         }
         .sheet(isPresented: $vm.showToc) {
             ReaderTocSheet(
@@ -697,6 +793,7 @@ struct ReaderView: View {
                 onDismiss: { vm.showNotes = false }
             )
         }
+        #endif
         .sheet(item: $vm.pendingNoteEdit) { ctx in
             NoteEditorSheet(
                 quote: ctx.selection?.quote,
@@ -766,6 +863,27 @@ struct ReaderView: View {
         }
     }
 
+    private func startTtsFromCurrentPage(activeBook: BookSummaryDto, ttsSettings: TtsUserSettings) {
+        if isPdf {
+            tts.start(
+                bookId: activeBook.bookId,
+                bookTitle: activeBook.title,
+                startSection: vm.pdfPageIndex,
+                settings: ttsSettings
+            )
+        } else {
+            webController.getVisibleAnchorSnippet { snippet in
+                tts.start(
+                    bookId: activeBook.bookId,
+                    bookTitle: activeBook.title,
+                    startSection: vm.sectionIndex,
+                    settings: ttsSettings,
+                    visibleSnippet: snippet
+                )
+            }
+        }
+    }
+
     private func requestExitReader() {
         let activeBookId = vm.book?.bookId ?? initialBook.bookId
         if tts.state.active && tts.state.bookId == activeBookId {
@@ -823,6 +941,10 @@ struct ReaderView: View {
             vm.showSettings = false
             return
         }
+        if showTts {
+            showTts = false
+            return
+        }
         if vm.showHud {
             vm.showHud = false
             return
@@ -875,22 +997,93 @@ struct ReaderView: View {
     }
 
     #if os(macOS)
+    private func installMouseMonitorIfNeeded() {
+        guard mouseMonitor == nil else { return }
+        let hoverTopBinding = $hoverMacTopChrome
+        let hoverBottomBinding = $hoverMacBottomChrome
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
+            guard let window = event.window else { return event }
+            let rect = window.contentLayoutRect
+            let loc = event.locationInWindow
+            guard loc.x >= 0, loc.x <= rect.width, loc.y >= 0, loc.y <= rect.maxY else {
+                if hoverTopBinding.wrappedValue { hoverTopBinding.wrappedValue = false }
+                if hoverBottomBinding.wrappedValue { hoverBottomBinding.wrappedValue = false }
+                return event
+            }
+            let distFromTop = rect.maxY - loc.y
+            if distFromTop <= 36 {
+                if !hoverTopBinding.wrappedValue {
+                    hoverTopBinding.wrappedValue = true
+                }
+            } else if distFromTop > 64 {
+                if hoverTopBinding.wrappedValue {
+                    hoverTopBinding.wrappedValue = false
+                }
+            }
+
+            if loc.y <= 30 {
+                if !hoverBottomBinding.wrappedValue {
+                    hoverBottomBinding.wrappedValue = true
+                }
+            } else if loc.y > 76 {
+                if hoverBottomBinding.wrappedValue {
+                    hoverBottomBinding.wrappedValue = false
+                }
+            }
+            return event
+        }
+    }
+
     private func installKeyMonitorIfNeeded() {
         guard keyMonitor == nil else { return }
         let model = vm
         let controller = webController
         let initialIsPdf = initialBook.format.caseInsensitiveCompare("PDF") == .orderedSame
+        let sidebarBinding = $showMacSidebar
+        let sidebarTabBinding = $macSidebarTab
+        let showTtsBinding = $showTts
+        let exitAction = requestExitReader
+
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if model.showToc || model.showSearch || model.showNotes || model.isTtsPanelPresented
-                || model.pendingNoteEdit != nil || model.fullscreenImageUrl != nil
+            if model.pendingNoteEdit != nil || model.fullscreenImageUrl != nil
                 || model.pdfExtractedText != nil || model.exportedMarkdown != nil
             {
                 return event
             }
-            if event.window?.firstResponder is NSTextView {
+
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+
+            // macOS standard reader shortcuts with Command modifier
+            if mods == .command {
+                if chars == "f" {
+                    sidebarTabBinding.wrappedValue = .search
+                    sidebarBinding.wrappedValue = true
+                    return nil
+                }
+                if chars == "d" {
+                    model.toggleBookmark()
+                    return nil
+                }
+                if chars == "\\" {
+                    sidebarBinding.wrappedValue.toggle()
+                    return nil
+                }
+                if chars == "[" {
+                    exitAction()
+                    return nil
+                }
                 return event
             }
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+            if event.window?.firstResponder is NSTextView {
+                if event.keyCode == 53 && sidebarBinding.wrappedValue {
+                    sidebarBinding.wrappedValue = false
+                    return nil
+                }
+                return event
+            }
+
             if mods.contains(.command) || mods.contains(.control) || mods.contains(.option) {
                 return event
             }
@@ -918,7 +1111,6 @@ struct ReaderView: View {
                 if isPdfBook { model.prevPdfPage(step: pdfStep) } else { controller.prevPage() }
             }
 
-            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
             switch event.keyCode {
             case 124, 125, 121: // Right, Down, PageDown
                 turnNext()
@@ -944,6 +1136,14 @@ struct ReaderView: View {
                 }
                 if model.showSettings {
                     model.showSettings = false
+                    return nil
+                }
+                if showTtsBinding.wrappedValue {
+                    showTtsBinding.wrappedValue = false
+                    return nil
+                }
+                if sidebarBinding.wrappedValue {
+                    sidebarBinding.wrappedValue = false
                     return nil
                 }
                 if model.showHud {

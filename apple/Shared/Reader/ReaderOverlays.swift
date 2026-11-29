@@ -509,8 +509,14 @@ struct NoteEditorSheet: View {
                 }
 
                 Section {
+                    #if os(macOS)
+                    TextField("", text: $noteText, prompt: Text(L10n.string("note_editor_hint")), axis: .vertical)
+                        .labelsHidden()
+                        .lineLimit(3...6)
+                    #else
                     TextField(L10n.string("note_editor_hint"), text: $noteText, axis: .vertical)
                         .lineLimit(2...5)
+                    #endif
 
                     HStack(spacing: 12) {
                         ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
@@ -541,6 +547,9 @@ struct NoteEditorSheet: View {
                     }
                 }
             }
+            #if os(macOS)
+            .formStyle(.grouped)
+            #endif
             .navigationTitle(L10n.string(existingNote == nil ? "note_editor_new" : "note_editor_edit"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

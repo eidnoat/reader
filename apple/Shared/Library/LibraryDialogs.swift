@@ -73,6 +73,9 @@ struct EditBookMetaSheet: View {
                     }
                 }
             }
+            #if os(macOS)
+            .formStyle(.grouped)
+            #endif
             .navigationTitle(L10n.string("edit_book_title"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -142,6 +145,9 @@ struct DeleteBookSheet: View {
                     }
                 }
             }
+            #if os(macOS)
+            .formStyle(.grouped)
+            #endif
             .navigationTitle(L10n.string("delete_book_title"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -218,8 +224,10 @@ struct BookDetailView: View {
                         onOpen()
                     }
                     .buttonStyle(.borderedProminent)
+                    #if os(iOS)
                     .tint(AppTheme.primary(colorScheme))
                     .foregroundColor(AppTheme.onPrimary(colorScheme))
+                    #endif
 
                     if let onEdit {
                         Button(L10n.string("action_edit"), action: onEdit)
@@ -271,14 +279,35 @@ struct BookDetailView: View {
             }
             .padding(16)
         }
-        .navigationTitle(L10n.string("book_details_title"))
         #if os(iOS)
+        .navigationTitle(L10n.string("book_details_title"))
         .navigationBarTitleDisplayMode(.inline)
-        #endif
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(L10n.string("action_close"), action: onDismiss)
             }
         }
+        #else
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                HStack {
+                    Text(L10n.string("book_details_title"))
+                        .font(.headline)
+                    Spacer()
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.string("book_details_close"))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                Divider()
+            }
+            .background(.bar)
+        }
+        #endif
     }
 }
