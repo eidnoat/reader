@@ -852,7 +852,11 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         guard !destroyed, let container = containerView else { return nil }
         let measurer = createMeasurerWebView()
         measurer.frame = container.bounds
+        #if os(iOS)
         container.insertSubview(measurer, at: 0)
+        #else
+        container.addSubview(measurer, positioned: .below, relativeTo: container.subviews.first)
+        #endif
         measurerWebView = measurer
         return measurer
     }
