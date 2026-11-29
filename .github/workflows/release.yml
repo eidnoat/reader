@@ -134,8 +134,16 @@ jobs:
         with:
           key: android-release-rust-v1
 
+      - name: Cache cargo-ndk
+        id: cargo_ndk_cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-${{ runner.os }}-${{ runner.arch }}-v1
+
       - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+        if: steps.cargo_ndk_cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-ndk --locked
 
       - name: Setup Gradle 8.13
         uses: gradle/actions/setup-gradle@v4
