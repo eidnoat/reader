@@ -27,9 +27,9 @@ struct MacReaderTopBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 12) {
                 // Leading navigation & sidebar controls
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     MacReaderToolbarIconButton(
                         systemName: "chevron.left",
                         isActive: false,
@@ -49,28 +49,28 @@ struct MacReaderTopBar: View {
                     .help(L10n.string("mac_reader_sidebar_toggle"))
                 }
 
-                Spacer(minLength: 12)
+                Spacer(minLength: 16)
 
                 // Center title + current section subtitle
-                VStack(spacing: 1) {
+                VStack(spacing: 2) {
                     Text(book.title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     if !currentSectionTitle.isEmpty {
                         Text(currentSectionTitle)
-                            .font(.system(size: 11))
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
-                .frame(maxWidth: 420)
+                .frame(maxWidth: 460)
 
-                Spacer(minLength: 12)
+                Spacer(minLength: 16)
 
                 // Trailing reader action buttons
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     MacReaderToolbarIconButton(
                         systemName: isBookmarked ? "bookmark.fill" : "bookmark",
                         isActive: isBookmarked,
@@ -158,8 +158,8 @@ struct MacReaderTopBar: View {
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
+            .padding(.horizontal, 20)
+            .frame(height: 52)
             .background(.regularMaterial)
 
             Divider()
@@ -692,9 +692,9 @@ struct MacReaderBottomScrubber: View {
                 )
                 .help(L10n.string(isPdf ? "reader_hud_next_page" : "reader_hud_next_chapter"))
             }
-            .padding(.horizontal, 10)
-            .frame(height: 38)
-            .frame(maxWidth: 520)
+            .padding(.horizontal, 12)
+            .frame(height: 42)
+            .frame(maxWidth: 540)
             .background(
                 Capsule(style: .continuous)
                     .fill(.regularMaterial)
@@ -726,18 +726,18 @@ private struct MacReaderToolbarIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 13.5, weight: .medium))
+                .font(.system(size: 15.5, weight: .medium))
                 .foregroundStyle(isActive ? activeColor : Color.primary)
-                .frame(width: 28, height: 28)
+                .frame(width: 34, height: 34)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(
                             isActive
                                 ? activeColor.opacity(0.14)
                                 : (isHovering ? Color.primary.opacity(0.08) : Color.clear)
                         )
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }

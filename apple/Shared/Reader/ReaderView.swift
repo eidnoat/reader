@@ -163,10 +163,10 @@ struct ReaderView: View {
                                     copyToPlatformClipboard(text)
                                 }
                             )
-                            .padding(.top, 40)
+                            .padding(.top, 52)
                             .transition(.move(edge: .leading))
                             Divider()
-                                .padding(.top, 40)
+                                .padding(.top, 52)
                         }
                         #endif
 
@@ -182,13 +182,15 @@ struct ReaderView: View {
                                     }
                                     .font(.system(size: vm.settings.headerFooterFontSizeSp))
                                     .foregroundColor(chromeColor)
-                                    .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
                                     #if os(macOS)
-                                    .padding(.top, 8)
+                                    .padding(.horizontal, 36)
+                                    .padding(.top, 14)
+                                    .padding(.bottom, 6)
                                     #else
+                                    .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
                                     .padding(.top, 4)
-                                    #endif
                                     .padding(.bottom, 2)
+                                    #endif
                                     .opacity((isReaderChromeVisible && !hideHeaderForMacChrome) ? 1 : 0)
                                     .animation(.easeOut(duration: 0.14), value: isReaderChromeVisible)
                                     .animation(.easeOut(duration: 0.14), value: hideHeaderForMacChrome)
@@ -421,9 +423,15 @@ struct ReaderView: View {
                             }
                             .font(.system(size: vm.settings.headerFooterFontSizeSp))
                             .foregroundColor(chromeColor)
+                            #if os(macOS)
+                            .padding(.horizontal, 36)
+                            .padding(.top, 6)
+                            .padding(.bottom, 14)
+                            #else
                             .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
                             .padding(.bottom, 4)
                             .padding(.top, 2)
+                            #endif
                             .opacity((isReaderChromeVisible && !hideFooterForMacChrome) ? 1 : 0)
                             .animation(.easeOut(duration: 0.14), value: isReaderChromeVisible)
                             .animation(.easeOut(duration: 0.14), value: hideFooterForMacChrome)
@@ -496,7 +504,7 @@ struct ReaderView: View {
                                 }
                             )
                             .padding(.horizontal, 20)
-                            .padding(.bottom, 14)
+                            .padding(.bottom, 20)
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
@@ -526,7 +534,7 @@ struct ReaderView: View {
                         )
                         Spacer()
                     }
-                    .offset(y: isMacTopBarVisible ? 0 : -42)
+                    .offset(y: isMacTopBarVisible ? 0 : -54)
                     .opacity(isMacTopBarVisible ? 1 : 0)
                     .allowsHitTesting(isMacTopBarVisible)
                     .animation(.easeInOut(duration: 0.18), value: isMacTopBarVisible)

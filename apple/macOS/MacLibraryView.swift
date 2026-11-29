@@ -22,6 +22,8 @@ enum MacLibrarySidebarItem: Hashable {
     case shelf(String)
 }
 
+private let macSidebarWidth: CGFloat = 216
+
 struct MacLibraryView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openSettings) private var openSettings
@@ -32,12 +34,8 @@ struct MacLibraryView: View {
     @Binding var showFileImporter: Bool
 
     @State private var selectedSidebar: MacLibrarySidebarItem = .all
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var showSidebar: Bool = true
     @State private var isDropTargeted = false
-
-    private var gridColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: 152, maximum: 192), spacing: 24, alignment: .top)]
-    }
 
     private var allSnapshot: [BookSummaryDto] {
         vm.allBooksSnapshot.isEmpty ? vm.books : vm.allBooksSnapshot
@@ -73,18 +71,63 @@ struct MacLibraryView: View {
         vm.isImporting || vm.isSyncing
     }
 
+    /// Computes a fixed column count from the settled target width so sidebar toggling
+    /// performs ONE single smooth layout pass rather than 30 intermediate column-count jumps.
+    private func gridColumns(for availableWidth: CGFloat) -> [GridItem] {
+        let horizontalPadding: CGFloat = 56
+        let spacing: CGFloat = 24
+        let idealCardWidth: CGFloat = 172
+        let usable = max(idealCardWidth, availableWidth - horizontalPadding)
+        let count = max(2, Int(((usable + spacing) / (idealCardWidth + spacing)).rounded(.down)))
+        return Array(repeating: GridItem(.flexible(minimum: 136, maximum: 200), spacing: spacing, alignment: .top), count: count)
+    }
+
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            sidebarContent
-                .navigationSplitViewColumnWidth(min: 192, ideal: 220, max: 260)
-        } detail: {
-            detailCanvas
+        GeometryReader { geo in
+            let totalWidth = max(1, geo.size.width)
+            let targetContentWidth = max(320, totalWidth - (showSidebar ? macSidebarWidth : 0))
+
+            ZStack(alignment: .leading) {
+                // Main bookshelf detail canvas anchored to the trailing edge;
+                // width snaps once to target while cards glide smoothly into place without intermediate jitter.
+                detailCanvas(availableWidth: targetContentWidth)
+                    .frame(width: targetContentWidth, height: geo.size.height)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+
+                // Native macOS translucent sidebar sliding smoothly on GPU
+                sidebarPanel
+                    .frame(width: macSidebarWidth)
+                    .frame(maxHeight: .infinity)
+                    .offset(x: showSidebar ? 0 : -macSidebarWidth)
+                    .opacity(showSidebar ? 1 : 0)
+                    .allowsHitTesting(showSidebar)
+                    .zIndex(5)
+            }
+            .animation(.timingCurve(0.25, 0.85, 0.25, 1.0, duration: 0.24), value: showSidebar)
         }
-        .navigationSplitViewStyle(.balanced)
         .navigationTitle(isReaderOpen ? activeReaderTitle : selectedSidebarTitle)
         .navigationSubtitle(isReaderOpen ? "" : bookCountSubtitle)
         .toolbar {
             if !isReaderOpen {
+                ToolbarItemGroup(placement: .navigation) {
+                    Button {
+                        withAnimation(.timingCurve(0.25, 0.85, 0.25, 1.0, duration: 0.24)) {
+                            showSidebar.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "sidebar.left")
+                    }
+                    .help(L10n.string("mac_reader_sidebar_toggle"))
+
+                    Button {
+                        vm.syncWebDav()
+                    } label: {
+                        MacSyncToolbarIcon(isSpinning: vm.isSyncing)
+                    }
+                    .disabled(vm.isSyncing)
+                    .help(L10n.string("library_quick_sync"))
+                }
+
                 ToolbarItemGroup(placement: .automatic) {
                     macToolbarSearchField
 
@@ -105,14 +148,6 @@ struct MacLibraryView: View {
                     }
                     .menuIndicator(.hidden)
                     .help(L10n.string("library_sort"))
-
-                    Button {
-                        vm.syncWebDav()
-                    } label: {
-                        MacSyncToolbarIcon(isSpinning: vm.isSyncing)
-                    }
-                    .disabled(vm.isSyncing)
-                    .help(L10n.string("library_quick_sync"))
 
                     Button {
                         showFileImporter = true
@@ -202,36 +237,44 @@ struct MacLibraryView: View {
         }
     }
 
-    private var sidebarContent: some View {
-        List(selection: $selectedSidebar) {
-            Section(L10n.string("mac_sidebar_shelves")) {
-                sidebarRow(
-                    title: L10n.string("mac_sidebar_all_books"),
-                    icon: "books.vertical",
-                    count: countFor(.all)
-                )
-                .tag(MacLibrarySidebarItem.all)
+    private var sidebarPanel: some View {
+        HStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.string("mac_sidebar_shelves"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 12)
+                        .padding(.bottom, 6)
 
-                ForEach(vm.groups, id: \.self) { grp in
-                    sidebarRow(title: grp, icon: "folder", count: countFor(.shelf(grp)))
-                        .tag(MacLibrarySidebarItem.shelf(grp))
+                    MacSidebarRowButton(
+                        title: L10n.string("mac_sidebar_all_books"),
+                        icon: "books.vertical",
+                        count: countFor(.all),
+                        isSelected: selectedSidebar == .all
+                    ) {
+                        selectedSidebar = .all
+                    }
+
+                    ForEach(vm.groups, id: \.self) { grp in
+                        MacSidebarRowButton(
+                            title: grp,
+                            icon: "folder",
+                            count: countFor(.shelf(grp)),
+                            isSelected: selectedSidebar == .shelf(grp)
+                        ) {
+                            selectedSidebar = .shelf(grp)
+                        }
+                    }
                 }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 16)
             }
-        }
-        .listStyle(.sidebar)
-    }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(MacSidebarVisualEffect().ignoresSafeArea())
 
-    private func sidebarRow(title: String, icon: String, count: Int) -> some View {
-        HStack {
-            Label(title, systemImage: icon)
-                .lineLimit(1)
-            Spacer(minLength: 6)
-            if count > 0 {
-                Text("\(count)")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
+            Divider()
         }
     }
 
@@ -278,7 +321,7 @@ struct MacLibraryView: View {
         )
     }
 
-    private var detailCanvas: some View {
+    private func detailCanvas(availableWidth: CGFloat) -> some View {
         ZStack {
             Color(nsColor: .windowBackgroundColor)
                 .ignoresSafeArea()
@@ -286,7 +329,7 @@ struct MacLibraryView: View {
             if vm.books.isEmpty && !vm.isLoading {
                 emptyStateView
             } else {
-                gridBooksView
+                gridBooksView(availableWidth: availableWidth)
             }
 
             // Sleek pull-to-refresh style floating circular indicator (zero layout jump)
@@ -355,9 +398,9 @@ struct MacLibraryView: View {
         .readerToast(message: $vm.snackbarMessage, duration: 2.6, bottomPadding: 18)
     }
 
-    private var gridBooksView: some View {
+    private func gridBooksView(availableWidth: CGFloat) -> some View {
         ScrollView {
-            LazyVGrid(columns: gridColumns, spacing: 28) {
+            LazyVGrid(columns: gridColumns(for: availableWidth), spacing: 28) {
                 ForEach(vm.books, id: \.bookId) { book in
                     MacBookGridCard(
                         book: book,
@@ -373,7 +416,7 @@ struct MacLibraryView: View {
                     )
                 }
             }
-            .animation(.spring(response: 0.38, dampingFraction: 0.86), value: vm.books.map(\.bookId))
+            .animation(.spring(response: 0.34, dampingFraction: 0.88), value: vm.books.map(\.bookId))
             .padding(.horizontal, 28)
             .padding(.top, 20)
             .padding(.bottom, 32)
@@ -508,6 +551,66 @@ struct MacLibraryView: View {
     }
 }
 
+private struct MacSidebarVisualEffect: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+private struct MacSidebarRowButton: View {
+    let title: String
+    let icon: String
+    let count: Int
+    let isSelected: Bool
+    var action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(isSelected ? Color.white : Color.accentColor)
+                    .frame(width: 18)
+
+                Text(title)
+                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 6)
+
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
+                        .monospacedDigit()
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? Color.accentColor
+                            : (isHovering ? Color.primary.opacity(0.06) : Color.clear)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+    }
+}
+
 private struct MacSyncToolbarIcon: View {
     let isSpinning: Bool
     @State private var angle: Double = 0
@@ -580,7 +683,7 @@ private struct MacBookGridCard: View {
                         GeometryReader { geo in
                             Color.clear.preference(
                                 key: BookCoverFramesKey.self,
-                                value: [book.bookId: geo.frame(in: .named("readerRootSpace"))]
+                                value: [book.bookId: geo.frame(in: .global)]
                             )
                         }
                     )

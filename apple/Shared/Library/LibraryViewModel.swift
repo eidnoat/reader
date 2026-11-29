@@ -363,6 +363,9 @@ final class LibraryViewModel: ObservableObject {
     }
 
     func confirmDeleteBook(_ book: BookSummaryDto, deleteLocalFile: Bool, deleteCloudFile: Bool) {
+        // Dismiss the delete sheet immediately instead of waiting for remote WebDAV deletion.
+        self.deletingBook = nil
+        if self.previewBook?.bookId == book.bookId { self.previewBook = nil }
         if AppleTtsPlayer.shared.state.bookId == book.bookId {
             AppleTtsPlayer.shared.stop()
         }
@@ -373,6 +376,7 @@ final class LibraryViewModel: ObservableObject {
                     deleteLocalFile: deleteLocalFile,
                     deleteCloud: deleteCloudFile
                 )
+                self.refreshLibrary()
                 var msg = L10n.format("library_removed_fmt", book.title)
                 if deleteCloudFile {
                     do {
@@ -382,12 +386,8 @@ final class LibraryViewModel: ObservableObject {
                         msg = L10n.format("library_removed_cloud_queued_fmt", book.title)
                     }
                 }
-                self.deletingBook = nil
-                if self.previewBook?.bookId == book.bookId { self.previewBook = nil }
                 self.snackbarMessage = msg
-                self.refreshLibrary()
             } catch {
-                self.deletingBook = nil
                 self.snackbarMessage = L10n.format("library_remove_failed_fmt", error.localizedDescription)
             }
         }

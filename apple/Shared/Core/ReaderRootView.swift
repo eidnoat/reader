@@ -48,8 +48,7 @@ struct ReaderRootView: View {
     var onConsumeOpenUrl: () -> Void = {}
 
     var body: some View {
-        GeometryReader { rootGeo in
-            ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
                 #if os(macOS)
                 MacLibraryView(
                     vm: libraryVM,
@@ -102,80 +101,74 @@ struct ReaderRootView: View {
                     let libVm = libraryVM
                     let p = min(1, max(0, macHeroProgress))
                     let topCurtainAlpha = min(1, max(0, macCurtainAlpha))
-                    let fullW = max(1, rootGeo.size.width)
-                    let fullH = max(1, rootGeo.size.height)
-                    let origin = macHeroOrigin ?? CGRect(
-                        x: fullW * 0.35,
-                        y: fullH * 0.20,
-                        width: max(140, fullW * 0.25),
-                        height: max(200, fullH * 0.45)
-                    )
 
-                    if !macMountReader && p > 0.005 {
-                        Color.black.opacity(0.20 * p)
-                            .ignoresSafeArea()
-                            .allowsHitTesting(false)
-                    }
-
-                    // Constant full-window ReaderView ALWAYS at solid opacity 1.0 (zero bleed-through or layer glitch)
-                    if macMountReader {
-                        let token = macTransitionToken
-                        ReaderView(
-                            initialBook: wrap.book,
-                            systemColorScheme: colorScheme,
-                            onBack: {
-                                closeBookMac(libVm: libVm)
-                            },
-                            onLibraryRefreshNeeded: {
-                                if openedBook == nil && !macTransitioning {
-                                    libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
-                                }
-                            },
-                            onContentReady: {
-                                onMacReaderContentReady(token: token)
+                    GeometryReader { overlayGeo in
+                        let fullW = max(1, overlayGeo.size.width)
+                        let fullH = max(1, overlayGeo.size.height)
+                        let overlayGlobalOrigin = overlayGeo.frame(in: .global).origin
+                        let origin: CGRect = {
+                            if let globalRect = macHeroOrigin {
+                                return CGRect(
+                                    x: globalRect.minX - overlayGlobalOrigin.x,
+                                    y: globalRect.minY - overlayGlobalOrigin.y,
+                                    width: max(1, globalRect.width),
+                                    height: max(1, globalRect.height)
+                                )
                             }
-                        )
-                        .ignoresSafeArea(.container, edges: .top)
-                        .zIndex(9)
-                    }
+                            return CGRect(
+                                x: fullW * 0.35,
+                                y: fullH * 0.20,
+                                width: max(140, fullW * 0.25),
+                                height: max(200, fullH * 0.45)
+                            )
+                        }()
 
-                    // Full-bleed paper veil so toolbar hide/restore behind the curtain is 100% invisible
-                    if topCurtainAlpha > 0.005 && p > 0.01 {
-                        macPaperBg
-                            .ignoresSafeArea()
-                            .opacity(topCurtainAlpha * min(1, max(0, (p - 0.55) / 0.45)))
-                            .allowsHitTesting(false)
-                            .zIndex(9.5)
-                    }
+                        ZStack(alignment: .topLeading) {
+                            if !macMountReader && p > 0.005 {
+                                Color.black.opacity(0.22 * p)
+                                    .allowsHitTesting(false)
+                            }
 
-                    // Pure GPU scale+offset Hero Cover & Reading Paper Curtain
-                    if topCurtainAlpha > 0.005 {
-                        let startSX = min(1, max(0.05, origin.width / fullW))
-                        let startSY = min(1, max(0.05, origin.height / fullH))
-                        let sx = startSX + (1 - startSX) * p
-                        let sy = startSY + (1 - startSY) * p
-                        let tx = origin.minX * (1 - p)
-                        let ty = origin.minY * (1 - p)
-                        let visualScale = max(0.15, min(sx, sy))
-                        let corner = min(64, (10 / visualScale) * (1 - p))
-                        let t = 1 - min(1, max(0, (p - 0.12) / 0.78))
-                        let coverFade = t * t * (3 - 2 * t)
+                            // Constant full-window ReaderView ALWAYS at solid opacity 1.0 (zero bleed-through or layer glitch)
+                            if macMountReader {
+                                let token = macTransitionToken
+                                ReaderView(
+                                    initialBook: wrap.book,
+                                    systemColorScheme: colorScheme,
+                                    onBack: {
+                                        closeBookMac(libVm: libVm)
+                                    },
+                                    onLibraryRefreshNeeded: {
+                                        if openedBook == nil && !macTransitioning {
+                                            libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
+                                        }
+                                    },
+                                    onContentReady: {
+                                        onMacReaderContentReady(token: token)
+                                    }
+                                )
+                                .frame(width: fullW, height: fullH)
+                                .zIndex(9)
+                            }
 
-                        ZStack {
-                            macPaperBg
-                            if coverFade > 0.005 {
-                                BookCoverHeroSurface(book: wrap.book)
-                                    .opacity(coverFade)
+                            // Pixel-exact Animatable Hero Cover & Reading Paper Curtain
+                            if topCurtainAlpha > 0.005 {
+                                MacHeroCurtainView(
+                                    book: wrap.book,
+                                    paperBg: macPaperBg,
+                                    origin: origin,
+                                    target: CGRect(x: 0, y: 0, width: fullW, height: fullH),
+                                    progress: p
+                                )
+                                .opacity(topCurtainAlpha)
+                                .allowsHitTesting(false)
+                                .zIndex(10)
                             }
                         }
-                        .frame(width: fullW, height: fullH)
-                        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-                        .scaleEffect(x: sx, y: sy, anchor: .topLeading)
-                        .offset(x: tx, y: ty)
-                        .opacity(topCurtainAlpha)
-                        .allowsHitTesting(false)
-                        .zIndex(10)
+                        .frame(width: fullW, height: fullH, alignment: .topLeading)
                     }
+                    .ignoresSafeArea()
+                    .zIndex(9)
                 }
                 #endif
             }
@@ -185,7 +178,6 @@ struct ReaderRootView: View {
                 coverFrameRegistry.frames = frames
             }
             #endif
-        }
         .id(langManager.language.rawValue)
         .environment(\.locale, langManager.locale)
         #if os(macOS)
@@ -263,21 +255,23 @@ struct ReaderRootView: View {
         macCurtainAlpha = 1
         openedBook = IdentifiableOpenBook(book: book)
 
-        // Phase 1: Pure-GPU cover expansion from exact shelf coordinates while library stays completely stationary (0.32s)
-        withAnimation(.timingCurve(0.28, 0.72, 0.0, 1.0, duration: 0.32)) {
-            macHeroProgress = 1
-        }
-        // Phase 2: Hide library toolbar & mount ReaderView invisibly behind the opaque paper curtain
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.33) {
+        // Defer animation to the next runloop tick so SwiftUI commits Frame 0 at the exact book cover slot first.
+        DispatchQueue.main.async {
             guard macTransitionToken == token, openedBook?.id == book.bookId else { return }
-            macHideLibraryToolbar = true
-            macMountReader = true
-            if macReaderReady {
-                revealMacReaderIfReady(token: token)
-            } else {
-                // Safety fallback so curtain always lifts even for slow books
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.70) {
+            withAnimation(.timingCurve(0.25, 0.85, 0.25, 1.0, duration: 0.34)) {
+                macHeroProgress = 1
+            }
+            // Phase 2: Hide library toolbar & mount ReaderView invisibly behind the full-window opaque curtain
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                guard macTransitionToken == token, openedBook?.id == book.bookId else { return }
+                macHideLibraryToolbar = true
+                macMountReader = true
+                if macReaderReady {
                     revealMacReaderIfReady(token: token)
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.70) {
+                        revealMacReaderIfReady(token: token)
+                    }
                 }
             }
         }
@@ -300,17 +294,17 @@ struct ReaderRootView: View {
             macMountReader = false
             macReaderReady = false
             macHideLibraryToolbar = false
-            // Allow 1 layout cycle for toolbar + shelf to settle so live cover frame is pixel-exact
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            // Allow layout to settle so live .global cover frame is pixel-exact
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
                 guard macTransitionToken == token else { return }
                 if let liveOrigin = coverFrameRegistry.frames[wrap.book.bookId] {
                     macHeroOrigin = liveOrigin
                 }
-                // Phase 2: Smooth pure-GPU shrink back to exact bookshelf cover slot (0.30s)
-                withAnimation(.timingCurve(0.28, 0.72, 0.0, 1.0, duration: 0.30)) {
+                // Phase 2: Smoothly shrink back to exact bookshelf cover slot (0.32s)
+                withAnimation(.timingCurve(0.25, 0.85, 0.25, 1.0, duration: 0.32)) {
                     macHeroProgress = 0
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.31) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.33) {
                     guard macTransitionToken == token else { return }
                     openedBook = nil
                     macHeroOrigin = nil
@@ -353,6 +347,46 @@ struct ReaderRootView: View {
     }
     #endif
 }
+
+#if os(macOS)
+private struct MacHeroCurtainView: View, Animatable {
+    let book: BookSummaryDto
+    let paperBg: Color
+    let origin: CGRect
+    let target: CGRect
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let p = min(1, max(0, progress))
+        let x = origin.minX + (target.minX - origin.minX) * p
+        let y = origin.minY + (target.minY - origin.minY) * p
+        let w = max(1, origin.width + (target.width - origin.width) * p)
+        let h = max(1, origin.height + (target.height - origin.height) * p)
+        let corner = 10 * (1 - p)
+        let t = 1 - min(1, max(0, (p - 0.08) / 0.72))
+        let coverOpacity = t * t * (3 - 2 * t)
+
+        ZStack {
+            paperBg
+            if coverOpacity > 0.005 {
+                BookCoverHeroSurface(book: book)
+                    .scaledToFill()
+                    .frame(width: w, height: h)
+                    .clipped()
+                    .opacity(coverOpacity)
+            }
+        }
+        .frame(width: w, height: h)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .offset(x: x, y: y)
+    }
+}
+#endif
 
 #if os(iOS)
 private extension View {

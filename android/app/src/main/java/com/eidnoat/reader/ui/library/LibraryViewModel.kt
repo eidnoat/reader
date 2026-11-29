@@ -454,6 +454,13 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         deleteCloudFile: Boolean,
     ) {
         val appContext = context.applicationContext
+        // Dismiss the delete dialog immediately upon confirmation instead of waiting on disk/network I/O.
+        _uiState.update {
+            it.copy(
+                deletingBook = null,
+                previewBook = if (it.previewBook?.bookId == book.bookId) null else it.previewBook,
+            )
+        }
         if (TtsPlayer.state.value.bookId == book.bookId) {
             TtsPlayer.stop(appContext)
         }
@@ -465,9 +472,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             }
             result
                 .onSuccess {
+                    refreshLibrary()
                     val msg = if (deleteCloudFile) {
-                        val cloudRes = runCatching {
-                            WebDavActions.deleteRemoteBook(appContext, book.bookId)
+                        val cloudRes = withContext(Dispatchers.IO) {
+                            runCatching {
+                                WebDavActions.deleteRemoteBook(appContext, book.bookId)
+                            }
                         }
                         if (cloudRes.isSuccess) {
                             str(R.string.library_removed_with_cloud_fmt, book.title)
@@ -484,7 +494,6 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                             snackbarMessage = msg,
                         )
                     }
-                    refreshLibrary()
                 }
                 .onFailure { err ->
                     _uiState.update {
