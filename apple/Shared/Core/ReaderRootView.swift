@@ -27,9 +27,12 @@ struct ReaderRootView: View {
     @State private var coverFrames: [String: CGRect] = [:]
     @State private var macHeroOrigin: CGRect? = nil
     @State private var macHeroProgress: CGFloat = 0
-    @State private var macReaderAlpha: CGFloat = 0
+    @State private var macCurtainAlpha: CGFloat = 1
     @State private var macMountReader: Bool = false
+    @State private var macReaderReady: Bool = false
     @State private var macTransitioning: Bool = false
+    @State private var macTransitionToken: UUID = UUID()
+    @State private var macPaperBg: Color = Color(hex: "#F6EFE1")
     #endif
     @Binding var showFileImporter: Bool
     var pendingOpenUrl: URL? = nil
@@ -80,7 +83,7 @@ struct ReaderRootView: View {
                 if let wrap = openedBook {
                     let libVm = libraryVM
                     let p = min(1, max(0, macHeroProgress))
-                    let contentAlpha = min(1, max(0, macReaderAlpha))
+                    let topCurtainAlpha = min(1, max(0, macCurtainAlpha))
                     let fullW = max(1, rootGeo.size.width)
                     let fullH = max(1, rootGeo.size.height)
                     let origin = macHeroOrigin ?? CGRect(
@@ -90,13 +93,14 @@ struct ReaderRootView: View {
                         height: max(200, fullH * 0.45)
                     )
 
-                    if contentAlpha < 0.999 {
+                    if !macMountReader && p > 0.005 {
                         Color.black.opacity(0.24 * p)
                             .ignoresSafeArea()
                     }
 
-                    // Constant full-window ReaderView (never resized per animation frame)
+                    // Constant full-window ReaderView ALWAYS at solid opacity 1.0 (zero bleed-through or layer glitch)
                     if macMountReader {
+                        let token = macTransitionToken
                         ReaderView(
                             initialBook: wrap.book,
                             systemColorScheme: colorScheme,
@@ -107,28 +111,31 @@ struct ReaderRootView: View {
                                 if openedBook == nil {
                                     libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
                                 }
+                            },
+                            onContentReady: {
+                                onMacReaderContentReady(token: token)
                             }
                         )
-                        .opacity(contentAlpha)
                         .zIndex(9)
                     }
 
-                    // Pure GPU scale+offset Hero Cover & Paper Curtain
-                    let curtainAlpha = max(0, 1 - contentAlpha)
-                    if curtainAlpha > 0.005 {
+                    // Pure GPU scale+offset Hero Cover & Reading Paper Curtain
+                    if topCurtainAlpha > 0.005 {
                         let startSX = min(1, max(0.05, origin.width / fullW))
                         let startSY = min(1, max(0.05, origin.height / fullH))
                         let sx = startSX + (1 - startSX) * p
                         let sy = startSY + (1 - startSY) * p
                         let tx = origin.minX * (1 - p)
                         let ty = origin.minY * (1 - p)
-                        let corner = 10 * (1 - p)
+                        let visualScale = max(0.15, min(sx, sy))
+                        let corner = min(64, (10 / visualScale) * (1 - p))
+                        let t = 1 - min(1, max(0, (p - 0.12) / 0.82))
+                        let coverFade = t * t * (3 - 2 * t)
 
                         ZStack {
-                            AppTheme.background(colorScheme)
-                            let coverFade = min(1, max(0, 1 - p * 1.6))
-                            if coverFade > 0.01 {
-                                BookCoverView(book: wrap.book)
+                            macPaperBg
+                            if coverFade > 0.005 {
+                                BookCoverHeroSurface(book: wrap.book)
                                     .opacity(coverFade)
                             }
                         }
@@ -137,7 +144,7 @@ struct ReaderRootView: View {
                         .shadow(color: Color.black.opacity(0.24 * (1 - p)), radius: 16 * (1 - p), y: 6 * (1 - p))
                         .scaleEffect(x: sx, y: sy, anchor: .topLeading)
                         .offset(x: tx, y: ty)
-                        .opacity(curtainAlpha)
+                        .opacity(topCurtainAlpha)
                         .allowsHitTesting(false)
                         .zIndex(10)
                     }
@@ -160,9 +167,11 @@ struct ReaderRootView: View {
             if let newUrl {
                 openedBook = nil
                 #if os(macOS)
+                macTransitionToken = UUID()
                 macMountReader = false
+                macReaderReady = false
                 macHeroProgress = 0
-                macReaderAlpha = 0
+                macCurtainAlpha = 1
                 macTransitioning = false
                 macHeroOrigin = nil
                 #endif
@@ -174,50 +183,94 @@ struct ReaderRootView: View {
     }
 
     #if os(macOS)
+    private func resolveMacPaperBg(bookId: String) -> Color {
+        if let engine = try? ReaderEngineHolder.shared.engine(),
+           let json = try? engine.getViewSettingsJson(isTablet: ReaderEngineHolder.isTabletLike, bookId: bookId) {
+            let settings = ViewSettingsState.fromJson(json)
+            let palette = resolveReaderPalette(settings, isSystemDark: colorScheme == .dark)
+            return Color(hex: palette.bgHex)
+        }
+        return AppTheme.background(colorScheme)
+    }
+
+    private func revealMacReaderIfReady(token: UUID) {
+        guard macTransitionToken == token, macMountReader, macCurtainAlpha > 0.005 else { return }
+        // Allow initChapter + requestAnimationFrame reveal + WKWebView/PDF surface commit before dissolving curtain
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+            guard macTransitionToken == token, macMountReader, macCurtainAlpha > 0.005 else { return }
+            withAnimation(.easeInOut(duration: 0.20)) {
+                macCurtainAlpha = 0
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.21) {
+                guard macTransitionToken == token else { return }
+                macTransitioning = false
+            }
+        }
+    }
+
+    private func onMacReaderContentReady(token: UUID) {
+        guard macTransitionToken == token else { return }
+        macReaderReady = true
+        revealMacReaderIfReady(token: token)
+    }
+
     private func openBookMac(_ book: BookSummaryDto) {
         guard !macTransitioning, openedBook == nil else { return }
+        let token = UUID()
+        macTransitionToken = token
         macTransitioning = true
         macHeroOrigin = coverFrames[book.bookId]
+        macPaperBg = resolveMacPaperBg(bookId: book.bookId)
         macMountReader = false
+        macReaderReady = false
         macHeroProgress = 0
-        macReaderAlpha = 0
+        macCurtainAlpha = 1
         openedBook = IdentifiableOpenBook(book: book)
 
-        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.27)) {
+        // Phase 1: Calm, fluid pure-GPU cover expansion (0.42s)
+        withAnimation(.timingCurve(0.32, 0.72, 0.0, 1.0, duration: 0.42)) {
             macHeroProgress = 1
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.27) {
-            guard openedBook?.id == book.bookId else { return }
+        // Phase 2: Mount full-window ReaderView behind opaque paper curtain, wait for first paint (max 0.75s)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
+            guard macTransitionToken == token, openedBook?.id == book.bookId else { return }
             macMountReader = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                guard openedBook?.id == book.bookId else { return }
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    macReaderAlpha = 1
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
-                    macTransitioning = false
+            if macReaderReady {
+                revealMacReaderIfReady(token: token)
+            } else {
+                // Safety fallback so curtain always lifts even for slow books
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
+                    revealMacReaderIfReady(token: token)
                 }
             }
         }
     }
 
     private func closeBookMac(libVm: LibraryViewModel) {
-        guard !macTransitioning, openedBook != nil else { return }
+        guard !macTransitioning, let wrap = openedBook else { return }
+        let token = UUID()
+        macTransitionToken = token
         macTransitioning = true
+        macPaperBg = resolveMacPaperBg(bookId: wrap.book.bookId)
         macHeroProgress = 1
-        withAnimation(.easeInOut(duration: 0.10)) {
-            macReaderAlpha = 0
+        // Phase 1: Dissolve opaque paper curtain over ReaderView (zero opacity dip), then unmount WebView
+        withAnimation(.easeInOut(duration: 0.15)) {
+            macCurtainAlpha = 1
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            guard macTransitionToken == token else { return }
             macMountReader = false
-            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.25)) {
+            macReaderReady = false
+            // Phase 2: Calm, fluid pure-GPU shrink back to exact original bookshelf cover slot (0.38s)
+            withAnimation(.timingCurve(0.32, 0.72, 0.0, 1.0, duration: 0.38)) {
                 macHeroProgress = 0
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.39) {
+                guard macTransitionToken == token else { return }
                 openedBook = nil
                 macHeroOrigin = nil
                 macTransitioning = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                     libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
                 }
             }

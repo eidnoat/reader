@@ -127,6 +127,7 @@ fun ReaderScreen(
     layoutClass: DeviceLayoutClass,
     onRegisterVolumeKeyHandler: ((KeyEvent) -> Boolean) -> Unit,
     onBack: () -> Unit,
+    onContentReady: () -> Unit = {},
     viewModel: ReaderViewModel = viewModel(key = "${book.bookId}:${book.createdAt}"),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -247,6 +248,24 @@ fun ReaderScreen(
             null
         }
         viewModel.openBook(book, layoutClass.isTabletLike(), activeTtsSection = activeTtsSec)
+    }
+
+    var didNotifyContentReady by remember(book.bookId, book.createdAt) { mutableStateOf(false) }
+    val latestOnContentReady by rememberUpdatedState(onContentReady)
+    LaunchedEffect(
+        state.isLoading,
+        state.book?.bookId,
+        state.errorMessage,
+        isPdf,
+        webController.bridgeReadyTick,
+    ) {
+        if (didNotifyContentReady) return@LaunchedEffect
+        val ready = state.errorMessage != null ||
+            (!state.isLoading && state.book != null && (isPdf || webController.bridgeReadyTick > 0))
+        if (ready) {
+            didNotifyContentReady = true
+            latestOnContentReady()
+        }
     }
 
     LaunchedEffect(

@@ -11,6 +11,9 @@ struct ReaderView: View {
     let systemColorScheme: ColorScheme
     var onBack: () -> Void
     var onLibraryRefreshNeeded: @MainActor @Sendable () -> Void = {}
+    var onContentReady: () -> Void = {}
+
+    private let initialSettings: ViewSettingsState?
 
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var vm = ReaderViewModel()
@@ -22,18 +25,44 @@ struct ReaderView: View {
     @State private var showExportShare = false
     @State private var isWideViewport: Bool = ReaderEngineHolder.isTabletLike
     @State private var overlappingSelectionNotes: [BookNoteDto] = []
+    @State private var didNotifyContentReady = false
+    @State private var showDelayedSpinner = false
     #if os(macOS)
     @State private var keyMonitor: Any? = nil
     @State private var hoverLeftEdge = false
     @State private var hoverRightEdge = false
     #endif
 
+    init(
+        initialBook: BookSummaryDto,
+        systemColorScheme: ColorScheme,
+        onBack: @escaping () -> Void,
+        onLibraryRefreshNeeded: @escaping @MainActor @Sendable () -> Void = {},
+        onContentReady: @escaping () -> Void = {}
+    ) {
+        self.initialBook = initialBook
+        self.systemColorScheme = systemColorScheme
+        self.onBack = onBack
+        self.onLibraryRefreshNeeded = onLibraryRefreshNeeded
+        self.onContentReady = onContentReady
+        if let engine = try? ReaderEngineHolder.shared.engine(),
+           let json = try? engine.getViewSettingsJson(isTablet: ReaderEngineHolder.isTabletLike, bookId: initialBook.bookId) {
+            self.initialSettings = ViewSettingsState.fromJson(json)
+        } else {
+            self.initialSettings = nil
+        }
+    }
+
     private var isPdf: Bool {
         (vm.book?.format ?? initialBook.format).caseInsensitiveCompare("PDF") == .orderedSame
     }
 
+    private var effectiveSettings: ViewSettingsState {
+        (vm.isLoading ? initialSettings : nil) ?? vm.settings
+    }
+
     private var palette: ResolvedPalette {
-        resolveReaderPalette(vm.settings, isSystemDark: systemColorScheme == .dark)
+        resolveReaderPalette(effectiveSettings, isSystemDark: systemColorScheme == .dark)
     }
 
     private var tocRefs: [TocRef] {
@@ -80,8 +109,10 @@ struct ReaderView: View {
                 bgColor.ignoresSafeArea()
 
                 if vm.isLoading {
-                    ProgressView()
-                        .tint(fgColor)
+                    if showDelayedSpinner {
+                        ProgressView()
+                            .tint(fgColor)
+                    }
                 } else if let err = vm.errorMessage {
                     VStack(spacing: 12) {
                         Text(err)
@@ -467,15 +498,20 @@ struct ReaderView: View {
             .onChange(of: pdfTwoPage) { val in vm.isPdfTwoPageSpread = val }
             #endif
         }
-        .preferredColorScheme(vm.settings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
+        .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
         .onAppear {
             let liveTts = tts.state
             let activeSec = (liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil
             if activeSec != nil { tts.setAutoFollow(true) }
             vm.isTtsPanelPresented = showTts
             vm.openBook(initialBook, isTablet: ReaderEngineHolder.isTabletLike, activeTtsSection: activeSec)
+            showDelayedSpinner = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                if vm.isLoading { showDelayedSpinner = true }
+            }
+            checkContentReady()
             #if os(iOS)
-            UIApplication.shared.isIdleTimerDisabled = vm.settings.keepScreenOn
+            UIApplication.shared.isIdleTimerDisabled = effectiveSettings.keepScreenOn
             #elseif os(macOS)
             hoverLeftEdge = false
             hoverRightEdge = false
@@ -511,6 +547,16 @@ struct ReaderView: View {
         }
         .onChange(of: webController.bridgeReadyTick) { _ in
             syncWebTtsHighlight(tts.state)
+            checkContentReady()
+        }
+        .onChange(of: vm.isLoading) { _ in
+            checkContentReady()
+        }
+        .onChange(of: vm.book?.bookId) { _ in
+            checkContentReady()
+        }
+        .onChange(of: vm.errorMessage) { _ in
+            checkContentReady()
         }
         .onChange(of: vm.hasTextSelection) { _ in
             refreshOverlappingSelectionNotes()
@@ -749,6 +795,16 @@ struct ReaderView: View {
         let activeBookId = vm.book?.bookId ?? initialBook.bookId
         if tts.state.active && tts.state.bookId == activeBookId && tts.state.autoFollow {
             tts.setAutoFollow(false)
+        }
+    }
+
+    private func checkContentReady() {
+        guard !didNotifyContentReady else { return }
+        let ready = vm.errorMessage != nil ||
+            (!vm.isLoading && vm.book != nil && (isPdf || webController.bridgeReadyTick > 0))
+        if ready {
+            didNotifyContentReady = true
+            onContentReady()
         }
     }
 

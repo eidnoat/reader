@@ -1,4 +1,87 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+private let coverAspectRatio: CGFloat = 0.68
+
+final class BookCoverImageCache: @unchecked Sendable {
+    static let shared = BookCoverImageCache()
+
+    #if canImport(UIKit)
+    private let cache = NSCache<NSString, UIImage>()
+    #elseif canImport(AppKit)
+    private let cache = NSCache<NSString, NSImage>()
+    #endif
+
+    private init() {
+        cache.countLimit = 48
+    }
+
+    func cachedImage(forPath path: String?) -> Image? {
+        guard let path, !path.isEmpty else { return nil }
+        #if canImport(UIKit)
+        if let ui = cache.object(forKey: path as NSString) {
+            return Image(uiImage: ui)
+        }
+        return nil
+        #elseif canImport(AppKit)
+        if let ns = cache.object(forKey: path as NSString) {
+            return Image(nsImage: ns)
+        }
+        return nil
+        #else
+        return nil
+        #endif
+    }
+
+    func loadAndCache(path: String) -> Image? {
+        if let hit = cachedImage(forPath: path) {
+            return hit
+        }
+        guard FileManager.default.fileExists(atPath: path),
+              let data = try? Data(contentsOf: URL(fileURLWithPath: path))
+        else { return nil }
+
+        #if canImport(UIKit)
+        guard let ui = UIImage(data: data) else { return nil }
+        cache.setObject(ui, forKey: path as NSString)
+        return Image(uiImage: ui)
+        #elseif canImport(AppKit)
+        guard let raw = NSImage(data: data) else { return nil }
+        let stored = cropMacCoverToShelfAspect(raw)
+        cache.setObject(stored, forKey: path as NSString)
+        return Image(nsImage: stored)
+        #else
+        return nil
+        #endif
+    }
+
+    #if canImport(AppKit)
+    private func cropMacCoverToShelfAspect(_ image: NSImage) -> NSImage {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return image
+        }
+        let bw = CGFloat(cg.width)
+        let bh = CGFloat(cg.height)
+        guard bw > 0, bh > 0 else { return image }
+        let srcRatio = bw / bh
+        guard abs(srcRatio - coverAspectRatio) > 0.015 else { return image }
+        let cropRect: CGRect
+        if srcRatio > coverAspectRatio {
+            let targetW = max(1, (bh * coverAspectRatio).rounded())
+            cropRect = CGRect(x: ((bw - targetW) / 2).rounded(), y: 0, width: min(targetW, bw), height: bh)
+        } else {
+            let targetH = max(1, (bw / coverAspectRatio).rounded())
+            cropRect = CGRect(x: 0, y: ((bh - targetH) / 2).rounded(), width: bw, height: min(targetH, bh))
+        }
+        guard let cropped = cg.cropping(to: cropRect) else { return image }
+        return NSImage(cgImage: cropped, size: NSSize(width: cropped.width, height: cropped.height))
+    }
+    #endif
+}
 
 private struct CoverPalette {
     let top: Color
@@ -25,38 +108,51 @@ private func coverPaletteIndex(bookId: String, count: Int) -> Int {
     return Int(hash % UInt64(count))
 }
 
+private struct FallbackCoverArtView: View {
+    let book: BookSummaryDto
+
+    var body: some View {
+        let palette = fallbackCoverPalettes[coverPaletteIndex(bookId: book.bookId, count: fallbackCoverPalettes.count)]
+        ZStack(alignment: .bottomLeading) {
+            LinearGradient(
+                colors: [palette.top, palette.bottom],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(alignment: .leading, spacing: 3) {
+                Text(book.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(3)
+                Text(book.author)
+                    .font(.system(size: 11))
+                    .foregroundColor(palette.accent)
+                    .lineLimit(1)
+            }
+            .padding(10)
+        }
+    }
+}
+
 struct BookCoverView: View {
     let book: BookSummaryDto
     @State private var loadedImage: Image?
 
+    init(book: BookSummaryDto) {
+        self.book = book
+        self._loadedImage = State(initialValue: BookCoverImageCache.shared.cachedImage(forPath: book.coverPath))
+    }
+
     var body: some View {
         Color.clear
-            .aspectRatio(0.68, contentMode: .fit)
+            .aspectRatio(coverAspectRatio, contentMode: .fit)
             .overlay {
                 if let loadedImage {
                     loadedImage
                         .resizable()
                         .scaledToFill()
                 } else {
-                    let palette = fallbackCoverPalettes[coverPaletteIndex(bookId: book.bookId, count: fallbackCoverPalettes.count)]
-                    ZStack(alignment: .bottomLeading) {
-                        LinearGradient(
-                            colors: [palette.top, palette.bottom],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(book.title)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(.white)
-                                .lineLimit(3)
-                            Text(book.author)
-                                .font(.system(size: 11))
-                                .foregroundColor(palette.accent)
-                                .lineLimit(1)
-                        }
-                        .padding(10)
-                    }
+                    FallbackCoverArtView(book: book)
                 }
             }
             .overlay(alignment: .top) {
@@ -84,13 +180,41 @@ struct BookCoverView: View {
             loadedImage = nil
             return
         }
+        if let hit = BookCoverImageCache.shared.cachedImage(forPath: path) {
+            loadedImage = hit
+            return
+        }
         let img: Image? = await Task.detached(priority: .utility) {
-            guard FileManager.default.fileExists(atPath: path),
-                  let data = try? Data(contentsOf: URL(fileURLWithPath: path))
-            else { return nil }
-            return decodePlatformImage(data: data)
+            BookCoverImageCache.shared.loadAndCache(path: path)
         }.value
         loadedImage = img
+    }
+}
+
+/// Full-bleed cover surface used during the macOS hero transition.
+/// Omits `.aspectRatio(...)` and badges, and reads synchronously from `BookCoverImageCache`
+/// so frame 0 aligns pixel-for-pixel with the shelf cover with zero sidebars or async flicker.
+struct BookCoverHeroSurface: View {
+    let book: BookSummaryDto
+    private let coverImage: Image?
+
+    init(book: BookSummaryDto) {
+        self.book = book
+        if let path = book.coverPath, !path.isEmpty {
+            self.coverImage = BookCoverImageCache.shared.cachedImage(forPath: path)
+                ?? BookCoverImageCache.shared.loadAndCache(path: path)
+        } else {
+            self.coverImage = nil
+        }
+    }
+
+    var body: some View {
+        if let coverImage {
+            coverImage
+                .resizable()
+        } else {
+            FallbackCoverArtView(book: book)
+        }
     }
 }
 
