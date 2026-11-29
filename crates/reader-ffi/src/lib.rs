@@ -80,7 +80,10 @@ impl From<Book> for BookSummaryDto {
             group_name: b.group_name,
             progress_fraction: b.progress_fraction,
             cover_path: b.cover_path,
-            has_local_file: b.local_path.is_some(),
+            has_local_file: b
+                .local_path
+                .as_deref()
+                .is_some_and(|p| std::path::Path::new(p).exists()),
             has_file_on_remote: b.has_file_on_remote,
             created_at: b.created_at,
             updated_at: b.updated_at,

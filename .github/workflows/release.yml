@@ -257,10 +257,9 @@ jobs:
   build-apple:
     name: Build Apple Packages (macOS & iOS)
     needs: prepare
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     env:
-      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
       APP_VERSION: ${{ needs.prepare.outputs.version }}
       BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
     steps:
@@ -309,7 +308,7 @@ jobs:
           path: |
             apple/Frameworks/ReaderFFI.xcframework
             apple/Generated
-          key: apple-rust-ffi-v1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/*.rs', 'crates/**/Cargo.toml', 'crates/reader-ffi/uniffi.toml', 'scripts/build-apple-rust.sh') }}
+          key: apple-rust-ffi-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/*.rs', 'crates/**/Cargo.toml', 'crates/reader-ffi/uniffi.toml', 'scripts/build-apple-rust.sh') }}
 
       - name: Build Rust FFI XCFramework & UniFFI Swift bindings
         if: steps.rust_ffi_cache.outputs.cache-hit != 'true'
@@ -322,7 +321,7 @@ jobs:
           path: |
             apple/Frameworks/ReaderFFI.xcframework
             apple/Generated
-          key: apple-rust-ffi-v1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/*.rs', 'crates/**/Cargo.toml', 'crates/reader-ffi/uniffi.toml', 'scripts/build-apple-rust.sh') }}
+          key: apple-rust-ffi-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/*.rs', 'crates/**/Cargo.toml', 'crates/reader-ffi/uniffi.toml', 'scripts/build-apple-rust.sh') }}
 
       - name: Generate Xcode project via XcodeGen
         run: |

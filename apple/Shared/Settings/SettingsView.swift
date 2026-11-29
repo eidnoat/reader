@@ -20,7 +20,6 @@ struct SettingsRowIcon: View {
 struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var langManager = AppLanguageManager.shared
-    var onBack: () -> Void
     var onLibraryChanged: () -> Void
 
     @State private var ttsStats: TtsCacheStatsDto? = nil
@@ -161,25 +160,6 @@ struct SettingsView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
-        .toolbar {
-            #if os(macOS)
-            ToolbarItem(placement: .navigation) {
-                Button(action: onBack) {
-                    Label(L10n.string("action_back"), systemImage: "chevron.left")
-                }
-            }
-            #else
-            ToolbarItem(placement: .topBarLeading) {
-                Button(action: onBack) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                            .font(.body.weight(.semibold))
-                        Text(L10n.string("action_back"))
-                    }
-                }
-            }
-            #endif
-        }
         .task { await reload() }
     }
 

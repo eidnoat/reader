@@ -19,6 +19,7 @@ private var supportedImportTypes: [UTType] {
 struct LibraryView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var vm: LibraryViewModel
+    var bookZoomNamespace: Namespace.ID
     var onOpenBook: (BookSummaryDto) -> Void
     var onOpenSettings: () -> Void
     @Binding var showFileImporter: Bool
@@ -42,42 +43,45 @@ struct LibraryView: View {
 
     var body: some View {
         #if os(iOS)
-        NavigationStack {
-            libraryContent
-                .navigationTitle(L10n.string("nav_library"))
-                .navigationBarTitleDisplayMode(ReaderEngineHolder.isTabletLike ? .inline : .large)
-                .searchable(
-                    text: Binding(
-                        get: { vm.searchQuery },
-                        set: { vm.onSearchQueryChanged($0) }
-                    ),
-                    placement: .navigationBarDrawer(displayMode: .automatic),
-                    prompt: L10n.string("library_search_placeholder")
-                )
-                .toolbar {
-                    if ReaderEngineHolder.isTabletLike {
-                        ToolbarItemGroup(placement: .topBarTrailing) {
-                            groupFilterMenu
-                            sortMenu
-                            Button {
-                                showFileImporter = true
-                            } label: {
-                                Image(systemName: "plus")
-                            }
-                            .accessibilityLabel(L10n.string("library_add_books"))
+        libraryContent
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(
+                text: Binding(
+                    get: { vm.searchQuery },
+                    set: { vm.onSearchQueryChanged($0) }
+                ),
+                placement: .navigationBarDrawer(displayMode: .automatic),
+                prompt: L10n.string("library_search_placeholder")
+            )
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Text(L10n.string("nav_library"))
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(.primary)
+                }
+                if ReaderEngineHolder.isTabletLike {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        groupFilterMenu
+                        sortMenu
+                        Button {
+                            showFileImporter = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel(L10n.string("library_add_books"))
 
-                            Button(action: onOpenSettings) {
-                                Image(systemName: "gearshape")
-                            }
-                            .accessibilityLabel(L10n.string("nav_settings"))
+                        Button(action: onOpenSettings) {
+                            Image(systemName: "gearshape")
                         }
-                    } else {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            compactOverflowMenu
-                        }
+                        .accessibilityLabel(L10n.string("nav_settings"))
+                    }
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        compactOverflowMenu
                     }
                 }
-        }
+            }
         #else
         libraryContent
         #endif
@@ -145,11 +149,15 @@ struct LibraryView: View {
                 Label(L10n.string("nav_settings"), systemImage: "gearshape")
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 32, height: 32)
-                .background(Circle().fill(Color(uiColor: .secondarySystemFill)))
+            if #available(iOS 26.0, *) {
+                Image(systemName: "ellipsis")
+            } else {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(Color(uiColor: .secondarySystemFill)))
+            }
         }
         .accessibilityLabel(L10n.string("library_more_actions"))
     }
@@ -186,6 +194,7 @@ struct LibraryView: View {
                                 ForEach(vm.books, id: \.bookId) { book in
                                     BookGridCell(
                                         book: book,
+                                        bookZoomNamespace: bookZoomNamespace,
                                         onOpen: { vm.openOrDownloadBook(book, onReady: onOpenBook) },
                                         onDetails: { vm.openPreview(book) },
                                         onEdit: { vm.editingBook = book },
@@ -564,6 +573,7 @@ private struct IdentifiableBook: Identifiable {
 private struct BookGridCell: View {
     @Environment(\.colorScheme) private var colorScheme
     let book: BookSummaryDto
+    var bookZoomNamespace: Namespace.ID
     var onOpen: () -> Void
     var onDetails: () -> Void
     var onEdit: () -> Void
@@ -571,7 +581,7 @@ private struct BookGridCell: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            BookCoverView(book: book)
+            coverView
                 .shadow(
                     color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.14),
                     radius: 7,
@@ -617,6 +627,20 @@ private struct BookGridCell: View {
             .padding(.horizontal, 2)
         }
         .contextMenu { menuItems }
+    }
+
+    @ViewBuilder
+    private var coverView: some View {
+        #if os(iOS)
+        if #available(iOS 18.0, *) {
+            BookCoverView(book: book)
+                .matchedTransitionSource(id: book.bookId, in: bookZoomNamespace)
+        } else {
+            BookCoverView(book: book)
+        }
+        #else
+        BookCoverView(book: book)
+        #endif
     }
 
     private var bookMenu: some View {

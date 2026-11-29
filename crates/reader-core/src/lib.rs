@@ -123,6 +123,7 @@ impl AppCore {
 
         let db_path = data_dir.join("reader.db");
         let storage = Arc::new(Storage::open(&db_path)?);
+        Self::relocate_sandbox_paths(&storage, &data_dir);
 
         Ok(Self {
             data_dir,
@@ -131,6 +132,79 @@ impl AppCore {
             sync_mutex: std::sync::Mutex::new(()),
             download_progress: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
+    }
+
+    /// Re-bases stored book/cover/asset absolute paths onto the current `data_dir` when the app's
+    /// sandbox container path changes across reinstalls (notably on iOS where every reinstall
+    /// generates a new container UUID).
+    fn relocate_sandbox_paths(storage: &Storage, data_dir: &Path) {
+        let books_dir = data_dir.join("books");
+        let covers_dir = data_dir.join("covers");
+        if let Ok(books) = storage.list_books(&LibraryQuery {
+            include_deleted: true,
+            ..Default::default()
+        }) {
+            for mut book in books {
+                let mut changed = false;
+                if let Some(ref raw_local) = book.local_path {
+                    if !Path::new(raw_local).exists() {
+                        let candidate = Path::new(raw_local)
+                            .file_name()
+                            .map(|name| books_dir.join(name))
+                            .filter(|p| p.exists())
+                            .or_else(|| {
+                                let ext = match book.format {
+                                    BookFormat::Epub => "epub",
+                                    BookFormat::Pdf => "pdf",
+                                    BookFormat::Txt => "txt",
+                                };
+                                let fallback = books_dir.join(format!("{}.{ext}", book.book_id));
+                                fallback.exists().then_some(fallback)
+                            });
+                        if let Some(relocated) = candidate {
+                            book.local_path = Some(relocated.to_string_lossy().into_owned());
+                            changed = true;
+                        }
+                    }
+                }
+                if let Some(ref raw_cover) = book.cover_path {
+                    if !Path::new(raw_cover).exists() {
+                        let candidate = Path::new(raw_cover)
+                            .file_name()
+                            .map(|name| covers_dir.join(name))
+                            .filter(|p| p.exists())
+                            .or_else(|| {
+                                let fallback = covers_dir.join(format!("{}.jpg", book.book_id));
+                                fallback.exists().then_some(fallback)
+                            });
+                        if let Some(relocated) = candidate {
+                            book.cover_path = Some(relocated.to_string_lossy().into_owned());
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    let _ = storage.upsert_book(&book);
+                }
+            }
+        }
+
+        for (kind, sub) in [(AssetKind::Font, "fonts"), (AssetKind::Texture, "textures")] {
+            let dir = data_dir.join(sub);
+            if let Ok(assets) = storage.list_custom_assets(kind) {
+                for mut asset in assets {
+                    if !Path::new(&asset.file_path).exists() {
+                        if let Some(name) = Path::new(&asset.file_path).file_name() {
+                            let candidate = dir.join(name);
+                            if candidate.exists() {
+                                asset.file_path = candidate.to_string_lossy().into_owned();
+                                let _ = storage.upsert_custom_asset(&asset);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pub fn health_check(&self) -> ReaderResult<CoreHealth> {
