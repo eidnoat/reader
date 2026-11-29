@@ -1,0 +1,524 @@
+name: Build & Test
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+      - "fix/**"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      abis:
+        description: "Space-separated Android ABIs to build"
+        required: false
+        default: "arm64-v8a"
+      build_debug:
+        description: "Also build debug APK when fixed signing secrets are present"
+        required: false
+        type: boolean
+        default: false
+      force_rust_rebuild:
+        description: "Force Rust FFI rebuild even on exact cache hit"
+        required: false
+        type: boolean
+        default: false
+      run_apple:
+        description: "Run macOS & iOS build and test job"
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: build-and-test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "4"
+
+jobs:
+  rust-check:
+    name: Rust Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: rust-check-v1
+
+      - name: Verify Rust formatting, Clippy lints, and workspace tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+  android:
+    name: Android Build & Test
+    needs: rust-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ANDROID_ABIS: ${{ inputs.abis || 'arm64-v8a' }}
+      BUILD_DEBUG: ${{ inputs.build_debug || 'false' }}
+      FORCE_RUST_REBUILD: ${{ inputs.force_rust_rebuild || 'false' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Configure Android Rust targets & compute cache keys
+        id: env_setup
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+
+          INSTALLED_TARGETS="$(rustup target list --installed || true)"
+          for abi in $ANDROID_ABIS; do
+            case "$abi" in
+              arm64-v8a) TARGET="aarch64-linux-android" ;;
+              armeabi-v7a) TARGET="armv7-linux-androideabi" ;;
+              x86_64) TARGET="x86_64-linux-android" ;;
+              *)
+                echo "Unsupported ABI: $abi" >&2
+                exit 2
+                ;;
+            esac
+            if ! printf '%s\n' "$INSTALLED_TARGETS" | grep -qx "$TARGET"; then
+              rustup target add "$TARGET"
+              INSTALLED_TARGETS="${INSTALLED_TARGETS}"$'\n'"${TARGET}"
+            fi
+          done
+
+          RUSTC_VER="$(rustc -vV | sha256sum | cut -c1-12)"
+          ABIS_KEY="$(printf '%s' "$ANDROID_ABIS" | tr ' ' '_')"
+          RUST_HASH="$(git ls-files -z Cargo.toml Cargo.lock rust-toolchain.toml crates scripts/build-android-rust.sh | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)"
+
+          {
+            echo "rustc_ver=$RUSTC_VER"
+            echo "abis_key=$ABIS_KEY"
+            echo "rust_hash=$RUST_HASH"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: android-ci-${{ steps.env_setup.outputs.abis_key }}
+
+      - name: Setup Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Setup Android SDK & NDK r27d
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-$HOME/.android-sdk}"
+          NDK_DIR="$SDK_ROOT/ndk/27.3.13750724"
+
+          if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            TMP_ZIP="$(mktemp /tmp/cmdline-tools-XXXX.zip)"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+            unzip -q "$TMP_ZIP" -d "$SDK_ROOT/cmdline-tools"
+            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            rm -f "$TMP_ZIP"
+          fi
+
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          PACKAGES=()
+          [ -d "$SDK_ROOT/platforms/android-35" ] || PACKAGES+=("platforms;android-35")
+          [ -d "$SDK_ROOT/build-tools/35.0.0" ] || PACKAGES+=("build-tools;35.0.0")
+          [ -d "$NDK_DIR/toolchains/llvm/prebuilt" ] || PACKAGES+=("ndk;27.3.13750724")
+
+          if [ "${#PACKAGES[@]}" -gt 0 ]; then
+            echo "Installing Android SDK packages: ${PACKAGES[*]}"
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "${PACKAGES[@]}"
+          fi
+
+          {
+            echo "ANDROID_HOME=$SDK_ROOT"
+            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+            echo "ANDROID_NDK_HOME=$NDK_DIR"
+          } >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
+
+          java -version
+          cargo ndk --version
+
+      - name: Cache PDFium Android shared libraries
+        uses: actions/cache@v4
+        with:
+          path: .cache/pdfium-android
+          key: android-pdfium-${{ steps.env_setup.outputs.abis_key }}-${{ hashFiles('scripts/fetch-pdfium-android.sh') }}
+          restore-keys: |
+            android-pdfium-${{ steps.env_setup.outputs.abis_key }}-
+            android-pdfium-
+
+      - name: Fetch PDFium Android shared libraries
+        run: PDFIUM_CACHE_DIR="${{ github.workspace }}/.cache/pdfium-android" ./scripts/fetch-pdfium-android.sh
+
+      - name: Restore Rust FFI cache
+        id: rust_ffi_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/reader-ffi
+          key: android-rust-ffi-v1-${{ steps.env_setup.outputs.rustc_ver }}-${{ steps.env_setup.outputs.abis_key }}-${{ steps.env_setup.outputs.rust_hash }}
+
+      - name: Build or restore Rust Android FFI & UniFFI Kotlin bindings
+        env:
+          FFI_CACHE_HIT: ${{ steps.rust_ffi_cache.outputs.cache-hit }}
+          EXPECTED_RUST_HASH: ${{ steps.env_setup.outputs.rust_hash }}
+          CARGO_PROFILE: release
+        run: |
+          set -euo pipefail
+          FFI_CACHE="${{ github.workspace }}/.cache/reader-ffi"
+          CAN_RESTORE=false
+          if [ "$FFI_CACHE_HIT" = "true" ] && [ "$FORCE_RUST_REBUILD" != "true" ] && [ -f "$FFI_CACHE/verified.stamp" ]; then
+            if [ "$(cat "$FFI_CACHE/verified.stamp")" = "$EXPECTED_RUST_HASH" ] && [ -s "$FFI_CACHE/uniffi/reader_ffi/reader_ffi.kt" ]; then
+              CAN_RESTORE=true
+              for abi in $ANDROID_ABIS; do
+                if [ ! -s "$FFI_CACHE/jniLibs/$abi/libreader_ffi.so" ]; then
+                  CAN_RESTORE=false
+                  break
+                fi
+              done
+            fi
+          fi
+
+          if [ "$CAN_RESTORE" = "true" ]; then
+            echo "Exact FFI cache hit ($EXPECTED_RUST_HASH); restoring verified libreader_ffi.so & UniFFI bindings."
+            for abi in $ANDROID_ABIS; do
+              mkdir -p "android/app/src/main/jniLibs/$abi"
+              cp -p "$FFI_CACHE/jniLibs/$abi/libreader_ffi.so" "android/app/src/main/jniLibs/$abi/libreader_ffi.so"
+            done
+            rm -rf android/app/src/main/java/uniffi
+            mkdir -p android/app/src/main/java/uniffi
+            cp -Rp "$FFI_CACHE/uniffi/." android/app/src/main/java/uniffi/
+          else
+            ./scripts/build-android-rust.sh
+
+            rm -rf "$FFI_CACHE"
+            mkdir -p "$FFI_CACHE/uniffi"
+            for abi in $ANDROID_ABIS; do
+              mkdir -p "$FFI_CACHE/jniLibs/$abi"
+              cp -p "android/app/src/main/jniLibs/$abi/libreader_ffi.so" "$FFI_CACHE/jniLibs/$abi/libreader_ffi.so"
+            done
+            cp -Rp android/app/src/main/java/uniffi/. "$FFI_CACHE/uniffi/"
+            printf '%s\n' "$EXPECTED_RUST_HASH" > "$FFI_CACHE/verified.stamp"
+          fi
+
+      - name: Save Rust FFI cache
+        if: steps.rust_ffi_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/reader-ffi
+          key: android-rust-ffi-v1-${{ steps.env_setup.outputs.rustc_ver }}-${{ steps.env_setup.outputs.abis_key }}-${{ steps.env_setup.outputs.rust_hash }}
+
+      - name: Build, test, lint and verify Android APK(s)
+        env:
+          READER_KEYSTORE_BASE64: ${{ secrets.READER_KEYSTORE_BASE64 }}
+          READER_KEYSTORE_PASSWORD: ${{ secrets.READER_KEYSTORE_PASSWORD }}
+          READER_KEY_ALIAS: ${{ secrets.READER_KEY_ALIAS }}
+          READER_KEY_PASSWORD: ${{ secrets.READER_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ vars.READER_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          free -m && nproc
+          mkdir -p artifacts_out
+
+          KS_FILE="${RUNNER_TEMP}/reader.keystore"
+          cleanup() {
+            rm -f "$KS_FILE"
+          }
+          trap cleanup EXIT
+
+          if [ -n "${READER_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$READER_KEYSTORE_BASE64" | base64 -d > "$KS_FILE"
+            chmod 600 "$KS_FILE"
+            export READER_KEYSTORE_PATH="$KS_FILE"
+
+            GRADLE_TASKS=(testDebugUnitTest lintDebug assembleRelease)
+            if [ "$BUILD_DEBUG" = "true" ]; then
+              GRADLE_TASKS+=(assembleDebug)
+            fi
+
+            if ! gradle --no-daemon --build-cache -p android "${GRADLE_TASKS[@]}"; then
+              LINT_TXT="android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
+              if [ -f "$LINT_TXT" ]; then
+                grep -E "Error:|Warning:" -A2 "$LINT_TXT" | grep -B1 -A2 "Error:" | head -80 || true
+              fi
+              exit 1
+            fi
+
+            RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
+            apksigner verify --print-certs "$RELEASE_APK"
+            APKS_TO_VERIFY=("$RELEASE_APK")
+            cp "$RELEASE_APK" artifacts_out/reader-release.apk
+
+            if [ "$BUILD_DEBUG" = "true" ]; then
+              DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+              apksigner verify --print-certs "$DEBUG_APK"
+              APKS_TO_VERIFY+=("$DEBUG_APK")
+              cp "$DEBUG_APK" artifacts_out/reader-debug.apk
+            fi
+
+            if [ -n "${EXPECTED_CERT_SHA256:-}" ]; then
+              for apk in "${APKS_TO_VERIFY[@]}"; do
+                ACTUAL="$(apksigner verify --print-certs "$apk" | awk '/Signer #1 certificate SHA-256 digest:/ {print toupper($NF)}' | head -n1)"
+                echo "APK $apk SHA-256: $ACTUAL"
+                if [ "$ACTUAL" != "$(printf '%s' "$EXPECTED_CERT_SHA256" | tr '[:lower:]' '[:upper:]')" ]; then
+                  echo "::error::Signing certificate mismatch on $apk! Expected $EXPECTED_CERT_SHA256, got $ACTUAL"
+                  exit 1
+                fi
+              done
+            fi
+          else
+            echo "::warning::Fixed signing secrets (READER_KEYSTORE_BASE64, READER_KEYSTORE_PASSWORD, READER_KEY_ALIAS, READER_KEY_PASSWORD) are not yet configured in GitHub Settings -> Secrets and variables -> Actions; building ephemeral debug APK only. Run ./scripts/init-keystore.sh --print-ci-env locally to configure fixed signing."
+            if ! gradle --no-daemon --build-cache -p android -PallowEphemeralDebugKey=true testDebugUnitTest lintDebug assembleDebug; then
+              LINT_TXT="android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
+              if [ -f "$LINT_TXT" ]; then
+                grep -E "Error:|Warning:" -A2 "$LINT_TXT" | grep -B1 -A2 "Error:" | head -80 || true
+              fi
+              exit 1
+            fi
+            cp android/app/build/outputs/apk/debug/app-debug.apk artifacts_out/reader-debug.apk
+          fi
+
+      - name: Upload Android APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: reader-android-apks
+          path: artifacts_out/*.apk
+          retention-days: 14
+          if-no-files-found: error
+
+  apple:
+    name: Apple Build & Test (macOS & iOS)
+    needs: rust-check
+    if: >-
+      github.event_name == 'pull_request' ||
+      github.ref == 'refs/heads/main' ||
+      (github.event_name == 'workflow_dispatch' && inputs.run_apple)
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+      FORCE_RUST_REBUILD: ${{ inputs.force_rust_rebuild || 'false' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchains for macOS & iOS
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: apple-rust-v1
+          save-if: "true"
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodebuild -version
+          xcodegen --version
+
+      - name: Cache PDFium Apple frameworks
+        uses: actions/cache@v4
+        with:
+          path: .cache/pdfium-apple
+          key: apple-pdfium-${{ hashFiles('scripts/fetch-pdfium-apple.sh') }}
+          restore-keys: |
+            apple-pdfium-
+
+      - name: Fetch Apple PDFium frameworks (macOS + iOS)
+        env:
+          PDFIUM_CACHE_DIR: ${{ github.workspace }}/.cache/pdfium-apple
+        run: ./scripts/fetch-pdfium-apple.sh
+
+      - name: Restore Rust FFI XCFramework cache
+        id: rust_ffi_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            apple/Frameworks/ReaderFFI.xcframework
+            apple/Generated
+          key: apple-rust-ffi-v1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/*.rs', 'crates/**/Cargo.toml', 'crates/reader-ffi/uniffi.toml', 'scripts/build-apple-rust.sh') }}
+
+      - name: Build Rust FFI XCFramework & UniFFI Swift bindings
+        if: steps.rust_ffi_cache.outputs.cache-hit != 'true' || env.FORCE_RUST_REBUILD == 'true'
+        run: ./scripts/build-apple-rust.sh
+
+      - name: Save Rust FFI XCFramework cache
+        if: steps.rust_ffi_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            apple/Frameworks/ReaderFFI.xcframework
+            apple/Generated
+          key: apple-rust-ffi-v1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/*.rs', 'crates/**/Cargo.toml', 'crates/reader-ffi/uniffi.toml', 'scripts/build-apple-rust.sh') }}
+
+      - name: Generate Xcode project via XcodeGen
+        run: |
+          (cd apple && xcodegen generate)
+          git diff --exit-code apple/iOS/Info.plist apple/macOS/Info.plist apple/macOS/Reader.entitlements
+
+      - name: Run macOS unit tests
+        run: |
+          xcodebuild test \
+            -project apple/Reader.xcodeproj \
+            -scheme Reader-macOS \
+            -destination 'platform=macOS' \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Build & package macOS Release Universal (.pkg)
+        run: |
+          set -euo pipefail
+          APP_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/' || echo 0.1.0)"
+          xcodebuild build \
+            -project apple/Reader.xcodeproj \
+            -scheme Reader-macOS \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath apple/build/DerivedDataMac \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$APP_VERSION" \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO
+
+          MAC_APP="apple/build/DerivedDataMac/Build/Products/Release/Reader.app"
+          APP_VERSION="$APP_VERSION" MAC_PLIST="$MAC_APP/Contents/Info.plist" python3 - <<'PY'
+          import os, plistlib
+          with open(os.environ["MAC_PLIST"], "rb") as f:
+              info = plistlib.load(f)
+          assert info.get("CFBundleShortVersionString") == os.environ["APP_VERSION"], f"Bad version: {info.get('CFBundleShortVersionString')}"
+          assert info.get("CFBundleDocumentTypes"), "Missing CFBundleDocumentTypes"
+          assert set(info.get("CFBundleLocalizations", [])) >= {"en", "zh-Hans"}, f"Bad localizations: {info.get('CFBundleLocalizations')}"
+          assert info.get("LSApplicationCategoryType") == "public.app-category.books"
+          assert info.get("NSAppTransportSecurity", {}).get("NSAllowsArbitraryLoads") is True
+          assert info.get("NSHighResolutionCapable") is True
+          print("Verified macOS Info.plist keys successfully.")
+          PY
+
+          ./scripts/package-macos-pkg.sh "$MAC_APP" "$APP_VERSION" "dist"
+
+      - name: Run iOS Simulator unit tests
+        run: |
+          set -euo pipefail
+          SIM_ID="$(python3 - <<'PY'
+          import json, subprocess
+          raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"])
+          data = json.loads(raw)
+          for runtime, devs in sorted(data.get("devices", {}).items(), reverse=True):
+              if "SimRuntime.iOS" not in runtime:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      print(d["udid"])
+                      raise SystemExit(0)
+          raise SystemExit("No available iPhone simulator found")
+          PY
+          )"
+          echo "Using iOS Simulator UDID: $SIM_ID"
+          xcodebuild test \
+            -project apple/Reader.xcodeproj \
+            -scheme Reader-iOS \
+            -destination "platform=iOS Simulator,id=${SIM_ID}" \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Build & package iOS Release unsigned (.ipa)
+        run: |
+          set -euo pipefail
+          APP_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/' || echo 0.1.0)"
+          xcodebuild build \
+            -project apple/Reader.xcodeproj \
+            -scheme Reader-iOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath apple/build/DerivedDataIOS \
+            MARKETING_VERSION="$APP_VERSION" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+          IOS_APP="apple/build/DerivedDataIOS/Build/Products/Release-iphoneos/Reader.app"
+          test -x "$IOS_APP/Reader"
+          test -d "$IOS_APP/Frameworks/pdfium.framework"
+          test -f "$IOS_APP/reader_bridge/bridge.js"
+          APP_VERSION="$APP_VERSION" IOS_PLIST="$IOS_APP/Info.plist" python3 - <<'PY'
+          import os, plistlib
+          with open(os.environ["IOS_PLIST"], "rb") as f:
+              info = plistlib.load(f)
+          assert info.get("CFBundleShortVersionString") == os.environ["APP_VERSION"], f"Bad version: {info.get('CFBundleShortVersionString')}"
+          launch = info.get("UILaunchScreen")
+          assert isinstance(launch, dict) and launch.get("UIColorName") == "LaunchBackground", f"Bad UILaunchScreen: {launch}"
+          assert "audio" in info.get("UIBackgroundModes", []), f"Missing background audio: {info.get('UIBackgroundModes')}"
+          assert info.get("CFBundleDocumentTypes"), "Missing CFBundleDocumentTypes"
+          assert set(info.get("CFBundleLocalizations", [])) >= {"en", "zh-Hans"}, f"Bad localizations: {info.get('CFBundleLocalizations')}"
+          assert info.get("NSAppTransportSecurity", {}).get("NSAllowsArbitraryLoads") is True
+          assert "UIInterfaceOrientationPortrait" in info.get("UISupportedInterfaceOrientations", [])
+          assert isinstance(info.get("UIApplicationSceneManifest"), dict)
+          print("Verified iOS Info.plist keys successfully.")
+          PY
+
+          STAGE="$(mktemp -d)"
+          trap 'rm -rf "$STAGE"' EXIT
+          mkdir -p "$STAGE/Payload" dist
+          ditto "$IOS_APP" "$STAGE/Payload/Reader.app"
+          (cd "$STAGE" && zip -qry "${OLDPWD}/dist/Reader-${APP_VERSION}-ios-unsigned.ipa" Payload)
+          ls -lh dist/
+
+      - name: Upload macOS .pkg installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reader-macos-pkg
+          path: dist/Reader-*-macos-universal.pkg
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload iOS unsigned .ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reader-ios-unsigned-ipa
+          path: dist/Reader-*-ios-unsigned.ipa
+          retention-days: 14
+          if-no-files-found: error

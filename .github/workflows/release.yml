@@ -1,0 +1,486 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing v*.*.* tag to rebuild and publish (leave empty when run directly on a tag)"
+        required: false
+        type: string
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Prepare Release & Rust Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - name: Resolve release tag
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag '$TAG'. Expected semver tag matching vX.Y.Z (optional -prerelease)."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure fixed Android signing secrets are present
+        env:
+          READER_KEYSTORE_BASE64: ${{ secrets.READER_KEYSTORE_BASE64 }}
+          READER_KEYSTORE_PASSWORD: ${{ secrets.READER_KEYSTORE_PASSWORD }}
+          READER_KEY_ALIAS: ${{ secrets.READER_KEY_ALIAS }}
+          READER_KEY_PASSWORD: ${{ secrets.READER_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          MISSING=()
+          [ -n "${READER_KEYSTORE_BASE64:-}" ] || MISSING+=("READER_KEYSTORE_BASE64")
+          [ -n "${READER_KEYSTORE_PASSWORD:-}" ] || MISSING+=("READER_KEYSTORE_PASSWORD")
+          [ -n "${READER_KEY_ALIAS:-}" ] || MISSING+=("READER_KEY_ALIAS")
+          [ -n "${READER_KEY_PASSWORD:-}" ] || MISSING+=("READER_KEY_PASSWORD")
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Missing required fixed signing secrets for release: ${MISSING[*]}"
+            exit 1
+          fi
+
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.resolve.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Compute unified release version metadata
+        id: meta
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          BUILD_NUMBER="$(git rev-list --count HEAD)"
+          IS_PRERELEASE="false"
+          if [[ "$VERSION" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
+          echo "Release tag=$TAG version=$VERSION build_number=$BUILD_NUMBER is_prerelease=$IS_PRERELEASE"
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "build_number=$BUILD_NUMBER"
+            echo "is_prerelease=$IS_PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: rust-check-v1
+
+      - name: Run Rust workspace checks & tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+  build-android:
+    name: Build Signed Android APKs
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Rust toolchain & Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: android-release-rust-v1
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Setup Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Setup Android SDK & NDK r27d
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-$HOME/.android-sdk}"
+          NDK_DIR="$SDK_ROOT/ndk/27.3.13750724"
+
+          if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            TMP_ZIP="$(mktemp /tmp/cmdline-tools-XXXX.zip)"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+            unzip -q "$TMP_ZIP" -d "$SDK_ROOT/cmdline-tools"
+            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            rm -f "$TMP_ZIP"
+          fi
+
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          PACKAGES=()
+          [ -d "$SDK_ROOT/platforms/android-35" ] || PACKAGES+=("platforms;android-35")
+          [ -d "$SDK_ROOT/build-tools/35.0.0" ] || PACKAGES+=("build-tools;35.0.0")
+          [ -d "$NDK_DIR/toolchains/llvm/prebuilt" ] || PACKAGES+=("ndk;27.3.13750724")
+
+          if [ "${#PACKAGES[@]}" -gt 0 ]; then
+            echo "Installing Android SDK packages: ${PACKAGES[*]}"
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "${PACKAGES[@]}"
+          fi
+
+          {
+            echo "ANDROID_HOME=$SDK_ROOT"
+            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+            echo "ANDROID_NDK_HOME=$NDK_DIR"
+          } >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
+
+      - name: Cache PDFium Android shared libraries
+        uses: actions/cache@v4
+        with:
+          path: .cache/pdfium-android
+          key: android-pdfium-all-${{ hashFiles('scripts/fetch-pdfium-android.sh') }}
+          restore-keys: |
+            android-pdfium-all-
+            android-pdfium-
+
+      - name: Fetch PDFium & build Rust Android binaries
+        env:
+          ANDROID_ABIS: "arm64-v8a armeabi-v7a x86_64"
+          CARGO_PROFILE: release
+          PDFIUM_CACHE_DIR: ${{ github.workspace }}/.cache/pdfium-android
+        run: |
+          ./scripts/fetch-pdfium-android.sh
+          ./scripts/build-android-rust.sh
+
+      - name: Build fixed-signed release APKs and verify fingerprint
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+          READER_KEYSTORE_BASE64: ${{ secrets.READER_KEYSTORE_BASE64 }}
+          READER_KEYSTORE_PASSWORD: ${{ secrets.READER_KEYSTORE_PASSWORD }}
+          READER_KEY_ALIAS: ${{ secrets.READER_KEY_ALIAS }}
+          READER_KEY_PASSWORD: ${{ secrets.READER_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ vars.READER_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          free -m && nproc
+          KS_FILE="${RUNNER_TEMP}/reader.keystore"
+          cleanup() {
+            rm -f "$KS_FILE"
+          }
+          trap cleanup EXIT
+
+          printf '%s' "$READER_KEYSTORE_BASE64" | base64 -d > "$KS_FILE"
+          chmod 600 "$KS_FILE"
+          export READER_KEYSTORE_PATH="$KS_FILE"
+
+          gradle --no-daemon -p android \
+            -PsplitApks=true \
+            -PreaderVersionName="$APP_VERSION" \
+            -PreaderVersionCode="$BUILD_NUMBER" \
+            testDebugUnitTest assembleRelease
+
+          mkdir -p release_dist
+          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_dist/reader-v${APP_VERSION}-arm64-v8a.apk"
+          cp android/app/build/outputs/apk/release/app-universal-release.apk "release_dist/reader-v${APP_VERSION}-universal.apk"
+
+          for apk in release_dist/*.apk; do
+            apksigner verify --print-certs "$apk"
+            if [ -n "${EXPECTED_CERT_SHA256:-}" ]; then
+              ACTUAL="$(apksigner verify --print-certs "$apk" | awk '/Signer #1 certificate SHA-256 digest:/ {print toupper($NF)}' | head -n1)"
+              if [ "$ACTUAL" != "$(printf '%s' "$EXPECTED_CERT_SHA256" | tr '[:lower:]' '[:upper:]')" ]; then
+                echo "::error::Certificate mismatch on $apk"
+                exit 1
+              fi
+            fi
+          done
+          ls -lh release_dist/
+
+      - name: Upload Android release APKs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android-apks
+          path: release_dist/*.apk
+          retention-days: 14
+          if-no-files-found: error
+
+  build-apple:
+    name: Build Apple Packages (macOS & iOS)
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Install Rust toolchains for macOS & iOS
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: apple-rust-v1
+          save-if: "true"
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodebuild -version
+          xcodegen --version
+
+      - name: Cache PDFium Apple frameworks
+        uses: actions/cache@v4
+        with:
+          path: .cache/pdfium-apple
+          key: apple-pdfium-${{ hashFiles('scripts/fetch-pdfium-apple.sh') }}
+          restore-keys: |
+            apple-pdfium-
+
+      - name: Fetch Apple PDFium frameworks (macOS + iOS)
+        env:
+          PDFIUM_CACHE_DIR: ${{ github.workspace }}/.cache/pdfium-apple
+        run: ./scripts/fetch-pdfium-apple.sh
+
+      - name: Restore Rust FFI XCFramework cache
+        id: rust_ffi_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            apple/Frameworks/ReaderFFI.xcframework
+            apple/Generated
+          key: apple-rust-ffi-v1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/*.rs', 'crates/**/Cargo.toml', 'crates/reader-ffi/uniffi.toml', 'scripts/build-apple-rust.sh') }}
+
+      - name: Build Rust FFI XCFramework & UniFFI Swift bindings
+        if: steps.rust_ffi_cache.outputs.cache-hit != 'true'
+        run: ./scripts/build-apple-rust.sh
+
+      - name: Save Rust FFI XCFramework cache
+        if: steps.rust_ffi_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            apple/Frameworks/ReaderFFI.xcframework
+            apple/Generated
+          key: apple-rust-ffi-v1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/*.rs', 'crates/**/Cargo.toml', 'crates/reader-ffi/uniffi.toml', 'scripts/build-apple-rust.sh') }}
+
+      - name: Generate Xcode project via XcodeGen
+        run: |
+          (cd apple && xcodegen generate)
+          git diff --exit-code apple/iOS/Info.plist apple/macOS/Info.plist apple/macOS/Reader.entitlements
+
+      - name: Run macOS unit tests
+        run: |
+          xcodebuild test \
+            -project apple/Reader.xcodeproj \
+            -scheme Reader-macOS \
+            -destination 'platform=macOS' \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Build & package macOS Release Universal (.pkg)
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project apple/Reader.xcodeproj \
+            -scheme Reader-macOS \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath apple/build/DerivedDataMac \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$APP_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO
+
+          MAC_APP="apple/build/DerivedDataMac/Build/Products/Release/Reader.app"
+          MAC_PLIST="$MAC_APP/Contents/Info.plist" python3 - <<'PY'
+          import os, plistlib
+          with open(os.environ["MAC_PLIST"], "rb") as f:
+              info = plistlib.load(f)
+          assert info.get("CFBundleShortVersionString") == os.environ["APP_VERSION"], f"Bad version: {info.get('CFBundleShortVersionString')}"
+          assert info.get("CFBundleVersion") == os.environ["BUILD_NUMBER"], f"Bad build number: {info.get('CFBundleVersion')}"
+          assert info.get("CFBundleDocumentTypes"), "Missing CFBundleDocumentTypes"
+          assert set(info.get("CFBundleLocalizations", [])) >= {"en", "zh-Hans"}, f"Bad localizations: {info.get('CFBundleLocalizations')}"
+          assert info.get("LSApplicationCategoryType") == "public.app-category.books"
+          assert info.get("NSAppTransportSecurity", {}).get("NSAllowsArbitraryLoads") is True
+          assert info.get("NSHighResolutionCapable") is True
+          print("Verified macOS Info.plist keys successfully.")
+          PY
+
+          ./scripts/package-macos-pkg.sh "$MAC_APP" "$APP_VERSION" "release_dist"
+
+      - name: Run iOS Simulator unit tests
+        run: |
+          set -euo pipefail
+          SIM_ID="$(python3 - <<'PY'
+          import json, subprocess
+          raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"])
+          data = json.loads(raw)
+          for runtime, devs in sorted(data.get("devices", {}).items(), reverse=True):
+              if "SimRuntime.iOS" not in runtime:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      print(d["udid"])
+                      raise SystemExit(0)
+          raise SystemExit("No available iPhone simulator found")
+          PY
+          )"
+          echo "Using iOS Simulator UDID: $SIM_ID"
+          xcodebuild test \
+            -project apple/Reader.xcodeproj \
+            -scheme Reader-iOS \
+            -destination "platform=iOS Simulator,id=${SIM_ID}" \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Build & package iOS Release unsigned (.ipa)
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project apple/Reader.xcodeproj \
+            -scheme Reader-iOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath apple/build/DerivedDataIOS \
+            MARKETING_VERSION="$APP_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+          IOS_APP="apple/build/DerivedDataIOS/Build/Products/Release-iphoneos/Reader.app"
+          test -x "$IOS_APP/Reader"
+          test -d "$IOS_APP/Frameworks/pdfium.framework"
+          test -f "$IOS_APP/reader_bridge/bridge.js"
+          IOS_PLIST="$IOS_APP/Info.plist" python3 - <<'PY'
+          import os, plistlib
+          with open(os.environ["IOS_PLIST"], "rb") as f:
+              info = plistlib.load(f)
+          assert info.get("CFBundleShortVersionString") == os.environ["APP_VERSION"], f"Bad version: {info.get('CFBundleShortVersionString')}"
+          assert info.get("CFBundleVersion") == os.environ["BUILD_NUMBER"], f"Bad build number: {info.get('CFBundleVersion')}"
+          launch = info.get("UILaunchScreen")
+          assert isinstance(launch, dict) and launch.get("UIColorName") == "LaunchBackground", f"Bad UILaunchScreen: {launch}"
+          assert "audio" in info.get("UIBackgroundModes", []), f"Missing background audio: {info.get('UIBackgroundModes')}"
+          assert info.get("CFBundleDocumentTypes"), "Missing CFBundleDocumentTypes"
+          assert set(info.get("CFBundleLocalizations", [])) >= {"en", "zh-Hans"}, f"Bad localizations: {info.get('CFBundleLocalizations')}"
+          assert info.get("NSAppTransportSecurity", {}).get("NSAllowsArbitraryLoads") is True
+          assert "UIInterfaceOrientationPortrait" in info.get("UISupportedInterfaceOrientations", [])
+          assert isinstance(info.get("UIApplicationSceneManifest"), dict)
+          print("Verified iOS Info.plist keys successfully.")
+          PY
+
+          STAGE="$(mktemp -d)"
+          trap 'rm -rf "$STAGE"' EXIT
+          mkdir -p "$STAGE/Payload" release_dist
+          ditto "$IOS_APP" "$STAGE/Payload/Reader.app"
+          (cd "$STAGE" && zip -qry "${OLDPWD}/release_dist/Reader-${APP_VERSION}-ios-unsigned.ipa" Payload)
+          ls -lh release_dist/
+
+      - name: Upload Apple release packages artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apple-packages
+          path: |
+            release_dist/Reader-*-macos-universal.pkg
+            release_dist/Reader-*-ios-unsigned.ipa
+          retention-days: 14
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, build-android, build-apple]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release_dist
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd release_dist
+          LC_ALL=C sha256sum *.apk *.pkg *.ipa > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release_dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            EXTRA_ARGS=()
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" release_dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Reader ${TAG}" \
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
+          fi
