@@ -145,7 +145,9 @@
 "search_page_label_fmt" = "Page %1$ld";
 "search_section_label_fmt" = "Section %1$ld";
 "notes_title_count_fmt" = "Bookmarks & Notes (%1$ld)";
-"notes_export_markdown" = "Export Markdown";
+"notes_export_markdown" = "Export";
+"notes_export_empty" = "No bookmarks or notes to export";
+"notes_export_copied" = "Copied to clipboard";
 "notes_empty_hint" = "Select text to highlight or add a note, or tap bookmark at top right.";
 "notes_bookmark_prefix_fmt" = "Bookmark · %1$@";
 "notes_body_prefix_fmt" = "Note: %1$@";

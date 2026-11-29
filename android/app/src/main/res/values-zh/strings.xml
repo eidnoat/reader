@@ -120,7 +120,7 @@
     <string name="reader_pdf_no_pages">无可渲染 PDF 页面</string>
     <string name="reader_pdf_page_cd_fmt">PDF 第 %1$d 页</string>
     <string name="reader_notes_export_subject_fmt">%1$s - 阅读笔记</string>
-    <string name="reader_notes_export_chooser">导出 Markdown 笔记</string>
+    <string name="reader_notes_export_chooser">导出笔记</string>
     <string name="reader_reset_to_defaults_done">已恢复跟随默认排版配置</string>
     <string name="reader_hud_bookmark_add">添加书签</string>
     <string name="reader_hud_bookmark_remove">取消书签</string>
@@ -150,7 +150,7 @@
     <string name="search_page_label_fmt">第 %1$d 页</string>
     <string name="search_section_label_fmt">第 %1$d 节</string>
     <string name="notes_title_count_fmt">书签与笔记 (%1$d)</string>
-    <string name="notes_export_markdown">导出 Markdown</string>
+    <string name="notes_export_markdown">导出</string>
     <string name="notes_empty_hint">长按正文可选中划线或记录想法，点击右上角可添加书签。</string>
     <string name="notes_bookmark_prefix_fmt">书签 · %1$s</string>
     <string name="notes_body_prefix_fmt">笔记：%1$s</string>

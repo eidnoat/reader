@@ -101,7 +101,9 @@ struct LibraryView: View {
     private var iosCompactOverflowButton: some View {
         Button {
             dismissIosKeyboard()
-            showOverflowPopover = !showOverflowPopover
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                showOverflowPopover.toggle()
+            }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 16, weight: .semibold))
@@ -112,34 +114,6 @@ struct LibraryView: View {
         }
         .buttonStyle(LibraryCirclePressStyle())
         .accessibilityLabel(L10n.string("library_more_actions"))
-        .popover(isPresented: $showOverflowPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-            LibraryOverflowPopoverContent(
-                groups: vm.groups,
-                selectedGroup: vm.groupFilter,
-                sortMode: vm.sortMode,
-                onSelectGroup: { grp in
-                    showOverflowPopover = false
-                    vm.onGroupFilterSelected(grp)
-                },
-                onSelectSort: { mode in
-                    showOverflowPopover = false
-                    vm.onSortModeChanged(mode)
-                },
-                onImportBooks: {
-                    showOverflowPopover = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                        showFileImporter = true
-                    }
-                },
-                onOpenSettings: {
-                    showOverflowPopover = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                        onOpenSettings()
-                    }
-                }
-            )
-            .readerCompactPopover()
-        }
     }
 
     private var iosPadToolbarActions: some View {
@@ -372,6 +346,63 @@ struct LibraryView: View {
                     .shadow(color: Color.black.opacity(0.18), radius: 18, y: 6)
                 }
             }
+
+            #if os(iOS)
+            if showOverflowPopover {
+                ZStack(alignment: .topTrailing) {
+                    Color.black.opacity(0.001)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showOverflowPopover = false
+                            }
+                        }
+
+                    LibraryOverflowPopoverContent(
+                        groups: vm.groups,
+                        selectedGroup: vm.groupFilter,
+                        sortMode: vm.sortMode,
+                        onSelectGroup: { grp in
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showOverflowPopover = false
+                            }
+                            vm.onGroupFilterSelected(grp)
+                        },
+                        onSelectSort: { mode in
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showOverflowPopover = false
+                            }
+                            vm.onSortModeChanged(mode)
+                        },
+                        onImportBooks: {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showOverflowPopover = false
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                                showFileImporter = true
+                            }
+                        },
+                        onOpenSettings: {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showOverflowPopover = false
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                                onOpenSettings()
+                            }
+                        }
+                    )
+                    .iosFloatingMenuSurface()
+                    .padding(.top, 58)
+                    .padding(.trailing, pad)
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity),
+                        removal: .scale(scale: 0.95, anchor: .topTrailing).combined(with: .opacity)
+                    ))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .zIndex(50)
+            }
+            #endif
         }
         .readerToast(message: $vm.snackbarMessage, duration: 2.6, bottomPadding: 16)
         .background(libraryBackgroundColor.ignoresSafeArea())
@@ -757,6 +788,26 @@ private extension View {
     }
 
     @ViewBuilder
+    func iosFloatingMenuSurface() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        if #available(iOS 26.0, *) {
+            self
+                .clipShape(shape)
+                .glassEffect(.regular, in: shape)
+                .shadow(color: Color.black.opacity(0.24), radius: 22, y: 10)
+        } else {
+            self
+                .background(
+                    shape
+                        .fill(.regularMaterial)
+                        .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+                )
+                .clipShape(shape)
+                .shadow(color: Color.black.opacity(0.20), radius: 20, y: 8)
+        }
+    }
+
+    @ViewBuilder
     func readerCompactPopover() -> some View {
         if #available(iOS 16.4, *) {
             self.presentationCompactAdaptation(.popover)
@@ -798,7 +849,7 @@ private struct LibraryOverflowPopoverContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Button {
-                withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                withAnimation(.easeInOut(duration: 0.22)) {
                     expandedSection = (expandedSection == .shelf) ? nil : .shelf
                 }
             } label: {
@@ -830,11 +881,12 @@ private struct LibraryOverflowPopoverContent: View {
                     indentLeading: true,
                     onSelect: onSelectGroup
                 )
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .clipped()
+                .transition(.opacity)
             }
 
             Button {
-                withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                withAnimation(.easeInOut(duration: 0.22)) {
                     expandedSection = (expandedSection == .sort) ? nil : .sort
                 }
             } label: {
@@ -865,7 +917,8 @@ private struct LibraryOverflowPopoverContent: View {
                     indentLeading: true,
                     onSelect: onSelectSort
                 )
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .clipped()
+                .transition(.opacity)
             }
 
             Divider()
@@ -908,6 +961,7 @@ private struct LibraryOverflowPopoverContent: View {
         }
         .padding(.vertical, 8)
         .frame(width: 240)
+        .clipped()
     }
 }
 

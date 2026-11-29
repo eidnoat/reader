@@ -120,7 +120,7 @@
     <string name="reader_pdf_no_pages">No renderable PDF pages</string>
     <string name="reader_pdf_page_cd_fmt">PDF page %1$d</string>
     <string name="reader_notes_export_subject_fmt">%1$s - Reading Notes</string>
-    <string name="reader_notes_export_chooser">Export Markdown Notes</string>
+    <string name="reader_notes_export_chooser">Export Notes</string>
     <string name="reader_reset_to_defaults_done">Restored default reading layout</string>
     <string name="reader_hud_bookmark_add">Add bookmark</string>
     <string name="reader_hud_bookmark_remove">Remove bookmark</string>
@@ -150,7 +150,7 @@
     <string name="search_page_label_fmt">Page %1$d</string>
     <string name="search_section_label_fmt">Section %1$d</string>
     <string name="notes_title_count_fmt">Bookmarks &amp; Notes (%1$d)</string>
-    <string name="notes_export_markdown">Export Markdown</string>
+    <string name="notes_export_markdown">Export</string>
     <string name="notes_empty_hint">Long-press text to highlight or add a note, or tap bookmark at top right.</string>
     <string name="notes_bookmark_prefix_fmt">Bookmark · %1$s</string>
     <string name="notes_body_prefix_fmt">Note: %1$s</string>

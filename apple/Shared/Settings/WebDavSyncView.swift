@@ -75,43 +75,84 @@ struct WebDavSyncView: View {
             .disabled(!vm.config.enabled)
 
             Section {
-                Button {
-                    vm.save()
-                } label: {
-                    Label(L10n.string("action_save"), systemImage: "square.and.arrow.down")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .disabled(!vm.config.enabled)
-
-                Button {
-                    vm.testConnection()
-                } label: {
-                    HStack {
-                        Label(L10n.string("sync_test_btn"), systemImage: "network")
-                        Spacer()
-                        if vm.activeAction == .test {
-                            ProgressView()
-                        }
+                HStack(spacing: 10) {
+                    Button {
+                        vm.save()
+                    } label: {
+                        Text(L10n.string("action_save"))
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(secondaryActionFill)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .disabled(!vm.config.enabled)
+                    .buttonStyle(WebDavCompactButtonStyle())
+                    .disabled(!vm.config.enabled)
 
-                Button {
-                    vm.syncNow(onSynced: onLibraryChanged)
-                } label: {
-                    HStack {
-                        Label(L10n.string("sync_now_btn"), systemImage: "arrow.triangle.2.circlepath")
-                        Spacer()
-                        if vm.activeAction == .sync {
-                            ProgressView()
+                    Button {
+                        vm.testConnection()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if vm.activeAction == .test {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                            Text(L10n.string("sync_test_btn"))
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(secondaryActionFill)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .buttonStyle(WebDavCompactButtonStyle())
+                    .disabled(!vm.config.enabled)
+
+                    Button {
+                        vm.syncNow(onSynced: onLibraryChanged)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if vm.activeAction == .sync {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(.white)
+                            }
+                            Text(L10n.string("sync_now_btn"))
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color.accentColor)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(WebDavCompactButtonStyle())
+                    .disabled(!vm.config.enabled)
                 }
-                .disabled(!vm.config.enabled)
+                .opacity(vm.config.enabled ? 1.0 : 0.45)
+                .animation(nil, value: vm.activeAction)
+                #if os(iOS)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
+                #endif
             }
-            .animation(nil, value: vm.activeAction)
 
             Section(L10n.string("sync_content_title")) {
                 Toggle(isOn: binding(\.syncProgress)) {
@@ -168,6 +209,13 @@ struct WebDavSyncView: View {
         .navigationTitle(L10n.string("cloud_sync_title"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(L10n.string("cloud_sync_title"))
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+            }
+        }
         #endif
         .readerToast(message: $vm.toastMessage, duration: 2.5, bottomPadding: 18)
         .alert(
@@ -196,6 +244,14 @@ struct WebDavSyncView: View {
         }
     }
 
+    private var secondaryActionFill: Color {
+        #if os(iOS)
+        Color(uiColor: .secondarySystemGroupedBackground)
+        #else
+        Color.primary.opacity(0.08)
+        #endif
+    }
+
     private func binding(_ keyPath: WritableKeyPath<WebDavConfigDto, Bool>) -> Binding<Bool> {
         Binding(
             get: { vm.config[keyPath: keyPath] },
@@ -203,6 +259,15 @@ struct WebDavSyncView: View {
                 vm.updateAndPersistConfig { $0[keyPath: keyPath] = newVal }
             }
         )
+    }
+}
+
+private struct WebDavCompactButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .opacity(configuration.isPressed ? 0.80 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

@@ -1150,14 +1150,14 @@ mod tests {
         assert_eq!(phone_default, ViewSettings::default_for_phone());
 
         let mut custom_tablet = ViewSettings::default_for_tablet();
-        custom_tablet.font_size_sp = 24.0;
+        custom_tablet.font_size_sp = 26.0;
         db.save_view_settings(DeviceFormFactor::Tablet.global_scope(), &custom_tablet, 10)
             .unwrap();
 
         let tablet_resolved = db
             .get_effective_view_settings(DeviceFormFactor::Tablet, Some("b1"))
             .unwrap();
-        assert_eq!(tablet_resolved.font_size_sp, 24.0);
+        assert_eq!(tablet_resolved.font_size_sp, 26.0);
 
         let mut per_book = custom_tablet.clone();
         per_book.font_size_sp = 17.0;
@@ -1171,7 +1171,7 @@ mod tests {
         let reverted = db
             .get_effective_view_settings(DeviceFormFactor::Tablet, Some("b1"))
             .unwrap();
-        assert_eq!(reverted.font_size_sp, 24.0);
+        assert_eq!(reverted.font_size_sp, 26.0);
     }
 
     #[test]

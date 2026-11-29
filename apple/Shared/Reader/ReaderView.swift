@@ -651,6 +651,9 @@ struct ReaderView: View {
             }
             .presentationDetents([.fraction(0.65), .large])
             .presentationDragIndicator(.visible)
+            #if os(iOS)
+            .readerSettingsSheetChrome()
+            #endif
         }
         .sheet(isPresented: $vm.showToc) {
             ReaderTocSheet(
@@ -678,13 +681,19 @@ struct ReaderView: View {
                 notes: vm.notes,
                 toc: vm.toc,
                 isPdf: isPdf,
+                exportedMarkdown: $vm.exportedMarkdown,
                 onJump: { vm.jumpToNote($0) },
                 onEdit: { note in
                     vm.showNotes = false
-                    vm.onHighlightTap(note.noteId)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        vm.onHighlightTap(note.noteId)
+                    }
                 },
                 onDelete: { vm.deleteNote($0) },
                 onExportMarkdown: { vm.exportNotesMarkdown() },
+                onCopyExported: { text in
+                    copyToPlatformClipboard(text)
+                },
                 onDismiss: { vm.showNotes = false }
             )
         }
@@ -730,34 +739,6 @@ struct ReaderView: View {
                 },
                 onDismiss: { vm.pdfExtractedText = nil }
             )
-        }
-        .sheet(item: Binding(
-            get: { vm.exportedMarkdown.map { IdentifiableString($0) } },
-            set: { if $0 == nil { vm.exportedMarkdown = nil } }
-        )) { wrap in
-            NavigationStack {
-                ScrollView {
-                    Text(wrap.value)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                }
-                .navigationTitle(L10n.string("notes_export_markdown"))
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(L10n.string("selection_copy")) {
-                            copyToPlatformClipboard(wrap.value)
-                            vm.exportedMarkdown = nil
-                        }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(L10n.string("action_close")) {
-                            vm.exportedMarkdown = nil
-                        }
-                    }
-                }
-            }
         }
         .alert(L10n.string("tts_exit_confirm_title"), isPresented: $showTtsExitConfirm) {
             Button(L10n.string("tts_exit_confirm_action"), role: .destructive) {
@@ -1390,6 +1371,21 @@ private extension View {
         )
         #endif
     }
+
+    #if os(iOS)
+    @ViewBuilder
+    func readerSettingsSheetChrome() -> some View {
+        if #available(iOS 16.4, *) {
+            // Keep background at full reading brightness at the half detent and use a consistent
+            // opaque grouped surface across both detents so dragging up never causes a brightness jump.
+            self
+                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.65)))
+                .presentationBackground(Color(uiColor: .systemGroupedBackground))
+        } else {
+            self
+        }
+    }
+    #endif
 }
 
 private struct IdentifiableString: Identifiable {

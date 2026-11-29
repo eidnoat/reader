@@ -28,10 +28,10 @@ let BUILTIN_THEME_PRESETS: [ResolvedPalette] = [
 ]
 
 struct ViewSettingsState: Codable, Equatable {
-    var fontFamily: String = "serif"
+    var fontFamily: String = "monospace"
     var cjkFontFamily: String = "Noto Serif CJK"
     var customFontId: String? = nil
-    var fontSizeSp: Double = 20.0
+    var fontSizeSp: Double = 24.0
     var fontWeight: Int = 400
     var lineHeight: Double = 1.55
     var paragraphSpacingEm: Double = 0.6
@@ -44,7 +44,7 @@ struct ViewSettingsState: Codable, Equatable {
     var overrideBookColor: Bool = false
     var chineseConversion: String = "none"
     var colorMode: String = "system"
-    var themePreset: String = "sepia"
+    var themePreset: String = "white"
     var activeCustomThemeId: String? = nil
     var customThemes: [CustomThemeItem] = []
     var dimImagesInDark: Bool = true

@@ -33,10 +33,10 @@ val BUILTIN_THEME_PRESETS = listOf(
 )
 
 data class ViewSettingsState(
-    val fontFamily: String = "serif",
+    val fontFamily: String = "monospace",
     val cjkFontFamily: String = "Noto Serif CJK",
     val customFontId: String? = null,
-    val fontSizeSp: Float = 20f,
+    val fontSizeSp: Float = 24f,
     val fontWeight: Int = 400,
     val lineHeight: Float = 1.55f,
     val paragraphSpacingEm: Float = 0.6f,
@@ -49,7 +49,7 @@ data class ViewSettingsState(
     val overrideBookColor: Boolean = false,
     val chineseConversion: String = "none",
     val colorMode: String = "system",
-    val themePreset: String = "sepia",
+    val themePreset: String = "white",
     val activeCustomThemeId: String? = null,
     val customThemes: List<CustomThemeItem> = emptyList(),
     val dimImagesInDark: Boolean = true,
@@ -143,7 +143,7 @@ data class ViewSettingsState(
 
     companion object {
         fun defaultForTablet(): ViewSettingsState = ViewSettingsState(
-            fontSizeSp = 20f,
+            fontSizeSp = 24f,
             marginTopDp = 16,
             marginBottomDp = 16,
             marginLeftDp = 28,
@@ -168,10 +168,10 @@ data class ViewSettingsState(
                 )
             }
             return ViewSettingsState(
-                fontFamily = map.str("fontFamily", "serif"),
+                fontFamily = map.str("fontFamily", "monospace"),
                 cjkFontFamily = map.str("cjkFontFamily", "Noto Serif CJK"),
                 customFontId = map.optStr("customFontId"),
-                fontSizeSp = map.flt("fontSizeSp", 20f),
+                fontSizeSp = map.flt("fontSizeSp", 24f),
                 fontWeight = map.int("fontWeight", 400),
                 lineHeight = map.flt("lineHeight", 1.55f),
                 paragraphSpacingEm = map.flt("paragraphSpacingEm", 0.6f),
@@ -184,7 +184,7 @@ data class ViewSettingsState(
                 overrideBookColor = map.bool("overrideBookColor", false),
                 chineseConversion = map.str("chineseConversion", "none"),
                 colorMode = map.str("colorMode", "system"),
-                themePreset = map.str("themePreset", "sepia"),
+                themePreset = map.str("themePreset", "white"),
                 activeCustomThemeId = map.optStr("activeCustomThemeId"),
                 customThemes = themes,
                 dimImagesInDark = map.bool("dimImagesInDark", true),

@@ -185,13 +185,16 @@ struct ReaderNotesSheet: View {
     let notes: [BookNoteDto]
     let toc: [TocItemDto]
     let isPdf: Bool
+    @Binding var exportedMarkdown: String?
     var onJump: (BookNoteDto) -> Void
     var onEdit: (BookNoteDto) -> Void = { _ in }
     var onDelete: (BookNoteDto) -> Void
     var onExportMarkdown: () -> Void
+    var onCopyExported: (String) -> Void = { _ in }
     var onDismiss: () -> Void
 
     @State private var filterTab: String = "all"
+    @State private var localToast: String? = nil
 
     private var highlightCount: Int {
         notes.filter { $0.noteType != "bookmark" }.count
@@ -328,18 +331,69 @@ struct ReaderNotesSheet: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L10n.string("notes_export_markdown"), action: onExportMarkdown)
-                        .disabled(notes.isEmpty)
+                    Button(L10n.string("notes_export_markdown")) {
+                        if notes.isEmpty {
+                            localToast = L10n.string("notes_export_empty")
+                        } else {
+                            onExportMarkdown()
+                        }
+                    }
+                    .foregroundStyle(notes.isEmpty ? Color.secondary : Color.accentColor)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L10n.string("action_close"), action: onDismiss)
                 }
             }
         }
+        .readerToast(message: $localToast, duration: 2.2, bottomPadding: 18)
+        .sheet(item: Binding(
+            get: { exportedMarkdown.map { ExportedNotesSheetItem($0) } },
+            set: { if $0 == nil { exportedMarkdown = nil } }
+        )) { wrap in
+            NavigationStack {
+                ScrollView {
+                    Text(wrap.value)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                }
+                .navigationTitle(L10n.string("notes_export_markdown"))
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.string("selection_copy")) {
+                            onCopyExported(wrap.value)
+                            exportedMarkdown = nil
+                            localToast = L10n.string("notes_export_copied")
+                        }
+                    }
+                    ToolbarItemGroup(placement: .confirmationAction) {
+                        ShareLink(item: wrap.value) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        Button(L10n.string("action_close")) {
+                            exportedMarkdown = nil
+                        }
+                    }
+                }
+            }
+            #if os(macOS)
+            .frame(minWidth: 460, minHeight: 500)
+            #endif
+        }
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 500)
         #endif
     }
+}
+
+private struct ExportedNotesSheetItem: Identifiable {
+    let value: String
+    var id: String { value }
+    init(_ value: String) { self.value = value }
 }
 
 struct SelectionActionPillView: View {

@@ -360,9 +360,11 @@ fun ReaderScreen(
             putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.reader_notes_export_subject_fmt, book.title))
             putExtra(Intent.EXTRA_TEXT, md)
         }
-        context.startActivity(
-            Intent.createChooser(shareIntent, context.getString(R.string.reader_notes_export_chooser)),
-        )
+        runCatching {
+            context.startActivity(
+                Intent.createChooser(shareIntent, context.getString(R.string.reader_notes_export_chooser)),
+            )
+        }
         viewModel.clearExportedMarkdown()
     }
 

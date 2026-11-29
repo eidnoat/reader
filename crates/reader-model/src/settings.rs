@@ -199,10 +199,10 @@ impl ViewSettings {
 
     pub fn default_for_phone() -> Self {
         Self {
-            font_family: "serif".to_string(),
+            font_family: "monospace".to_string(),
             cjk_font_family: "Noto Serif CJK".to_string(),
             custom_font_id: None,
-            font_size_sp: 20.0,
+            font_size_sp: 24.0,
             font_weight: 400,
             line_height: 1.55,
             paragraph_spacing_em: 0.6,
@@ -216,7 +216,7 @@ impl ViewSettings {
             chinese_conversion: ChineseConversionMode::None,
 
             color_mode: ColorMode::System,
-            theme_preset: ThemePreset::Sepia,
+            theme_preset: ThemePreset::White,
             active_custom_theme_id: None,
             custom_themes: Vec::new(),
             dim_images_in_dark: true,
@@ -252,7 +252,7 @@ impl ViewSettings {
 
     pub fn default_for_tablet() -> Self {
         let mut s = Self::default_for_phone();
-        s.font_size_sp = 20.0;
+        s.font_size_sp = 24.0;
         s.margin_top_dp = 16;
         s.margin_bottom_dp = 16;
         s.margin_left_dp = 28;

@@ -1326,7 +1326,7 @@
     const fallbackFamily = cfg.fontFamily === "sans-serif"
       ? "system-ui, 'Noto Sans CJK SC', sans-serif"
       : cfg.fontFamily === "monospace"
-        ? "ui-monospace, monospace"
+        ? "ui-monospace, 'SF Mono', 'Noto Sans Mono CJK SC', monospace"
         : "Georgia, 'Noto Serif CJK SC', serif";
     root.setProperty("--reader-font-family", primaryFamily + fallbackFamily);
 

@@ -201,6 +201,13 @@ struct SettingsView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(L10n.string("nav_settings"))
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+            }
+        }
         #endif
         .task { await reload() }
         .task(id: statusMessage) {
@@ -275,6 +282,13 @@ struct DefaultReadingLayoutView: View {
         .navigationTitle(L10n.string("default_reading_settings_title"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(L10n.string("default_reading_settings_title"))
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+            }
+        }
         #endif
         .readerToast(message: $toastMessage, duration: 2.4, bottomPadding: 16)
         .task {
