@@ -169,28 +169,7 @@ struct WebDavSyncView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .overlay(alignment: .bottom) {
-            if let toast = vm.toastMessage {
-                Text(toast)
-                    .font(.footnote.weight(.medium))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(.regularMaterial)
-                            .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
-                    )
-                    .padding(.bottom, 18)
-                    .padding(.horizontal, 16)
-                    .onAppear {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                            if vm.toastMessage == toast {
-                                vm.toastMessage = nil
-                            }
-                        }
-                    }
-            }
-        }
+        .readerToast(message: $vm.toastMessage, duration: 2.5, bottomPadding: 18)
         .alert(
             L10n.string("sync_conflict_dialog_title"),
             isPresented: Binding(

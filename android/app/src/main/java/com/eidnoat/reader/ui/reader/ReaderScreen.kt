@@ -345,10 +345,11 @@ fun ReaderScreen(
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
         try {
             snackbarHostState.showSnackbar(msg)
         } finally {
-            viewModel.clearSnackbar()
+            viewModel.clearSnackbar(msg)
         }
     }
 

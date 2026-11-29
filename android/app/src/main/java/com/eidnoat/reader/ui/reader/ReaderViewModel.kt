@@ -1475,8 +1475,14 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun clearSnackbar() {
-        _uiState.update { it.copy(snackbarMessage = null) }
+    fun clearSnackbar(expectedMessage: String? = null) {
+        _uiState.update {
+            if (expectedMessage == null || it.snackbarMessage == expectedMessage) {
+                it.copy(snackbarMessage = null)
+            } else {
+                it
+            }
+        }
     }
 
     private fun scheduleProgressSave() {

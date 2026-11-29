@@ -115,3 +115,72 @@ extension Color {
         #endif
     }
 }
+
+private struct ReaderToastModifier: ViewModifier {
+    @Binding var message: String?
+    let duration: TimeInterval
+    let bottomPadding: CGFloat
+    let foreground: Color?
+    let background: Color?
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .bottom) {
+                if let toast = message {
+                    Text(toast)
+                        .font(.footnote.weight(.medium))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(foreground ?? Color.primary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background {
+                            if let background {
+                                Capsule(style: .continuous)
+                                    .fill(background)
+                                    .shadow(color: Color.black.opacity(0.16), radius: 10, y: 4)
+                            } else {
+                                Capsule(style: .continuous)
+                                    .fill(.regularMaterial)
+                                    .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, bottomPadding)
+                        .allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: message)
+            .task(id: message) {
+                guard let current = message else { return }
+                let nanos = UInt64(max(0.4, duration) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: nanos)
+                guard !Task.isCancelled else { return }
+                if message == current {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        message = nil
+                    }
+                }
+            }
+    }
+}
+
+extension View {
+    func readerToast(
+        message: Binding<String?>,
+        duration: TimeInterval = 2.4,
+        bottomPadding: CGFloat = 18,
+        foreground: Color? = nil,
+        background: Color? = nil
+    ) -> some View {
+        modifier(
+            ReaderToastModifier(
+                message: message,
+                duration: duration,
+                bottomPadding: bottomPadding,
+                foreground: foreground,
+                background: background
+            )
+        )
+    }
+}

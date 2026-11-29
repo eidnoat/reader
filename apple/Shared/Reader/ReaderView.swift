@@ -126,6 +126,7 @@ struct ReaderView: View {
                     }
                     .padding()
                 } else if let book = vm.book {
+                    let isReaderChromeVisible = isPdf || webController.hasPaintedActiveSlot
                     VStack(spacing: 0) {
                         if vm.settings.showHeader {
                             HStack(spacing: 12) {
@@ -140,6 +141,8 @@ struct ReaderView: View {
                             .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
                             .padding(.top, 4)
                             .padding(.bottom, 2)
+                            .opacity(isReaderChromeVisible ? 1 : 0)
+                            .animation(.easeOut(duration: 0.14), value: isReaderChromeVisible)
                         }
 
                         ZStack {
@@ -353,6 +356,8 @@ struct ReaderView: View {
                             .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
                             .padding(.bottom, 4)
                             .padding(.top, 2)
+                            .opacity(isReaderChromeVisible ? 1 : 0)
+                            .animation(.easeOut(duration: 0.14), value: isReaderChromeVisible)
                         }
                     }
 
@@ -468,26 +473,15 @@ struct ReaderView: View {
                         )
                     }
                     #endif
-
-                    if let toast = vm.snackbarMessage {
-                        VStack {
-                            Spacer()
-                            Text(toast)
-                                .font(.footnote)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
-                                .background(RoundedRectangle(cornerRadius: 10).fill(fgColor))
-                                .foregroundColor(bgColor)
-                                .padding(.bottom, 20)
-                                .onAppear {
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
-                                        if vm.snackbarMessage == toast { vm.snackbarMessage = nil }
-                                    }
-                                }
-                        }
-                    }
                 }
             }
+            .readerToast(
+                message: $vm.snackbarMessage,
+                duration: 2.4,
+                bottomPadding: 20,
+                foreground: bgColor,
+                background: fgColor
+            )
             .onAppear {
                 isWideViewport = wide
                 #if os(macOS)
@@ -501,6 +495,10 @@ struct ReaderView: View {
             .onChange(of: pdfTwoPage) { val in vm.isPdfTwoPageSpread = val }
             #endif
         }
+        .ignoresSafeArea(.keyboard)
+        #if os(iOS)
+        .background(ReaderModalDismissGuard())
+        #endif
         .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
         .onAppear {
             let liveTts = tts.state
@@ -550,6 +548,9 @@ struct ReaderView: View {
         }
         .onChange(of: webController.bridgeReadyTick) { _ in
             syncWebTtsHighlight(tts.state)
+            checkContentReady()
+        }
+        .onChange(of: webController.hasPaintedActiveSlot) { _ in
             checkContentReady()
         }
         .onChange(of: vm.isLoading) { _ in
@@ -805,7 +806,7 @@ struct ReaderView: View {
     private func checkContentReady() {
         guard !didNotifyContentReady else { return }
         let ready = vm.errorMessage != nil ||
-            (!vm.isLoading && vm.book != nil && (isPdf || webController.bridgeReadyTick > 0))
+            (!vm.isLoading && vm.book != nil && (isPdf || webController.hasPaintedActiveSlot))
         if ready {
             didNotifyContentReady = true
             onContentReady()
@@ -1068,6 +1069,7 @@ private struct ReaderHudOverlayView: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(barFgColor)
                         .frame(width: 40, height: 40)
+                        .contentShape(Circle())
                         .readerHudCircleChrome(isDark: isDarkPalette, bgColor: barBgColor, fgColor: barFgColor)
                 }
                 .buttonStyle(ReaderHudPressStyle())
@@ -1317,7 +1319,7 @@ private extension View {
     func readerHudCircleChrome(isDark: Bool, bgColor: Color, fgColor: Color) -> some View {
         #if os(iOS)
         if #available(iOS 26.0, *) {
-            self.glassEffect(.regular.interactive(), in: Circle())
+            self.glassEffect(.regular, in: Circle())
         } else {
             self.background(
                 Circle()
@@ -1405,3 +1407,35 @@ private func copyToPlatformClipboard(_ text: String) {
     pb.setString(text, forType: .string)
     #endif
 }
+
+#if os(iOS)
+private struct ReaderModalDismissGuard: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> GuardViewController {
+        GuardViewController()
+    }
+
+    func updateUIViewController(_ uiViewController: GuardViewController, context: Context) {
+        uiViewController.applyModalGuard()
+    }
+
+    final class GuardViewController: UIViewController {
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            applyModalGuard()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            applyModalGuard()
+        }
+
+        func applyModalGuard() {
+            var ancestor: UIViewController? = parent
+            while let vc = ancestor {
+                vc.isModalInPresentation = true
+                ancestor = vc.parent
+            }
+        }
+    }
+}
+#endif

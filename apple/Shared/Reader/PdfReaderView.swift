@@ -310,7 +310,30 @@ private struct PdfSinglePageView: View {
     let highlightQuery: String?
 
     @State private var image: CGImage?
+    @State private var showLoadingIndicator = false
     @State private var searchSegments: [PdfTextSegmentDto] = []
+
+    init(
+        bookId: String,
+        pageIndex: Int,
+        renderWidthPx: Int,
+        fitWidth: Bool,
+        isDarkTheme: Bool,
+        darkBgHex: String,
+        darkFgHex: String,
+        highlightQuery: String?
+    ) {
+        self.bookId = bookId
+        self.pageIndex = pageIndex
+        self.renderWidthPx = renderWidthPx
+        self.fitWidth = fitWidth
+        self.isDarkTheme = isDarkTheme
+        self.darkBgHex = darkBgHex
+        self.darkFgHex = darkFgHex
+        self.highlightQuery = highlightQuery
+        let key = "\(bookId):\(pageIndex)@\(renderWidthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
+        self._image = State(initialValue: PdfBitmapCache.shared.get(key: key))
+    }
 
     var body: some View {
         let aspect: CGFloat = {
@@ -341,7 +364,7 @@ private struct PdfSinglePageView: View {
                         }
                     }
                 }
-            } else {
+            } else if showLoadingIndicator {
                 VStack(spacing: 8) {
                     ProgressView()
                     Text(L10n.format("reader_pdf_rendering_page_fmt", pageIndex + 1))
@@ -353,7 +376,19 @@ private struct PdfSinglePageView: View {
         .aspectRatio(aspect, contentMode: fitWidth ? .fit : .fit)
         .frame(maxWidth: fitWidth ? .infinity : nil)
         .task(id: renderKey) {
-            image = await loadOrRenderPdfPage(
+            if let cached = PdfBitmapCache.shared.get(key: renderKey) {
+                image = cached
+                showLoadingIndicator = false
+                return
+            }
+            showLoadingIndicator = false
+            let delayTask = Task {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if !Task.isCancelled && image == nil {
+                    showLoadingIndicator = true
+                }
+            }
+            let rendered = await loadOrRenderPdfPage(
                 bookId: bookId,
                 pageIndex: pageIndex,
                 widthPx: renderWidthPx,
@@ -361,6 +396,9 @@ private struct PdfSinglePageView: View {
                 darkBgHex: darkBgHex,
                 darkFgHex: darkFgHex
             )
+            delayTask.cancel()
+            image = rendered
+            showLoadingIndicator = false
         }
         .task(id: "\(bookId):\(pageIndex):\(highlightQuery ?? "")") {
             let q = highlightQuery?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

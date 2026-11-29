@@ -952,6 +952,7 @@ internal class ReflowPagerContainer(
     private var interceptOriginX = 0f
     private var currentTransitionTx = 0f
     private var transitionAnimator: ValueAnimator? = null
+    private var lastChapterCommitMs = 0L
     private var pendingPreloadRunnable: Runnable? = null
 
     init {
@@ -1192,6 +1193,9 @@ internal class ReflowPagerContainer(
 
     private fun handleActiveChapterBoundary(dir: Int) {
         if (destroyed) return
+        if (isDraggingBoundary || transitionAnimator != null || (SystemClock.uptimeMillis() - lastChapterCommitMs) < 350L) {
+            return
+        }
         val targetSec = activeSlot.sectionIndex + dir
         if (isHorizontalPaginated && targetSec in 0 until totalSections) {
             animateTurnToAdjacent(dir)
@@ -1716,6 +1720,7 @@ internal class ReflowPagerContainer(
     }
 
     private fun commitSlotSwap(dir: Int) {
+        lastChapterCommitMs = SystemClock.uptimeMillis()
         rotateSlots(dir)
         val promoted = activeSlot
         onSeamlessChapterTransition(

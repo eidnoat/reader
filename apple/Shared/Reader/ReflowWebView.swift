@@ -22,6 +22,7 @@ final class ReflowWebController: ObservableObject {
     weak var pager: ReflowWebPagerCoordinator?
     var bridgeReady: Bool = false
     @Published var bridgeReadyTick: Int = 0
+    @Published var hasPaintedActiveSlot: Bool = false
 
     func attach(_ webView: WKWebView) {
         self.webView = webView
@@ -42,6 +43,7 @@ final class ReflowWebController: ObservableObject {
         self.webView = nil
         self.pager = nil
         self.bridgeReady = false
+        self.hasPaintedActiveSlot = false
     }
 
     func nextPage() {
@@ -489,12 +491,25 @@ final class ReflowPagerUIView: UIView, UIGestureRecognizerDelegate {
         return pan
     }()
 
+    /// Non-cancelling pan gesture that blocks ancestor modal zoom-dismiss gestures on iOS 18+/26
+    /// while letting WKWebView handle in-chapter swipes, scrolling, and text selection uninterrupted.
+    private lazy var dismissGuardPanGesture: UIPanGestureRecognizer = {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleDismissGuardPan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = false
+        pan.delaysTouchesBegan = false
+        pan.delaysTouchesEnded = false
+        pan.delegate = self
+        return pan
+    }()
+
     private var lastBoundsSize: CGSize = .zero
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         clipsToBounds = true
         addGestureRecognizer(boundaryPanGesture)
+        addGestureRecognizer(dismissGuardPanGesture)
     }
 
     @available(*, unavailable)
@@ -510,19 +525,54 @@ final class ReflowPagerUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === boundaryPanGesture else { return true }
-        return coordinator?.canBeginIosBoundaryPan(boundaryPanGesture, in: self) ?? false
+        if gestureRecognizer === boundaryPanGesture {
+            return coordinator?.canBeginIosBoundaryPan(boundaryPanGesture, in: self) ?? false
+        }
+        if gestureRecognizer === dismissGuardPanGesture {
+            return coordinator?.canBeginIosDismissGuardPan(dismissGuardPanGesture, in: self) ?? false
+        }
+        return true
     }
 
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        gestureRecognizer === boundaryPanGesture
+        if gestureRecognizer === boundaryPanGesture {
+            // Exclusively own boundary swipes so WKWebView receives touchcancel (preventing
+            // duplicate JS + native chapter turns) and ancestor zoom-dismiss pan is blocked.
+            return false
+        }
+        if gestureRecognizer === dismissGuardPanGesture {
+            guard otherGestureRecognizer !== boundaryPanGesture else { return false }
+            return otherGestureRecognizer.view?.isDescendant(of: self) ?? false
+        }
+        return false
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === boundaryPanGesture || gestureRecognizer === dismissGuardPanGesture else {
+            return false
+        }
+        guard otherGestureRecognizer is UIPanGestureRecognizer,
+              let otherView = otherGestureRecognizer.view,
+              !otherView.isDescendant(of: self)
+        else {
+            return false
+        }
+        return true
     }
 
     @objc private func handleBoundaryPan(_ pan: UIPanGestureRecognizer) {
         coordinator?.handleIosBoundaryPan(pan, in: self)
+    }
+
+    @objc private func handleDismissGuardPan(_ pan: UIPanGestureRecognizer) {
+        // Intentionally no-op: recognizing this non-cancelling pan causes ancestor modal
+        // zoom-dismiss pan gestures to fail without cancelling WKWebView's touch stream.
     }
 }
 #else
@@ -690,6 +740,7 @@ fileprivate final class WebViewSlot {
     var sectionIndex: Int = -1
     var loadedUrl: String = ""
     var isReady: Bool = false
+    var isPainted: Bool = false
     var pageCur: Int = 1
     var pageTotal: Int = 1
     var fraction: Double = 0.0
@@ -808,6 +859,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private var animToTx: CGFloat = 0
     private var animStartTime: TimeInterval = 0
     private var animDuration: TimeInterval = 0
+    private var lastChapterCommitTime: TimeInterval = 0
     private var preloadScheduled: Bool = false
 
     init(controller: ReflowWebController) {
@@ -963,14 +1015,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         if !isAnimatingTransition && !isDraggingBoundary {
             let b = container.bounds
             measurerWebView?.frame = b
-            for slot in allSlots() {
-                #if os(iOS)
-                slot.webView.transform = .identity
-                slot.webView.frame = b
-                #else
-                slot.webView.frame = b
-                #endif
-            }
+            setIdleLayout()
         }
         if sizeChanged && container.bounds.width > 0 && container.bounds.height > 0 {
             refreshExactPaginationIfNeeded()
@@ -1322,6 +1367,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         slot.sectionIndex = sectionIndex
         slot.loadedUrl = urlString
         slot.isReady = false
+        slot.isPainted = false
         slot.pageCur = 1
         slot.pageTotal = 1
         slot.fraction = 0.0
@@ -1331,11 +1377,18 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         setSlotVisible(slot, visible: false, animated: false)
         if isActive {
             controller.bridgeReady = false
+            controller.hasPaintedActiveSlot = false
         }
         slot.webView.load(URLRequest(url: url))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self, weak slot] in
-            guard let self, let slot, !self.destroyed, slot.loadedUrl == urlString else { return }
-            self.setSlotVisible(slot, visible: true, animated: slot === self.activeSlot)
+        if isActive {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self, weak slot] in
+                guard let self, let slot, !self.destroyed, slot === self.activeSlot, slot.loadedUrl == urlString else { return }
+                if !slot.isPainted {
+                    slot.isPainted = true
+                    self.setSlotVisible(slot, visible: true, animated: true)
+                    self.controller.hasPaintedActiveSlot = true
+                }
+            }
         }
     }
 
@@ -1344,8 +1397,10 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         slot.sectionIndex = -1
         slot.loadedUrl = ""
         slot.isReady = false
+        slot.isPainted = false
         slot.appliedConfig = ""
         slot.appliedNotesJson = ""
+        setSlotVisible(slot, visible: false, animated: false)
         if let blank = URL(string: "about:blank") {
             slot.webView.load(URLRequest(url: blank))
         }
@@ -1428,18 +1483,27 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private func setIdleLayout() {
         currentTransitionTx = 0
         let b = containerView?.bounds ?? .zero
+        let offscreenX = max(1, b.width)
         for slot in allSlots() {
+            let isActive = (slot === activeSlot)
             #if os(iOS)
             slot.webView.transform = .identity
             slot.webView.frame = b
-            slot.webView.isUserInteractionEnabled = (slot === activeSlot)
-            slot.webView.accessibilityElementsHidden = (slot !== activeSlot)
-            #else
-            slot.webView.frame = b
-            #endif
-            if slot.isReady {
-                setSlotVisible(slot, visible: true, animated: false)
+            if !isActive && b.width > 0 {
+                let tx: CGFloat = (slot === prevSlot) ? -offscreenX : offscreenX
+                slot.webView.transform = CGAffineTransform(translationX: tx, y: 0)
             }
+            slot.webView.isUserInteractionEnabled = isActive
+            slot.webView.accessibilityElementsHidden = !isActive
+            #else
+            if isActive || b.width <= 0 {
+                slot.webView.frame = b
+            } else {
+                let tx: CGFloat = (slot === prevSlot) ? -offscreenX : offscreenX
+                slot.webView.frame = CGRect(x: tx, y: 0, width: b.width, height: b.height)
+            }
+            #endif
+            setSlotVisible(slot, visible: isActive && slot.isPainted, animated: false)
         }
         bringSlotToFront(activeSlot)
     }
@@ -1447,6 +1511,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private func prepareTransitionStack(dir: Int) {
         let adj = dir > 0 ? nextSlot! : prevSlot!
         let other = dir > 0 ? prevSlot! : nextSlot!
+        let w = containerWidth()
         let targetSec = activeSlot.sectionIndex + dir
         if let targetUrl = buildAppleChapterUrl(
             bookId: bookId,
@@ -1460,7 +1525,10 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             adj.initialAnchor = dir < 0 ? "__LAST__" : "char:0"
             loadSlot(adj, sectionIndex: targetSec, urlString: targetUrl, isActive: false)
         }
-        setSlotTranslation(other, tx: 0)
+        setSlotTranslation(other, tx: dir > 0 ? -w : w)
+        setSlotVisible(other, visible: false, animated: false)
+        setSlotTranslation(adj, tx: dir > 0 ? w : -w)
+        setSlotVisible(adj, visible: adj.isPainted, animated: false)
         bringSlotToFront(adj)
         bringSlotToFront(activeSlot)
     }
@@ -1654,12 +1722,14 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         setIdleLayout()
         controller.attach(activeSlot.webView)
         controller.bridgeReady = activeSlot.isReady
+        controller.hasPaintedActiveSlot = activeSlot.isPainted
         if activeSlot.isReady {
             controller.bridgeReadyTick &+= 1
         }
     }
 
     private func commitSlotSwap(dir: Int) {
+        lastChapterCommitTime = CACurrentMediaTime()
         rotateSlots(dir: dir)
         let promoted = activeSlot!
         onSeamlessChapterTransition(
@@ -1723,6 +1793,14 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             ? (activeSlot.sectionIndex + 1 < totalSections)
             : (activeSlot.sectionIndex > 0)
         return atBoundary && hasAdjacent
+    }
+
+    func canBeginIosDismissGuardPan(_ pan: UIPanGestureRecognizer, in view: UIView) -> Bool {
+        guard !destroyed, activeSlot != nil, view.bounds.width > 0 else { return false }
+        if canBeginIosBoundaryPan(pan, in: view) {
+            return false
+        }
+        return true
     }
 
     func handleIosBoundaryPan(_ pan: UIPanGestureRecognizer, in view: UIView) {
@@ -1893,6 +1971,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             break
         case "onBridgeReady":
             handleSlotBridgeReady(slot)
+        case "onFirstPaintReady":
+            handleSlotFirstPaintReady(slot)
         case "onTap":
             guard slot === activeSlot else { return }
             let nx = (args.first as? NSNumber)?.floatValue ?? 0.5
@@ -1951,7 +2031,6 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         slot.appliedConfig = slotConfig
         slot.appliedNotesJson = controller.encodeNotesJson(slotNotes)
 
-        let expectedUrl = slot.loadedUrl
         if slot === activeSlot {
             let anchor = (pendingAnchor?.isEmpty == false) ? pendingAnchor! : slot.initialAnchor
             let search = pendingSearchQuery
@@ -1976,10 +2055,6 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                 pendingSearchQuery = nil
                 onSearchHighlightApplied()
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self, weak slot] in
-                guard let self, let slot, !self.destroyed, slot.loadedUrl == expectedUrl else { return }
-                self.setSlotVisible(slot, visible: true, animated: true)
-            }
             scheduleAdjacentPreload()
         } else {
             let anchor = (slot === prevSlot) ? "__LAST__" : "char:0"
@@ -1993,9 +2068,23 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                 ttsSnippet: nil,
                 ttsAutoFollow: false
             )
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self, weak slot] in
-                guard let self, let slot, !self.destroyed, slot.loadedUrl == expectedUrl else { return }
-                self.setSlotVisible(slot, visible: true, animated: false)
+        }
+    }
+
+    private func handleSlotFirstPaintReady(_ slot: WebViewSlot) {
+        guard !destroyed, !slot.loadedUrl.isEmpty else { return }
+        slot.isPainted = true
+        if slot === activeSlot {
+            setSlotVisible(slot, visible: true, animated: true)
+            if !controller.hasPaintedActiveSlot {
+                controller.hasPaintedActiveSlot = true
+            }
+        } else {
+            let activeTransitionDir = isDraggingBoundary ? dragDir : (isAnimatingTransition ? animDir : 0)
+            let isCurrentAdj = (activeTransitionDir > 0 && slot === nextSlot)
+                || (activeTransitionDir < 0 && slot === prevSlot)
+            if isCurrentAdj {
+                setSlotVisible(slot, visible: true, animated: false)
             }
         }
     }
@@ -2021,6 +2110,11 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
 
     private func handleActiveChapterBoundary(_ dir: Int) {
         guard !destroyed else { return }
+        // Ignore stale JS boundary callbacks if a native cross-chapter drag/animation is
+        // already in progress or just committed from the same swipe.
+        if isDraggingBoundary || isAnimatingTransition || (CACurrentMediaTime() - lastChapterCommitTime) < 0.35 {
+            return
+        }
         let targetSec = activeSlot.sectionIndex + dir
         if isHorizontalPaginated && targetSec >= 0 && targetSec < totalSections {
             animateTurnToAdjacent(dir: dir)
@@ -2032,8 +2126,10 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard !destroyed, let slot = slotForWebView(webView) else { return }
         slot.isReady = false
+        slot.isPainted = false
         if slot === activeSlot {
             controller.bridgeReady = false
+            controller.hasPaintedActiveSlot = false
             lastDispatchedAnchor = nil
             lastDispatchedSearch = nil
         }

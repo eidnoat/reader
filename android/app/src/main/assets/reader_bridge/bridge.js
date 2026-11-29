@@ -115,28 +115,47 @@
     updateSpineTransform(val, snap);
   }
 
+  function notifyFirstPaintReady() {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        callNative("onFirstPaintReady");
+      });
+    });
+  }
+
   function revealDocument() {
     if (revealTimerId !== null) {
       clearTimeout(revealTimerId);
       revealTimerId = null;
     }
+    const useNativeReveal = Boolean(currentCfg && currentCfg.nativeFirstPaint);
     if (documentRevealed) {
       if (document.body) document.body.style.opacity = "1";
+      notifyFirstPaintReady();
       return;
     }
     documentRevealed = true;
-    if (document.body) {
-      document.body.style.transition = "opacity 120ms ease-out";
-      document.body.style.opacity = "0";
-    }
     const boot = document.getElementById("reader-boot-style");
     if (boot && boot.parentNode) {
       boot.parentNode.removeChild(boot);
+    }
+    if (useNativeReveal) {
+      if (document.body) {
+        document.body.style.transition = "none";
+        document.body.style.opacity = "1";
+      }
+      notifyFirstPaintReady();
+      return;
+    }
+    if (document.body) {
+      document.body.style.transition = "opacity 120ms ease-out";
+      document.body.style.opacity = "0";
     }
     requestAnimationFrame(() => {
       if (document.body) {
         document.body.style.opacity = "1";
       }
+      notifyFirstPaintReady();
     });
   }
 
@@ -1562,6 +1581,9 @@
   function resetDragState() {
     isPointerDown = false;
     activeTouchId = null;
+    touchStartX = 0;
+    touchStartY = 0;
+    touchStartTime = 0;
     dragMode = null;
     dragAxisLocked = false;
     dragIsHorizontal = false;
@@ -1717,7 +1739,7 @@
 
   function findTouchById(touchList, id) {
     if (!touchList || touchList.length === 0) return null;
-    if (id === null || id === undefined) return touchList[0];
+    if (id === null || id === undefined) return null;
     for (let i = 0; i < touchList.length; i++) {
       if (touchList[i].identifier === id) return touchList[i];
     }
@@ -1853,9 +1875,15 @@
 
     document.addEventListener("touchend", (e) => {
       lastTouchEndMs = Date.now();
+      if (!isPointerDown) {
+        resetDragState();
+        return;
+      }
       const touch = findTouchById(e.changedTouches, activeTouchId);
       if (!touch) {
-        abortDragAndRestore();
+        if (!findTouchById(e.touches, activeTouchId)) {
+          abortDragAndRestore();
+        }
         return;
       }
       const dx = touch.clientX - touchStartX;

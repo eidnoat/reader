@@ -303,6 +303,7 @@ struct ReaderRootView: View {
         )
         .background(paperBg.ignoresSafeArea())
         .readerPresentationBackground(paperBg)
+        .interactiveDismissDisabled(true)
 
         if #available(iOS 18.0, *) {
             reader.navigationTransition(.zoom(sourceID: book.bookId, in: bookZoomNamespace))

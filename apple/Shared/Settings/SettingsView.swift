@@ -203,6 +203,16 @@ struct SettingsView: View {
         .toolbar(.visible, for: .navigationBar)
         #endif
         .task { await reload() }
+        .task(id: statusMessage) {
+            guard let current = statusMessage else { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            if statusMessage == current {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    statusMessage = nil
+                }
+            }
+        }
     }
 
     private func reload() async {
@@ -266,25 +276,7 @@ struct DefaultReadingLayoutView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .overlay(alignment: .bottom) {
-            if let toast = toastMessage {
-                Text(toast)
-                    .font(.footnote.weight(.medium))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(.regularMaterial)
-                            .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
-                    )
-                    .padding(.bottom, 16)
-                    .onAppear {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
-                            if toastMessage == toast { toastMessage = nil }
-                        }
-                    }
-            }
-        }
+        .readerToast(message: $toastMessage, duration: 2.4, bottomPadding: 16)
         .task {
             let tablet = isTablet
             let loaded = await Task.detached(priority: .userInitiated) { () -> DefaultLayoutSnapshot? in

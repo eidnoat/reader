@@ -108,6 +108,7 @@ final class ReaderViewModel: ObservableObject {
         footnotePopup = nil
         fullscreenImageUrl = nil
         undoSnapshot = nil
+        snackbarMessage = nil
 
         self.isTablet = isTablet
         let liveTts = AppleTtsPlayer.shared.state
@@ -304,6 +305,7 @@ final class ReaderViewModel: ObservableObject {
             "readingFlow": settings.readingFlow,
             "pageTurnAnimation": "push",
             "nativeChapterPager": true,
+            "nativeFirstPaint": true,
             "scrollNextHint": L10n.string("reader_scroll_next_chapter_hint"),
             "scrollPrevHint": L10n.string("reader_scroll_prev_chapter_hint"),
             "effectiveColumns": effCols,

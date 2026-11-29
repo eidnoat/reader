@@ -94,17 +94,23 @@ struct LibraryView: View {
         )
     }
 
+    private func dismissIosKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
     private var iosCompactOverflowButton: some View {
         Button {
-            showOverflowPopover.toggle()
+            dismissIosKeyboard()
+            showOverflowPopover = !showOverflowPopover
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.primary)
-                .frame(width: 42, height: 42)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
                 .iosCircleChromeSurface()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LibraryCirclePressStyle())
         .accessibilityLabel(L10n.string("library_more_actions"))
         .popover(isPresented: $showOverflowPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             LibraryOverflowPopoverContent(
@@ -139,15 +145,17 @@ struct LibraryView: View {
     private var iosPadToolbarActions: some View {
         HStack(spacing: 8) {
             Button {
-                showPadGroupPopover.toggle()
+                dismissIosKeyboard()
+                showPadGroupPopover = !showPadGroupPopover
             } label: {
                 Image(systemName: vm.groupFilter != nil ? "folder.fill" : "folder")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(vm.groupFilter != nil ? Color.accentColor : Color.primary)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 42, height: 42)
+                    .contentShape(Circle())
                     .iosCircleChromeSurface()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LibraryCirclePressStyle())
             .accessibilityLabel(L10n.string("library_shelf_filter_desc"))
             .popover(isPresented: $showPadGroupPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                 LibraryShelfFilterList(
@@ -164,15 +172,17 @@ struct LibraryView: View {
             }
 
             Button {
-                showPadSortPopover.toggle()
+                dismissIosKeyboard()
+                showPadSortPopover = !showPadSortPopover
             } label: {
                 Image(systemName: "arrow.up.arrow.down")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.primary)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 42, height: 42)
+                    .contentShape(Circle())
                     .iosCircleChromeSurface()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LibraryCirclePressStyle())
             .accessibilityLabel(L10n.string("library_sort"))
             .popover(isPresented: $showPadSortPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                 LibrarySortList(
@@ -188,25 +198,31 @@ struct LibraryView: View {
             }
 
             Button {
+                dismissIosKeyboard()
                 showFileImporter = true
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.primary)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 42, height: 42)
+                    .contentShape(Circle())
                     .iosCircleChromeSurface()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LibraryCirclePressStyle())
             .accessibilityLabel(L10n.string("library_add_books"))
 
-            Button(action: onOpenSettings) {
+            Button {
+                dismissIosKeyboard()
+                onOpenSettings()
+            } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.primary)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 42, height: 42)
+                    .contentShape(Circle())
                     .iosCircleChromeSurface()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LibraryCirclePressStyle())
             .accessibilityLabel(L10n.string("nav_settings"))
         }
     }
@@ -256,7 +272,12 @@ struct LibraryView: View {
                                     BookGridCell(
                                         book: book,
                                         bookZoomNamespace: bookZoomNamespace,
-                                        onOpen: { vm.openOrDownloadBook(book, onReady: onOpenBook) },
+                                        onOpen: {
+                                            #if os(iOS)
+                                            dismissIosKeyboard()
+                                            #endif
+                                            vm.openOrDownloadBook(book, onReady: onOpenBook)
+                                        },
                                         onDetails: { vm.openPreview(book) },
                                         onEdit: { vm.editingBook = book },
                                         onDelete: { vm.startDeleteBook(book) }
@@ -351,28 +372,8 @@ struct LibraryView: View {
                     .shadow(color: Color.black.opacity(0.18), radius: 18, y: 6)
                 }
             }
-
-            if let toast = vm.snackbarMessage {
-                Text(toast)
-                    .font(.footnote.weight(.medium))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(.regularMaterial)
-                            .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
-                    )
-                    .padding(.bottom, 16)
-                    .padding(.horizontal, 16)
-                    .onAppear {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
-                            if vm.snackbarMessage == toast {
-                                vm.snackbarMessage = nil
-                            }
-                        }
-                    }
-            }
         }
+        .readerToast(message: $vm.snackbarMessage, duration: 2.6, bottomPadding: 16)
         .background(libraryBackgroundColor.ignoresSafeArea())
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
@@ -749,7 +750,7 @@ private extension View {
     @ViewBuilder
     func iosCircleChromeSurface() -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(.regular.interactive(), in: Circle())
+            self.glassEffect(.regular, in: Circle())
         } else {
             self.background(Circle().fill(Color(uiColor: .secondarySystemFill)))
         }
@@ -765,6 +766,17 @@ private extension View {
     }
     #endif
 }
+
+#if os(iOS)
+private struct LibraryCirclePressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1.0)
+            .opacity(configuration.isPressed ? 0.82 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+#endif
 
 #if os(iOS)
 private struct LibraryOverflowPopoverContent: View {
