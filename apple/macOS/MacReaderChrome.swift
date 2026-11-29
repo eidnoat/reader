@@ -27,31 +27,122 @@ struct MacReaderTopBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                // Leading navigation & sidebar controls
-                HStack(spacing: 6) {
-                    MacReaderToolbarIconButton(
-                        systemName: "chevron.left",
-                        isActive: false,
-                        action: onBack
-                    )
-                    .help(L10n.string("reader_back_to_library"))
+            ZStack {
+                HStack(spacing: 12) {
+                    // Leading navigation & sidebar controls
+                    HStack(spacing: 6) {
+                        MacReaderToolbarIconButton(
+                            systemName: "chevron.left",
+                            isActive: false,
+                            action: onBack
+                        )
+                        .help(L10n.string("reader_back_to_library"))
 
-                    MacReaderToolbarIconButton(
-                        systemName: "sidebar.left",
-                        isActive: showSidebar,
-                        action: {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                showSidebar.toggle()
+                        MacReaderToolbarIconButton(
+                            systemName: "sidebar.left",
+                            isActive: showSidebar,
+                            action: {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    showSidebar.toggle()
+                                }
                             }
+                        )
+                        .help(L10n.string("mac_reader_sidebar_toggle"))
+                    }
+
+                    Spacer(minLength: 16)
+
+                    // Trailing reader action buttons
+                    HStack(spacing: 6) {
+                        MacReaderToolbarIconButton(
+                            systemName: isBookmarked ? "bookmark.fill" : "bookmark",
+                            isActive: isBookmarked,
+                            activeColor: .orange,
+                            action: { vm.toggleBookmark() }
+                        )
+                        .help(L10n.string(isBookmarked ? "reader_hud_bookmark_remove" : "reader_hud_bookmark_add"))
+
+                        MacReaderToolbarIconButton(
+                            systemName: "magnifyingglass",
+                            isActive: showSidebar && sidebarTab == .search,
+                            action: {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    if showSidebar && sidebarTab == .search {
+                                        showSidebar = false
+                                    } else {
+                                        sidebarTab = .search
+                                        showSidebar = true
+                                    }
+                                }
+                            }
+                        )
+                        .help(L10n.string("reader_hud_search"))
+
+                        MacReaderToolbarIconButton(
+                            systemName: isTtsActive ? "waveform" : "speaker.wave.2",
+                            isActive: isTtsActive || showTts,
+                            action: { showTts.toggle() }
+                        )
+                        .help(L10n.string("reader_hud_tts"))
+                        .popover(isPresented: $showTts, arrowEdge: .bottom) {
+                            TtsPanelView(
+                                bookId: book.bookId,
+                                bookTitle: book.title,
+                                section: isPdf ? vm.pdfPageIndex : vm.sectionIndex,
+                                onStartFromCurrentPage: onStartTtsFromCurrentPage,
+                                onDismiss: { showTts = false }
+                            )
+                            .frame(width: 440, height: 520)
                         }
-                    )
-                    .help(L10n.string("mac_reader_sidebar_toggle"))
+
+                        MacReaderToolbarIconButton(
+                            systemName: "textformat.size",
+                            isActive: vm.showSettings,
+                            action: { vm.showSettings.toggle() }
+                        )
+                        .help(L10n.string("reader_hud_settings"))
+                        .popover(isPresented: $vm.showSettings, arrowEdge: .bottom) {
+                            ViewSettingsEditor(
+                                settings: vm.settings,
+                                customFonts: vm.customFonts,
+                                customTextures: vm.customTextures,
+                                isGlobalDefaultMode: false,
+                                isTablet: vm.isTablet,
+                                hasBookOverride: vm.hasBookOverride,
+                                isTxt: book.format.caseInsensitiveCompare("TXT") == .orderedSame,
+                                isPdf: isPdf,
+                                txtEncoding: vm.txtEncoding,
+                                txtCustomRegex: vm.txtCustomRegex,
+                                pdfFitWidth: vm.pdfFitWidth,
+                                pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
+                                showInlineHeader: true,
+                                onUpdateSettings: { vm.updateSettings($0) },
+                                onResetToDefaults: { vm.resetToGlobalDefaults() },
+                                onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
+                                onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
+                                onTxtEncodingChange: { vm.setTxtEncoding($0) },
+                                onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
+                                onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
+                                onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
+                                onDismiss: { vm.showSettings = false }
+                            )
+                            .frame(width: 380, height: 520)
+                            .toggleStyle(.switch)
+                            .tint(.accentColor)
+                        }
+
+                        if isPdf {
+                            MacReaderToolbarIconButton(
+                                systemName: "doc.text.viewfinder",
+                                isActive: false,
+                                action: { vm.extractCurrentPdfPageText() }
+                            )
+                            .help(L10n.string("reader_hud_extract_text"))
+                        }
+                    }
                 }
 
-                Spacer(minLength: 16)
-
-                // Center title + current section subtitle
+                // True horizontally centered title + current section subtitle
                 VStack(spacing: 2) {
                     Text(book.title)
                         .font(.system(size: 13.5, weight: .semibold))
@@ -65,98 +156,9 @@ struct MacReaderTopBar: View {
                             .lineLimit(1)
                     }
                 }
-                .frame(maxWidth: 460)
-
-                Spacer(minLength: 16)
-
-                // Trailing reader action buttons
-                HStack(spacing: 6) {
-                    MacReaderToolbarIconButton(
-                        systemName: isBookmarked ? "bookmark.fill" : "bookmark",
-                        isActive: isBookmarked,
-                        activeColor: .orange,
-                        action: { vm.toggleBookmark() }
-                    )
-                    .help(L10n.string(isBookmarked ? "reader_hud_bookmark_remove" : "reader_hud_bookmark_add"))
-
-                    MacReaderToolbarIconButton(
-                        systemName: "magnifyingglass",
-                        isActive: showSidebar && sidebarTab == .search,
-                        action: {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                if showSidebar && sidebarTab == .search {
-                                    showSidebar = false
-                                } else {
-                                    sidebarTab = .search
-                                    showSidebar = true
-                                }
-                            }
-                        }
-                    )
-                    .help(L10n.string("reader_hud_search"))
-
-                    MacReaderToolbarIconButton(
-                        systemName: isTtsActive ? "waveform" : "speaker.wave.2",
-                        isActive: isTtsActive || showTts,
-                        action: { showTts.toggle() }
-                    )
-                    .help(L10n.string("reader_hud_tts"))
-                    .popover(isPresented: $showTts, arrowEdge: .bottom) {
-                        TtsPanelView(
-                            bookId: book.bookId,
-                            bookTitle: book.title,
-                            section: isPdf ? vm.pdfPageIndex : vm.sectionIndex,
-                            onStartFromCurrentPage: onStartTtsFromCurrentPage,
-                            onDismiss: { showTts = false }
-                        )
-                        .frame(width: 440, height: 520)
-                    }
-
-                    MacReaderToolbarIconButton(
-                        systemName: "textformat.size",
-                        isActive: vm.showSettings,
-                        action: { vm.showSettings.toggle() }
-                    )
-                    .help(L10n.string("reader_hud_settings"))
-                    .popover(isPresented: $vm.showSettings, arrowEdge: .bottom) {
-                        ViewSettingsEditor(
-                            settings: vm.settings,
-                            customFonts: vm.customFonts,
-                            customTextures: vm.customTextures,
-                            isGlobalDefaultMode: false,
-                            isTablet: vm.isTablet,
-                            hasBookOverride: vm.hasBookOverride,
-                            isTxt: book.format.caseInsensitiveCompare("TXT") == .orderedSame,
-                            isPdf: isPdf,
-                            txtEncoding: vm.txtEncoding,
-                            txtCustomRegex: vm.txtCustomRegex,
-                            pdfFitWidth: vm.pdfFitWidth,
-                            pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
-                            showInlineHeader: true,
-                            onUpdateSettings: { vm.updateSettings($0) },
-                            onResetToDefaults: { vm.resetToGlobalDefaults() },
-                            onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
-                            onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
-                            onTxtEncodingChange: { vm.setTxtEncoding($0) },
-                            onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
-                            onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
-                            onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
-                            onDismiss: { vm.showSettings = false }
-                        )
-                        .frame(width: 380, height: 520)
-                        .toggleStyle(.switch)
-                        .tint(.accentColor)
-                    }
-
-                    if isPdf {
-                        MacReaderToolbarIconButton(
-                            systemName: "doc.text.viewfinder",
-                            isActive: false,
-                            action: { vm.extractCurrentPdfPageText() }
-                        )
-                        .help(L10n.string("reader_hud_extract_text"))
-                    }
-                }
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 196)
+                .allowsHitTesting(false)
             }
             .padding(.horizontal, 20)
             .frame(height: 52)

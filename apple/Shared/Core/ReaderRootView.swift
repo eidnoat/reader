@@ -264,8 +264,12 @@ struct ReaderRootView: View {
             // Phase 2: Hide library toolbar & mount ReaderView invisibly behind the full-window opaque curtain
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                 guard macTransitionToken == token, openedBook?.id == book.bookId else { return }
-                macHideLibraryToolbar = true
-                macMountReader = true
+                var noAnim = Transaction()
+                noAnim.disablesAnimations = true
+                withTransaction(noAnim) {
+                    macHideLibraryToolbar = true
+                    macMountReader = true
+                }
                 if macReaderReady {
                     revealMacReaderIfReady(token: token)
                 } else {
@@ -290,12 +294,16 @@ struct ReaderRootView: View {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             guard macTransitionToken == token else { return }
-            // Unmount ReaderView & restore library toolbar invisibly behind the opaque curtain
-            macMountReader = false
-            macReaderReady = false
-            macHideLibraryToolbar = false
-            // Allow layout to settle so live .global cover frame is pixel-exact
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+            // Unmount ReaderView & restore library toolbar without animation behind the opaque curtain
+            var noAnim = Transaction()
+            noAnim.disablesAnimations = true
+            withTransaction(noAnim) {
+                macMountReader = false
+                macReaderReady = false
+                macHideLibraryToolbar = false
+            }
+            // Allow AppKit toolbar & shelf layout to settle completely before shrinking cover back
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
                 guard macTransitionToken == token else { return }
                 if let liveOrigin = coverFrameRegistry.frames[wrap.book.bookId] {
                     macHeroOrigin = liveOrigin

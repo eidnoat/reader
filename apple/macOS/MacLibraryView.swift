@@ -41,23 +41,6 @@ struct MacLibraryView: View {
         vm.allBooksSnapshot.isEmpty ? vm.books : vm.allBooksSnapshot
     }
 
-    private var selectedSidebarTitle: String {
-        switch selectedSidebar {
-        case .all:
-            return L10n.string("mac_sidebar_all_books")
-        case .shelf(let grp):
-            return grp
-        }
-    }
-
-    private var bookCountSubtitle: String {
-        let count = vm.books.count
-        if count == 1 {
-            return L10n.string("mac_book_count_single")
-        }
-        return L10n.format("mac_books_count_fmt", count)
-    }
-
     private func countFor(_ item: MacLibrarySidebarItem) -> Int {
         switch item {
         case .all:
@@ -105,64 +88,63 @@ struct MacLibraryView: View {
             }
             .animation(.timingCurve(0.25, 0.85, 0.25, 1.0, duration: 0.24), value: showSidebar)
         }
-        .navigationTitle(isReaderOpen ? activeReaderTitle : selectedSidebarTitle)
-        .navigationSubtitle(isReaderOpen ? "" : bookCountSubtitle)
+        .navigationTitle("")
         .toolbar {
-            if !isReaderOpen {
-                ToolbarItemGroup(placement: .navigation) {
-                    Button {
-                        withAnimation(.timingCurve(0.25, 0.85, 0.25, 1.0, duration: 0.24)) {
-                            showSidebar.toggle()
-                        }
-                    } label: {
-                        Image(systemName: "sidebar.left")
+            ToolbarItemGroup(placement: .navigation) {
+                Button {
+                    withAnimation(.timingCurve(0.25, 0.85, 0.25, 1.0, duration: 0.24)) {
+                        showSidebar.toggle()
                     }
-                    .help(L10n.string("mac_reader_sidebar_toggle"))
-
-                    Button {
-                        vm.syncWebDav()
-                    } label: {
-                        MacSyncToolbarIcon(isSpinning: vm.isSyncing)
-                    }
-                    .disabled(vm.isSyncing)
-                    .help(L10n.string("library_quick_sync"))
+                } label: {
+                    Image(systemName: "sidebar.left")
                 }
+                .help(L10n.string("mac_reader_sidebar_toggle"))
 
-                ToolbarItemGroup(placement: .automatic) {
-                    macToolbarSearchField
+                Button {
+                    vm.syncWebDav()
+                } label: {
+                    MacSyncToolbarIcon(isSpinning: vm.isSyncing)
+                }
+                .disabled(vm.isSyncing)
+                .help(L10n.string("library_quick_sync"))
+            }
 
-                    Menu {
+            ToolbarItemGroup(placement: .automatic) {
+                macToolbarSearchField
+
+                Menu {
+                    Picker(
+                        L10n.string("library_sort"),
+                        selection: Binding(
+                            get: { vm.sortMode },
+                            set: { vm.onSortModeChanged($0) }
+                        )
+                    ) {
                         ForEach(macSortOptions, id: \.key) { opt in
-                            Button {
-                                vm.onSortModeChanged(opt.key)
-                            } label: {
-                                if vm.sortMode == opt.key {
-                                    Label(L10n.string(opt.l10nKey), systemImage: "checkmark")
-                                } else {
-                                    Text(L10n.string(opt.l10nKey))
-                                }
-                            }
+                            Text(L10n.string(opt.l10nKey)).tag(opt.key)
                         }
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down")
                     }
-                    .menuIndicator(.hidden)
-                    .help(L10n.string("library_sort"))
-
-                    Button {
-                        showFileImporter = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .help(L10n.string("library_add_books"))
-
-                    Button {
-                        openSettings()
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                    .help(L10n.string("nav_settings"))
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
                 }
+                .menuIndicator(.hidden)
+                .help(L10n.string("library_sort"))
+
+                Button {
+                    showFileImporter = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .help(L10n.string("library_add_books"))
+
+                Button {
+                    openSettings()
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .help(L10n.string("nav_settings"))
             }
         }
         .onAppear {
@@ -784,10 +766,7 @@ private struct MacBookGridCard: View {
                     .monospacedDigit()
             }
         } else {
-            Text(L10n.string("mac_book_unread"))
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+            Color.clear
         }
     }
 

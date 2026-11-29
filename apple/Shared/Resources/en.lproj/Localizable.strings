@@ -373,22 +373,12 @@
 "action_done" = "Done";
 
 /* macOS Native Chrome */
-"mac_sidebar_library" = "Library";
 "mac_sidebar_all_books" = "All Books";
-"mac_sidebar_reading" = "Reading";
-"mac_sidebar_finished" = "Finished";
-"mac_sidebar_formats" = "Formats";
 "mac_sidebar_shelves" = "Bookshelves";
-"mac_books_count_fmt" = "%1$ld Books";
-"mac_book_count_single" = "1 Book";
 "mac_drop_to_import" = "Drop books to import";
-"mac_view_grid" = "Grid";
-"mac_view_list" = "List";
-"mac_inspector_toggle" = "Book Inspector";
 "mac_reader_sidebar_toggle" = "Toggle Sidebar";
 "mac_settings_tab_general" = "General";
 "mac_settings_tab_layout" = "Reading";
 "mac_settings_tab_sync" = "Cloud Sync";
 "mac_settings_tab_storage" = "Storage";
-"mac_book_unread" = "Unread";
 "mac_book_open" = "Open Book";
