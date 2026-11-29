@@ -6,9 +6,8 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,9 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -49,14 +46,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -76,7 +71,6 @@ import com.eidnoat.reader.ui.webdav.WebDavScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.reader_ffi.BookSummaryDto
-import kotlin.math.roundToInt
 
 enum class SettingsSubPage {
     Main,
@@ -95,8 +89,10 @@ fun ReaderRoot(
     var settingsSubPage by rememberSaveable { mutableStateOf(SettingsSubPage.Main) }
     var activeBook by remember { mutableStateOf<BookSummaryDto?>(null) }
     var activeBookOrigin by remember { mutableStateOf<Rect?>(null) }
-    var isClosingBook by remember { mutableStateOf(false) }
-    val readerOpenProgress = remember { Animatable(0f) }
+    var mountReader by remember { mutableStateOf(false) }
+    var isTransitioningBook by remember { mutableStateOf(false) }
+    val heroProgress = remember { Animatable(0f) }
+    val readerContentAlpha = remember { Animatable(0f) }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
     var downloadingBook by remember { mutableStateOf<BookSummaryDto?>(null) }
     var downloadBytes by remember { mutableLongStateOf(0L) }
@@ -105,38 +101,55 @@ fun ReaderRoot(
     val layoutClass = rememberDeviceLayoutClass()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val density = LocalDensity.current
+    val heroEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val surfaceBg = MaterialTheme.colorScheme.background
 
     fun openBookWithHero(book: BookSummaryDto, origin: Rect?) {
+        if (isTransitioningBook || activeBook != null) return
+        isTransitioningBook = true
         activeBookOrigin = origin
-        isClosingBook = false
+        mountReader = false
         activeBook = book
         scope.launch {
-            readerOpenProgress.snapTo(0f)
-            readerOpenProgress.animateTo(
+            heroProgress.snapTo(0f)
+            readerContentAlpha.snapTo(0f)
+            // Phase 1: Pure GPU 120fps cover expansion (no WebView creation blocking frames)
+            heroProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.86f,
-                    stiffness = 340f,
-                ),
+                animationSpec = tween(durationMillis = 270, easing = heroEasing),
             )
+            // Phase 2: Mount full-size ReaderScreen and cross-fade curtain away smoothly
+            mountReader = true
+            delay(50)
+            readerContentAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing),
+            )
+            isTransitioningBook = false
         }
     }
 
     fun closeBookWithHero() {
-        if (isClosingBook) return
-        isClosingBook = true
+        if (isTransitioningBook || activeBook == null) return
+        isTransitioningBook = true
         scope.launch {
-            readerOpenProgress.animateTo(
+            // Phase 1: Cross-fade lightweight curtain over ReaderScreen, then unmount WebView cleanly
+            heroProgress.snapTo(1f)
+            readerContentAlpha.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 420f,
-                ),
+                animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+            )
+            mountReader = false
+            // Phase 2: Pure GPU 120fps shrink back to exact original bookshelf cover slot
+            heroProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 250, easing = heroEasing),
             )
             activeBook = null
             activeBookOrigin = null
-            isClosingBook = false
+            isTransitioningBook = false
+            // Phase 3: Refresh shelf AFTER book has landed back in its original slot (smooth animateItem reorder!)
+            delay(40)
             libraryRefreshSignal += 1
             delay(800)
             WebDavActions.syncIfEnabled(context)
@@ -146,10 +159,12 @@ fun ReaderRoot(
 
     LaunchedEffect(incomingUri) {
         if (incomingUri != null) {
+            mountReader = false
             activeBook = null
             activeBookOrigin = null
-            isClosingBook = false
-            readerOpenProgress.snapTo(0f)
+            isTransitioningBook = false
+            heroProgress.snapTo(0f)
+            readerContentAlpha.snapTo(0f)
             showSettings = false
             settingsSubPage = SettingsSubPage.Main
         }
@@ -308,7 +323,8 @@ fun ReaderRoot(
 
         val openingBook = activeBook
         if (openingBook != null) {
-            val p = readerOpenProgress.value.coerceIn(0f, 1f)
+            val p = heroProgress.value.coerceIn(0f, 1f)
+            val contentAlpha = readerContentAlpha.value.coerceIn(0f, 1f)
             val fullW = rootSize.width.toFloat().coerceAtLeast(1f)
             val fullH = rootSize.height.toFloat().coerceAtLeast(1f)
             val origin = activeBookOrigin ?: Rect(
@@ -318,40 +334,21 @@ fun ReaderRoot(
                 bottom = fullH * 0.65f,
             )
 
-            if (p < 0.999f) {
+            // Scrim behind expanding book
+            if (contentAlpha < 0.999f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.28f * p)),
+                        .background(Color.Black.copy(alpha = 0.26f * p)),
                 )
             }
 
-            val curLeft = origin.left + (0f - origin.left) * p
-            val curTop = origin.top + (0f - origin.top) * p
-            val curW = origin.width + (fullW - origin.width) * p
-            val curH = origin.height + (fullH - origin.height) * p
-            val cornerDp = (12f * (1f - p)).dp
-            val elevationDp = (14f * (1f - p)).dp
-
-            val containerMod = if (p >= 0.999f) {
-                Modifier.fillMaxSize()
-            } else {
-                with(density) {
-                    Modifier
-                        .offset { IntOffset(curLeft.roundToInt(), curTop.roundToInt()) }
-                        .size(curW.toDp(), curH.toDp())
-                        .shadow(elevationDp, RoundedCornerShape(cornerDp))
-                        .clip(RoundedCornerShape(cornerDp))
-                }
-            }
-
-            Box(modifier = containerMod) {
+            // Full-size ReaderScreen (NEVER resized during animation!)
+            if (mountReader) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = if (p >= 0.999f) 1f else ((p - 0.08f) / 0.50f).coerceIn(0f, 1f)
-                        },
+                        .graphicsLayer { alpha = contentAlpha },
                 ) {
                     ReaderScreen(
                         book = openingBook,
@@ -360,17 +357,42 @@ fun ReaderRoot(
                         onBack = ::closeBookWithHero,
                     )
                 }
+            }
 
-                val coverAlpha = (1f - p * 2.2f).coerceIn(0f, 1f)
-                if (coverAlpha > 0.01f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = coverAlpha },
-                    ) {
+            // Pure GPU-only Hero Cover + Paper Curtain (ZERO layout passes per frame!)
+            val curtainAlpha = (1f - contentAlpha).coerceIn(0f, 1f)
+            if (curtainAlpha > 0.005f) {
+                val startScaleX = (origin.width / fullW).coerceIn(0.05f, 1f)
+                val startScaleY = (origin.height / fullH).coerceIn(0.05f, 1f)
+                val sx = startScaleX + (1f - startScaleX) * p
+                val sy = startScaleY + (1f - startScaleY) * p
+                val tx = origin.left * (1f - p)
+                val ty = origin.top * (1f - p)
+                val cornerDp = (12f * (1f - p)).dp
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            scaleX = sx
+                            scaleY = sy
+                            translationX = tx
+                            translationY = ty
+                            alpha = curtainAlpha
+                            shape = RoundedCornerShape(cornerDp)
+                            clip = p < 0.999f
+                            shadowElevation = 24f * (1f - p)
+                        }
+                        .background(surfaceBg),
+                ) {
+                    val coverFade = (1f - p * 1.6f).coerceIn(0f, 1f)
+                    if (coverFade > 0.01f) {
                         BookCoverCard(
                             book = openingBook,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = coverFade },
                         )
                     }
                 }

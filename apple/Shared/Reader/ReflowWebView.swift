@@ -836,18 +836,25 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
 
     private func setupSlotsIfNeeded() {
         guard activeSlot == nil, let container = containerView else { return }
-        let measurer = createMeasurerWebView()
-        measurerWebView = measurer
         prevSlot = createSlot()
         nextSlot = createSlot()
         activeSlot = createSlot()
-        container.addSubview(measurer)
         container.addSubview(prevSlot.webView)
         container.addSubview(nextSlot.webView)
         container.addSubview(activeSlot.webView)
         controller.attachPager(self)
         controller.attach(activeSlot.webView)
         setIdleLayout()
+    }
+
+    private func ensureMeasurerWebView() -> WKWebView? {
+        if let existing = measurerWebView { return existing }
+        guard !destroyed, let container = containerView else { return nil }
+        let measurer = createMeasurerWebView()
+        measurer.frame = container.bounds
+        container.insertSubview(measurer, at: 0)
+        measurerWebView = measurer
+        return measurer
     }
 
     private func createMeasurerWebView() -> WKWebView {
@@ -1213,17 +1220,18 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             guard let self, !self.destroyed, self.activePaginationLayoutKey == layoutKey else { return }
             self.pendingMeasureWorkItem = nil
             self.queuedMeasureJob = (jobId: jobId, layoutKey: layoutKey, urlsJson: urlsJson)
+            guard let mwv = self.ensureMeasurerWebView() else { return }
             if !self.measurerLoaded {
                 self.measurerLoaded = true
                 if let url = URL(string: "\(readerLocalScheme)://\(readerLocalHost)/bridge/measure.html") {
-                    self.measurerWebView?.load(URLRequest(url: url))
+                    mwv.load(URLRequest(url: url))
                 }
             } else if self.measurerReady {
                 self.dispatchQueuedMeasureIfReady()
             }
         }
         pendingMeasureWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55, execute: work)
     }
 
     private func dispatchQueuedMeasureIfReady() {
@@ -1317,7 +1325,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private func scheduleAdjacentPreload() {
         guard !preloadScheduled else { return }
         preloadScheduled = true
-        DispatchQueue.main.async { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
             guard let self else { return }
             self.preloadScheduled = false
             if !self.destroyed && self.isHorizontalPaginated && self.activeSlot.isReady {

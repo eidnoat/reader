@@ -246,6 +246,7 @@ fun LibraryScreen(
                                     onDetails = { viewModel.openPreview(book) },
                                     onEdit = { viewModel.startEditBook(book) },
                                     onDelete = { viewModel.startDeleteBook(book) },
+                                    modifier = Modifier.animateItem(),
                                 )
                             }
                         }
@@ -625,11 +626,12 @@ private fun BookGridItem(
     onDetails: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var coverBounds by remember(book.bookId) { mutableStateOf<Rect?>(null) }
     Card(
         onClick = { onOpen(coverBounds) },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
             BookCoverCard(

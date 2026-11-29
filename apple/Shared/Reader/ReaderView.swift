@@ -88,7 +88,7 @@ struct ReaderView: View {
                             .font(.body)
                             .foregroundColor(fgColor)
                         Button(L10n.string("reader_back_to_library")) {
-                            vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
+                            vm.flushProgress(onSaved: {}, onSynced: onLibraryRefreshNeeded)
                             onBack()
                         }
                         .buttonStyle(.borderedProminent)
@@ -483,7 +483,7 @@ struct ReaderView: View {
             #endif
         }
         .onDisappear {
-            vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
+            vm.flushProgress(onSaved: {}, onSynced: onLibraryRefreshNeeded)
             #if os(iOS)
             UIApplication.shared.isIdleTimerDisabled = false
             #elseif os(macOS)
@@ -712,7 +712,7 @@ struct ReaderView: View {
         .alert(L10n.string("tts_exit_confirm_title"), isPresented: $showTtsExitConfirm) {
             Button(L10n.string("tts_exit_confirm_action"), role: .destructive) {
                 tts.stop()
-                vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
+                vm.flushProgress(onSaved: {}, onSynced: onLibraryRefreshNeeded)
                 onBack()
             }
             Button(L10n.string("action_cancel"), role: .cancel) {}
@@ -740,7 +740,7 @@ struct ReaderView: View {
         if tts.state.active && tts.state.bookId == activeBookId {
             showTtsExitConfirm = true
         } else {
-            vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
+            vm.flushProgress(onSaved: {}, onSynced: onLibraryRefreshNeeded)
             onBack()
         }
     }

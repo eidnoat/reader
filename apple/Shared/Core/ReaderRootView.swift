@@ -25,8 +25,11 @@ struct ReaderRootView: View {
     @Namespace private var bookZoomNamespace
     #if os(macOS)
     @State private var coverFrames: [String: CGRect] = [:]
-    @State private var macOpenProgress: CGFloat = 0
-    @State private var macIsClosing: Bool = false
+    @State private var macHeroOrigin: CGRect? = nil
+    @State private var macHeroProgress: CGFloat = 0
+    @State private var macReaderAlpha: CGFloat = 0
+    @State private var macMountReader: Bool = false
+    @State private var macTransitioning: Bool = false
     #endif
     @Binding var showFileImporter: Bool
     var pendingOpenUrl: URL? = nil
@@ -61,7 +64,13 @@ struct ReaderRootView: View {
                     }
                 }
                 #if os(iOS)
-                .fullScreenCover(item: $openedBook) { wrap in
+                .fullScreenCover(item: $openedBook, onDismiss: {
+                    let libVm = libraryVM
+                    // Refresh & smoothly reorder ONLY after the zoom-back-to-cover animation completes.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                        libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
+                    }
+                }) { wrap in
                     let libVm = libraryVM
                     readerContainer(for: wrap.book, libVm: libVm)
                 }
@@ -70,26 +79,24 @@ struct ReaderRootView: View {
                 #if os(macOS)
                 if let wrap = openedBook {
                     let libVm = libraryVM
-                    let p = min(1, max(0, macOpenProgress))
-                    let fullRect = CGRect(origin: .zero, size: rootGeo.size)
-                    let origin = coverFrames[wrap.book.bookId] ?? CGRect(
-                        x: rootGeo.size.width * 0.35,
-                        y: rootGeo.size.height * 0.20,
-                        width: max(140, rootGeo.size.width * 0.25),
-                        height: max(200, rootGeo.size.height * 0.45)
+                    let p = min(1, max(0, macHeroProgress))
+                    let contentAlpha = min(1, max(0, macReaderAlpha))
+                    let fullW = max(1, rootGeo.size.width)
+                    let fullH = max(1, rootGeo.size.height)
+                    let origin = macHeroOrigin ?? CGRect(
+                        x: fullW * 0.35,
+                        y: fullH * 0.20,
+                        width: max(140, fullW * 0.25),
+                        height: max(200, fullH * 0.45)
                     )
-                    let curX = origin.minX + (fullRect.minX - origin.minX) * p
-                    let curY = origin.minY + (fullRect.minY - origin.minY) * p
-                    let curW = origin.width + (fullRect.width - origin.width) * p
-                    let curH = origin.height + (fullRect.height - origin.height) * p
-                    let corner = 10 * (1 - p)
 
-                    if p < 0.999 {
+                    if contentAlpha < 0.999 {
                         Color.black.opacity(0.24 * p)
                             .ignoresSafeArea()
                     }
 
-                    ZStack {
+                    // Constant full-window ReaderView (never resized per animation frame)
+                    if macMountReader {
                         ReaderView(
                             initialBook: wrap.book,
                             systemColorScheme: colorScheme,
@@ -97,22 +104,43 @@ struct ReaderRootView: View {
                                 closeBookMac(libVm: libVm)
                             },
                             onLibraryRefreshNeeded: {
-                                libVm.refreshLibrary(applyRemoteShelfState: true)
+                                if openedBook == nil {
+                                    libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
+                                }
                             }
                         )
-                        .opacity(p >= 0.999 ? 1.0 : min(1.0, max(0.0, (p - 0.08) / 0.50)))
-
-                        let coverAlpha = min(1.0, max(0.0, 1.0 - p * 2.2))
-                        if coverAlpha > 0.01 {
-                            BookCoverView(book: wrap.book)
-                                .opacity(coverAlpha)
-                        }
+                        .opacity(contentAlpha)
+                        .zIndex(9)
                     }
-                    .frame(width: max(1, curW), height: max(1, curH))
-                    .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-                    .shadow(color: Color.black.opacity(0.26 * (1 - p)), radius: 18 * (1 - p), y: 8 * (1 - p))
-                    .position(x: curX + curW / 2, y: curY + curH / 2)
-                    .zIndex(10)
+
+                    // Pure GPU scale+offset Hero Cover & Paper Curtain
+                    let curtainAlpha = max(0, 1 - contentAlpha)
+                    if curtainAlpha > 0.005 {
+                        let startSX = min(1, max(0.05, origin.width / fullW))
+                        let startSY = min(1, max(0.05, origin.height / fullH))
+                        let sx = startSX + (1 - startSX) * p
+                        let sy = startSY + (1 - startSY) * p
+                        let tx = origin.minX * (1 - p)
+                        let ty = origin.minY * (1 - p)
+                        let corner = 10 * (1 - p)
+
+                        ZStack {
+                            AppTheme.background(colorScheme)
+                            let coverFade = min(1, max(0, 1 - p * 1.6))
+                            if coverFade > 0.01 {
+                                BookCoverView(book: wrap.book)
+                                    .opacity(coverFade)
+                            }
+                        }
+                        .frame(width: fullW, height: fullH)
+                        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+                        .shadow(color: Color.black.opacity(0.24 * (1 - p)), radius: 16 * (1 - p), y: 6 * (1 - p))
+                        .scaleEffect(x: sx, y: sy, anchor: .topLeading)
+                        .offset(x: tx, y: ty)
+                        .opacity(curtainAlpha)
+                        .allowsHitTesting(false)
+                        .zIndex(10)
+                    }
                 }
                 #endif
             }
@@ -132,8 +160,11 @@ struct ReaderRootView: View {
             if let newUrl {
                 openedBook = nil
                 #if os(macOS)
-                macOpenProgress = 0
-                macIsClosing = false
+                macMountReader = false
+                macHeroProgress = 0
+                macReaderAlpha = 0
+                macTransitioning = false
+                macHeroOrigin = nil
                 #endif
                 navPath.removeAll()
                 libraryVM.importUrls([newUrl])
@@ -144,24 +175,52 @@ struct ReaderRootView: View {
 
     #if os(macOS)
     private func openBookMac(_ book: BookSummaryDto) {
-        macIsClosing = false
-        macOpenProgress = 0
+        guard !macTransitioning, openedBook == nil else { return }
+        macTransitioning = true
+        macHeroOrigin = coverFrames[book.bookId]
+        macMountReader = false
+        macHeroProgress = 0
+        macReaderAlpha = 0
         openedBook = IdentifiableOpenBook(book: book)
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
-            macOpenProgress = 1
+
+        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.27)) {
+            macHeroProgress = 1
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.27) {
+            guard openedBook?.id == book.bookId else { return }
+            macMountReader = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                guard openedBook?.id == book.bookId else { return }
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    macReaderAlpha = 1
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                    macTransitioning = false
+                }
+            }
         }
     }
 
     private func closeBookMac(libVm: LibraryViewModel) {
-        guard !macIsClosing else { return }
-        macIsClosing = true
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.92)) {
-            macOpenProgress = 0
+        guard !macTransitioning, openedBook != nil else { return }
+        macTransitioning = true
+        macHeroProgress = 1
+        withAnimation(.easeInOut(duration: 0.10)) {
+            macReaderAlpha = 0
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-            openedBook = nil
-            macIsClosing = false
-            libVm.refreshLibrary(applyRemoteShelfState: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) {
+            macMountReader = false
+            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.25)) {
+                macHeroProgress = 0
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
+                openedBook = nil
+                macHeroOrigin = nil
+                macTransitioning = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                    libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
+                }
+            }
         }
     }
     #endif
@@ -174,10 +233,11 @@ struct ReaderRootView: View {
             systemColorScheme: colorScheme,
             onBack: {
                 openedBook = nil
-                libVm.refreshLibrary(applyRemoteShelfState: true)
             },
             onLibraryRefreshNeeded: {
-                libVm.refreshLibrary(applyRemoteShelfState: true)
+                if openedBook == nil {
+                    libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
+                }
             }
         )
         if #available(iOS 18.0, *) {

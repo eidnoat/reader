@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor
@@ -40,9 +41,11 @@ final class LibraryViewModel: ObservableObject {
         refreshLibrary(applyRemoteShelfState: true)
     }
 
-    func refreshLibrary(applyRemoteShelfState: Bool = false) {
+    func refreshLibrary(applyRemoteShelfState: Bool = false, animated: Bool = false) {
         Task {
-            isLoading = true
+            if books.isEmpty {
+                isLoading = true
+            }
             if applyRemoteShelfState {
                 await applyShelfState()
             }
@@ -63,7 +66,13 @@ final class LibraryViewModel: ObservableObject {
                 let fetchedBooks = try await engine.listBooksFiltered(filter: filter)
                 let syncOn = await WebDavActions.isCloudSyncEnabled()
 
-                self.books = fetchedBooks
+                if animated && !self.books.isEmpty {
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+                        self.books = fetchedBooks
+                    }
+                } else {
+                    self.books = fetchedBooks
+                }
                 self.groups = fetchedGroups
                 if self.groupFilter == groupSnapshot {
                     self.groupFilter = effectiveGroup
