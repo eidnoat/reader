@@ -9,7 +9,6 @@ private let voiceGroupOptions: [(key: String, l10nKey: String)] = [
 ]
 
 struct TtsPanelView: View {
-    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var tts = AppleTtsPlayer.shared
 
     let bookId: String
@@ -52,43 +51,63 @@ struct TtsPanelView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            Form {
                 Section {
                     Text(statusText)
                         .font(.footnote)
-                        .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
+                        .foregroundColor(.secondary)
                         .lineLimit(3)
-                        .frame(minHeight: 54, alignment: .topLeading)
+                        .frame(minHeight: 44, alignment: .topLeading)
 
-                    HStack(spacing: 10) {
-                        Button(L10n.string(tts.state.active ? "tts_restart_section" : "tts_start")) {
-                            settings.save()
-                            onStartFromCurrentPage(settings)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(AppTheme.primary(colorScheme))
-                        .foregroundColor(AppTheme.onPrimary(colorScheme))
-
-                        if tts.state.active {
-                            Button(L10n.string(tts.state.playing ? "tts_pause" : "tts_resume")) {
-                                tts.togglePause()
-                            }
-                            .buttonStyle(.bordered)
-
-                            Button(L10n.string("tts_stop")) {
-                                tts.stop()
-                            }
-                            .buttonStyle(.bordered)
-                        }
+                    Button {
+                        settings.save()
+                        onStartFromCurrentPage(settings)
+                    } label: {
+                        Label(
+                            L10n.string(tts.state.active ? "tts_restart_section" : "tts_start"),
+                            systemImage: tts.state.active ? "arrow.counterclockwise" : "play.fill"
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
                     if tts.state.active {
-                        HStack(spacing: 12) {
-                            Button(L10n.string("tts_prev_sentence")) { tts.prevSentence() }
-                                .buttonStyle(.borderless)
-                            Button(L10n.string("tts_next_sentence")) { tts.nextSentence() }
-                                .buttonStyle(.borderless)
+                        Button {
+                            tts.togglePause()
+                        } label: {
+                            Label(
+                                L10n.string(tts.state.playing ? "tts_pause" : "tts_resume"),
+                                systemImage: tts.state.playing ? "pause.fill" : "play.fill"
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
+
+                        Button(role: .destructive) {
+                            tts.stop()
+                        } label: {
+                            Label(L10n.string("tts_stop"), systemImage: "stop.fill")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+
+                        HStack(spacing: 16) {
+                            Button {
+                                tts.prevSentence()
+                            } label: {
+                                Label(L10n.string("tts_prev_sentence"), systemImage: "backward.end.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderless)
+
+                            Divider()
+
+                            Button {
+                                tts.nextSentence()
+                            } label: {
+                                Label(L10n.string("tts_next_sentence"), systemImage: "forward.end.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                        .font(.subheadline)
                     }
                 }
 
@@ -96,7 +115,7 @@ struct TtsPanelView: View {
                     let rateDisplay = String(format: "%.2g", (settings.rate * 100).rounded() / 100)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(L10n.format("tts_rate_fmt", rateDisplay))
-                            .font(.subheadline.weight(.medium))
+                            .font(.subheadline)
                         Slider(
                             value: Binding(
                                 get: { settings.rate },
@@ -111,37 +130,25 @@ struct TtsPanelView: View {
                                 if !editing { settings.save() }
                             }
                         )
-                        .tint(AppTheme.primary(colorScheme))
                     }
+                    .padding(.vertical, 2)
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L10n.string("tts_sleep_timer"))
-                            .font(.subheadline.weight(.medium))
-                        FlowWrapLayout(spacing: 8) {
-                            ForEach(SLEEP_TIMER_OPTIONS, id: \.key) { item in
-                                let base = L10n.string(item.l10nKey)
-                                let selected = tts.state.sleepMode == item.key
-                                let label: String = {
-                                    if selected, let rem = tts.state.sleepRemainingSec {
-                                        return "\(base) (\(formatRemainingTimer(seconds: rem)))"
-                                    }
-                                    return base
-                                }()
-                                Button {
-                                    tts.setSleepTimer(item.key)
-                                } label: {
-                                    Text(label)
-                                        .font(.caption.weight(selected ? .bold : .regular))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .fill(selected ? AppTheme.primary(colorScheme) : AppTheme.surfaceHigh(colorScheme))
-                                        )
-                                        .foregroundColor(selected ? AppTheme.onPrimary(colorScheme) : AppTheme.onSurface(colorScheme))
+                    Picker(
+                        L10n.string("tts_sleep_timer"),
+                        selection: Binding(
+                            get: { tts.state.sleepMode },
+                            set: { tts.setSleepTimer($0) }
+                        )
+                    ) {
+                        ForEach(SLEEP_TIMER_OPTIONS, id: \.key) { item in
+                            let base = L10n.string(item.l10nKey)
+                            let label: String = {
+                                if tts.state.sleepMode == item.key, let rem = tts.state.sleepRemainingSec {
+                                    return "\(base) (\(formatRemainingTimer(seconds: rem)))"
                                 }
-                                .buttonStyle(.plain)
-                            }
+                                return base
+                            }()
+                            Text(label).tag(item.key)
                         }
                     }
                 }
@@ -154,28 +161,16 @@ struct TtsPanelView: View {
                         Button(L10n.string(tts.state.previewing ? "tts_previewing_btn" : "tts_preview_btn")) {
                             tts.previewVoice(voiceId: settings.voiceId, lang: settings.lang)
                         }
+                        .buttonStyle(.borderless)
                         .disabled(tts.state.active || tts.state.previewing)
                     }
 
-                    FlowWrapLayout(spacing: 8) {
+                    Picker("", selection: $selectedGroup) {
                         ForEach(voiceGroupOptions, id: \.key) { grp in
-                            let selected = selectedGroup == grp.key
-                            Button {
-                                selectedGroup = grp.key
-                            } label: {
-                                Text(L10n.string(grp.l10nKey))
-                                    .font(.caption.weight(selected ? .bold : .regular))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(selected ? AppTheme.primary(colorScheme) : AppTheme.surfaceHigh(colorScheme))
-                                    )
-                                    .foregroundColor(selected ? AppTheme.onPrimary(colorScheme) : AppTheme.onSurface(colorScheme))
-                            }
-                            .buttonStyle(.plain)
+                            Text(L10n.string(grp.l10nKey)).tag(grp.key)
                         }
                     }
+                    .pickerStyle(.segmented)
 
                     ForEach(filteredVoices, id: \.id) { voice in
                         let selected = settings.voiceId == voice.id
@@ -186,30 +181,37 @@ struct TtsPanelView: View {
                             tts.changeVoice(voiceId: voice.id, lang: voice.lang)
                         } label: {
                             HStack {
-                                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                                    .foregroundColor(selected ? AppTheme.primary(colorScheme) : AppTheme.onSurfaceVariant(colorScheme))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(voice.name)
                                         .font(.body)
-                                        .foregroundColor(AppTheme.onSurface(colorScheme))
+                                        .foregroundColor(.primary)
                                     Text("\(voice.localeDisplay) · \(voice.gender)")
                                         .font(.caption)
-                                        .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
+                                        .foregroundColor(.secondary)
                                 }
                                 Spacer()
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundColor(.accentColor)
+                                }
                             }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
+            #if os(macOS)
+            .formStyle(.grouped)
+            #endif
             .navigationTitle(L10n.string("tts_panel_title"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(L10n.string("action_close"), action: onDismiss)
+                    Button(L10n.string("action_done"), action: onDismiss)
                 }
             }
             .task {
@@ -232,19 +234,22 @@ struct TtsMiniBarView: View {
     var onStop: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Button(action: { AppleTtsPlayer.shared.prevSentence() }) {
-                Image(systemName: "backward.end")
+                Image(systemName: "backward.end.fill")
+                    .font(.subheadline)
             }
             .buttonStyle(.plain)
 
             Button(action: { AppleTtsPlayer.shared.togglePause() }) {
                 Image(systemName: ttsState.playing ? "pause.fill" : "play.fill")
+                    .font(.subheadline)
             }
             .buttonStyle(.plain)
 
             Button(action: { AppleTtsPlayer.shared.nextSentence() }) {
-                Image(systemName: "forward.end")
+                Image(systemName: "forward.end.fill")
+                    .font(.subheadline)
             }
             .buttonStyle(.plain)
 
@@ -256,13 +261,14 @@ struct TtsMiniBarView: View {
                             : L10n.format("tts_minibar_reading_sec_fmt", ttsState.section + 1))
                         : ttsState.currentText
                 )
-                .font(.caption)
+                .font(.caption.weight(.medium))
                 .lineLimit(1)
 
                 let rateLabel = String(format: "%.2g", (ttsState.rate * 100).rounded() / 100)
                 Text("\(ttsState.sentence + 1)/\(max(1, ttsState.total)) · \(rateLabel)x")
                     .font(.caption2)
-                    .foregroundColor(contentColor.opacity(0.7))
+                    .foregroundColor(contentColor.opacity(0.68))
+                    .monospacedDigit()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -275,7 +281,9 @@ struct TtsMiniBarView: View {
             }
 
             Button(action: onStop) {
-                Image(systemName: "stop.fill")
+                Image(systemName: "xmark.circle.fill")
+                    .font(.subheadline)
+                    .opacity(0.75)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L10n.string("tts_stop"))
@@ -284,9 +292,9 @@ struct TtsMiniBarView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(containerColor)
-                .shadow(color: Color.black.opacity(0.18), radius: 8, y: 3)
+                .shadow(color: Color.black.opacity(0.18), radius: 10, y: 4)
         )
     }
 }

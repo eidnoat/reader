@@ -36,7 +36,7 @@ struct LibraryView: View {
     private var gridColumns: [GridItem] {
         let isTablet = ReaderEngineHolder.isTabletLike
         let minCell: CGFloat = isTablet ? 150 : 104
-        let spacing: CGFloat = isTablet ? 14 : 12
+        let spacing: CGFloat = isTablet ? 20 : 16
         return [GridItem(.adaptive(minimum: minCell), spacing: spacing, alignment: .top)]
     }
 
@@ -55,20 +55,26 @@ struct LibraryView: View {
                     prompt: L10n.string("library_search_placeholder")
                 )
                 .toolbar {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        groupFilterMenu
-                        sortMenu
-                        Button {
-                            showFileImporter = true
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .accessibilityLabel(L10n.string("library_add_books"))
+                    if ReaderEngineHolder.isTabletLike {
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            groupFilterMenu
+                            sortMenu
+                            Button {
+                                showFileImporter = true
+                            } label: {
+                                Image(systemName: "plus")
+                            }
+                            .accessibilityLabel(L10n.string("library_add_books"))
 
-                        Button(action: onOpenSettings) {
-                            Image(systemName: "gearshape")
+                            Button(action: onOpenSettings) {
+                                Image(systemName: "gearshape")
+                            }
+                            .accessibilityLabel(L10n.string("nav_settings"))
                         }
-                        .accessibilityLabel(L10n.string("nav_settings"))
+                    } else {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            compactOverflowMenu
+                        }
                     }
                 }
         }
@@ -77,8 +83,80 @@ struct LibraryView: View {
         #endif
     }
 
+    #if os(iOS)
+    private var compactOverflowMenu: some View {
+        Menu {
+            Menu {
+                Button {
+                    vm.onGroupFilterSelected(nil)
+                } label: {
+                    if vm.groupFilter == nil {
+                        Label(L10n.string("filter_all"), systemImage: "checkmark")
+                    } else {
+                        Text(L10n.string("filter_all"))
+                    }
+                }
+                if !vm.groups.isEmpty {
+                    Divider()
+                    ForEach(vm.groups, id: \.self) { grp in
+                        Button {
+                            vm.onGroupFilterSelected(grp)
+                        } label: {
+                            if vm.groupFilter == grp {
+                                Label(grp, systemImage: "checkmark")
+                            } else {
+                                Text(grp)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Label(
+                    vm.groupFilter ?? L10n.string("library_shelf_filter_desc"),
+                    systemImage: vm.groupFilter != nil ? "folder.fill" : "folder"
+                )
+            }
+
+            Menu {
+                ForEach(sortOptions, id: \.key) { opt in
+                    Button {
+                        vm.onSortModeChanged(opt.key)
+                    } label: {
+                        if vm.sortMode == opt.key {
+                            Label(L10n.string(opt.l10nKey), systemImage: "checkmark")
+                        } else {
+                            Text(L10n.string(opt.l10nKey))
+                        }
+                    }
+                }
+            } label: {
+                Label(L10n.string("library_sort"), systemImage: "arrow.up.arrow.down")
+            }
+
+            Divider()
+
+            Button {
+                showFileImporter = true
+            } label: {
+                Label(L10n.string("library_add_books"), systemImage: "plus")
+            }
+
+            Button(action: onOpenSettings) {
+                Label(L10n.string("nav_settings"), systemImage: "gearshape")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(Color(uiColor: .secondarySystemFill)))
+        }
+        .accessibilityLabel(L10n.string("library_more_actions"))
+    }
+    #endif
+
     private var libraryContent: some View {
-        let pad: CGFloat = ReaderEngineHolder.isTabletLike ? 24 : 16
+        let pad: CGFloat = ReaderEngineHolder.isTabletLike ? 24 : 18
         return ZStack(alignment: .bottom) {
             HStack(spacing: 16) {
                 VStack(spacing: 10) {
@@ -104,7 +182,7 @@ struct LibraryView: View {
                         }
                     } else {
                         ScrollView {
-                            LazyVGrid(columns: gridColumns, spacing: 16) {
+                            LazyVGrid(columns: gridColumns, spacing: 22) {
                                 ForEach(vm.books, id: \.bookId) { book in
                                     BookGridCell(
                                         book: book,
@@ -115,8 +193,8 @@ struct LibraryView: View {
                                     )
                                 }
                             }
-                            .padding(.top, isMacOS ? 0 : 4)
-                            .padding(.bottom, 20)
+                            .padding(.top, isMacOS ? 4 : 8)
+                            .padding(.bottom, 24)
                         }
                         .scrollDismissesKeyboard(.interactively)
                         .refreshable {
@@ -195,23 +273,23 @@ struct LibraryView: View {
                     .padding(20)
                     .frame(width: 280)
                     .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .fill(.regularMaterial)
                     )
-                    .shadow(color: Color.black.opacity(0.18), radius: 16, y: 6)
+                    .shadow(color: Color.black.opacity(0.18), radius: 18, y: 6)
                 }
             }
 
             if let toast = vm.snackbarMessage {
                 Text(toast)
-                    .font(.footnote)
-                    .padding(.horizontal, 14)
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(AppTheme.primary(colorScheme))
+                        Capsule(style: .continuous)
+                            .fill(.regularMaterial)
+                            .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
                     )
-                    .foregroundColor(AppTheme.onPrimary(colorScheme))
                     .padding(.bottom, 16)
                     .padding(.horizontal, 16)
                     .onAppear {
@@ -492,47 +570,53 @@ private struct BookGridCell: View {
     var onDelete: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             BookCoverView(book: book)
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.14),
+                    radius: 7,
+                    x: 0,
+                    y: 4
+                )
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onOpen)
 
-            HStack(alignment: .top, spacing: 2) {
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .top, spacing: 2) {
                     Text(book.title)
                         .font(.caption.weight(.semibold))
                         .foregroundColor(.primary)
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(book.author)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: onOpen)
+
+                    bookMenu
                 }
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onOpen)
 
-                bookMenu
-            }
+                Text(book.author)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
 
-            if book.progressFraction > 0.001 {
-                ProgressView(value: min(1.0, max(0.0, book.progressFraction)))
+                if book.progressFraction > 0.001 {
+                    let frac = min(1.0, max(0.0, book.progressFraction))
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule(style: .continuous)
+                                .fill(Color.primary.opacity(0.10))
+                            Capsule(style: .continuous)
+                                .fill(Color.primary.opacity(0.62))
+                                .frame(width: max(3, geo.size.width * CGFloat(frac)))
+                        }
+                    }
+                    .frame(height: 3)
+                    .padding(.top, 2)
+                }
             }
+            .padding(.horizontal, 2)
         }
-        .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(cellBackgroundColor)
-        )
         .contextMenu { menuItems }
-    }
-
-    private var cellBackgroundColor: Color {
-        #if os(iOS)
-        return Color(uiColor: .secondarySystemBackground)
-        #else
-        return AppTheme.surfaceLow(colorScheme)
-        #endif
     }
 
     private var bookMenu: some View {
@@ -540,9 +624,10 @@ private struct BookGridCell: View {
             menuItems
         } label: {
             Image(systemName: "ellipsis")
-                .font(.caption)
+                .font(.caption2.weight(.semibold))
                 .foregroundColor(.secondary)
-                .padding(6)
+                .frame(width: 22, height: 20)
+                .contentShape(Rectangle())
         }
         .readerToolbarMenuStyle()
     }

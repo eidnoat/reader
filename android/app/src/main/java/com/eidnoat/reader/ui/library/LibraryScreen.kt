@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -41,6 +42,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -186,16 +188,23 @@ fun LibraryScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.End,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        renderToolbar()
+                        LibrarySearchField(
+                            query = state.searchQuery,
+                            onQueryChange = viewModel::onSearchQueryChanged,
+                            modifier = Modifier.weight(1f),
+                        )
+                        LibraryCompactOverflowMenu(
+                            sortMode = state.sortMode,
+                            groups = state.groups,
+                            selectedGroup = state.groupFilter,
+                            onGroupSelected = viewModel::onGroupFilterSelected,
+                            onSortSelected = viewModel::onSortModeChanged,
+                            onAddBooks = { importLauncher.launch(IMPORT_MIME_TYPES) },
+                            onOpenSettings = onOpenSettings,
+                        )
                     }
-                    Spacer(Modifier.height(6.dp))
-                    LibrarySearchField(
-                        query = state.searchQuery,
-                        onQueryChange = viewModel::onSearchQueryChanged,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -460,6 +469,148 @@ private fun LibraryToolbarActions(
                 imageVector = Icons.Outlined.Settings,
                 contentDescription = stringResource(R.string.nav_settings),
             )
+        }
+    }
+}
+
+@Composable
+private fun LibraryCompactOverflowMenu(
+    sortMode: String,
+    groups: List<String>,
+    selectedGroup: String?,
+    onGroupSelected: (String?) -> Unit,
+    onSortSelected: (String) -> Unit,
+    onAddBooks: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    var rootExpanded by remember { mutableStateOf(false) }
+    var groupExpanded by remember { mutableStateOf(false) }
+    var sortExpanded by remember { mutableStateOf(false) }
+
+    Box {
+        FilledTonalIconButton(
+            onClick = { rootExpanded = true },
+            shape = CircleShape,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.MoreHoriz,
+                contentDescription = stringResource(R.string.library_more_actions),
+            )
+        }
+
+        DropdownMenu(
+            expanded = rootExpanded,
+            onDismissRequest = { rootExpanded = false },
+        ) {
+            DropdownMenuItem(
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (selectedGroup != null) Icons.Filled.Folder else Icons.Outlined.FolderOpen,
+                        contentDescription = null,
+                    )
+                },
+                text = {
+                    Text(
+                        text = selectedGroup?.let { "${stringResource(R.string.library_shelf_filter_desc)}: $it" }
+                            ?: stringResource(R.string.library_shelf_filter_desc),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                onClick = {
+                    rootExpanded = false
+                    groupExpanded = true
+                },
+            )
+            DropdownMenuItem(
+                leadingIcon = { Icon(Icons.Outlined.SwapVert, contentDescription = null) },
+                text = { Text(stringResource(R.string.library_sort)) },
+                onClick = {
+                    rootExpanded = false
+                    sortExpanded = true
+                },
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                text = { Text(stringResource(R.string.library_add_books)) },
+                onClick = {
+                    rootExpanded = false
+                    onAddBooks()
+                },
+            )
+            DropdownMenuItem(
+                leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+                text = { Text(stringResource(R.string.nav_settings)) },
+                onClick = {
+                    rootExpanded = false
+                    onOpenSettings()
+                },
+            )
+        }
+
+        DropdownMenu(
+            expanded = groupExpanded,
+            onDismissRequest = { groupExpanded = false },
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = stringResource(R.string.filter_all),
+                        fontWeight = if (selectedGroup == null) FontWeight.Bold else FontWeight.Normal,
+                    )
+                },
+                trailingIcon = if (selectedGroup == null) {
+                    { Icon(Icons.Outlined.Check, contentDescription = null) }
+                } else {
+                    null
+                },
+                onClick = {
+                    groupExpanded = false
+                    onGroupSelected(null)
+                },
+            )
+            if (groups.isNotEmpty()) {
+                HorizontalDivider()
+                groups.forEach { grp ->
+                    val isSelected = selectedGroup == grp
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = grp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        trailingIcon = if (isSelected) {
+                            { Icon(Icons.Outlined.Check, contentDescription = null) }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            groupExpanded = false
+                            onGroupSelected(grp)
+                        },
+                    )
+                }
+            }
+        }
+
+        DropdownMenu(
+            expanded = sortExpanded,
+            onDismissRequest = { sortExpanded = false },
+        ) {
+            SORT_OPTIONS.forEach { (key, labelRes) ->
+                val label = stringResource(labelRes)
+                DropdownMenuItem(
+                    text = { Text(text = if (sortMode == key) "✓ $label" else label) },
+                    onClick = {
+                        sortExpanded = false
+                        onSortSelected(key)
+                    },
+                )
+            }
         }
     }
 }

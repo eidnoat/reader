@@ -498,21 +498,41 @@ struct ViewSettingsEditor: View {
             }
 
             Section(L10n.string("settings_margins")) {
-                HStack(spacing: 10) {
-                    Button(L10n.string("settings_margin_compact")) {
-                        onUpdateSettings { $0.marginTopDp = 4; $0.marginBottomDp = 8; $0.marginLeftDp = 12; $0.marginRightDp = 12 }
+                let currentMarginPreset: String = {
+                    if settings.marginTopDp == 4 && settings.marginBottomDp == 8 && settings.marginLeftDp == 12 && settings.marginRightDp == 12 {
+                        return "compact"
                     }
-                    .buttonStyle(.bordered)
-                    Button(L10n.string("settings_margin_standard")) {
-                        onUpdateSettings { $0.marginTopDp = 12; $0.marginBottomDp = 14; $0.marginLeftDp = 18; $0.marginRightDp = 18 }
+                    if settings.marginTopDp == 12 && settings.marginBottomDp == 14 && settings.marginLeftDp == 18 && settings.marginRightDp == 18 {
+                        return "standard"
                     }
-                    .buttonStyle(.bordered)
-                    Button(L10n.string("settings_margin_wide")) {
-                        onUpdateSettings { $0.marginTopDp = 28; $0.marginBottomDp = 24; $0.marginLeftDp = 32; $0.marginRightDp = 32 }
+                    if settings.marginTopDp == 28 && settings.marginBottomDp == 24 && settings.marginLeftDp == 32 && settings.marginRightDp == 32 {
+                        return "wide"
                     }
-                    .buttonStyle(.bordered)
+                    return "custom"
+                }()
+                Picker(
+                    L10n.string("settings_margins"),
+                    selection: Binding(
+                        get: { currentMarginPreset },
+                        set: { preset in
+                            switch preset {
+                            case "compact":
+                                onUpdateSettings { $0.marginTopDp = 4; $0.marginBottomDp = 8; $0.marginLeftDp = 12; $0.marginRightDp = 12 }
+                            case "standard":
+                                onUpdateSettings { $0.marginTopDp = 12; $0.marginBottomDp = 14; $0.marginLeftDp = 18; $0.marginRightDp = 18 }
+                            case "wide":
+                                onUpdateSettings { $0.marginTopDp = 28; $0.marginBottomDp = 24; $0.marginLeftDp = 32; $0.marginRightDp = 32 }
+                            default:
+                                break
+                            }
+                        }
+                    )
+                ) {
+                    Text(L10n.string("settings_margin_compact")).tag("compact")
+                    Text(L10n.string("settings_margin_standard")).tag("standard")
+                    Text(L10n.string("settings_margin_wide")).tag("wide")
                 }
-                .font(.caption)
+                .pickerStyle(.segmented)
 
                 labeledSlider(L10n.string("settings_margin_top"), "\(settings.marginTopDp) pt", value: Double(settings.marginTopDp), range: 0...72) { v in
                     onUpdateSettings { $0.marginTopDp = Int(v.rounded()) }

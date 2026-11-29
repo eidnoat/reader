@@ -31,7 +31,7 @@ struct BookCoverView: View {
 
     var body: some View {
         Color.clear
-            .aspectRatio(0.70, contentMode: .fit)
+            .aspectRatio(0.68, contentMode: .fit)
             .overlay {
                 if let loadedImage {
                     loadedImage
@@ -42,8 +42,8 @@ struct BookCoverView: View {
                     ZStack(alignment: .bottomLeading) {
                         LinearGradient(
                             colors: [palette.top, palette.bottom],
-                            startPoint: .top,
-                            endPoint: .bottom
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
                         )
                         VStack(alignment: .leading, spacing: 3) {
                             Text(book.title)
@@ -70,6 +70,10 @@ struct BookCoverView: View {
                 .padding(6)
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+            )
             .task(id: book.coverPath) {
                 await loadCoverIfNeeded()
             }
@@ -95,13 +99,17 @@ private struct CloudStatusBadge: View {
 
     var body: some View {
         Image(systemName: remoteOnly ? "icloud.and.arrow.down" : "checkmark.icloud")
-            .font(.system(size: 10, weight: .semibold))
+            .font(.system(size: 9.5, weight: .semibold))
             .foregroundColor(.white)
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .background(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(remoteOnly ? Color(hex: "#242424").opacity(0.82) : Color(hex: "#16120E").opacity(0.68))
+                Capsule(style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .fill(Color.black.opacity(remoteOnly ? 0.55 : 0.35))
+                    )
             )
             .accessibilityLabel(L10n.string(remoteOnly ? "cover_cloud_download_cd" : "cover_cloud_synced_cd"))
     }
@@ -112,13 +120,18 @@ private struct FormatBadge: View {
 
     var body: some View {
         Text(format.uppercased())
-            .font(.system(size: 9, weight: .bold))
+            .font(.system(size: 8.5, weight: .bold))
+            .tracking(0.3)
             .foregroundColor(.white)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
             .background(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color(hex: "#16120E").opacity(0.72))
+                Capsule(style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .fill(Color.black.opacity(0.45))
+                    )
             )
     }
 }

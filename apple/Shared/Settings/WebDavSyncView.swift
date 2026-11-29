@@ -8,7 +8,6 @@ private let conflictPolicyOptions: [(key: String, l10nKey: String)] = [
 ]
 
 struct WebDavSyncView: View {
-    @Environment(\.colorScheme) private var colorScheme
     @StateObject private var vm = WebDavViewModel()
     var onLibraryChanged: () -> Void
 
@@ -17,99 +16,148 @@ struct WebDavSyncView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                if vm.busy {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                        .tint(AppTheme.primary(colorScheme))
-                }
-
-                // Sync items & conflict resolution card at top (matching Android WebDavScreen)
-                settingsCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(L10n.string("sync_content_title"))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(AppTheme.onSurface(colorScheme))
-
-                        Toggle(L10n.string("sync_item_progress"), isOn: binding(\.syncProgress))
-                        Toggle(L10n.string("sync_item_bookmarks"), isOn: binding(\.syncBookmarks))
-                        Toggle(L10n.string("sync_item_notes"), isOn: binding(\.syncNotes))
-                        Toggle(L10n.string("sync_item_shelf"), isOn: binding(\.syncShelf))
-                        Toggle(L10n.string("sync_item_books"), isOn: binding(\.syncBooks))
-
-                        Text(L10n.string("sync_conflict_policy_title"))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(AppTheme.onSurface(colorScheme))
-                            .padding(.top, 4)
-
-                        FlowWrapLayout(spacing: 8) {
-                            ForEach(conflictPolicyOptions, id: \.key) { item in
-                                let selected = vm.config.conflictPolicy == item.key
-                                Button {
-                                    vm.updateAndPersistConfig { $0.conflictPolicy = item.key }
-                                } label: {
-                                    Text(L10n.string(item.l10nKey))
-                                        .font(.caption.weight(selected ? .bold : .regular))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .fill(selected ? AppTheme.primary(colorScheme) : AppTheme.surfaceHigh(colorScheme))
-                                        )
-                                        .foregroundColor(selected ? AppTheme.onPrimary(colorScheme) : AppTheme.onSurface(colorScheme))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    .toggleStyle(.switch)
-                }
-
-                // Enable WebDAV card below
-                settingsCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Toggle(L10n.string("sync_enable_webdav"), isOn: binding(\.enabled))
-                            .toggleStyle(.switch)
-
-                        VStack(alignment: .leading, spacing: 10) {
-                            labeledField(L10n.string("sync_server_url_label"), text: $vm.config.serverUrl, isSecure: false)
-                            labeledField(L10n.string("sync_username_label"), text: $vm.config.username, isSecure: false)
-                            labeledField(L10n.string("sync_password_label"), text: $vm.config.password, isSecure: true)
-                            labeledField(L10n.string("sync_root_path_label"), text: $vm.config.rootPath, isSecure: false)
-
-                            FlowWrapLayout(spacing: 10) {
-                                Button(L10n.string("action_save")) {
-                                    vm.save()
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(!vm.config.enabled || vm.busy)
-
-                                Button(L10n.string("sync_test_btn")) {
-                                    vm.testConnection()
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(!vm.config.enabled || vm.busy)
-
-                                Button(L10n.string("sync_now_btn")) {
-                                    vm.syncNow(onSynced: onLibraryChanged)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(AppTheme.primary(colorScheme))
-                                .foregroundColor(AppTheme.onPrimary(colorScheme))
-                                .disabled(!vm.config.enabled || vm.busy)
-                            }
-                            .padding(.top, 4)
-                        }
-                        .disabled(!vm.config.enabled)
-                        .opacity(vm.config.enabled ? 1.0 : 0.45)
+        Form {
+            Section {
+                Toggle(isOn: binding(\.enabled)) {
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "icloud.fill", color: .cyan)
+                        Text(L10n.string("sync_enable_webdav"))
                     }
                 }
             }
-            .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 16)
-            .padding(.vertical, 12)
+
+            Section(L10n.string("sync_provider_webdav")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.string("sync_server_url_label"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    TextField("https://host/dav", text: $vm.config.serverUrl)
+                        #if os(iOS)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
+                }
+                .padding(.vertical, 2)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.string("sync_username_label"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    TextField(L10n.string("sync_username_label"), text: $vm.config.username)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
+                }
+                .padding(.vertical, 2)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.string("sync_password_label"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    SecureField(L10n.string("sync_password_label"), text: $vm.config.password)
+                }
+                .padding(.vertical, 2)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.string("sync_root_path_label"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    TextField("/Reader", text: $vm.config.rootPath)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
+                }
+                .padding(.vertical, 2)
+            }
+            .disabled(!vm.config.enabled)
+
+            Section {
+                Button {
+                    vm.save()
+                } label: {
+                    Label(L10n.string("action_save"), systemImage: "square.and.arrow.down")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .disabled(!vm.config.enabled || vm.busy)
+
+                Button {
+                    vm.testConnection()
+                } label: {
+                    Label(L10n.string("sync_test_btn"), systemImage: "network")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .disabled(!vm.config.enabled || vm.busy)
+
+                Button {
+                    vm.syncNow(onSynced: onLibraryChanged)
+                } label: {
+                    HStack {
+                        Label(L10n.string("sync_now_btn"), systemImage: "arrow.triangle.2.circlepath")
+                        Spacer()
+                        if vm.busy {
+                            ProgressView()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .disabled(!vm.config.enabled || vm.busy)
+            }
+
+            Section(L10n.string("sync_content_title")) {
+                Toggle(isOn: binding(\.syncProgress)) {
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "book.fill", color: .blue)
+                        Text(L10n.string("sync_item_progress"))
+                    }
+                }
+                Toggle(isOn: binding(\.syncBookmarks)) {
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "bookmark.fill", color: .orange)
+                        Text(L10n.string("sync_item_bookmarks"))
+                    }
+                }
+                Toggle(isOn: binding(\.syncNotes)) {
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "highlighter", color: .yellow)
+                        Text(L10n.string("sync_item_notes"))
+                    }
+                }
+                Toggle(isOn: binding(\.syncShelf)) {
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "books.vertical.fill", color: .indigo)
+                        Text(L10n.string("sync_item_shelf"))
+                    }
+                }
+                Toggle(isOn: binding(\.syncBooks)) {
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "doc.fill", color: .green)
+                        Text(L10n.string("sync_item_books"))
+                    }
+                }
+            }
+
+            Section(L10n.string("sync_conflict_policy_title")) {
+                Picker(
+                    L10n.string("sync_conflict_policy_title"),
+                    selection: Binding(
+                        get: { vm.config.conflictPolicy },
+                        set: { newVal in
+                            vm.updateAndPersistConfig { $0.conflictPolicy = newVal }
+                        }
+                    )
+                ) {
+                    ForEach(conflictPolicyOptions, id: \.key) { item in
+                        Text(L10n.string(item.l10nKey)).tag(item.key)
+                    }
+                }
+            }
         }
-        .background(AppTheme.background(colorScheme).ignoresSafeArea())
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
         .navigationTitle(L10n.string("cloud_sync_title"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -117,14 +165,14 @@ struct WebDavSyncView: View {
         .overlay(alignment: .bottom) {
             if let toast = vm.toastMessage {
                 Text(toast)
-                    .font(.footnote)
-                    .padding(.horizontal, 14)
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(AppTheme.primary(colorScheme))
+                        Capsule(style: .continuous)
+                            .fill(.regularMaterial)
+                            .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
                     )
-                    .foregroundColor(AppTheme.onPrimary(colorScheme))
                     .padding(.bottom, 18)
                     .padding(.horizontal, 16)
                     .onAppear {
@@ -169,37 +217,6 @@ struct WebDavSyncView: View {
                 vm.updateAndPersistConfig { $0[keyPath: keyPath] = newVal }
             }
         )
-    }
-
-    @ViewBuilder
-    private func labeledField(_ title: String, text: Binding<String>, isSecure: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption)
-                .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
-            if isSecure {
-                SecureField(title, text: text)
-                    .textFieldStyle(.roundedBorder)
-            } else {
-                TextField(title, text: text)
-                    .textFieldStyle(.roundedBorder)
-                    #if os(iOS)
-                    .autocapitalization(.none)
-                    .disableAutocorrection(true)
-                    #endif
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func settingsCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(AppTheme.surface(colorScheme))
-            )
     }
 }
 

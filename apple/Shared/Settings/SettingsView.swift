@@ -1,6 +1,22 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct SettingsRowIcon: View {
+    let systemName: String
+    let color: Color
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundColor(.white)
+            .frame(width: 28, height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(color.gradient)
+            )
+    }
+}
+
 struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var langManager = AppLanguageManager.shared
@@ -18,17 +34,20 @@ struct SettingsView: View {
         Form {
             if let statusMessage {
                 Section {
-                    Text(statusMessage)
+                    Label(statusMessage, systemImage: "checkmark.circle.fill")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }
             }
 
             Section(L10n.string("settings_section_general")) {
-                Picker(L10n.string("settings_language_title"), selection: $langManager.language) {
-                    Text(L10n.string("settings_language_system")).tag(AppLanguage.system)
-                    Text(L10n.string("settings_language_zh")).tag(AppLanguage.zhHans)
-                    Text(L10n.string("settings_language_en")).tag(AppLanguage.en)
+                HStack(spacing: 12) {
+                    SettingsRowIcon(systemName: "globe", color: .blue)
+                    Picker(L10n.string("settings_language_title"), selection: $langManager.language) {
+                        Text(L10n.string("settings_language_system")).tag(AppLanguage.system)
+                        Text(L10n.string("settings_language_zh")).tag(AppLanguage.zhHans)
+                        Text(L10n.string("settings_language_en")).tag(AppLanguage.en)
+                    }
                 }
 
                 NavigationLink {
@@ -37,11 +56,14 @@ struct SettingsView: View {
                     let ds = defaultSettings ?? ViewSettingsState()
                     let flowLabel = L10n.string(ds.readingFlow == "scrolled" ? "settings_flow_scrolled" : "settings_flow_paginated")
                     let themeLabel = themePresetLabel(ds.themePreset)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L10n.string("settings_default_layout_title"))
-                        Text(L10n.format("settings_default_layout_desc_fmt", themeLabel, Int(ds.fontSizeSp.rounded()), flowLabel))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "textformat.size", color: .orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.string("settings_default_layout_title"))
+                            Text(L10n.format("settings_default_layout_desc_fmt", themeLabel, Int(ds.fontSizeSp.rounded()), flowLabel))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
                     }
                     .padding(.vertical, 2)
                 }
@@ -61,25 +83,31 @@ struct SettingsView: View {
                             return L10n.string("settings_cloud_sync_unconfigured")
                         }
                     }()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L10n.string("settings_cloud_sync_btn"))
-                        Text(summary)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "icloud.fill", color: .cyan)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.string("settings_cloud_sync_btn"))
+                            Text(summary)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
                     }
                     .padding(.vertical, 2)
                 }
             }
 
             Section(L10n.string("settings_section_storage")) {
-                LabeledContent(L10n.string("settings_tts_cache_title")) {
-                    Text(
-                        ttsStats.map {
-                            L10n.format("settings_tts_cache_stats_fmt", formatFileSize(Int64($0.totalBytes)), Int($0.entryCount))
-                        } ?? L10n.string("settings_tts_cache_loading")
-                    )
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+                HStack(spacing: 12) {
+                    SettingsRowIcon(systemName: "waveform", color: .purple)
+                    LabeledContent(L10n.string("settings_tts_cache_title")) {
+                        Text(
+                            ttsStats.map {
+                                L10n.format("settings_tts_cache_stats_fmt", formatFileSize(Int64($0.totalBytes)), Int($0.entryCount))
+                            } ?? L10n.string("settings_tts_cache_loading")
+                        )
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    }
                 }
 
                 Button(role: .destructive) {
@@ -90,6 +118,7 @@ struct SettingsView: View {
                     }
                 } label: {
                     Text(L10n.string("settings_tts_cache_clear"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .disabled((ttsStats?.entryCount ?? 0) == 0)
             }
@@ -101,7 +130,11 @@ struct SettingsView: View {
                         .foregroundColor(.secondary)
                 } else {
                     ForEach(fonts + textures, id: \.assetId) { asset in
-                        HStack {
+                        HStack(spacing: 12) {
+                            SettingsRowIcon(
+                                systemName: asset.kind == "font" ? "textformat" : "photo",
+                                color: asset.kind == "font" ? .indigo : .teal
+                            )
                             let tag = L10n.string(asset.kind == "font" ? "settings_asset_font_tag" : "settings_asset_texture_tag")
                             Text("[\(tag)] \(asset.name)")
                                 .font(.subheadline)
@@ -138,7 +171,11 @@ struct SettingsView: View {
             #else
             ToolbarItem(placement: .topBarLeading) {
                 Button(action: onBack) {
-                    Label(L10n.string("action_back"), systemImage: "chevron.left")
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.body.weight(.semibold))
+                        Text(L10n.string("action_back"))
+                    }
                 }
             }
             #endif
@@ -192,11 +229,14 @@ struct DefaultReadingLayoutView: View {
         .overlay(alignment: .bottom) {
             if let toast = toastMessage {
                 Text(toast)
-                    .font(.footnote)
-                    .padding(.horizontal, 14)
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(AppTheme.primary(colorScheme)))
-                    .foregroundColor(AppTheme.onPrimary(colorScheme))
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(.regularMaterial)
+                            .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
+                    )
                     .padding(.bottom, 16)
                     .onAppear {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
