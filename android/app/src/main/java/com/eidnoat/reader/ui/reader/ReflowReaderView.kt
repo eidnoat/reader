@@ -583,6 +583,20 @@ private fun interceptLocalRequest(
                 val bytes = appCtx.assets.open("reader_bridge/measure.html").use { it.readBytes() }
                 localResponse("text/html", bytes)
             }
+            path == "/bridge/fonts/LXGWWenKai.ttf" -> {
+                val stream = appCtx.assets.open("reader_bridge/fonts/LXGWWenKai.ttf")
+                WebResourceResponse(
+                    "font/ttf",
+                    null,
+                    200,
+                    "OK",
+                    mapOf(
+                        "Cache-Control" to "public, max-age=31536000, immutable",
+                        "Access-Control-Allow-Origin" to "*",
+                    ),
+                    stream,
+                )
+            }
             path.startsWith("/assets/font/") || path.startsWith("/assets/texture/") -> {
                 val assetId = path.substringAfterLast('/')
                 val res = runBlocking(Dispatchers.IO) { engine.readCustomAssetBytes(assetId) }

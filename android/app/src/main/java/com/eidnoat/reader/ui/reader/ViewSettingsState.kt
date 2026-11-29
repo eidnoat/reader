@@ -33,7 +33,7 @@ val BUILTIN_THEME_PRESETS = listOf(
 )
 
 data class ViewSettingsState(
-    val fontFamily: String = "monospace",
+    val fontFamily: String = "lxgw-wenkai",
     val cjkFontFamily: String = "Noto Serif CJK",
     val customFontId: String? = null,
     val fontSizeSp: Float = 24f,
@@ -168,7 +168,7 @@ data class ViewSettingsState(
                 )
             }
             return ViewSettingsState(
-                fontFamily = map.str("fontFamily", "monospace"),
+                fontFamily = map.str("fontFamily", "lxgw-wenkai"),
                 cjkFontFamily = map.str("cjkFontFamily", "Noto Serif CJK"),
                 customFontId = map.optStr("customFontId"),
                 fontSizeSp = map.flt("fontSizeSp", 24f),

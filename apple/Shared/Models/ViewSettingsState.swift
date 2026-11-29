@@ -28,7 +28,7 @@ let BUILTIN_THEME_PRESETS: [ResolvedPalette] = [
 ]
 
 struct ViewSettingsState: Codable, Equatable {
-    var fontFamily: String = "monospace"
+    var fontFamily: String = "lxgw-wenkai"
     var cjkFontFamily: String = "Noto Serif CJK"
     var customFontId: String? = nil
     var fontSizeSp: Double = 24.0

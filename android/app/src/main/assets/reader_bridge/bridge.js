@@ -635,6 +635,32 @@
     } catch (_) {}
   }
 
+  function injectBuiltinFont(fontFamily) {
+    let styleEl = document.getElementById("reader-builtin-font");
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = "reader-builtin-font";
+      document.head.appendChild(styleEl);
+    }
+    if (fontFamily === "lxgw-wenkai") {
+      const url = READER_ORIGIN + "/bridge/fonts/LXGWWenKai.ttf";
+      const css =
+        "@font-face { font-family: 'LXGWWenKai'; src: url('" +
+        url +
+        "') format('truetype'); font-weight: 100 900; font-style: normal; font-display: swap; }";
+      if (styleEl.textContent !== css) {
+        styleEl.textContent = css;
+      }
+      try {
+        if (document.fonts && typeof document.fonts.load === "function") {
+          document.fonts.load("400 20px 'LXGWWenKai'").catch(() => {});
+        }
+      } catch (_) {}
+    } else if (styleEl.textContent) {
+      styleEl.textContent = "";
+    }
+  }
+
   function injectCustomFont(assetId, familyName) {
     let styleEl = document.getElementById("reader-custom-font");
     if (!styleEl) {
@@ -1319,15 +1345,18 @@
     root.setProperty("--reader-fg", cfg.fgHex || "#3A2E21");
     root.setProperty("--reader-accent", cfg.fgHex || "#1F1F1F");
 
+    injectBuiltinFont(cfg.customFontId ? "" : cfg.fontFamily);
     injectCustomFont(cfg.customFontId, cfg.customFontFamily);
     const primaryFamily = cfg.customFontFamily
       ? "'" + cfg.customFontFamily + "', "
       : "";
-    const fallbackFamily = cfg.fontFamily === "sans-serif"
-      ? "system-ui, 'Noto Sans CJK SC', sans-serif"
-      : cfg.fontFamily === "monospace"
-        ? "ui-monospace, 'SF Mono', 'Noto Sans Mono CJK SC', monospace"
-        : "Georgia, 'Noto Serif CJK SC', serif";
+    const fallbackFamily = cfg.fontFamily === "lxgw-wenkai"
+      ? "'LXGWWenKai', 'Noto Serif CJK SC', Georgia, serif"
+      : cfg.fontFamily === "sans-serif"
+        ? "system-ui, 'Noto Sans CJK SC', sans-serif"
+        : cfg.fontFamily === "monospace"
+          ? "ui-monospace, 'SF Mono', 'Noto Sans Mono CJK SC', monospace"
+          : "Georgia, 'Noto Serif CJK SC', serif";
     root.setProperty("--reader-font-family", primaryFamily + fallbackFamily);
 
     root.setProperty("--reader-font-weight", String(cfg.fontWeight || 400));
@@ -2143,7 +2172,8 @@
         const isPag = currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl";
         const metricVal = isPag ? contentEl.scrollWidth : document.documentElement.scrollHeight;
         const curKey = winW + "x" + winH + ":" + metricVal + ":" + fontSizePx;
-        if (!currentCfg.customFontId && curKey === lastRelayoutMetricsKey) return;
+        const hasWebFont = Boolean(currentCfg.customFontId || currentCfg.fontFamily === "lxgw-wenkai");
+        if (!hasWebFont && curKey === lastRelayoutMetricsKey) return;
         if (isPointerDown || animRafId !== null) {
           pendingRelayout = true;
         } else {
@@ -2412,10 +2442,11 @@
     async applyMeasureHostConfig(configJson) {
       ensureStage();
       applySettingsInternal(configJson, false, true);
-      if (currentCfg && currentCfg.customFontId && document.fonts && document.fonts.ready) {
+      const hasWebFont = Boolean(currentCfg && (currentCfg.customFontId || currentCfg.fontFamily === "lxgw-wenkai"));
+      if (hasWebFont && document.fonts && document.fonts.ready) {
         await Promise.race([
           document.fonts.ready.catch(() => {}),
-          new Promise((r) => setTimeout(r, 350)),
+          new Promise((r) => setTimeout(r, 1200)),
         ]);
       }
     },
@@ -2470,11 +2501,12 @@
     ensureStage();
     applySettingsInternal(configJson, false, true);
     let waited = false;
-    if (currentCfg && currentCfg.customFontId && document.fonts && document.fonts.ready) {
+    const hasWebFont = Boolean(currentCfg && (currentCfg.customFontId || currentCfg.fontFamily === "lxgw-wenkai"));
+    if (hasWebFont && document.fonts && document.fonts.ready) {
       waited = true;
       await Promise.race([
         document.fonts.ready.catch(() => {}),
-        new Promise((r) => setTimeout(r, 350)),
+        new Promise((r) => setTimeout(r, 1200)),
       ]);
     }
     const imgs = contentEl ? Array.from(contentEl.querySelectorAll("img")) : [];

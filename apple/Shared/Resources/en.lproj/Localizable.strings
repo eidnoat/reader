@@ -183,6 +183,7 @@
 "settings_tab_interaction" = "Controls";
 "settings_pdf_fixed_layout_note" = "PDF is fixed-layout; typography options apply to TXT / EPUB.";
 "settings_font_section" = "Fonts & Imported Fonts";
+"settings_font_wenkai" = "LXGW WenKai";
 "settings_font_serif" = "Serif";
 "settings_font_sans" = "Sans Serif";
 "settings_font_mono" = "Monospace";

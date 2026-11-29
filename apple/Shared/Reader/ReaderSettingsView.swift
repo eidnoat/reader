@@ -160,7 +160,7 @@ struct ViewSettingsEditor: View {
                     selection: Binding<String>(
                         get: { settings.customFontId ?? settings.fontFamily },
                         set: { sel in
-                            if ["serif", "sans-serif", "monospace"].contains(sel) {
+                            if ["lxgw-wenkai", "serif", "sans-serif", "monospace"].contains(sel) {
                                 onUpdateSettings { $0.customFontId = nil; $0.fontFamily = sel }
                             } else {
                                 onUpdateSettings { $0.customFontId = sel }
@@ -168,6 +168,7 @@ struct ViewSettingsEditor: View {
                         }
                     )
                 ) {
+                    Text(L10n.string("settings_font_wenkai")).tag("lxgw-wenkai")
                     Text(L10n.string("settings_font_serif")).tag("serif")
                     Text(L10n.string("settings_font_sans")).tag("sans-serif")
                     Text(L10n.string("settings_font_mono")).tag("monospace")

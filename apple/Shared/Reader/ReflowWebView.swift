@@ -234,6 +234,26 @@ private let readerLocalScheme = "reader"
 private let readerLocalHost = "reader.local"
 
 final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
+    private static let builtinFontLock = NSLock()
+    private static var cachedWenKaiFontData: Data?
+
+    private static func loadBuiltinWenKaiFontData() -> Data? {
+        builtinFontLock.lock()
+        defer { builtinFontLock.unlock() }
+        if let cached = cachedWenKaiFontData {
+            return cached
+        }
+        guard let bundleUrl = Bundle.main.url(
+            forResource: "LXGWWenKai",
+            withExtension: "ttf",
+            subdirectory: "reader_bridge/fonts"
+        ),
+              let data = try? Data(contentsOf: bundleUrl, options: .mappedIfSafe)
+        else { return nil }
+        cachedWenKaiFontData = data
+        return data
+    }
+
     private let lock = NSLock()
     private var activeTasks = Set<ObjectIdentifier>()
 
@@ -275,10 +295,13 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                     || result.mimeType == "application/javascript"
                     || result.mimeType == "application/xhtml+xml"
                 let contentType = isText ? "\(result.mimeType); charset=utf-8" : result.mimeType
+                let cacheControl = url.path.hasPrefix("/bridge/fonts/")
+                    ? "public, max-age=31536000, immutable"
+                    : "no-store"
                 let headers: [String: String] = [
                     "Content-Type": contentType,
                     "Content-Length": "\(result.data.count)",
-                    "Cache-Control": "no-store",
+                    "Cache-Control": cacheControl,
                     "Access-Control-Allow-Origin": "*",
                 ]
                 if let resp = HTTPURLResponse(url: url, statusCode: result.statusCode, httpVersion: "HTTP/1.1", headerFields: headers) {
@@ -345,6 +368,12 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                    let data = try? Data(contentsOf: bundleUrl)
                 {
                     return (200, "text/html", data)
+                }
+                return (404, "text/plain", Data())
+            }
+            if path == "/bridge/fonts/LXGWWenKai.ttf" {
+                if let data = Self.loadBuiltinWenKaiFontData() {
+                    return (200, "font/ttf", data)
                 }
                 return (404, "text/plain", Data())
             }

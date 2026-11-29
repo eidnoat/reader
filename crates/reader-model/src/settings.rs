@@ -199,7 +199,7 @@ impl ViewSettings {
 
     pub fn default_for_phone() -> Self {
         Self {
-            font_family: "monospace".to_string(),
+            font_family: "lxgw-wenkai".to_string(),
             cjk_font_family: "Noto Serif CJK".to_string(),
             custom_font_id: None,
             font_size_sp: 24.0,

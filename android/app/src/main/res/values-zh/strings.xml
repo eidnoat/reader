@@ -187,6 +187,7 @@
     <string name="settings_tab_interaction">交互</string>
     <string name="settings_pdf_fixed_layout_note">PDF 为固定版式文档，字排选项仅适用于 TXT / EPUB。</string>
     <string name="settings_font_section">字体与导入字体</string>
+    <string name="settings_font_wenkai">霞鹜文楷</string>
     <string name="settings_font_serif">系统衬线</string>
     <string name="settings_font_sans">无衬线</string>
     <string name="settings_font_mono">等宽</string>

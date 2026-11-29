@@ -187,6 +187,7 @@
     <string name="settings_tab_interaction">Controls</string>
     <string name="settings_pdf_fixed_layout_note">PDF is fixed-layout; typography options apply to TXT / EPUB.</string>
     <string name="settings_font_section">Fonts &amp; Imported Fonts</string>
+    <string name="settings_font_wenkai">LXGW WenKai</string>
     <string name="settings_font_serif">Serif</string>
     <string name="settings_font_sans">Sans Serif</string>
     <string name="settings_font_mono">Monospace</string>

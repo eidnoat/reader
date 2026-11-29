@@ -363,6 +363,7 @@ private fun TypographyTab(
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
+            "lxgw-wenkai" to R.string.settings_font_wenkai,
             "serif" to R.string.settings_font_serif,
             "sans-serif" to R.string.settings_font_sans,
             "monospace" to R.string.settings_font_mono,
