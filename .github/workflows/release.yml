@@ -338,7 +338,7 @@ jobs:
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO
 
-      - name: Build & package macOS Release Universal (.pkg)
+      - name: Build & package macOS Release Universal (.dmg)
         run: |
           set -euo pipefail
           xcodebuild build \
@@ -369,7 +369,7 @@ jobs:
           print("Verified macOS Info.plist keys successfully.")
           PY
 
-          ./scripts/package-macos-pkg.sh "$MAC_APP" "$APP_VERSION" "release_dist"
+          ./scripts/package-macos-dmg.sh "$MAC_APP" "$APP_VERSION" "release_dist"
 
       - name: Run iOS Simulator unit tests
         run: |
@@ -444,7 +444,7 @@ jobs:
         with:
           name: release-apple-packages
           path: |
-            release_dist/Reader-*-macos-universal.pkg
+            release_dist/Reader-*-macos-universal.dmg
             release_dist/Reader-*-ios-unsigned.ipa
           retention-days: 14
           if-no-files-found: error
@@ -468,7 +468,7 @@ jobs:
         run: |
           set -euo pipefail
           cd release_dist
-          LC_ALL=C sha256sum *.apk *.pkg *.ipa > SHA256SUMS.txt
+          LC_ALL=C sha256sum *.apk *.dmg *.ipa > SHA256SUMS.txt
           ls -lh
           cat SHA256SUMS.txt
 

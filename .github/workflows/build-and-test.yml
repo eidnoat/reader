@@ -416,7 +416,7 @@ jobs:
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO
 
-      - name: Build & package macOS Release Universal (.pkg)
+      - name: Build & package macOS Release Universal (.dmg)
         run: |
           set -euo pipefail
           APP_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/' || echo 0.1.0)"
@@ -446,7 +446,7 @@ jobs:
           print("Verified macOS Info.plist keys successfully.")
           PY
 
-          ./scripts/package-macos-pkg.sh "$MAC_APP" "$APP_VERSION" "dist"
+          ./scripts/package-macos-dmg.sh "$MAC_APP" "$APP_VERSION" "dist"
 
       - name: Run iOS Simulator unit tests
         run: |
@@ -515,11 +515,11 @@ jobs:
           (cd "$STAGE" && zip -qry "${OLDPWD}/dist/Reader-${APP_VERSION}-ios-unsigned.ipa" Payload)
           ls -lh dist/
 
-      - name: Upload macOS .pkg installer artifact
+      - name: Upload macOS .dmg artifact
         uses: actions/upload-artifact@v4
         with:
-          name: reader-macos-pkg
-          path: dist/Reader-*-macos-universal.pkg
+          name: reader-macos-dmg
+          path: dist/Reader-*-macos-universal.dmg
           retention-days: 14
           if-no-files-found: error
 
