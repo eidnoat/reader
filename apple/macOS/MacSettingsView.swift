@@ -2,6 +2,7 @@ import SwiftUI
 
 extension Notification.Name {
     static let readerLibraryDidChange = Notification.Name("com.eidnoat.reader.libraryDidChange")
+    static let readerTriggerSync = Notification.Name("com.eidnoat.reader.triggerSync")
 }
 
 struct MacSettingsView: View {

@@ -30,21 +30,12 @@ struct MacReaderTopBar: View {
             HStack(spacing: 8) {
                 // Leading navigation & sidebar controls
                 HStack(spacing: 4) {
-                    MacReaderToolbarPillButton(action: onBack) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 12, weight: .semibold))
-                            Text(L10n.string("nav_library"))
-                                .font(.system(size: 12.5, weight: .medium))
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 28)
-                    }
+                    MacReaderToolbarIconButton(
+                        systemName: "chevron.left",
+                        isActive: false,
+                        action: onBack
+                    )
                     .help(L10n.string("reader_back_to_library"))
-
-                    Divider()
-                        .frame(height: 16)
-                        .padding(.horizontal, 2)
 
                     MacReaderToolbarIconButton(
                         systemName: "sidebar.left",
@@ -168,7 +159,7 @@ struct MacReaderTopBar: View {
                 }
             }
             .padding(.horizontal, 12)
-            .frame(height: 42)
+            .frame(height: 40)
             .background(.regularMaterial)
 
             Divider()
@@ -745,27 +736,6 @@ private struct MacReaderToolbarIconButton: View {
                                 ? activeColor.opacity(0.14)
                                 : (isHovering ? Color.primary.opacity(0.08) : Color.clear)
                         )
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
-    }
-}
-
-private struct MacReaderToolbarPillButton<Label: View>: View {
-    var action: () -> Void
-    @ViewBuilder var label: () -> Label
-
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: action) {
-            label()
-                .foregroundStyle(.primary)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isHovering ? Color.primary.opacity(0.08) : Color.clear)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }

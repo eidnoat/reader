@@ -29,20 +29,17 @@ struct ReaderView: View {
     @State private var showDelayedSpinner = false
     #if os(macOS)
     @State private var keyMonitor: Any? = nil
-    @State private var mouseMonitor: Any? = nil
     @State private var hoverLeftEdge = false
     @State private var hoverRightEdge = false
     @State private var showMacSidebar = false
     @State private var macSidebarTab: MacReaderSidebarTab = .toc
-    @State private var hoverMacTopChrome = false
-    @State private var hoverMacBottomChrome = false
 
     private var isMacTopBarVisible: Bool {
-        vm.showHud || showMacSidebar || vm.showSettings || showTts || hoverMacTopChrome
+        vm.showHud || showMacSidebar || vm.showSettings || showTts
     }
 
     private var isMacBottomBarVisible: Bool {
-        vm.showHud || hoverMacBottomChrome
+        vm.showHud
     }
     #endif
 
@@ -166,10 +163,10 @@ struct ReaderView: View {
                                     copyToPlatformClipboard(text)
                                 }
                             )
-                            .padding(.top, 42)
+                            .padding(.top, 40)
                             .transition(.move(edge: .leading))
                             Divider()
-                                .padding(.top, 42)
+                                .padding(.top, 40)
                         }
                         #endif
 
@@ -186,7 +183,11 @@ struct ReaderView: View {
                                     .font(.system(size: vm.settings.headerFooterFontSizeSp))
                                     .foregroundColor(chromeColor)
                                     .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
+                                    #if os(macOS)
+                                    .padding(.top, 8)
+                                    #else
                                     .padding(.top, 4)
+                                    #endif
                                     .padding(.bottom, 2)
                                     .opacity((isReaderChromeVisible && !hideHeaderForMacChrome) ? 1 : 0)
                                     .animation(.easeOut(duration: 0.14), value: isReaderChromeVisible)
@@ -305,65 +306,84 @@ struct ReaderView: View {
                             }
 
                             if vm.hasTextSelection && !isPdf {
+                                let selectionPill = SelectionActionPillView(
+                                    containerColor: surfaceHighColor,
+                                    contentColor: fgColor,
+                                    hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
+                                    onHighlightColor: { colorId, style in
+                                        webController.extractSelection { payload in
+                                            guard let payload else { return }
+                                            vm.saveSelectionHighlight(payload: payload, color: colorId, style: style, noteText: nil)
+                                            webController.clearSelection()
+                                        }
+                                    },
+                                    onAddNote: {
+                                        webController.extractSelection { payload in
+                                            guard let payload else { return }
+                                            vm.pendingNoteEdit = NoteEditorContext(selection: payload, existingNote: nil)
+                                            webController.clearSelection()
+                                        }
+                                    },
+                                    onReadFromHere: {
+                                        webController.extractSelection { payload in
+                                            guard let payload else { return }
+                                            let ttsSettings = TtsUserSettings.load()
+                                            let snippet = payload.readSnippet.isEmpty ? payload.quote : payload.readSnippet
+                                            webController.clearSelection()
+                                            tts.start(
+                                                bookId: book.bookId,
+                                                bookTitle: book.title,
+                                                startSection: vm.sectionIndex,
+                                                settings: ttsSettings,
+                                                visibleSnippet: snippet
+                                            )
+                                        }
+                                    },
+                                    onCopy: {
+                                        webController.extractSelection { payload in
+                                            if let payload {
+                                                copyToPlatformClipboard(payload.quote)
+                                            }
+                                            webController.clearSelection()
+                                        }
+                                    },
+                                    onDeleteHighlight: {
+                                        if !overlappingSelectionNotes.isEmpty {
+                                            vm.deleteNotes(overlappingSelectionNotes)
+                                            overlappingSelectionNotes = []
+                                            webController.clearSelection()
+                                        }
+                                    },
+                                    onDismiss: { webController.clearSelection() }
+                                )
+
+                                #if os(macOS)
+                                GeometryReader { contentGeo in
+                                    let w = max(1, contentGeo.size.width)
+                                    let h = max(1, contentGeo.size.height)
+                                    let halfW: CGFloat = 152
+                                    let anchorX = CGFloat(min(1, max(0, vm.selectionAnchorX))) * w
+                                    let clampedX = min(max(halfW, anchorX), max(halfW, w - halfW))
+                                    let topPx = CGFloat(min(1, max(0, vm.selectionTopY))) * h
+                                    let botPx = CGFloat(min(1, max(0, vm.selectionBottomY))) * h
+                                    let pillCenterY: CGFloat = topPx >= 86
+                                        ? max(44, topPx - 44)
+                                        : min(max(44, h - 44), botPx + 44)
+                                    selectionPill
+                                        .position(x: clampedX, y: pillCenterY)
+                                }
+                                #else
                                 let pillY: CGFloat = {
                                     let topPx = CGFloat(vm.selectionTopY) * geo.size.height
                                     let botPx = CGFloat(vm.selectionBottomY) * geo.size.height
                                     return topPx >= 96 ? max(24, topPx - 78) : min(max(24, geo.size.height - 90), botPx + 26)
                                 }()
                                 VStack {
-                                    SelectionActionPillView(
-                                        containerColor: surfaceHighColor,
-                                        contentColor: fgColor,
-                                        hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
-                                        onHighlightColor: { colorId, style in
-                                            webController.extractSelection { payload in
-                                                guard let payload else { return }
-                                                vm.saveSelectionHighlight(payload: payload, color: colorId, style: style, noteText: nil)
-                                                webController.clearSelection()
-                                            }
-                                        },
-                                        onAddNote: {
-                                            webController.extractSelection { payload in
-                                                guard let payload else { return }
-                                                vm.pendingNoteEdit = NoteEditorContext(selection: payload, existingNote: nil)
-                                                webController.clearSelection()
-                                            }
-                                        },
-                                        onReadFromHere: {
-                                            webController.extractSelection { payload in
-                                                guard let payload else { return }
-                                                let ttsSettings = TtsUserSettings.load()
-                                                let snippet = payload.readSnippet.isEmpty ? payload.quote : payload.readSnippet
-                                                webController.clearSelection()
-                                                tts.start(
-                                                    bookId: book.bookId,
-                                                    bookTitle: book.title,
-                                                    startSection: vm.sectionIndex,
-                                                    settings: ttsSettings,
-                                                    visibleSnippet: snippet
-                                                )
-                                            }
-                                        },
-                                        onCopy: {
-                                            webController.extractSelection { payload in
-                                                if let payload {
-                                                    copyToPlatformClipboard(payload.quote)
-                                                }
-                                                webController.clearSelection()
-                                            }
-                                        },
-                                        onDeleteHighlight: {
-                                            if !overlappingSelectionNotes.isEmpty {
-                                                vm.deleteNotes(overlappingSelectionNotes)
-                                                overlappingSelectionNotes = []
-                                                webController.clearSelection()
-                                            }
-                                        },
-                                        onDismiss: { webController.clearSelection() }
-                                    )
-                                    .padding(.top, pillY)
+                                    selectionPill
+                                        .padding(.top, pillY)
                                     Spacer()
                                 }
+                                #endif
                             }
 
                             if let footnote = vm.footnotePopup {
@@ -506,7 +526,7 @@ struct ReaderView: View {
                         )
                         Spacer()
                     }
-                    .offset(y: isMacTopBarVisible ? 0 : -44)
+                    .offset(y: isMacTopBarVisible ? 0 : -42)
                     .opacity(isMacTopBarVisible ? 1 : 0)
                     .allowsHitTesting(isMacTopBarVisible)
                     .animation(.easeInOut(duration: 0.18), value: isMacTopBarVisible)
@@ -604,6 +624,9 @@ struct ReaderView: View {
             #endif
         }
         .ignoresSafeArea(.keyboard)
+        #if os(macOS)
+        .ignoresSafeArea(.container, edges: .top)
+        #endif
         #if os(iOS)
         .background(ReaderModalDismissGuard())
         #endif
@@ -625,10 +648,7 @@ struct ReaderView: View {
             hoverLeftEdge = false
             hoverRightEdge = false
             showMacSidebar = false
-            hoverMacTopChrome = false
-            hoverMacBottomChrome = false
             installKeyMonitorIfNeeded()
-            installMouseMonitorIfNeeded()
             #endif
         }
         .onDisappear {
@@ -639,10 +659,6 @@ struct ReaderView: View {
             if let monitor = keyMonitor {
                 NSEvent.removeMonitor(monitor)
                 keyMonitor = nil
-            }
-            if let monitor = mouseMonitor {
-                NSEvent.removeMonitor(monitor)
-                mouseMonitor = nil
             }
             #endif
         }
@@ -682,6 +698,9 @@ struct ReaderView: View {
             refreshOverlappingSelectionNotes()
         }
         .onChange(of: vm.selectionTopY) { _ in
+            refreshOverlappingSelectionNotes()
+        }
+        .onChange(of: vm.selectionAnchorX) { _ in
             refreshOverlappingSelectionNotes()
         }
         .onChange(of: vm.notes.count) { _ in
@@ -985,55 +1004,24 @@ struct ReaderView: View {
     }
 
     private func handleNextKey(pdfStep: Int = 1) {
+        #if os(macOS)
+        if vm.showHud { vm.showHud = false }
+        #endif
         pauseAutoFollowIfTtsActive()
         let pdfMode = (vm.book?.format ?? initialBook.format).caseInsensitiveCompare("PDF") == .orderedSame
         if pdfMode { vm.nextPdfPage(step: pdfStep) } else { webController.nextPage() }
     }
 
     private func handlePrevKey(pdfStep: Int = 1) {
+        #if os(macOS)
+        if vm.showHud { vm.showHud = false }
+        #endif
         pauseAutoFollowIfTtsActive()
         let pdfMode = (vm.book?.format ?? initialBook.format).caseInsensitiveCompare("PDF") == .orderedSame
         if pdfMode { vm.prevPdfPage(step: pdfStep) } else { webController.prevPage() }
     }
 
     #if os(macOS)
-    private func installMouseMonitorIfNeeded() {
-        guard mouseMonitor == nil else { return }
-        let hoverTopBinding = $hoverMacTopChrome
-        let hoverBottomBinding = $hoverMacBottomChrome
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
-            guard let window = event.window else { return event }
-            let rect = window.contentLayoutRect
-            let loc = event.locationInWindow
-            guard loc.x >= 0, loc.x <= rect.width, loc.y >= 0, loc.y <= rect.maxY else {
-                if hoverTopBinding.wrappedValue { hoverTopBinding.wrappedValue = false }
-                if hoverBottomBinding.wrappedValue { hoverBottomBinding.wrappedValue = false }
-                return event
-            }
-            let distFromTop = rect.maxY - loc.y
-            if distFromTop <= 36 {
-                if !hoverTopBinding.wrappedValue {
-                    hoverTopBinding.wrappedValue = true
-                }
-            } else if distFromTop > 64 {
-                if hoverTopBinding.wrappedValue {
-                    hoverTopBinding.wrappedValue = false
-                }
-            }
-
-            if loc.y <= 30 {
-                if !hoverBottomBinding.wrappedValue {
-                    hoverBottomBinding.wrappedValue = true
-                }
-            } else if loc.y > 76 {
-                if hoverBottomBinding.wrappedValue {
-                    hoverBottomBinding.wrappedValue = false
-                }
-            }
-            return event
-        }
-    }
-
     private func installKeyMonitorIfNeeded() {
         guard keyMonitor == nil else { return }
         let model = vm
@@ -1091,6 +1079,7 @@ struct ReaderView: View {
             let isPdfBook = (model.book?.format.caseInsensitiveCompare("PDF") == .orderedSame) || initialIsPdf
             let pdfStep = model.isPdfTwoPageSpread ? 2 : 1
             let turnNext = {
+                if model.showHud { model.showHud = false }
                 if let activeId = model.book?.bookId,
                    AppleTtsPlayer.shared.state.active,
                    AppleTtsPlayer.shared.state.bookId == activeId,
@@ -1101,6 +1090,7 @@ struct ReaderView: View {
                 if isPdfBook { model.nextPdfPage(step: pdfStep) } else { controller.nextPage() }
             }
             let turnPrev = {
+                if model.showHud { model.showHud = false }
                 if let activeId = model.book?.bookId,
                    AppleTtsPlayer.shared.state.active,
                    AppleTtsPlayer.shared.state.bookId == activeId,

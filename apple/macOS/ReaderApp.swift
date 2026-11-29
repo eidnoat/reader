@@ -24,6 +24,11 @@ struct ReaderMacApp: App {
                     showFileImporter = true
                 }
                 .keyboardShortcut("o", modifiers: .command)
+
+                Button(L10n.string("library_quick_sync")) {
+                    NotificationCenter.default.post(name: .readerTriggerSync, object: nil)
+                }
+                .keyboardShortcut("r", modifiers: .command)
             }
         }
 

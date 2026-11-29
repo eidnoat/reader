@@ -16,6 +16,14 @@ private struct IdentifiableOpenBook: Identifiable, Equatable {
     var id: String { book.bookId }
 }
 
+#if os(macOS)
+/// Non-observable frame cache so GeometryReader preference updates during sidebar/window
+/// resizing never trigger root-level SwiftUI state invalidations.
+private final class CoverFrameRegistry {
+    var frames: [String: CGRect] = [:]
+}
+#endif
+
 struct ReaderRootView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var langManager = AppLanguageManager.shared
@@ -24,11 +32,12 @@ struct ReaderRootView: View {
     @State private var openedBook: IdentifiableOpenBook? = nil
     @Namespace private var bookZoomNamespace
     #if os(macOS)
-    @State private var coverFrames: [String: CGRect] = [:]
+    @State private var coverFrameRegistry = CoverFrameRegistry()
     @State private var macHeroOrigin: CGRect? = nil
     @State private var macHeroProgress: CGFloat = 0
     @State private var macCurtainAlpha: CGFloat = 1
     @State private var macMountReader: Bool = false
+    @State private var macHideLibraryToolbar: Bool = false
     @State private var macReaderReady: Bool = false
     @State private var macTransitioning: Bool = false
     @State private var macTransitionToken: UUID = UUID()
@@ -40,18 +49,18 @@ struct ReaderRootView: View {
 
     var body: some View {
         GeometryReader { rootGeo in
-            ZStack {
+            ZStack(alignment: .topLeading) {
                 #if os(macOS)
                 MacLibraryView(
                     vm: libraryVM,
-                    isReaderOpen: openedBook != nil,
+                    isReaderOpen: macHideLibraryToolbar,
                     activeReaderTitle: openedBook?.book.title ?? "",
                     onOpenBook: { book in
                         openBookMac(book)
                     },
                     showFileImporter: $showFileImporter
                 )
-                .toolbar(openedBook == nil ? .visible : .hidden, for: .windowToolbar)
+                .toolbar(macHideLibraryToolbar ? .hidden : .visible, for: .windowToolbar)
                 #else
                 NavigationStack(path: $navPath) {
                     LibraryView(
@@ -103,8 +112,9 @@ struct ReaderRootView: View {
                     )
 
                     if !macMountReader && p > 0.005 {
-                        Color.black.opacity(0.24 * p)
+                        Color.black.opacity(0.20 * p)
                             .ignoresSafeArea()
+                            .allowsHitTesting(false)
                     }
 
                     // Constant full-window ReaderView ALWAYS at solid opacity 1.0 (zero bleed-through or layer glitch)
@@ -125,7 +135,17 @@ struct ReaderRootView: View {
                                 onMacReaderContentReady(token: token)
                             }
                         )
+                        .ignoresSafeArea(.container, edges: .top)
                         .zIndex(9)
+                    }
+
+                    // Full-bleed paper veil so toolbar hide/restore behind the curtain is 100% invisible
+                    if topCurtainAlpha > 0.005 && p > 0.01 {
+                        macPaperBg
+                            .ignoresSafeArea()
+                            .opacity(topCurtainAlpha * min(1, max(0, (p - 0.55) / 0.45)))
+                            .allowsHitTesting(false)
+                            .zIndex(9.5)
                     }
 
                     // Pure GPU scale+offset Hero Cover & Reading Paper Curtain
@@ -138,7 +158,7 @@ struct ReaderRootView: View {
                         let ty = origin.minY * (1 - p)
                         let visualScale = max(0.15, min(sx, sy))
                         let corner = min(64, (10 / visualScale) * (1 - p))
-                        let t = 1 - min(1, max(0, (p - 0.12) / 0.82))
+                        let t = 1 - min(1, max(0, (p - 0.12) / 0.78))
                         let coverFade = t * t * (3 - 2 * t)
 
                         ZStack {
@@ -150,7 +170,6 @@ struct ReaderRootView: View {
                         }
                         .frame(width: fullW, height: fullH)
                         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-                        .shadow(color: Color.black.opacity(0.24 * (1 - p)), radius: 16 * (1 - p), y: 6 * (1 - p))
                         .scaleEffect(x: sx, y: sy, anchor: .topLeading)
                         .offset(x: tx, y: ty)
                         .opacity(topCurtainAlpha)
@@ -163,7 +182,7 @@ struct ReaderRootView: View {
             .coordinateSpace(name: "readerRootSpace")
             #if os(macOS)
             .onPreferenceChange(BookCoverFramesKey.self) { frames in
-                coverFrames = frames
+                coverFrameRegistry.frames = frames
             }
             #endif
         }
@@ -180,6 +199,7 @@ struct ReaderRootView: View {
                 #if os(macOS)
                 macTransitionToken = UUID()
                 macMountReader = false
+                macHideLibraryToolbar = false
                 macReaderReady = false
                 macHeroProgress = 0
                 macCurtainAlpha = 1
@@ -234,27 +254,29 @@ struct ReaderRootView: View {
         let token = UUID()
         macTransitionToken = token
         macTransitioning = true
-        macHeroOrigin = coverFrames[book.bookId]
+        macHeroOrigin = coverFrameRegistry.frames[book.bookId]
         macPaperBg = resolveMacPaperBg(bookId: book.bookId)
         macMountReader = false
+        macHideLibraryToolbar = false
         macReaderReady = false
         macHeroProgress = 0
         macCurtainAlpha = 1
         openedBook = IdentifiableOpenBook(book: book)
 
-        // Phase 1: Calm, fluid pure-GPU cover expansion (0.42s)
-        withAnimation(.timingCurve(0.32, 0.72, 0.0, 1.0, duration: 0.42)) {
+        // Phase 1: Pure-GPU cover expansion from exact shelf coordinates while library stays completely stationary (0.32s)
+        withAnimation(.timingCurve(0.28, 0.72, 0.0, 1.0, duration: 0.32)) {
             macHeroProgress = 1
         }
-        // Phase 2: Mount full-window ReaderView behind opaque paper curtain, wait for first paint (max 0.75s)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
+        // Phase 2: Hide library toolbar & mount ReaderView invisibly behind the opaque paper curtain
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.33) {
             guard macTransitionToken == token, openedBook?.id == book.bookId else { return }
+            macHideLibraryToolbar = true
             macMountReader = true
             if macReaderReady {
                 revealMacReaderIfReady(token: token)
             } else {
                 // Safety fallback so curtain always lifts even for slow books
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.70) {
                     revealMacReaderIfReady(token: token)
                 }
             }
@@ -268,26 +290,35 @@ struct ReaderRootView: View {
         macTransitioning = true
         macPaperBg = resolveMacPaperBg(bookId: wrap.book.bookId)
         macHeroProgress = 1
-        // Phase 1: Dissolve opaque paper curtain over ReaderView (zero opacity dip), then unmount WebView
-        withAnimation(.easeInOut(duration: 0.15)) {
+        // Phase 1: Dissolve opaque paper curtain over ReaderView
+        withAnimation(.easeInOut(duration: 0.14)) {
             macCurtainAlpha = 1
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             guard macTransitionToken == token else { return }
+            // Unmount ReaderView & restore library toolbar invisibly behind the opaque curtain
             macMountReader = false
             macReaderReady = false
-            // Phase 2: Calm, fluid pure-GPU shrink back to exact original bookshelf cover slot (0.38s)
-            withAnimation(.timingCurve(0.32, 0.72, 0.0, 1.0, duration: 0.38)) {
-                macHeroProgress = 0
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.39) {
+            macHideLibraryToolbar = false
+            // Allow 1 layout cycle for toolbar + shelf to settle so live cover frame is pixel-exact
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 guard macTransitionToken == token else { return }
-                openedBook = nil
-                macHeroOrigin = nil
-                macTransitioning = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    guard macTransitionToken == token, openedBook == nil, !macTransitioning else { return }
-                    libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
+                if let liveOrigin = coverFrameRegistry.frames[wrap.book.bookId] {
+                    macHeroOrigin = liveOrigin
+                }
+                // Phase 2: Smooth pure-GPU shrink back to exact bookshelf cover slot (0.30s)
+                withAnimation(.timingCurve(0.28, 0.72, 0.0, 1.0, duration: 0.30)) {
+                    macHeroProgress = 0
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.31) {
+                    guard macTransitionToken == token else { return }
+                    openedBook = nil
+                    macHeroOrigin = nil
+                    macTransitioning = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        guard macTransitionToken == token, openedBook == nil, !macTransitioning else { return }
+                        libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
+                    }
                 }
             }
         }

@@ -196,6 +196,9 @@ struct BookDetailView: View {
                         Text(book.title)
                             .font(.headline)
                             .lineLimit(2)
+                            #if os(macOS)
+                            .padding(.trailing, 24)
+                            #endif
                         Text(book.author)
                             .font(.subheadline)
                             .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
@@ -267,7 +270,7 @@ struct BookDetailView: View {
                     Text(L10n.format("toc_title_count_fmt", toc.count))
                         .font(.subheadline.weight(.semibold))
 
-                    VStack(alignment: .leading, spacing: 6) {
+                    LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(toc.prefix(60).enumerated()), id: \.offset) { _, item in
                             Text(item.title)
                                 .font(.caption)
@@ -288,25 +291,17 @@ struct BookDetailView: View {
             }
         }
         #else
-        .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                HStack {
-                    Text(L10n.string("book_details_title"))
-                        .font(.headline)
-                    Spacer()
-                    Button(action: onDismiss) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 15))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.string("book_details_close"))
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                Divider()
+        .overlay(alignment: .topTrailing) {
+            Button(action: onDismiss) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.secondary)
+                    .contentShape(Circle())
             }
-            .background(.bar)
+            .buttonStyle(.plain)
+            .help(L10n.string("book_details_close"))
+            .padding(.top, 12)
+            .padding(.trailing, 12)
         }
         #endif
     }

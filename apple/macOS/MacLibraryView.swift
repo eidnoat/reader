@@ -19,9 +19,6 @@ private var macSupportedImportTypes: [UTType] {
 
 enum MacLibrarySidebarItem: Hashable {
     case all
-    case reading
-    case finished
-    case format(String)
     case shelf(String)
 }
 
@@ -34,7 +31,6 @@ struct MacLibraryView: View {
     var onOpenBook: (BookSummaryDto) -> Void
     @Binding var showFileImporter: Bool
 
-    @AppStorage("reader.mac.libraryViewMode") private var viewMode: String = "grid"
     @State private var selectedSidebar: MacLibrarySidebarItem = .all
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var isDropTargeted = false
@@ -47,36 +43,17 @@ struct MacLibraryView: View {
         vm.allBooksSnapshot.isEmpty ? vm.books : vm.allBooksSnapshot
     }
 
-    private var displayedBooks: [BookSummaryDto] {
-        switch selectedSidebar {
-        case .all, .shelf:
-            return vm.books
-        case .reading:
-            return vm.books.filter { $0.progressFraction > 0.001 && $0.progressFraction < 0.99 }
-        case .finished:
-            return vm.books.filter { $0.progressFraction >= 0.99 || $0.readingStatus.caseInsensitiveCompare("finished") == .orderedSame }
-        case .format(let fmt):
-            return vm.books.filter { $0.format.caseInsensitiveCompare(fmt) == .orderedSame }
-        }
-    }
-
     private var selectedSidebarTitle: String {
         switch selectedSidebar {
         case .all:
             return L10n.string("mac_sidebar_all_books")
-        case .reading:
-            return L10n.string("mac_sidebar_reading")
-        case .finished:
-            return L10n.string("mac_sidebar_finished")
-        case .format(let fmt):
-            return fmt.uppercased()
         case .shelf(let grp):
             return grp
         }
     }
 
     private var bookCountSubtitle: String {
-        let count = displayedBooks.count
+        let count = vm.books.count
         if count == 1 {
             return L10n.string("mac_book_count_single")
         }
@@ -87,21 +64,19 @@ struct MacLibraryView: View {
         switch item {
         case .all:
             return allSnapshot.count
-        case .reading:
-            return allSnapshot.filter { $0.progressFraction > 0.001 && $0.progressFraction < 0.99 }.count
-        case .finished:
-            return allSnapshot.filter { $0.progressFraction >= 0.99 || $0.readingStatus.caseInsensitiveCompare("finished") == .orderedSame }.count
-        case .format(let fmt):
-            return allSnapshot.filter { $0.format.caseInsensitiveCompare(fmt) == .orderedSame }.count
         case .shelf(let grp):
             return allSnapshot.filter { $0.groupName == grp }.count
         }
     }
 
+    private var isRefreshingActivity: Bool {
+        vm.isImporting || vm.isSyncing
+    }
+
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebarContent
-                .navigationSplitViewColumnWidth(min: 192, ideal: 224, max: 268)
+                .navigationSplitViewColumnWidth(min: 192, ideal: 220, max: 260)
         } detail: {
             detailCanvas
         }
@@ -112,17 +87,6 @@ struct MacLibraryView: View {
             if !isReaderOpen {
                 ToolbarItemGroup(placement: .automatic) {
                     macToolbarSearchField
-
-                    Picker(L10n.string("library_view_grid"), selection: $viewMode) {
-                        Image(systemName: "square.grid.2x2")
-                            .help(L10n.string("mac_view_grid"))
-                            .tag("grid")
-                        Image(systemName: "list.bullet")
-                            .help(L10n.string("mac_view_list"))
-                            .tag("list")
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 72)
 
                     Menu {
                         ForEach(macSortOptions, id: \.key) { opt in
@@ -145,12 +109,7 @@ struct MacLibraryView: View {
                     Button {
                         vm.syncWebDav()
                     } label: {
-                        if vm.isSyncing {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                        }
+                        MacSyncToolbarIcon(isSpinning: vm.isSyncing)
                     }
                     .disabled(vm.isSyncing)
                     .help(L10n.string("library_quick_sync"))
@@ -161,18 +120,6 @@ struct MacLibraryView: View {
                         Image(systemName: "plus")
                     }
                     .help(L10n.string("library_add_books"))
-
-                    Button {
-                        if vm.previewBook != nil {
-                            vm.previewBook = nil
-                        } else if let first = displayedBooks.first {
-                            vm.openPreview(first)
-                        }
-                    } label: {
-                        Image(systemName: "sidebar.right")
-                    }
-                    .disabled(displayedBooks.isEmpty && vm.previewBook == nil)
-                    .help(L10n.string("mac_inspector_toggle"))
 
                     Button {
                         openSettings()
@@ -195,10 +142,15 @@ struct MacLibraryView: View {
                 if vm.groupFilter != grp {
                     vm.onGroupFilterSelected(grp)
                 }
-            case .all, .reading, .finished, .format:
+            case .all:
                 if vm.groupFilter != nil {
                     vm.onGroupFilterSelected(nil)
                 }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .readerTriggerSync)) { _ in
+            if !isReaderOpen {
+                vm.syncWebDav()
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
@@ -252,7 +204,7 @@ struct MacLibraryView: View {
 
     private var sidebarContent: some View {
         List(selection: $selectedSidebar) {
-            Section(L10n.string("mac_sidebar_library")) {
+            Section(L10n.string("mac_sidebar_shelves")) {
                 sidebarRow(
                     title: L10n.string("mac_sidebar_all_books"),
                     icon: "books.vertical",
@@ -260,36 +212,9 @@ struct MacLibraryView: View {
                 )
                 .tag(MacLibrarySidebarItem.all)
 
-                sidebarRow(
-                    title: L10n.string("mac_sidebar_reading"),
-                    icon: "book.open",
-                    count: countFor(.reading)
-                )
-                .tag(MacLibrarySidebarItem.reading)
-
-                sidebarRow(
-                    title: L10n.string("mac_sidebar_finished"),
-                    icon: "checkmark.circle",
-                    count: countFor(.finished)
-                )
-                .tag(MacLibrarySidebarItem.finished)
-            }
-
-            Section(L10n.string("mac_sidebar_formats")) {
-                sidebarRow(title: "EPUB", icon: "doc.richtext", count: countFor(.format("EPUB")))
-                    .tag(MacLibrarySidebarItem.format("EPUB"))
-                sidebarRow(title: "TXT", icon: "doc.text", count: countFor(.format("TXT")))
-                    .tag(MacLibrarySidebarItem.format("TXT"))
-                sidebarRow(title: "PDF", icon: "doc.fill", count: countFor(.format("PDF")))
-                    .tag(MacLibrarySidebarItem.format("PDF"))
-            }
-
-            if !vm.groups.isEmpty {
-                Section(L10n.string("mac_sidebar_shelves")) {
-                    ForEach(vm.groups, id: \.self) { grp in
-                        sidebarRow(title: grp, icon: "folder", count: countFor(.shelf(grp)))
-                            .tag(MacLibrarySidebarItem.shelf(grp))
-                    }
+                ForEach(vm.groups, id: \.self) { grp in
+                    sidebarRow(title: grp, icon: "folder", count: countFor(.shelf(grp)))
+                        .tag(MacLibrarySidebarItem.shelf(grp))
                 }
             }
         }
@@ -327,7 +252,7 @@ struct MacLibraryView: View {
             .labelsHidden()
             .textFieldStyle(.plain)
             .font(.system(size: 13))
-            .frame(width: 168)
+            .frame(width: 176)
 
             if !vm.searchQuery.isEmpty {
                 Button {
@@ -358,94 +283,100 @@ struct MacLibraryView: View {
             Color(nsColor: .windowBackgroundColor)
                 .ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                if vm.isImporting || (vm.isSyncing && !vm.isRefreshing) {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                        .padding(.horizontal, 24)
-                        .padding(.top, 6)
-                }
-
-                if displayedBooks.isEmpty && !vm.isLoading {
-                    emptyStateView
-                } else if viewMode == "list" {
-                    listBooksView
-                } else {
-                    gridBooksView
-                }
+            if vm.books.isEmpty && !vm.isLoading {
+                emptyStateView
+            } else {
+                gridBooksView
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Sleek pull-to-refresh style floating circular indicator (zero layout jump)
+            VStack {
+                if isRefreshingActivity {
+                    MacFloatingRefreshIndicator()
+                        .padding(.top, 12)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                Spacer()
+            }
+            .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isRefreshingActivity)
+            .allowsHitTesting(false)
+
+            // Smooth GPU-composited trailing Book Details panel (zero LazyVGrid reflow stutter)
+            if let splitBook = vm.previewBook {
+                HStack(spacing: 0) {
+                    Color.black.opacity(0.001)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.easeOut(duration: 0.20)) {
+                                vm.previewBook = nil
+                            }
+                        }
+
+                    HStack(spacing: 0) {
+                        Divider()
+                        BookDetailView(
+                            book: splitBook,
+                            toc: vm.previewToc,
+                            snippet: vm.previewSnippet,
+                            pdfData: vm.previewPdfData,
+                            isLoading: vm.previewLoading,
+                            errorMessage: vm.previewError,
+                            onOpen: { vm.openOrDownloadBook(splitBook, onReady: onOpenBook) },
+                            onEdit: { vm.editingBook = splitBook },
+                            onDelete: { vm.startDeleteBook(splitBook) },
+                            onDismiss: {
+                                withAnimation(.easeOut(duration: 0.20)) {
+                                    vm.previewBook = nil
+                                }
+                            }
+                        )
+                    }
+                    .frame(width: 316)
+                    .background(.regularMaterial)
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.14), radius: 14, x: -4, y: 0)
+                }
+                .transition(.move(edge: .trailing))
+                .zIndex(25)
+            }
 
             if isDropTargeted {
                 dropOverlayView
+                    .zIndex(30)
             }
 
             if let downloadingId = vm.downloadingBookId,
                let downloadingBook = allSnapshot.first(where: { $0.bookId == downloadingId })
             {
                 downloadingOverlay(for: downloadingBook)
+                    .zIndex(35)
             }
         }
+        .animation(.easeOut(duration: 0.22), value: vm.previewBook?.bookId)
         .readerToast(message: $vm.snackbarMessage, duration: 2.6, bottomPadding: 18)
-        .inspector(isPresented: Binding(
-            get: { vm.previewBook != nil },
-            set: { if !$0 { vm.previewBook = nil } }
-        )) {
-            if let splitBook = vm.previewBook {
-                BookDetailView(
-                    book: splitBook,
-                    toc: vm.previewToc,
-                    snippet: vm.previewSnippet,
-                    pdfData: vm.previewPdfData,
-                    isLoading: vm.previewLoading,
-                    errorMessage: vm.previewError,
-                    onOpen: { vm.openOrDownloadBook(splitBook, onReady: onOpenBook) },
-                    onEdit: { vm.editingBook = splitBook },
-                    onDelete: { vm.startDeleteBook(splitBook) },
-                    onDismiss: { vm.previewBook = nil }
-                )
-                .inspectorColumnWidth(min: 280, ideal: 320, max: 380)
-            }
-        }
     }
 
     private var gridBooksView: some View {
         ScrollView {
             LazyVGrid(columns: gridColumns, spacing: 28) {
-                ForEach(displayedBooks, id: \.bookId) { book in
+                ForEach(vm.books, id: \.bookId) { book in
                     MacBookGridCard(
                         book: book,
                         isInspected: vm.previewBook?.bookId == book.bookId,
                         onOpen: { vm.openOrDownloadBook(book, onReady: onOpenBook) },
-                        onDetails: { vm.openPreview(book) },
+                        onDetails: {
+                            withAnimation(.easeOut(duration: 0.22)) {
+                                vm.openPreview(book)
+                            }
+                        },
                         onEdit: { vm.editingBook = book },
                         onDelete: { vm.startDeleteBook(book) }
                     )
                 }
             }
-            .animation(.spring(response: 0.38, dampingFraction: 0.86), value: displayedBooks.map(\.bookId))
+            .animation(.spring(response: 0.38, dampingFraction: 0.86), value: vm.books.map(\.bookId))
             .padding(.horizontal, 28)
             .padding(.top, 20)
             .padding(.bottom, 32)
-        }
-    }
-
-    private var listBooksView: some View {
-        ScrollView {
-            LazyVStack(spacing: 4) {
-                ForEach(displayedBooks, id: \.bookId) { book in
-                    MacBookListRow(
-                        book: book,
-                        isInspected: vm.previewBook?.bookId == book.bookId,
-                        onOpen: { vm.openOrDownloadBook(book, onReady: onOpenBook) },
-                        onDetails: { vm.openPreview(book) },
-                        onEdit: { vm.editingBook = book },
-                        onDelete: { vm.startDeleteBook(book) }
-                    )
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
         }
     }
 
@@ -577,6 +508,53 @@ struct MacLibraryView: View {
     }
 }
 
+private struct MacSyncToolbarIcon: View {
+    let isSpinning: Bool
+    @State private var angle: Double = 0
+
+    var body: some View {
+        Image(systemName: "arrow.triangle.2.circlepath")
+            .rotationEffect(.degrees(angle))
+            .onAppear {
+                updateSpin(isSpinning)
+            }
+            .onChange(of: isSpinning) { spinning in
+                updateSpin(spinning)
+            }
+    }
+
+    private func updateSpin(_ spinning: Bool) {
+        if spinning {
+            angle = 0
+            withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
+                angle = 360
+            }
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) {
+                angle = 0
+            }
+        }
+    }
+}
+
+private struct MacFloatingRefreshIndicator: View {
+    var body: some View {
+        ProgressView()
+            .progressViewStyle(.circular)
+            .controlSize(.small)
+            .frame(width: 32, height: 32)
+            .background(
+                Circle()
+                    .fill(.regularMaterial)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                    )
+                    .shadow(color: Color.black.opacity(0.18), radius: 8, y: 3)
+            )
+    }
+}
+
 private struct MacIdentifiableBook: Identifiable {
     let book: BookSummaryDto
     var id: String { book.bookId }
@@ -616,13 +594,13 @@ private struct MacBookGridCard: View {
                             )
                     )
                     .shadow(
-                        color: Color.black.opacity(colorScheme == .dark ? (isHovering ? 0.50 : 0.34) : (isHovering ? 0.22 : 0.12)),
-                        radius: isHovering ? 12 : 6,
+                        color: Color.black.opacity(colorScheme == .dark ? 0.34 : 0.13),
+                        radius: 6,
                         x: 0,
-                        y: isHovering ? 6 : 3
+                        y: 3
                     )
                     .scaleEffect(isHovering ? 1.02 : 1.0)
-                    .animation(.easeOut(duration: 0.16), value: isHovering)
+                    .animation(.easeOut(duration: 0.14), value: isHovering)
                     .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .onTapGesture(perform: onOpen)
 
@@ -671,7 +649,7 @@ private struct MacBookGridCard: View {
             .padding(.horizontal, 2)
         }
         .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(.easeOut(duration: 0.12)) {
                 isHovering = hovering
             }
         }
@@ -732,133 +710,6 @@ private struct MacBookGridCard: View {
             onDelete()
         } label: {
             Label(L10n.string("library_action_delete"), systemImage: "trash")
-        }
-    }
-}
-
-private struct MacBookListRow: View {
-    let book: BookSummaryDto
-    let isInspected: Bool
-    var onOpen: () -> Void
-    var onDetails: () -> Void
-    var onEdit: () -> Void
-    var onDelete: () -> Void
-
-    @State private var isHovering = false
-
-    var body: some View {
-        HStack(spacing: 14) {
-            BookCoverView(book: book)
-                .frame(width: 38)
-                .background(
-                    GeometryReader { geo in
-                        Color.clear.preference(
-                            key: BookCoverFramesKey.self,
-                            value: [book.bookId: geo.frame(in: .named("readerRootSpace"))]
-                        )
-                    }
-                )
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(book.title)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                HStack(spacing: 8) {
-                    Text(book.author)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                    if let grp = book.groupName, !grp.isEmpty {
-                        Text(grp)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(Color.primary.opacity(0.07))
-                            )
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 12) {
-                if book.progressFraction > 0.001 {
-                    let frac = min(1.0, max(0.0, book.progressFraction))
-                    HStack(spacing: 6) {
-                        ProgressView(value: frac)
-                            .progressViewStyle(.linear)
-                            .frame(width: 68)
-                        Text("\(Int((frac * 100).rounded()))%")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                            .frame(width: 34, alignment: .trailing)
-                    }
-                } else {
-                    Text(L10n.string("mac_book_unread"))
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .frame(width: 108, alignment: .trailing)
-                }
-
-                Text(book.format.uppercased())
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Color.primary.opacity(0.06))
-                    )
-                    .frame(width: 44)
-
-                HStack(spacing: 4) {
-                    Button(action: onDetails) {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 13))
-                    }
-                    .buttonStyle(.borderless)
-                    .help(L10n.string("library_action_details"))
-
-                    Menu {
-                        Button(L10n.string("library_action_edit"), action: onEdit)
-                        Divider()
-                        Button(L10n.string("library_action_delete"), role: .destructive, action: onDelete)
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 13))
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                }
-                .opacity(isHovering || isInspected ? 1 : 0.001)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(
-                    isInspected
-                        ? Color.accentColor.opacity(0.12)
-                        : (isHovering ? Color.primary.opacity(0.05) : Color.clear)
-                )
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onTapGesture(perform: onOpen)
-        .onHover { isHovering = $0 }
-        .contextMenu {
-            Button(L10n.string("mac_book_open"), action: onOpen)
-            Button(L10n.string("library_action_details"), action: onDetails)
-            Button(L10n.string("library_action_edit"), action: onEdit)
-            Divider()
-            Button(L10n.string("library_action_delete"), role: .destructive, action: onDelete)
         }
     }
 }
