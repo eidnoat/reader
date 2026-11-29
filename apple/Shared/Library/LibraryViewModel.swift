@@ -10,6 +10,7 @@ final class LibraryViewModel: ObservableObject {
     @Published var groupFilter: String? = nil
     @Published var sortMode: String = "updated_desc"
     @Published var isLoading: Bool = true
+    @Published var isRefreshing: Bool = false
     @Published var isImporting: Bool = false
     @Published var isSyncing: Bool = false
     @Published var cloudSyncEnabled: Bool = false
@@ -133,7 +134,9 @@ final class LibraryViewModel: ObservableObject {
     }
 
     func pullToRefresh() async {
-        guard !isSyncing else { return }
+        guard !isSyncing, !isRefreshing else { return }
+        isRefreshing = true
+        defer { self.isRefreshing = false }
         do {
             let cfg = try await WebDavActions.loadConfig()
             if cfg.enabled && !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

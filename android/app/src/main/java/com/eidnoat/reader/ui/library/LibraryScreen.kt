@@ -152,7 +152,7 @@ fun LibraryScreen(
                     .weight(if (splitPreviewBook != null) 0.65f else 1f)
                     .fillMaxSize(),
             ) {
-                if (state.isImporting || state.isSyncing) {
+                if (state.isImporting || (state.isSyncing && !state.isRefreshing)) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(6.dp))
                 }

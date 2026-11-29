@@ -45,7 +45,7 @@ struct LibraryView: View {
         ZStack(alignment: .bottom) {
             HStack(spacing: 16) {
                 VStack(spacing: 10) {
-                    if vm.isImporting || vm.isSyncing {
+                    if vm.isImporting || (vm.isSyncing && !vm.isRefreshing) {
                         ProgressView()
                             .progressViewStyle(.linear)
                             .tint(AppTheme.primary(colorScheme))
