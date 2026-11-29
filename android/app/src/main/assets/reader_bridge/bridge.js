@@ -79,6 +79,7 @@
   let documentRevealed = false;
   let revealTimerId = null;
   let pinnedToLast = false;
+  let resizeAnchor = -1;
 
   function effectiveAnim() {
     return "push";
@@ -760,12 +761,15 @@
       if (isPaginated) {
         if (rect.right >= minLeft && rect.left <= maxRight && rect.bottom >= minTop && rect.top <= maxBottom) {
           const len = n.nodeValue.length;
-          if (rect.left >= minLeft - 2 || len <= 1) {
+          if (rect.left >= minLeft - 2) {
             return findCharOffsetOfNode(n, 0);
+          }
+          if (len <= 1) {
+            continue;
           }
           let lo = 0;
           let hi = len - 1;
-          let best = 0;
+          let best = -1;
           const chRange = document.createRange();
           while (lo <= hi) {
             const mid = (lo + hi) >> 1;
@@ -783,7 +787,9 @@
               lo = mid + 1;
             }
           }
-          return findCharOffsetOfNode(n, best);
+          if (best >= 0) {
+            return findCharOffsetOfNode(n, best);
+          }
         }
       } else {
         if (rect.bottom >= 8 && rect.top < window.innerHeight) {
@@ -1021,11 +1027,24 @@
     animRafId = requestAnimationFrame(tick);
   }
 
-  function recalcLayout(preserveOffset, silent) {
+  function recalcLayout(preserveOffset, silent, fromResize) {
     if (!currentCfg || !clipEl || !contentEl) return;
     cancelOngoingAnimation();
     hideScrollHint();
-    const anchor = preserveOffset ? currentAnchorOffset() : -1;
+    let anchor = -1;
+    if (preserveOffset) {
+      if (fromResize) {
+        if (resizeAnchor < 0) {
+          resizeAnchor = currentAnchorOffset();
+        }
+        anchor = resizeAnchor;
+      } else {
+        resizeAnchor = -1;
+        anchor = currentAnchorOffset();
+      }
+    } else {
+      resizeAnchor = -1;
+    }
     const { winW, winH } = measureViewport();
     winWidthPx = winW;
     winHeightPx = winH;
@@ -1154,8 +1173,8 @@
         pageIndex = Math.max(0, pageTotal - 1);
       } else if (anchor > 0) {
         const range = rangeForCharOffsets(anchor, anchor + 1);
-        if (range) {
-          const rect = range.getBoundingClientRect();
+        const rect = firstNonZeroRangeRect(range);
+        if (rect) {
           const clipRect = clipEl.getBoundingClientRect();
           const originX = clipRect.left + contentLeftPx;
           const relX = rect.left - originX;
@@ -1213,6 +1232,7 @@
   function turnPaginatedPage(dir) {
     cancelOngoingAnimation();
     pinnedToLast = false;
+    resizeAnchor = -1;
     const animDur = winWidthPx >= 760 ? 250 : 210;
     const targetPage = pageIndex + dir;
     if (targetPage < 0 || targetPage >= pageTotal) {
@@ -1326,6 +1346,7 @@
   function jumpToRangeInternal(range, silent) {
     if (!clipEl || !contentEl) return;
     cancelOngoingAnimation();
+    resizeAnchor = -1;
     const rect = firstNonZeroRangeRect(range);
     if (!rect) return;
     if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
@@ -1357,6 +1378,7 @@
   function jumpToElementInternal(el, silent) {
     if (!clipEl || !contentEl || !el) return;
     cancelOngoingAnimation();
+    resizeAnchor = -1;
     const rect = rectForElementOrAnchor(el);
     if (!rect) return;
     if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
@@ -1373,6 +1395,7 @@
 
   function goToAnchorInternal(locator, silent) {
     cancelOngoingAnimation();
+    resizeAnchor = -1;
     pinnedToLast = locator === "__LAST__";
     if (!locator) {
       pageIndex = 0;
@@ -2065,7 +2088,7 @@
       if (isPointerDown || animRafId !== null) {
         pendingRelayout = true;
       } else {
-        recalcLayout(true, false);
+        recalcLayout(true, false, true);
       }
     });
 
@@ -2077,7 +2100,7 @@
         if (isPointerDown || animRafId !== null) {
           pendingRelayout = true;
         } else {
-          recalcLayout(true, false);
+          recalcLayout(true, false, true);
         }
       });
       ro.observe(stageEl);
