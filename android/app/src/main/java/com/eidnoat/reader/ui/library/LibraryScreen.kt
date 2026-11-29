@@ -16,14 +16,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.Folder
@@ -33,18 +32,15 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SwapVert
-import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -88,6 +85,7 @@ private val IMPORT_MIME_TYPES = arrayOf(
     "application/pdf",
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     modifier: Modifier = Modifier,
@@ -161,15 +159,11 @@ fun LibraryScreen(
 
                 val renderToolbar: @Composable () -> Unit = {
                     LibraryToolbarActions(
-                        isSyncing = state.isSyncing,
-                        isGridView = state.isGridView,
                         sortMode = state.sortMode,
                         groups = state.groups,
                         selectedGroup = state.groupFilter,
-                        onSync = { viewModel.syncWebDav(context) },
                         onGroupSelected = viewModel::onGroupFilterSelected,
                         onSortSelected = viewModel::onSortModeChanged,
-                        onToggleViewMode = viewModel::toggleViewMode,
                         onAddBooks = { importLauncher.launch(IMPORT_MIME_TYPES) },
                         onOpenSettings = onOpenSettings,
                     )
@@ -206,42 +200,42 @@ fun LibraryScreen(
 
                 Spacer(Modifier.height(10.dp))
 
-                if (state.books.isEmpty() && !state.isLoading) {
-                    EmptyLibraryState(
-                        hasActiveFilter = state.searchQuery.isNotBlank() ||
-                            state.groupFilter != null,
-                        onImportClick = { importLauncher.launch(IMPORT_MIME_TYPES) },
-                    )
-                } else if (state.isGridView) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
-                        contentPadding = PaddingValues(bottom = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        items(state.books, key = { it.bookId }) { book ->
-                            BookGridItem(
-                                book = book,
-                                onOpen = { onOpenBook(book) },
-                                onDetails = { viewModel.openPreview(book) },
-                                onEdit = { viewModel.startEditBook(book) },
-                                onDelete = { viewModel.startDeleteBook(book) },
+                PullToRefreshBox(
+                    isRefreshing = state.isRefreshing,
+                    onRefresh = { viewModel.pullToRefresh(context) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    if (state.books.isEmpty() && !state.isLoading) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            EmptyLibraryState(
+                                hasActiveFilter = state.searchQuery.isNotBlank() ||
+                                    state.groupFilter != null,
+                                onImportClick = { importLauncher.launch(IMPORT_MIME_TYPES) },
                             )
                         }
-                    }
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(bottom = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(state.books, key = { it.bookId }) { book ->
-                            BookListItem(
-                                book = book,
-                                onOpen = { onOpenBook(book) },
-                                onDetails = { viewModel.openPreview(book) },
-                                onEdit = { viewModel.startEditBook(book) },
-                                onDelete = { viewModel.startDeleteBook(book) },
-                            )
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
+                            contentPadding = PaddingValues(bottom = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(state.books, key = { it.bookId }) { book ->
+                                BookGridItem(
+                                    book = book,
+                                    onOpen = { onOpenBook(book) },
+                                    onDetails = { viewModel.openPreview(book) },
+                                    onEdit = { viewModel.startEditBook(book) },
+                                    onDelete = { viewModel.startDeleteBook(book) },
+                                )
+                            }
                         }
                     }
                 }
@@ -343,32 +337,20 @@ private fun LibrarySearchField(
 
 @Composable
 private fun LibraryToolbarActions(
-    isSyncing: Boolean,
-    isGridView: Boolean,
     sortMode: String,
     groups: List<String>,
     selectedGroup: String?,
-    onSync: () -> Unit,
     onGroupSelected: (String?) -> Unit,
     onSortSelected: (String) -> Unit,
-    onToggleViewMode: () -> Unit,
     onAddBooks: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     var groupMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
-    var moreMenuExpanded by remember { mutableStateOf(false) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        IconButton(
-            enabled = !isSyncing,
-            onClick = onSync,
-        ) {
-            Icon(Icons.Outlined.Sync, contentDescription = stringResource(R.string.library_quick_sync))
-        }
-
         Box {
             val hasGroupFilter = selectedGroup != null
             IconButton(
@@ -466,43 +448,18 @@ private fun LibraryToolbarActions(
             }
         }
 
-        IconButton(onClick = onToggleViewMode) {
+        IconButton(onClick = onAddBooks) {
             Icon(
-                imageVector = if (isGridView) Icons.Outlined.ViewAgenda else Icons.Outlined.GridView,
-                contentDescription = stringResource(
-                    if (isGridView) R.string.library_view_list else R.string.library_view_grid,
-                ),
+                imageVector = Icons.Outlined.Add,
+                contentDescription = stringResource(R.string.library_add_books),
             )
         }
 
-        Box {
-            IconButton(onClick = { moreMenuExpanded = true }) {
-                Icon(
-                    imageVector = Icons.Outlined.MoreHoriz,
-                    contentDescription = stringResource(R.string.library_more_actions),
-                )
-            }
-            DropdownMenu(
-                expanded = moreMenuExpanded,
-                onDismissRequest = { moreMenuExpanded = false },
-            ) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.library_add_books)) },
-                    leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                    onClick = {
-                        moreMenuExpanded = false
-                        onAddBooks()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.nav_settings)) },
-                    leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                    onClick = {
-                        moreMenuExpanded = false
-                        onOpenSettings()
-                    },
-                )
-            }
+        IconButton(onClick = onOpenSettings) {
+            Icon(
+                imageVector = Icons.Outlined.Settings,
+                contentDescription = stringResource(R.string.nav_settings),
+            )
         }
     }
 }
@@ -551,67 +508,6 @@ private fun BookGridItem(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun BookListItem(
-    book: BookSummaryDto,
-    onOpen: () -> Unit,
-    onDetails: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    Card(
-        onClick = onOpen,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            BookCoverCard(book = book, modifier = Modifier.width(64.dp))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = book.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = book.author,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val cloudOnlyLabel = stringResource(R.string.library_cloud_only)
-                val subtitle = buildString {
-                    append(formatFileSize(book.fileSize.toLong()))
-                    book.groupName?.let { append(" · $it") }
-                    append(" · ${(book.progressFraction * 100).toInt()}%")
-                    if (!book.hasLocalFile && book.hasFileOnRemote) append(" · $cloudOnlyLabel")
-                }
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                if (book.progressFraction > 0.0) {
-                    LinearProgressIndicator(
-                        progress = { book.progressFraction.toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-            BookActionsMenu(onDetails = onDetails, onEdit = onEdit, onDelete = onDelete)
         }
     }
 }

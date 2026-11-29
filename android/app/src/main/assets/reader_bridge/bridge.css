@@ -57,15 +57,15 @@ html, body {
 
 #reader-spine {
   position: absolute;
-  top: var(--reader-margin-top, 12px);
-  bottom: var(--reader-margin-bottom, 12px);
-  left: 50%;
-  width: 1px;
+  top: 0;
+  left: 0;
   pointer-events: none;
   z-index: 2;
-  background-color: var(--reader-fg);
   opacity: 0.08;
   display: none;
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 #reader-clip {

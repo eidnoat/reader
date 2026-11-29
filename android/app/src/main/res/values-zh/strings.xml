@@ -134,7 +134,9 @@
     <string name="reader_hud_toc">目录</string>
     <string name="reader_hud_extract_text">提取本页文字</string>
     <string name="reader_hud_notes_tab">笔记</string>
+    <string name="reader_hud_annotations">批注</string>
     <string name="reader_hud_settings">排版与主题</string>
+    <string name="reader_hud_settings_short">排版</string>
     <string name="reader_remaining_pages_fmt">余 %1$d 页</string>
     <string name="reader_chapter_remaining_pages_fmt">本章余 %1$d 页</string>
     <string name="reader_scroll_next_chapter_hint">继续上滑进入下一章</string>
@@ -152,9 +154,15 @@
     <string name="notes_empty_hint">长按正文可选中划线或记录想法，点击右上角可添加书签。</string>
     <string name="notes_bookmark_prefix_fmt">书签 · %1$s</string>
     <string name="notes_body_prefix_fmt">笔记：%1$s</string>
+    <string name="notes_filter_all_fmt">全部 (%1$d)</string>
+    <string name="notes_filter_highlights_fmt">划线 (%1$d)</string>
+    <string name="notes_filter_notes_fmt">笔记 (%1$d)</string>
+    <string name="notes_filter_bookmarks_fmt">书签 (%1$d)</string>
     <string name="selection_underline">下划线</string>
     <string name="selection_add_note">写笔记</string>
     <string name="selection_copy">复制</string>
+    <string name="selection_read_from_here">从这朗读</string>
+    <string name="selection_delete_highlight">删除划线</string>
     <string name="selection_clear">取消选择</string>
     <string name="note_editor_new">新建批注</string>
     <string name="note_editor_edit">编辑批注</string>

@@ -171,6 +171,7 @@ data class SelectionPayload(
     val quote: String,
     val startChar: Int,
     val endChar: Int,
+    val readSnippet: String = quote,
 )
 
 class ReflowWebController {
@@ -307,6 +308,7 @@ class ReflowWebController {
                     quote = quote,
                     startChar = obj.optInt("startChar", 0),
                     endChar = obj.optInt("endChar", 0),
+                    readSnippet = obj.optString("readSnippet").trim().ifEmpty { quote },
                 )
             }.getOrNull()
             onResult(payload)

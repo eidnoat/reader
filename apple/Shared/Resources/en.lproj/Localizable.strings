@@ -129,7 +129,9 @@
 "reader_hud_toc" = "Contents";
 "reader_hud_extract_text" = "Extract page text";
 "reader_hud_notes_tab" = "Notes";
+"reader_hud_annotations" = "Annotations";
 "reader_hud_settings" = "Layout & Theme";
+"reader_hud_settings_short" = "Layout";
 "reader_remaining_pages_fmt" = "%1$ld left";
 "reader_chapter_remaining_pages_fmt" = "Ch. %1$ld left";
 "reader_scroll_next_chapter_hint" = "Pull up for next chapter";
@@ -147,9 +149,15 @@
 "notes_empty_hint" = "Select text to highlight or add a note, or tap bookmark at top right.";
 "notes_bookmark_prefix_fmt" = "Bookmark · %1$@";
 "notes_body_prefix_fmt" = "Note: %1$@";
+"notes_filter_all_fmt" = "All (%1$ld)";
+"notes_filter_highlights_fmt" = "Highlights (%1$ld)";
+"notes_filter_notes_fmt" = "Notes (%1$ld)";
+"notes_filter_bookmarks_fmt" = "Bookmarks (%1$ld)";
 "selection_underline" = "Underline";
 "selection_add_note" = "Add note";
 "selection_copy" = "Copy";
+"selection_read_from_here" = "Read from here";
+"selection_delete_highlight" = "Remove highlight";
 "selection_clear" = "Clear selection";
 "note_editor_new" = "New Note";
 "note_editor_edit" = "Edit Note";

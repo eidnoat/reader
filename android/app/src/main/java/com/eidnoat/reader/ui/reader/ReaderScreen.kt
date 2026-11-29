@@ -41,9 +41,9 @@ import androidx.compose.material.icons.automirrored.outlined.TextSnippet
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RecordVoiceOver
@@ -678,6 +678,30 @@ fun ReaderScreen(
                             }
                         }
 
+                        var overlappingSelectionNotes by remember {
+                            mutableStateOf<List<uniffi.reader_ffi.BookNoteDto>>(emptyList())
+                        }
+                        LaunchedEffect(
+                            state.hasTextSelection,
+                            state.selectionAnchorX,
+                            state.selectionTopY,
+                            state.selectionBottomY,
+                            state.notes,
+                            state.sectionIndex,
+                        ) {
+                            if (state.hasTextSelection && !isPdf) {
+                                webController.extractSelection { payload ->
+                                    overlappingSelectionNotes = if (payload != null) {
+                                        viewModel.findOverlappingNotes(payload.startChar, payload.endChar)
+                                    } else {
+                                        emptyList()
+                                    }
+                                }
+                            } else {
+                                overlappingSelectionNotes = emptyList()
+                            }
+                        }
+
                         if (state.hasTextSelection && !isPdf) {
                             val gapPx = with(density) { 14.dp.roundToPx() }
                             val handleClearancePx = with(density) { 36.dp.roundToPx() }
@@ -703,6 +727,7 @@ fun ReaderScreen(
                                 SelectionActionPill(
                                     containerColor = surfaceHighColor,
                                     contentColor = fgColor,
+                                    hasOverlappingHighlight = overlappingSelectionNotes.isNotEmpty(),
                                     onHighlightColor = { color, style ->
                                         webController.extractSelection { payload ->
                                             if (payload != null) {
@@ -719,12 +744,35 @@ fun ReaderScreen(
                                             }
                                         }
                                     },
+                                    onReadFromHere = {
+                                        webController.extractSelection { payload ->
+                                            if (payload != null) {
+                                                val ttsSettings = TtsPlayer.loadSettings(context)
+                                                val snippet = payload.readSnippet.ifBlank { payload.quote }
+                                                webController.clearSelection()
+                                                TtsPlayer.start(
+                                                    context,
+                                                    book.bookId,
+                                                    book.title,
+                                                    state.sectionIndex,
+                                                    ttsSettings,
+                                                    snippet,
+                                                )
+                                            }
+                                        }
+                                    },
                                     onCopy = {
                                         webController.extractSelection { payload ->
                                             if (payload != null) {
                                                 copyToClipboard(context, payload.quote)
                                                 webController.clearSelection()
                                             }
+                                        }
+                                    },
+                                    onDeleteHighlight = {
+                                        if (overlappingSelectionNotes.isNotEmpty()) {
+                                            viewModel.deleteNotes(overlappingSelectionNotes)
+                                            webController.clearSelection()
                                         }
                                     },
                                     onDismiss = { webController.clearSelection() },
@@ -991,6 +1039,10 @@ fun ReaderScreen(
                 containerColor = barBgColor,
                 contentColor = fgColor,
                 onJump = viewModel::jumpToNote,
+                onEdit = { note ->
+                    viewModel.setShowNotes(false)
+                    viewModel.onHighlightTap(note.noteId)
+                },
                 onDelete = viewModel::deleteNote,
                 onExportMarkdown = viewModel::exportNotesMarkdown,
                 onDismiss = { viewModel.setShowNotes(false) },
@@ -1219,8 +1271,13 @@ private fun ReaderHudOverlay(
                         IconButton(onClick = onOpenTts) {
                             Icon(Icons.Outlined.RecordVoiceOver, contentDescription = stringResource(R.string.reader_hud_tts))
                         }
-                        IconButton(onClick = onOpenNotes) {
-                            Icon(Icons.Outlined.Bookmarks, contentDescription = stringResource(R.string.reader_hud_notes))
+                        if (isPdf) {
+                            IconButton(onClick = onExtractPdfText) {
+                                Icon(
+                                    Icons.AutoMirrored.Outlined.TextSnippet,
+                                    contentDescription = stringResource(R.string.reader_hud_extract_text),
+                                )
+                            }
                         }
                     },
                 )
@@ -1323,27 +1380,52 @@ private fun ReaderHudOverlay(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = onOpenToc) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clickable(onClick = onOpenToc)
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        ) {
                             Icon(
                                 Icons.AutoMirrored.Outlined.FormatListBulleted,
                                 contentDescription = stringResource(R.string.reader_hud_toc),
                             )
+                            Text(
+                                text = stringResource(R.string.reader_hud_toc),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
                         }
-                        if (isPdf) {
-                            IconButton(onClick = onExtractPdfText) {
-                                Icon(
-                                    Icons.AutoMirrored.Outlined.TextSnippet,
-                                    contentDescription = stringResource(R.string.reader_hud_extract_text),
-                                )
-                            }
-                        } else {
-                            IconButton(onClick = onOpenNotes) {
-                                Icon(Icons.Outlined.Bookmarks, contentDescription = stringResource(R.string.reader_hud_notes_tab))
-                            }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clickable(onClick = onOpenNotes)
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                Icons.Outlined.EditNote,
+                                contentDescription = stringResource(R.string.reader_hud_notes),
+                            )
+                            Text(
+                                text = stringResource(R.string.reader_hud_annotations),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
                         }
-                        IconButton(onClick = onOpenSettings) {
-                            Icon(Icons.Outlined.Tune, contentDescription = stringResource(R.string.reader_hud_settings))
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clickable(onClick = onOpenSettings)
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                Icons.Outlined.Tune,
+                                contentDescription = stringResource(R.string.reader_hud_settings),
+                            )
+                            Text(
+                                text = stringResource(R.string.reader_hud_settings_short),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
                         }
                     }
                 }

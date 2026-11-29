@@ -33,12 +33,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.IosShare
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -314,11 +318,24 @@ fun ReaderNotesSheet(
     containerColor: Color = MaterialTheme.colorScheme.surface,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     onJump: (BookNoteDto) -> Unit,
+    onEdit: (BookNoteDto) -> Unit = {},
     onDelete: (BookNoteDto) -> Unit,
     onExportMarkdown: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    var filterTab by remember { mutableStateOf("all") }
+    val highlightCount = remember(notes) { notes.count { it.noteType != "bookmark" } }
+    val noteCount = remember(notes) { notes.count { !it.noteText.isNullOrBlank() } }
+    val bookmarkCount = remember(notes) { notes.count { it.noteType == "bookmark" } }
+    val filteredNotes = remember(notes, filterTab) {
+        when (filterTab) {
+            "highlights" -> notes.filter { it.noteType != "bookmark" }
+            "notes" -> notes.filter { !it.noteText.isNullOrBlank() }
+            "bookmarks" -> notes.filter { it.noteType == "bookmark" }
+            else -> notes
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -351,7 +368,34 @@ fun ReaderNotesSheet(
                     Text(stringResource(R.string.notes_export_markdown))
                 }
             }
-            if (notes.isEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = filterTab == "all",
+                    onClick = { filterTab = "all" },
+                    label = { Text(stringResource(R.string.notes_filter_all_fmt, notes.size)) },
+                )
+                FilterChip(
+                    selected = filterTab == "highlights",
+                    onClick = { filterTab = "highlights" },
+                    label = { Text(stringResource(R.string.notes_filter_highlights_fmt, highlightCount)) },
+                )
+                FilterChip(
+                    selected = filterTab == "notes",
+                    onClick = { filterTab = "notes" },
+                    label = { Text(stringResource(R.string.notes_filter_notes_fmt, noteCount)) },
+                )
+                FilterChip(
+                    selected = filterTab == "bookmarks",
+                    onClick = { filterTab = "bookmarks" },
+                    label = { Text(stringResource(R.string.notes_filter_bookmarks_fmt, bookmarkCount)) },
+                )
+            }
+            if (filteredNotes.isEmpty()) {
                 Text(stringResource(R.string.notes_empty_hint), style = MaterialTheme.typography.bodySmall)
             } else {
                 LazyColumn(
@@ -359,13 +403,15 @@ fun ReaderNotesSheet(
                         .fillMaxWidth()
                         .weight(1f),
                 ) {
-                    items(notes, key = { it.noteId }) { note ->
+                    items(filteredNotes, key = { it.noteId }) { note ->
                         val secTitle = if (isPdf) {
                             stringResource(R.string.search_page_label_fmt, note.sectionIndex.toInt() + 1)
                         } else {
                             toc.firstOrNull { it.index == note.sectionIndex }?.title
                                 ?: stringResource(R.string.search_section_label_fmt, note.sectionIndex.toInt() + 1)
                         }
+                        val swatchColor = HIGHLIGHT_COLORS.firstOrNull { it.first == note.color }?.second
+                            ?: Color(0xFFFFD54F)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -374,16 +420,54 @@ fun ReaderNotesSheet(
                             verticalAlignment = Alignment.Top,
                         ) {
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = if (note.noteType == "bookmark") {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (note.noteType == "bookmark") {
+                                        Icon(
+                                            Icons.Outlined.Bookmark,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                            tint = contentColor.copy(alpha = 0.78f),
+                                        )
+                                    } else if (note.style == "underline") {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(14.dp)
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(swatchColor),
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(swatchColor),
+                                        )
+                                    }
+                                    val styleTag = if (note.noteType == "bookmark") {
                                         stringResource(R.string.notes_bookmark_prefix_fmt, secTitle)
                                     } else {
-                                        secTitle
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = contentColor.copy(alpha = 0.78f),
-                                )
+                                        val kindLabel = stringResource(
+                                            if (note.style == "underline") {
+                                                R.string.note_editor_style_underline
+                                            } else {
+                                                R.string.note_editor_style_highlight
+                                            },
+                                        )
+                                        "$kindLabel · $secTitle"
+                                    }
+                                    Text(
+                                        text = styleTag,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = contentColor.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 note.quoteText?.let { q ->
                                     Text(
                                         text = q,
@@ -398,6 +482,11 @@ fun ReaderNotesSheet(
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.Medium,
                                     )
+                                }
+                            }
+                            if (note.noteType != "bookmark") {
+                                IconButton(onClick = { onEdit(note) }) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = stringResource(R.string.action_edit))
                                 }
                             }
                             IconButton(onClick = { onDelete(note) }) {
@@ -416,47 +505,75 @@ fun ReaderNotesSheet(
 fun SelectionActionPill(
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    hasOverlappingHighlight: Boolean = false,
     onHighlightColor: (String, String) -> Unit,
     onAddNote: () -> Unit,
+    onReadFromHere: () -> Unit,
     onCopy: () -> Unit,
+    onDeleteHighlight: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var underlineMode by remember { mutableStateOf(false) }
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(18.dp),
         color = containerColor,
         contentColor = contentColor,
         border = BorderStroke(1.dp, contentColor.copy(alpha = 0.14f)),
         tonalElevation = 6.dp,
         shadowElevation = 8.dp,
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            HIGHLIGHT_COLORS.forEach { (id, color) ->
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(color)
-                        .clickable { onHighlightColor(id, if (underlineMode) "underline" else "highlight") },
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HIGHLIGHT_COLORS.forEach { (id, color) ->
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(color)
+                            .clickable { onHighlightColor(id, if (underlineMode) "underline" else "highlight") },
+                    )
+                }
+                FilterChip(
+                    selected = underlineMode,
+                    onClick = { underlineMode = !underlineMode },
+                    label = { Text(stringResource(R.string.selection_underline)) },
                 )
             }
-            FilterChip(
-                selected = underlineMode,
-                onClick = { underlineMode = !underlineMode },
-                label = { Text(stringResource(R.string.selection_underline)) },
-            )
-            IconButton(onClick = onAddNote, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Outlined.EditNote, contentDescription = stringResource(R.string.selection_add_note))
-            }
-            IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Outlined.ContentCopy, contentDescription = stringResource(R.string.selection_copy))
-            }
-            IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.selection_clear))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                IconButton(onClick = onReadFromHere, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Icons.Outlined.RecordVoiceOver,
+                        contentDescription = stringResource(R.string.selection_read_from_here),
+                    )
+                }
+                IconButton(onClick = onAddNote, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.EditNote, contentDescription = stringResource(R.string.selection_add_note))
+                }
+                IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = stringResource(R.string.selection_copy))
+                }
+                if (hasOverlappingHighlight) {
+                    IconButton(onClick = onDeleteHighlight, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.Outlined.Delete,
+                            contentDescription = stringResource(R.string.selection_delete_highlight),
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.selection_clear))
+                }
             }
         }
     }

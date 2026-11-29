@@ -32,8 +32,8 @@ data class LibraryUiState(
     val searchQuery: String = "",
     val groupFilter: String? = null,
     val sortMode: String = "updated_desc",
-    val isGridView: Boolean = true,
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
     val isImporting: Boolean = false,
     val isSyncing: Boolean = false,
     val cloudSyncEnabled: Boolean = false,
@@ -153,7 +153,6 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 groupFilter = shelf.selectedGroup,
                 sortMode = shelf.sortMode ?: it.sortMode,
-                isGridView = shelf.isGridView ?: it.isGridView,
             )
         }
     }
@@ -162,7 +161,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         val s = _uiState.value
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                val saved = ReaderCoreHolder.engine().saveShelfState(s.groupFilter, s.sortMode, s.isGridView)
+                val saved = ReaderCoreHolder.engine().saveShelfState(s.groupFilter, s.sortMode, true)
                 lastAppliedShelfUpdatedAt = saved.updatedAt
             }
             WebDavActions.triggerBackgroundSync(getApplication())
@@ -190,9 +189,50 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         refreshLibrary()
     }
 
-    fun toggleViewMode() {
-        _uiState.update { it.copy(isGridView = !it.isGridView) }
-        persistShelfState()
+    fun pullToRefresh(context: Context) {
+        if (_uiState.value.isRefreshing || _uiState.value.isSyncing) return
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshing = true) }
+            try {
+                val cfg = WebDavActions.loadConfig(appContext)
+                if (cfg.enabled && cfg.serverUrl.isNotBlank()) {
+                    _uiState.update { it.copy(isSyncing = true) }
+                    val outcome = runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }
+                    outcome
+                        .onSuccess { res ->
+                            val msg = str(
+                                R.string.library_sync_done_fmt,
+                                res.booksAdded.toInt(),
+                                res.statesUploaded.toInt(),
+                                res.statesDownloaded.toInt(),
+                            ) + if (res.conflicts.isNotEmpty()) {
+                                str(R.string.library_sync_conflicts_fmt, res.conflicts.size)
+                            } else {
+                                ""
+                            } + if (res.failures.isNotEmpty()) {
+                                str(R.string.library_sync_failures_fmt, res.failures.size)
+                            } else {
+                                ""
+                            }
+                            _uiState.update { it.copy(isSyncing = false, snackbarMessage = msg) }
+                            refreshLibrary(applyRemoteShelfState = true)
+                        }
+                        .onFailure { err ->
+                            _uiState.update {
+                                it.copy(
+                                    isSyncing = false,
+                                    snackbarMessage = str(R.string.library_sync_failed_fmt, err.message.orEmpty()),
+                                )
+                            }
+                        }
+                } else {
+                    refreshLibrary(applyRemoteShelfState = false)
+                }
+            } finally {
+                _uiState.update { it.copy(isRefreshing = false) }
+            }
+        }
     }
 
     fun clearSnackbar() {

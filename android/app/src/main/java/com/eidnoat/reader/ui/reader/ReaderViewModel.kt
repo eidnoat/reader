@@ -36,7 +36,11 @@ data class JumpSnapshot(
     val locator: String,
     val fraction: Double,
     val label: String,
+    val createdAtMs: Long = System.currentTimeMillis(),
 )
+
+private const val UNDO_JUMP_MAX_PAGE_TURNS = 3
+private const val UNDO_JUMP_TIMEOUT_MS = 120_000L
 
 data class FootnotePopupState(
     val title: String,
@@ -107,6 +111,10 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     private var initializedBookId: String? = null
     private var saveProgressJob: Job? = null
     private var searchJob: Job? = null
+    private var undoExpiryJob: Job? = null
+    private var undoAwaitingLanding: Boolean = false
+    private var undoLastTrackedPageKey: String? = null
+    private var undoPageTurnsSinceJump: Int = 0
     private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun str(@StringRes id: Int, vararg args: Any): String =
@@ -543,6 +551,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 currentLocator = locator,
             )
         }
+        recordPageTurnForUndo("web:${state.sectionIndex}:$safeChapCur")
         scheduleProgressSave()
     }
 
@@ -596,6 +605,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 footnotePopup = null,
             )
         }
+        recordPageTurnForUndo("web:$clampedSec:$safeChapCur")
         scheduleProgressSave()
     }
 
@@ -679,6 +689,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 currentLocator = "page:$clamped",
             )
         }
+        recordPageTurnForUndo("pdf:$clamped")
         scheduleProgressSave()
     }
 
@@ -710,6 +721,11 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun pushUndoSnapshot(label: String) {
         val state = _uiState.value
+        val now = System.currentTimeMillis()
+        undoExpiryJob?.cancel()
+        undoAwaitingLanding = true
+        undoLastTrackedPageKey = null
+        undoPageTurnsSinceJump = 0
         _uiState.update {
             it.copy(
                 undoSnapshot = JumpSnapshot(
@@ -718,15 +734,51 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     locator = state.currentLocator,
                     fraction = state.overallFraction,
                     label = label,
+                    createdAtMs = now,
                 ),
             )
         }
+        undoExpiryJob = viewModelScope.launch {
+            delay(UNDO_JUMP_TIMEOUT_MS)
+            if (_uiState.value.undoSnapshot?.createdAtMs == now) {
+                clearUndoSnapshotState()
+            }
+        }
+    }
+
+    private fun recordPageTurnForUndo(pageKey: String) {
+        val snap = _uiState.value.undoSnapshot ?: return
+        if (System.currentTimeMillis() - snap.createdAtMs >= UNDO_JUMP_TIMEOUT_MS) {
+            clearUndoSnapshotState()
+            return
+        }
+        if (undoAwaitingLanding) {
+            undoAwaitingLanding = false
+            undoLastTrackedPageKey = pageKey
+            return
+        }
+        if (pageKey != undoLastTrackedPageKey) {
+            undoLastTrackedPageKey = pageKey
+            undoPageTurnsSinceJump += 1
+            if (undoPageTurnsSinceJump >= UNDO_JUMP_MAX_PAGE_TURNS) {
+                clearUndoSnapshotState()
+            }
+        }
+    }
+
+    private fun clearUndoSnapshotState() {
+        undoExpiryJob?.cancel()
+        undoExpiryJob = null
+        undoAwaitingLanding = false
+        undoLastTrackedPageKey = null
+        undoPageTurnsSinceJump = 0
+        _uiState.update { it.copy(undoSnapshot = null) }
     }
 
     fun undoLastJump() {
         val snap = _uiState.value.undoSnapshot ?: return
         val isPdf = _uiState.value.book?.format.equals("PDF", ignoreCase = true)
-        _uiState.update { it.copy(undoSnapshot = null) }
+        clearUndoSnapshotState()
         if (isPdf) {
             onPdfPageChanged(snap.pdfPageIndex)
         } else {
@@ -741,7 +793,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissUndoJump() {
-        _uiState.update { it.copy(undoSnapshot = null) }
+        clearUndoSnapshotState()
     }
 
     fun jumpToSection(targetSection: Int, pendingAnchor: String? = "char:0") {
@@ -1044,6 +1096,41 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun findOverlappingNotes(startChar: Int, endChar: Int): List<BookNoteDto> {
+        val state = _uiState.value
+        val sec = state.sectionIndex.toUInt()
+        val selStart = minOf(startChar, endChar)
+        val selEnd = maxOf(startChar, endChar)
+        return state.notes.filter { note ->
+            if (note.sectionIndex != sec || !note.locator.startsWith("range:")) return@filter false
+            val parts = note.locator.removePrefix("range:").split(':')
+            val s = parts.getOrNull(0)?.toIntOrNull() ?: return@filter false
+            val e = parts.getOrNull(1)?.toIntOrNull() ?: return@filter false
+            s < selEnd && e > selStart
+        }
+    }
+
+    fun deleteNotes(notesToDelete: List<BookNoteDto>) {
+        if (notesToDelete.isEmpty()) return
+        val bookId = notesToDelete.first().bookId
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val engine = ReaderCoreHolder.engine()
+                notesToDelete.forEach { n ->
+                    runCatching { engine.deleteNote(n.noteId) }
+                }
+            }
+            refreshNotes(bookId)
+            _uiState.update {
+                it.copy(
+                    hasTextSelection = false,
+                    snackbarMessage = str(R.string.reader_note_deleted),
+                )
+            }
+            WebDavActions.triggerBackgroundSync(getApplication())
+        }
+    }
+
     fun deleteNote(note: BookNoteDto) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -1272,6 +1359,10 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleHud() {
+        val snap = _uiState.value.undoSnapshot
+        if (snap != null && System.currentTimeMillis() - snap.createdAtMs >= UNDO_JUMP_TIMEOUT_MS) {
+            clearUndoSnapshotState()
+        }
         _uiState.update { it.copy(showHud = !it.showHud) }
     }
 

@@ -84,6 +84,14 @@
     return currentCfg && currentCfg.pageTurnAnimation === "none" ? "none" : "push";
   }
 
+  function updateSpineTransform(tx, snap) {
+    if (!spineEl || activeCols !== 2 || stridePx <= 0) return;
+    const base = Math.round(-tx / stridePx);
+    const relTx = tx + base * stridePx;
+    const px = snap ? Math.round(relTx) : Number(relTx.toFixed(2));
+    spineEl.style.transform = "translate3d(" + px + "px, 0, 0)";
+  }
+
   function setContentTx(tx, snap) {
     const val = snap ? Math.round(tx) : tx;
     currentContentTx = val;
@@ -91,6 +99,7 @@
       const px = snap ? val : Number(val.toFixed(2));
       contentEl.style.transform = "translate3d(" + px + "px, 0, 0)";
     }
+    updateSpineTransform(val, snap);
   }
 
   function revealDocument() {
@@ -160,11 +169,11 @@
       }
 
       clipEl.appendChild(contentEl);
-      stageEl.appendChild(texEl);
-      stageEl.appendChild(clipEl);
       spineEl = document.createElement("div");
       spineEl.id = "reader-spine";
-      stageEl.appendChild(spineEl);
+      clipEl.appendChild(spineEl);
+      stageEl.appendChild(texEl);
+      stageEl.appendChild(clipEl);
       document.body.appendChild(stageEl);
     }
     if (!scrollHintEl) {
@@ -1089,9 +1098,6 @@
       contentEl.style.columnGap = gapPx + "px";
       contentEl.style.webkitColumnGap = gapPx + "px";
       setContentTx(0, true);
-      if (spineEl) {
-        spineEl.style.display = activeCols === 2 ? "block" : "none";
-      }
 
       document.documentElement.style.setProperty("--reader-col-width", colWidthPx + "px");
       document.documentElement.style.setProperty("--reader-col-height", Math.max(80, exactClipH - 8) + "px");
@@ -1100,6 +1106,24 @@
       demoteTallUnfragmentable(exactClipH);
 
       stridePx = activeCols === 1 ? winW : exactClipW + gapPx;
+      if (spineEl) {
+        if (activeCols === 2) {
+          const halfW = Math.floor(exactClipW / 2);
+          spineEl.style.display = "block";
+          spineEl.style.left = (contentLeftPx - stridePx) + "px";
+          spineEl.style.top = (topPx - clipBandTop) + "px";
+          spineEl.style.width = (stridePx * 3) + "px";
+          spineEl.style.height = exactClipH + "px";
+          spineEl.style.backgroundImage =
+            "linear-gradient(to right, transparent " + halfW + "px, var(--reader-fg) " + halfW + "px, var(--reader-fg) " + (halfW + 1) + "px, transparent " + (halfW + 1) + "px)";
+          spineEl.style.backgroundSize = stridePx + "px 100%";
+          spineEl.style.backgroundRepeat = "repeat-x";
+          updateSpineTransform(currentContentTx, true);
+        } else {
+          spineEl.style.display = "none";
+          spineEl.style.transform = "";
+        }
+      }
       const totalCols = Math.max(
         activeCols,
         Math.round((contentEl.scrollWidth + gapPx) / (colWidthPx + gapPx))
@@ -1608,6 +1632,47 @@
     }
   }
 
+  function findHighlightMarkAt(target, clientX, clientY) {
+    const rawEl = target && target.nodeType === 3 ? target.parentElement : target;
+    if (rawEl && rawEl.closest) {
+      const direct = rawEl.closest("mark.reader-hl");
+      if (direct && direct.dataset.noteId) return direct;
+    }
+    if (document.elementFromPoint && Number.isFinite(clientX) && Number.isFinite(clientY)) {
+      const ptEl = document.elementFromPoint(clientX, clientY);
+      const el = ptEl && ptEl.nodeType === 3 ? ptEl.parentElement : ptEl;
+      if (el && el.closest) {
+        const fromPt = el.closest("mark.reader-hl");
+        if (fromPt && fromPt.dataset.noteId) return fromPt;
+      }
+    }
+    return null;
+  }
+
+  function extractReadSnippetAtChar(startChar) {
+    if (!contentEl) return "";
+    const nodes = collectTextNodes(contentEl);
+    const full = nodes.map((n) => n.nodeValue).join("");
+    if (!full) return "";
+    const safeStart = Math.max(0, Math.min(startChar, full.length - 1));
+    let sentStart = safeStart;
+    const lookbackMin = Math.max(0, safeStart - 80);
+    for (let i = safeStart - 1; i >= lookbackMin; i--) {
+      if (/[。！？!?\n\r]/.test(full[i])) {
+        sentStart = i + 1;
+        break;
+      }
+      if (i === lookbackMin) {
+        sentStart = safeStart;
+      }
+    }
+    while (sentStart < full.length && /[\s\u00A0\u200B-\u200D\uFEFF]/.test(full[sentStart])) {
+      sentStart += 1;
+    }
+    const candidate = full.slice(sentStart, Math.min(full.length, sentStart + 80)).trim();
+    return candidate.slice(0, 60);
+  }
+
   function findTouchById(touchList, id) {
     if (!touchList || touchList.length === 0) return null;
     if (id === null || id === undefined) return touchList[0];
@@ -1808,13 +1873,14 @@
       }
 
       if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 380) {
-        const target = e.target;
+        const rawTarget = e.target;
+        const target = rawTarget && rawTarget.nodeType === 3 ? rawTarget.parentElement : rawTarget;
+        const hl = findHighlightMarkAt(rawTarget, touch.clientX, touch.clientY);
+        if (hl && hl.dataset.noteId) {
+          callNative("onHighlightTap", hl.dataset.noteId);
+          return;
+        }
         if (target && target.closest) {
-          const hl = target.closest("mark.reader-hl");
-          if (hl && hl.dataset.noteId) {
-            callNative("onHighlightTap", hl.dataset.noteId);
-            return;
-          }
           const link = target.closest("a[href]");
           if (link) {
             return;
@@ -1921,16 +1987,17 @@
         window.ReaderBridge.clearSelection();
         return;
       }
-      const target = e.target;
+      const rawTarget = e.target;
+      const target = rawTarget && rawTarget.nodeType === 3 ? rawTarget.parentElement : rawTarget;
       if (target && target.closest && target.closest("a[href]")) return;
       if (hasNonEmptySelection()) return;
 
+      const hl = findHighlightMarkAt(rawTarget, e.clientX, e.clientY);
+      if (hl && hl.dataset.noteId) {
+        callNative("onHighlightTap", hl.dataset.noteId);
+        return;
+      }
       if (target && target.closest) {
-        const hl = target.closest("mark.reader-hl");
-        if (hl && hl.dataset.noteId) {
-          callNative("onHighlightTap", hl.dataset.noteId);
-          return;
-        }
         const img = target.closest("img");
         if (img && img.src && !img.classList.contains("reader-inline-img")) {
           const rect = img.getBoundingClientRect();
@@ -2128,10 +2195,13 @@
       const range = sel.getRangeAt(0);
       const startChar = findCharOffsetOfNode(range.startContainer, range.startOffset);
       const endChar = findCharOffsetOfNode(range.endContainer, range.endOffset);
+      const minChar = Math.min(startChar, endChar);
+      const maxChar = Math.max(startChar, endChar);
       return JSON.stringify({
         quote,
-        startChar: Math.min(startChar, endChar),
-        endChar: Math.max(startChar, endChar),
+        startChar: minChar,
+        endChar: maxChar,
+        readSnippet: extractReadSnippetAtChar(minChar) || quote,
       });
     },
 

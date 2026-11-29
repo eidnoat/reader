@@ -21,6 +21,7 @@ struct ReaderView: View {
     @State private var showTtsExitConfirm = false
     @State private var showExportShare = false
     @State private var isWideViewport: Bool = ReaderEngineHolder.isTabletLike
+    @State private var overlappingSelectionNotes: [BookNoteDto] = []
     #if os(macOS)
     @State private var keyMonitor: Any? = nil
     @State private var hoverLeftEdge = false
@@ -225,12 +226,13 @@ struct ReaderView: View {
                                 let pillY: CGFloat = {
                                     let topPx = CGFloat(vm.selectionTopY) * geo.size.height
                                     let botPx = CGFloat(vm.selectionBottomY) * geo.size.height
-                                    return topPx >= 76 ? max(24, topPx - 54) : min(max(24, geo.size.height - 64), botPx + 26)
+                                    return topPx >= 96 ? max(24, topPx - 78) : min(max(24, geo.size.height - 90), botPx + 26)
                                 }()
                                 VStack {
                                     SelectionActionPillView(
                                         containerColor: surfaceHighColor,
                                         contentColor: fgColor,
+                                        hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
                                         onHighlightColor: { colorId, style in
                                             webController.extractSelection { payload in
                                                 guard let payload else { return }
@@ -245,11 +247,33 @@ struct ReaderView: View {
                                                 webController.clearSelection()
                                             }
                                         },
+                                        onReadFromHere: {
+                                            webController.extractSelection { payload in
+                                                guard let payload else { return }
+                                                let ttsSettings = TtsUserSettings.load()
+                                                let snippet = payload.readSnippet.isEmpty ? payload.quote : payload.readSnippet
+                                                webController.clearSelection()
+                                                tts.start(
+                                                    bookId: book.bookId,
+                                                    bookTitle: book.title,
+                                                    startSection: vm.sectionIndex,
+                                                    settings: ttsSettings,
+                                                    visibleSnippet: snippet
+                                                )
+                                            }
+                                        },
                                         onCopy: {
                                             webController.extractSelection { payload in
                                                 if let payload {
                                                     copyToPlatformClipboard(payload.quote)
                                                 }
+                                                webController.clearSelection()
+                                            }
+                                        },
+                                        onDeleteHighlight: {
+                                            if !overlappingSelectionNotes.isEmpty {
+                                                vm.deleteNotes(overlappingSelectionNotes)
+                                                overlappingSelectionNotes = []
                                                 webController.clearSelection()
                                             }
                                         },
@@ -488,6 +512,15 @@ struct ReaderView: View {
         .onChange(of: webController.bridgeReadyTick) { _ in
             syncWebTtsHighlight(tts.state)
         }
+        .onChange(of: vm.hasTextSelection) { _ in
+            refreshOverlappingSelectionNotes()
+        }
+        .onChange(of: vm.selectionTopY) { _ in
+            refreshOverlappingSelectionNotes()
+        }
+        .onChange(of: vm.notes.count) { _ in
+            refreshOverlappingSelectionNotes()
+        }
         .sheet(isPresented: $showTts) {
             let activeBook = vm.book ?? initialBook
             TtsPanelView(
@@ -576,6 +609,10 @@ struct ReaderView: View {
                 toc: vm.toc,
                 isPdf: isPdf,
                 onJump: { vm.jumpToNote($0) },
+                onEdit: { note in
+                    vm.showNotes = false
+                    vm.onHighlightTap(note.noteId)
+                },
                 onDelete: { vm.deleteNote($0) },
                 onExportMarkdown: { vm.exportNotesMarkdown() },
                 onDismiss: { vm.showNotes = false }
@@ -664,6 +701,20 @@ struct ReaderView: View {
         }
     }
 
+    private func refreshOverlappingSelectionNotes() {
+        guard vm.hasTextSelection && !isPdf else {
+            overlappingSelectionNotes = []
+            return
+        }
+        webController.extractSelection { payload in
+            if let payload {
+                overlappingSelectionNotes = vm.findOverlappingNotes(startChar: payload.startChar, endChar: payload.endChar)
+            } else {
+                overlappingSelectionNotes = []
+            }
+        }
+    }
+
     private func requestExitReader() {
         let activeBookId = vm.book?.bookId ?? initialBook.bookId
         if tts.state.active && tts.state.bookId == activeBookId {
@@ -718,6 +769,7 @@ struct ReaderView: View {
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
             if normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65 {
+                vm.expireUndoIfNeeded()
                 vm.showHud = true
             } else {
                 pauseAutoFollowIfTtsActive()
@@ -731,6 +783,7 @@ struct ReaderView: View {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
             } else {
+                vm.expireUndoIfNeeded()
                 vm.showHud = true
             }
         default:
@@ -741,6 +794,7 @@ struct ReaderView: View {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             } else {
+                vm.expireUndoIfNeeded()
                 vm.showHud = true
             }
         }
@@ -968,14 +1022,16 @@ private struct ReaderHudOverlayView: View {
                 .buttonStyle(.plain)
                 .help(L10n.string("reader_hud_tts"))
 
-                Button { vm.showNotes = true } label: {
-                    Image(systemName: "books.vertical")
-                        .font(.system(size: 16))
-                        .frame(width: 34, height: 34)
-                        .contentShape(Rectangle())
+                if isPdf {
+                    Button { vm.extractCurrentPdfPageText() } label: {
+                        Image(systemName: "doc.text.viewfinder")
+                            .font(.system(size: 16))
+                            .frame(width: 34, height: 34)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.string("reader_hud_extract_text"))
                 }
-                .buttonStyle(.plain)
-                .help(L10n.string("reader_hud_notes"))
             }
             .foregroundColor(barFgColor)
             .padding(.horizontal, 14)
@@ -1008,7 +1064,7 @@ private struct ReaderHudOverlayView: View {
                         Spacer()
 
                         Button(L10n.string("reader_dismiss")) {
-                            vm.undoSnapshot = nil
+                            vm.dismissUndoJump()
                         }
                         .font(.caption)
                         .buttonStyle(.plain)
@@ -1056,43 +1112,44 @@ private struct ReaderHudOverlayView: View {
                 HStack {
                     Spacer()
                     Button { vm.showToc = true } label: {
-                        Image(systemName: "list.bullet")
-                            .font(.system(size: 17))
-                            .frame(width: 38, height: 36)
-                            .contentShape(Rectangle())
+                        VStack(spacing: 3) {
+                            Image(systemName: "list.bullet")
+                                .font(.system(size: 17))
+                            Text(L10n.string("reader_hud_toc"))
+                                .font(.caption2)
+                        }
+                        .frame(minWidth: 56, minHeight: 38)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help(L10n.string("reader_hud_toc"))
 
                     Spacer()
 
-                    if isPdf {
-                        Button { vm.extractCurrentPdfPageText() } label: {
-                            Image(systemName: "doc.text.viewfinder")
+                    Button { vm.showNotes = true } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: "note.text")
                                 .font(.system(size: 17))
-                                .frame(width: 38, height: 36)
-                                .contentShape(Rectangle())
+                            Text(L10n.string("reader_hud_annotations"))
+                                .font(.caption2)
                         }
-                        .buttonStyle(.plain)
-                        .help(L10n.string("reader_hud_extract_text"))
-                    } else {
-                        Button { vm.showNotes = true } label: {
-                            Image(systemName: "bookmark")
-                                .font(.system(size: 17))
-                                .frame(width: 38, height: 36)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(L10n.string("reader_hud_notes_tab"))
+                        .frame(minWidth: 56, minHeight: 38)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .help(L10n.string("reader_hud_notes"))
 
                     Spacer()
 
                     Button { vm.showSettings = true } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 17))
-                            .frame(width: 38, height: 36)
-                            .contentShape(Rectangle())
+                        VStack(spacing: 3) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 17))
+                            Text(L10n.string("reader_hud_settings_short"))
+                                .font(.caption2)
+                        }
+                        .frame(minWidth: 56, minHeight: 38)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help(L10n.string("reader_hud_settings"))

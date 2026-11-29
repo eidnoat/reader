@@ -13,6 +13,7 @@ struct SelectionPayload: Equatable {
     let quote: String
     let startChar: Int
     let endChar: Int
+    let readSnippet: String
 }
 
 @MainActor
@@ -174,7 +175,8 @@ final class ReflowWebController: ObservableObject {
             }
             let start = (obj["startChar"] as? NSNumber)?.intValue ?? 0
             let end = (obj["endChar"] as? NSNumber)?.intValue ?? 0
-            completion(SelectionPayload(quote: quote, startChar: start, endChar: end))
+            let rawSnippet = (obj["readSnippet"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            completion(SelectionPayload(quote: quote, startChar: start, endChar: end, readSnippet: rawSnippet.isEmpty ? quote : rawSnippet))
         }
     }
 

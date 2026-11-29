@@ -186,14 +186,52 @@ struct ReaderNotesSheet: View {
     let toc: [TocItemDto]
     let isPdf: Bool
     var onJump: (BookNoteDto) -> Void
+    var onEdit: (BookNoteDto) -> Void = { _ in }
     var onDelete: (BookNoteDto) -> Void
     var onExportMarkdown: () -> Void
     var onDismiss: () -> Void
 
+    @State private var filterTab: String = "all"
+
+    private var highlightCount: Int {
+        notes.filter { $0.noteType != "bookmark" }.count
+    }
+
+    private var noteCount: Int {
+        notes.filter { ($0.noteText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) }.count
+    }
+
+    private var bookmarkCount: Int {
+        notes.filter { $0.noteType == "bookmark" }.count
+    }
+
+    private var filteredNotes: [BookNoteDto] {
+        switch filterTab {
+        case "highlights":
+            return notes.filter { $0.noteType != "bookmark" }
+        case "notes":
+            return notes.filter { ($0.noteText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) }
+        case "bookmarks":
+            return notes.filter { $0.noteType == "bookmark" }
+        default:
+            return notes
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            Group {
-                if notes.isEmpty {
+            VStack(spacing: 0) {
+                Picker("", selection: $filterTab) {
+                    Text(L10n.format("notes_filter_all_fmt", notes.count)).tag("all")
+                    Text(L10n.format("notes_filter_highlights_fmt", highlightCount)).tag("highlights")
+                    Text(L10n.format("notes_filter_notes_fmt", noteCount)).tag("notes")
+                    Text(L10n.format("notes_filter_bookmarks_fmt", bookmarkCount)).tag("bookmarks")
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+
+                if filteredNotes.isEmpty {
                     Text(L10n.string("notes_empty_hint"))
                         .font(.subheadline)
                         .foregroundColor(.secondary)
@@ -201,7 +239,7 @@ struct ReaderNotesSheet: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
-                        ForEach(notes, id: \.noteId) { note in
+                        ForEach(filteredNotes, id: \.noteId) { note in
                             let secTitle: String = {
                                 if isPdf {
                                     return L10n.format("search_page_label_fmt", Int(note.sectionIndex) + 1)
@@ -209,19 +247,41 @@ struct ReaderNotesSheet: View {
                                 return toc.first(where: { $0.index == note.sectionIndex })?.title
                                     ?? L10n.format("search_section_label_fmt", Int(note.sectionIndex) + 1)
                             }()
+                            let swatchColor = HIGHLIGHT_COLORS.first(where: { $0.id == note.color })?.color ?? Color(hex: "#FFD54F")
 
-                            HStack(alignment: .top) {
+                            HStack(alignment: .top, spacing: 8) {
                                 Button {
                                     onJump(note)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(
-                                            note.noteType == "bookmark"
-                                                ? L10n.format("notes_bookmark_prefix_fmt", secTitle)
-                                                : secTitle
-                                        )
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundColor(.secondary)
+                                        HStack(spacing: 6) {
+                                            if note.noteType == "bookmark" {
+                                                Image(systemName: "bookmark.fill")
+                                                    .font(.caption2)
+                                                    .foregroundColor(.secondary)
+                                            } else if note.style == "underline" {
+                                                RoundedRectangle(cornerRadius: 1.5)
+                                                    .fill(swatchColor)
+                                                    .frame(width: 14, height: 3)
+                                            } else {
+                                                Circle()
+                                                    .fill(swatchColor)
+                                                    .frame(width: 10, height: 10)
+                                            }
+                                            let headerText: String = {
+                                                if note.noteType == "bookmark" {
+                                                    return L10n.format("notes_bookmark_prefix_fmt", secTitle)
+                                                }
+                                                let kind = L10n.string(
+                                                    note.style == "underline" ? "note_editor_style_underline" : "note_editor_style_highlight"
+                                                )
+                                                return "\(kind) · \(secTitle)"
+                                            }()
+                                            Text(headerText)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundColor(.secondary)
+                                                .lineLimit(1)
+                                        }
 
                                         if let quote = note.quoteText, !quote.isEmpty {
                                             Text(quote)
@@ -238,6 +298,17 @@ struct ReaderNotesSheet: View {
                                 }
                                 .buttonStyle(.plain)
 
+                                if note.noteType != "bookmark" {
+                                    Button {
+                                        onEdit(note)
+                                    } label: {
+                                        Image(systemName: "pencil")
+                                            .font(.caption)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .help(L10n.string("action_edit"))
+                                }
+
                                 Button(role: .destructive) {
                                     onDelete(note)
                                 } label: {
@@ -245,6 +316,7 @@ struct ReaderNotesSheet: View {
                                         .font(.caption)
                                 }
                                 .buttonStyle(.borderless)
+                                .help(L10n.string("action_delete"))
                             }
                         }
                     }
@@ -273,65 +345,87 @@ struct ReaderNotesSheet: View {
 struct SelectionActionPillView: View {
     let containerColor: Color
     let contentColor: Color
+    var hasOverlappingHighlight: Bool = false
     var onHighlightColor: (_ colorId: String, _ style: String) -> Void
     var onAddNote: () -> Void
+    var onReadFromHere: () -> Void
     var onCopy: () -> Void
+    var onDeleteHighlight: () -> Void = {}
     var onDismiss: () -> Void
 
     @State private var underlineMode = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
+                    Button {
+                        onHighlightColor(item.id, underlineMode ? "underline" : "highlight")
+                    } label: {
+                        Circle()
+                            .fill(item.color)
+                            .frame(width: 22, height: 22)
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 Button {
-                    onHighlightColor(item.id, underlineMode ? "underline" : "highlight")
+                    underlineMode.toggle()
                 } label: {
-                    Circle()
-                        .fill(item.color)
-                        .frame(width: 22, height: 22)
+                    Text(L10n.string("selection_underline"))
+                        .font(.caption.weight(underlineMode ? .bold : .regular))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(underlineMode ? contentColor.opacity(0.16) : Color.clear)
+                        )
                 }
                 .buttonStyle(.plain)
             }
 
-            Button {
-                underlineMode.toggle()
-            } label: {
-                Text(L10n.string("selection_underline"))
-                    .font(.caption.weight(underlineMode ? .bold : .regular))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(underlineMode ? contentColor.opacity(0.16) : Color.clear)
-                    )
-            }
-            .buttonStyle(.plain)
+            HStack(spacing: 14) {
+                Button(action: onReadFromHere) {
+                    Image(systemName: "speaker.wave.2")
+                }
+                .buttonStyle(.plain)
+                .help(L10n.string("selection_read_from_here"))
 
-            Button(action: onAddNote) {
-                Image(systemName: "square.and.pencil")
-            }
-            .buttonStyle(.plain)
-            .help(L10n.string("selection_add_note"))
+                Button(action: onAddNote) {
+                    Image(systemName: "square.and.pencil")
+                }
+                .buttonStyle(.plain)
+                .help(L10n.string("selection_add_note"))
 
-            Button(action: onCopy) {
-                Image(systemName: "doc.on.doc")
-            }
-            .buttonStyle(.plain)
-            .help(L10n.string("selection_copy"))
+                Button(action: onCopy) {
+                    Image(systemName: "doc.on.doc")
+                }
+                .buttonStyle(.plain)
+                .help(L10n.string("selection_copy"))
 
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
+                if hasOverlappingHighlight {
+                    Button(role: .destructive, action: onDeleteHighlight) {
+                        Image(systemName: "trash")
+                            .foregroundColor(.red)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.string("selection_delete_highlight"))
+                }
+
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.plain)
+                .help(L10n.string("selection_clear"))
             }
-            .buttonStyle(.plain)
-            .help(L10n.string("selection_clear"))
         }
         .foregroundColor(contentColor)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(
-            Capsule(style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(containerColor)
-                .overlay(Capsule().stroke(contentColor.opacity(0.16), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(contentColor.opacity(0.16), lineWidth: 1))
                 .shadow(color: Color.black.opacity(0.22), radius: 8, y: 3)
         )
     }

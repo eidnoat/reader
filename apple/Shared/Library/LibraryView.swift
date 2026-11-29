@@ -68,8 +68,14 @@ struct LibraryView: View {
                     }
 
                     if vm.books.isEmpty && !vm.isLoading {
-                        emptyState
-                    } else if vm.isGridView {
+                        ScrollView {
+                            emptyState
+                                .frame(maxWidth: .infinity, minHeight: 360)
+                        }
+                        .refreshable {
+                            await vm.pullToRefresh()
+                        }
+                    } else {
                         ScrollView {
                             LazyVGrid(columns: gridColumns, spacing: 16) {
                                 ForEach(vm.books, id: \.bookId) { book in
@@ -85,22 +91,9 @@ struct LibraryView: View {
                             .padding(.bottom, 20)
                         }
                         .scrollDismissesKeyboard(.interactively)
-                    } else {
-                        ScrollView {
-                            LazyVStack(spacing: 10) {
-                                ForEach(vm.books, id: \.bookId) { book in
-                                    BookListRow(
-                                        book: book,
-                                        onOpen: { vm.openOrDownloadBook(book, onReady: onOpenBook) },
-                                        onDetails: { vm.openPreview(book) },
-                                        onEdit: { vm.editingBook = book },
-                                        onDelete: { vm.startDeleteBook(book) }
-                                    )
-                                }
-                            }
-                            .padding(.bottom, 20)
+                        .refreshable {
+                            await vm.pullToRefresh()
                         }
-                        .scrollDismissesKeyboard(.interactively)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -280,16 +273,6 @@ struct LibraryView: View {
 
     private var toolbarActions: some View {
         HStack(spacing: isMacOS ? 4 : 2) {
-            Button {
-                vm.syncWebDav()
-            } label: {
-                toolbarIcon("arrow.triangle.2.circlepath")
-                    .opacity(vm.isSyncing ? 0.45 : 1.0)
-            }
-            .buttonStyle(.plain)
-            .disabled(vm.isSyncing)
-            .help(L10n.string("library_quick_sync"))
-
             // Bookshelf group filter dropdown (persisted locally & synced via WebDAV)
             Menu {
                 Button {
@@ -340,30 +323,18 @@ struct LibraryView: View {
             .help(L10n.string("library_sort"))
 
             Button {
-                vm.toggleViewMode()
+                showFileImporter = true
             } label: {
-                toolbarIcon(vm.isGridView ? "list.bullet" : "square.grid.2x2")
+                toolbarIcon("plus")
             }
             .buttonStyle(.plain)
-            .help(L10n.string(vm.isGridView ? "library_view_list" : "library_view_grid"))
+            .help(L10n.string("library_add_books"))
 
-            // Far-right '...' menu: Add Books & Settings
-            Menu {
-                Button {
-                    showFileImporter = true
-                } label: {
-                    Label(L10n.string("library_add_books"), systemImage: "plus")
-                }
-                Button {
-                    onOpenSettings()
-                } label: {
-                    Label(L10n.string("nav_settings"), systemImage: "gearshape")
-                }
-            } label: {
-                toolbarIcon("ellipsis")
+            Button(action: onOpenSettings) {
+                toolbarIcon("gearshape")
             }
-            .readerToolbarMenuStyle()
-            .help(L10n.string("library_more_actions"))
+            .buttonStyle(.plain)
+            .help(L10n.string("nav_settings"))
         }
         .foregroundColor(AppTheme.onSurface(colorScheme))
     }
@@ -494,69 +465,6 @@ private struct BookGridCell: View {
         Button(L10n.string("library_action_edit"), action: onEdit)
         Divider()
         Button(L10n.string("library_action_delete"), role: .destructive, action: onDelete)
-    }
-}
-
-private struct BookListRow: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let book: BookSummaryDto
-    var onOpen: () -> Void
-    var onDetails: () -> Void
-    var onEdit: () -> Void
-    var onDelete: () -> Void
-
-    var body: some View {
-        HStack(spacing: 12) {
-            BookCoverView(book: book)
-                .frame(width: 58)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(book.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(AppTheme.onSurface(colorScheme))
-                    .lineLimit(2)
-                Text(book.author)
-                    .font(.caption)
-                    .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
-                    .lineLimit(1)
-
-                HStack(spacing: 6) {
-                    Text(book.format.uppercased())
-                        .font(.caption2.weight(.bold))
-                        .foregroundColor(AppTheme.onSurface(colorScheme))
-                    if let grp = book.groupName, !grp.isEmpty {
-                        Text("· \(grp)")
-                            .font(.caption2)
-                            .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
-                    }
-                    if book.progressFraction > 0.001 {
-                        Text("· \(Int(book.progressFraction * 100))%")
-                            .font(.caption2)
-                            .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Menu {
-                Button(L10n.string("library_action_details"), action: onDetails)
-                Button(L10n.string("library_action_edit"), action: onEdit)
-                Divider()
-                Button(L10n.string("library_action_delete"), role: .destructive, action: onDelete)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .padding(8)
-                    .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
-            }
-            .readerToolbarMenuStyle()
-        }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(AppTheme.surfaceLow(colorScheme))
-        )
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onOpen)
     }
 }
 

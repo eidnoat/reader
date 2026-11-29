@@ -134,7 +134,9 @@
     <string name="reader_hud_toc">Contents</string>
     <string name="reader_hud_extract_text">Extract page text</string>
     <string name="reader_hud_notes_tab">Notes</string>
+    <string name="reader_hud_annotations">Annotations</string>
     <string name="reader_hud_settings">Layout &amp; Theme</string>
+    <string name="reader_hud_settings_short">Layout</string>
     <string name="reader_remaining_pages_fmt">%1$d left</string>
     <string name="reader_chapter_remaining_pages_fmt">Ch. %1$d left</string>
     <string name="reader_scroll_next_chapter_hint">Pull up for next chapter</string>
@@ -152,9 +154,15 @@
     <string name="notes_empty_hint">Long-press text to highlight or add a note, or tap bookmark at top right.</string>
     <string name="notes_bookmark_prefix_fmt">Bookmark · %1$s</string>
     <string name="notes_body_prefix_fmt">Note: %1$s</string>
+    <string name="notes_filter_all_fmt">All (%1$d)</string>
+    <string name="notes_filter_highlights_fmt">Highlights (%1$d)</string>
+    <string name="notes_filter_notes_fmt">Notes (%1$d)</string>
+    <string name="notes_filter_bookmarks_fmt">Bookmarks (%1$d)</string>
     <string name="selection_underline">Underline</string>
     <string name="selection_add_note">Add note</string>
     <string name="selection_copy">Copy</string>
+    <string name="selection_read_from_here">Read from here</string>
+    <string name="selection_delete_highlight">Remove highlight</string>
     <string name="selection_clear">Clear selection</string>
     <string name="note_editor_new">New Note</string>
     <string name="note_editor_edit">Edit Note</string>

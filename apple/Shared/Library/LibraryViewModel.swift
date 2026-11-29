@@ -9,7 +9,6 @@ final class LibraryViewModel: ObservableObject {
     @Published var searchQuery: String = ""
     @Published var groupFilter: String? = nil
     @Published var sortMode: String = "updated_desc"
-    @Published var isGridView: Bool = true
     @Published var isLoading: Bool = true
     @Published var isImporting: Bool = false
     @Published var isSyncing: Bool = false
@@ -92,18 +91,16 @@ final class LibraryViewModel: ObservableObject {
         lastAppliedShelfUpdatedAt = shelf.updatedAt
         groupFilter = shelf.selectedGroup
         if let s = shelf.sortMode { sortMode = s }
-        if let g = shelf.isGridView { isGridView = g }
     }
 
     private func persistShelfState() {
         let g = groupFilter
         let s = sortMode
-        let grid = isGridView
         Task {
             if let saved = try? await ReaderEngineHolder.shared.engine().saveShelfState(
                 selectedGroup: g,
                 sortMode: s,
-                isGridView: grid
+                isGridView: true
             ) {
                 self.lastAppliedShelfUpdatedAt = saved.updatedAt
             }
@@ -135,9 +132,34 @@ final class LibraryViewModel: ObservableObject {
         refreshLibrary()
     }
 
-    func toggleViewMode() {
-        isGridView.toggle()
-        persistShelfState()
+    func pullToRefresh() async {
+        guard !isSyncing else { return }
+        do {
+            let cfg = try await WebDavActions.loadConfig()
+            if cfg.enabled && !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                isSyncing = true
+                defer { self.isSyncing = false }
+                let res = try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+                var msg = L10n.format(
+                    "library_sync_done_fmt",
+                    Int(res.booksAdded),
+                    Int(res.statesUploaded),
+                    Int(res.statesDownloaded)
+                )
+                if !res.conflicts.isEmpty {
+                    msg += L10n.format("library_sync_conflicts_fmt", res.conflicts.count)
+                }
+                if !res.failures.isEmpty {
+                    msg += L10n.format("library_sync_failures_fmt", res.failures.count)
+                }
+                self.snackbarMessage = msg
+                self.refreshLibrary(applyRemoteShelfState: true)
+            } else {
+                self.refreshLibrary(applyRemoteShelfState: false)
+            }
+        } catch {
+            self.snackbarMessage = L10n.format("library_sync_failed_fmt", error.localizedDescription)
+        }
     }
 
     func syncWebDav() {

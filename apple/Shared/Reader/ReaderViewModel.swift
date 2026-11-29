@@ -6,7 +6,11 @@ struct JumpSnapshot: Equatable {
     var locator: String
     var fraction: Double
     var label: String
+    var createdAt: Date = Date()
 }
+
+private let undoJumpMaxPageTurns = 3
+private let undoJumpTimeoutSec: TimeInterval = 120
 
 struct FootnotePopupState: Equatable {
     var title: String
@@ -87,6 +91,10 @@ final class ReaderViewModel: ObservableObject {
     private var initializedBookId: String? = nil
     private var saveProgressTask: Task<Void, Never>? = nil
     private var searchTask: Task<Void, Never>? = nil
+    private var undoExpiryTask: Task<Void, Never>? = nil
+    private var undoAwaitingLanding: Bool = false
+    private var undoLastTrackedPageKey: String? = nil
+    private var undoPageTurnsSinceJump: Int = 0
 
     func openBook(_ initialBook: BookSummaryDto, isTablet: Bool, activeTtsSection: Int? = nil) {
         self.isTablet = isTablet
@@ -418,6 +426,7 @@ final class ReaderViewModel: ObservableObject {
         if pageTotal != nextPageTot { pageTotal = nextPageTot }
         if abs(overallFraction - est.overallFraction) > 1e-6 { overallFraction = est.overallFraction }
         if currentLocator != locator { currentLocator = locator }
+        recordPageTurnForUndo(pageKey: "web:\(sectionIndex):\(safeChapCur)")
         scheduleProgressSave()
     }
 
@@ -464,6 +473,7 @@ final class ReaderViewModel: ObservableObject {
         pendingSearchQuery = nil
         hasTextSelection = false
         footnotePopup = nil
+        recordPageTurnForUndo(pageKey: "web:\(clampedSec):\(safeChapCur)")
         scheduleProgressSave()
     }
 
@@ -512,6 +522,7 @@ final class ReaderViewModel: ObservableObject {
         pageTotal = pdfPageCount
         overallFraction = min(1.0, max(0.0, frac))
         currentLocator = "page:\(clamped)"
+        recordPageTurnForUndo(pageKey: "pdf:\(clamped)")
         scheduleProgressSave()
     }
 
@@ -566,18 +577,66 @@ final class ReaderViewModel: ObservableObject {
     }
 
     private func pushUndoSnapshot(labelKey: String) {
+        let now = Date()
+        undoExpiryTask?.cancel()
+        undoAwaitingLanding = true
+        undoLastTrackedPageKey = nil
+        undoPageTurnsSinceJump = 0
         undoSnapshot = JumpSnapshot(
             sectionIndex: sectionIndex,
             pdfPageIndex: pdfPageIndex,
             locator: currentLocator,
             fraction: overallFraction,
-            label: L10n.string(labelKey)
+            label: L10n.string(labelKey),
+            createdAt: now
         )
+        undoExpiryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(undoJumpTimeoutSec * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            if self.undoSnapshot?.createdAt == now {
+                self.dismissUndoJump()
+            }
+        }
+    }
+
+    private func recordPageTurnForUndo(pageKey: String) {
+        guard let snap = undoSnapshot else { return }
+        if Date().timeIntervalSince(snap.createdAt) >= undoJumpTimeoutSec {
+            dismissUndoJump()
+            return
+        }
+        if undoAwaitingLanding {
+            undoAwaitingLanding = false
+            undoLastTrackedPageKey = pageKey
+            return
+        }
+        if pageKey != undoLastTrackedPageKey {
+            undoLastTrackedPageKey = pageKey
+            undoPageTurnsSinceJump += 1
+            if undoPageTurnsSinceJump >= undoJumpMaxPageTurns {
+                dismissUndoJump()
+            }
+        }
+    }
+
+    func dismissUndoJump() {
+        undoExpiryTask?.cancel()
+        undoExpiryTask = nil
+        undoAwaitingLanding = false
+        undoLastTrackedPageKey = nil
+        undoPageTurnsSinceJump = 0
+        undoSnapshot = nil
+    }
+
+    func expireUndoIfNeeded() {
+        if let snap = undoSnapshot, Date().timeIntervalSince(snap.createdAt) >= undoJumpTimeoutSec {
+            dismissUndoJump()
+        }
     }
 
     func undoLastJump() {
         guard let snap = undoSnapshot else { return }
-        undoSnapshot = nil
+        dismissUndoJump()
         if book?.format.caseInsensitiveCompare("PDF") == .orderedSame {
             onPdfPageChanged(snap.pdfPageIndex)
         } else {
@@ -783,6 +842,37 @@ final class ReaderViewModel: ObservableObject {
                 self.hasTextSelection = false
                 self.pendingNoteEdit = nil
                 self.snackbarMessage = L10n.string(finalNote == nil ? "reader_highlight_added" : "reader_note_saved")
+                WebDavActions.triggerBackgroundSync()
+            }
+        }
+    }
+
+    func findOverlappingNotes(startChar: Int, endChar: Int) -> [BookNoteDto] {
+        let sec = UInt32(max(0, sectionIndex))
+        let selStart = min(startChar, endChar)
+        let selEnd = max(startChar, endChar)
+        return notes.filter { note in
+            guard note.sectionIndex == sec, note.locator.hasPrefix("range:") else { return false }
+            let parts = note.locator.dropFirst(6).split(separator: ":")
+            guard parts.count >= 2,
+                  let s = Int(parts[0]),
+                  let e = Int(parts[1])
+            else { return false }
+            return s < selEnd && e > selStart
+        }
+    }
+
+    func deleteNotes(_ notesToDelete: [BookNoteDto]) {
+        guard let first = notesToDelete.first else { return }
+        let bookId = first.bookId
+        Task {
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                for n in notesToDelete {
+                    _ = try? await engine.deleteNote(noteId: n.noteId)
+                }
+                await refreshNotes(bookId: bookId)
+                self.hasTextSelection = false
+                self.snackbarMessage = L10n.string("reader_note_deleted")
                 WebDavActions.triggerBackgroundSync()
             }
         }
