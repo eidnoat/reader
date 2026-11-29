@@ -640,6 +640,14 @@ private struct BookGridCell: View {
         }
         #else
         BookCoverView(book: book)
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: BookCoverFramesKey.self,
+                        value: [book.bookId: geo.frame(in: .named("readerRootSpace"))]
+                    )
+                }
+            )
         #endif
     }
 

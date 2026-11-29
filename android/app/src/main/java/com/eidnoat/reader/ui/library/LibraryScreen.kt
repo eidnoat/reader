@@ -62,6 +62,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -94,7 +97,7 @@ fun LibraryScreen(
     layoutClass: DeviceLayoutClass,
     incomingUri: Uri? = null,
     onIncomingUriConsumed: () -> Unit = {},
-    onOpenBook: (BookSummaryDto) -> Unit = {},
+    onOpenBook: (BookSummaryDto, Rect?) -> Unit = { _, _ -> },
     onOpenSettings: () -> Unit = {},
     refreshSignal: Int = 0,
     viewModel: LibraryViewModel = viewModel(),
@@ -239,7 +242,7 @@ fun LibraryScreen(
                             items(state.books, key = { it.bookId }) { book ->
                                 BookGridItem(
                                     book = book,
-                                    onOpen = { onOpenBook(book) },
+                                    onOpen = { bounds -> onOpenBook(book, bounds) },
                                     onDetails = { viewModel.openPreview(book) },
                                     onEdit = { viewModel.startEditBook(book) },
                                     onDelete = { viewModel.startDeleteBook(book) },
@@ -258,7 +261,7 @@ fun LibraryScreen(
                     pdfBitmap = state.previewPdfBitmap,
                     isLoading = state.previewLoading,
                     error = state.previewError,
-                    onOpen = { onOpenBook(splitPreviewBook) },
+                    onOpen = { onOpenBook(splitPreviewBook, null) },
                     onEdit = { viewModel.startEditBook(splitPreviewBook) },
                     onDelete = { viewModel.startDeleteBook(splitPreviewBook) },
                     onDismiss = viewModel::dismissPreview,
@@ -307,7 +310,7 @@ fun LibraryScreen(
                 pdfBitmap = state.previewPdfBitmap,
                 isLoading = state.previewLoading,
                 error = state.previewError,
-                onOpen = { onOpenBook(book) },
+                onOpen = { onOpenBook(book, null) },
                 onDismiss = viewModel::dismissPreview,
             )
         }
@@ -618,17 +621,25 @@ private fun LibraryCompactOverflowMenu(
 @Composable
 private fun BookGridItem(
     book: BookSummaryDto,
-    onOpen: () -> Unit,
+    onOpen: (Rect?) -> Unit,
     onDetails: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    var coverBounds by remember(book.bookId) { mutableStateOf<Rect?>(null) }
     Card(
-        onClick = onOpen,
+        onClick = { onOpen(coverBounds) },
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
-            BookCoverCard(book = book, modifier = Modifier.fillMaxWidth())
+            BookCoverCard(
+                book = book,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        coverBounds = coords.boundsInRoot()
+                    },
+            )
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
