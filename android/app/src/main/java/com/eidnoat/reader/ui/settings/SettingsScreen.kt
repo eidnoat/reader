@@ -60,6 +60,31 @@ import java.io.File
 import java.util.UUID
 import kotlin.math.roundToInt
 
+private data class SettingsMainSnapshot(
+    val ttsStats: TtsCacheStatsDto? = null,
+    val fonts: List<CustomAssetDto> = emptyList(),
+    val textures: List<CustomAssetDto> = emptyList(),
+    val webdav: WebDavConfigDto? = null,
+    val defaultSettings: ViewSettingsState? = null,
+)
+
+private data class DefaultLayoutSnapshot(
+    val settings: ViewSettingsState,
+    val customFonts: List<CustomAssetDto> = emptyList(),
+    val customTextures: List<CustomAssetDto> = emptyList(),
+)
+
+private object SettingsScreenCache {
+    @Volatile
+    var main: SettingsMainSnapshot? = null
+
+    @Volatile
+    var defaultLayoutPhone: DefaultLayoutSnapshot? = null
+
+    @Volatile
+    var defaultLayoutTablet: DefaultLayoutSnapshot? = null
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -73,22 +98,30 @@ fun SettingsScreen(
     val isTablet = layoutClass.isTabletLike()
     val pad = if (isTablet) 24.dp else 16.dp
 
-    var ttsStats by remember { mutableStateOf<TtsCacheStatsDto?>(null) }
-    var fonts by remember { mutableStateOf<List<CustomAssetDto>>(emptyList()) }
-    var textures by remember { mutableStateOf<List<CustomAssetDto>>(emptyList()) }
-    var webdav by remember { mutableStateOf<WebDavConfigDto?>(null) }
-    var defaultSettings by remember { mutableStateOf<ViewSettingsState?>(null) }
+    var snapshot by remember { mutableStateOf(SettingsScreenCache.main ?: SettingsMainSnapshot()) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
-    suspend fun reload() = withContext(Dispatchers.IO) {
-        val engine = ReaderCoreHolder.engine()
-        ttsStats = runCatching { engine.getTtsCacheStats() }.getOrNull()
-        fonts = runCatching { engine.listCustomAssets("font") }.getOrDefault(emptyList())
-        textures = runCatching { engine.listCustomAssets("texture") }.getOrDefault(emptyList())
-        webdav = runCatching { WebDavActions.loadConfig(ctx) }.getOrNull()
-        defaultSettings = runCatching {
-            ViewSettingsState.fromJson(engine.getViewSettingsJson(isTablet, null))
-        }.getOrNull()
+    val ttsStats = snapshot.ttsStats
+    val fonts = snapshot.fonts
+    val textures = snapshot.textures
+    val webdav = snapshot.webdav
+    val defaultSettings = snapshot.defaultSettings
+
+    suspend fun reload() {
+        val fresh = withContext(Dispatchers.IO) {
+            val engine = ReaderCoreHolder.engine()
+            SettingsMainSnapshot(
+                ttsStats = runCatching { engine.getTtsCacheStats() }.getOrNull(),
+                fonts = runCatching { engine.listCustomAssets("font") }.getOrDefault(emptyList()),
+                textures = runCatching { engine.listCustomAssets("texture") }.getOrDefault(emptyList()),
+                webdav = runCatching { WebDavActions.loadConfig(ctx) }.getOrNull(),
+                defaultSettings = runCatching {
+                    ViewSettingsState.fromJson(engine.getViewSettingsJson(isTablet, null))
+                }.getOrNull(),
+            )
+        }
+        SettingsScreenCache.main = fresh
+        snapshot = fresh
     }
 
     LaunchedEffect(isTablet) { reload() }
@@ -290,24 +323,50 @@ fun DefaultReadingLayoutScreen(
     val isTablet = layoutClass.isTabletLike()
     val globalScope = if (isTablet) "global:tablet" else "global:phone"
 
-    var settings by remember { mutableStateOf(if (isTablet) ViewSettingsState.defaultForTablet() else ViewSettingsState()) }
-    var customFonts by remember { mutableStateOf<List<CustomAssetDto>>(emptyList()) }
-    var customTextures by remember { mutableStateOf<List<CustomAssetDto>>(emptyList()) }
+    val cachedLayout = remember(isTablet) {
+        if (isTablet) SettingsScreenCache.defaultLayoutTablet else SettingsScreenCache.defaultLayoutPhone
+    }
+    var settings by remember(isTablet) {
+        mutableStateOf(
+            cachedLayout?.settings
+                ?: if (isTablet) ViewSettingsState.defaultForTablet() else ViewSettingsState(),
+        )
+    }
+    var customFonts by remember(isTablet) { mutableStateOf(cachedLayout?.customFonts ?: emptyList()) }
+    var customTextures by remember(isTablet) { mutableStateOf(cachedLayout?.customTextures ?: emptyList()) }
 
     LaunchedEffect(isTablet) {
-        withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             val engine = ReaderCoreHolder.engine()
-            runCatching { engine.getViewSettingsJson(isTablet, null) }.getOrNull()?.let { raw ->
-                settings = ViewSettingsState.fromJson(raw)
-            }
-            customFonts = runCatching { engine.listCustomAssets("font") }.getOrDefault(emptyList())
-            customTextures = runCatching { engine.listCustomAssets("texture") }.getOrDefault(emptyList())
+            val parsedSettings = runCatching { engine.getViewSettingsJson(isTablet, null) }.getOrNull()?.let { raw ->
+                ViewSettingsState.fromJson(raw)
+            } ?: if (isTablet) ViewSettingsState.defaultForTablet() else ViewSettingsState()
+            DefaultLayoutSnapshot(
+                settings = parsedSettings,
+                customFonts = runCatching { engine.listCustomAssets("font") }.getOrDefault(emptyList()),
+                customTextures = runCatching { engine.listCustomAssets("texture") }.getOrDefault(emptyList()),
+            )
         }
+        if (isTablet) {
+            SettingsScreenCache.defaultLayoutTablet = loaded
+        } else {
+            SettingsScreenCache.defaultLayoutPhone = loaded
+        }
+        settings = loaded.settings
+        customFonts = loaded.customFonts
+        customTextures = loaded.customTextures
     }
 
     fun updateGlobal(transform: (ViewSettingsState) -> ViewSettingsState) {
         val updated = transform(settings)
         settings = updated
+        val snap = DefaultLayoutSnapshot(updated, customFonts, customTextures)
+        if (isTablet) {
+            SettingsScreenCache.defaultLayoutTablet = snap
+        } else {
+            SettingsScreenCache.defaultLayoutPhone = snap
+        }
+        SettingsScreenCache.main = SettingsScreenCache.main?.copy(defaultSettings = updated)
         scope.launch(Dispatchers.IO) {
             runCatching {
                 ReaderCoreHolder.engine().saveViewSettingsJson(globalScope, updated.toJson())

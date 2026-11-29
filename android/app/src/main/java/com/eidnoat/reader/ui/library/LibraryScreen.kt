@@ -3,6 +3,9 @@ package com.eidnoat.reader.ui.library
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,8 +20,10 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,6 +74,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.eidnoat.reader.R
@@ -210,8 +216,6 @@ fun LibraryScreen(
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
-
                 PullToRefreshBox(
                     isRefreshing = state.isRefreshing,
                     onRefresh = { viewModel.pullToRefresh(context) },
@@ -223,7 +227,8 @@ fun LibraryScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .verticalScroll(rememberScrollState()),
+                                .verticalScroll(rememberScrollState())
+                                .padding(top = 12.dp),
                         ) {
                             EmptyLibraryState(
                                 hasActiveFilter = state.searchQuery.isNotBlank() ||
@@ -232,13 +237,28 @@ fun LibraryScreen(
                             )
                         }
                     } else {
+                        val gridState = rememberLazyGridState()
+                        val itemPlacementSpec = remember {
+                            spring(
+                                dampingRatio = 0.84f,
+                                stiffness = Spring.StiffnessMediumLow,
+                                visibilityThreshold = IntOffset.VisibilityThreshold,
+                            )
+                        }
                         LazyVerticalGrid(
+                            state = gridState,
                             columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
                             contentPadding = PaddingValues(bottom = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
+                            // Fixed top anchor prevents LazyGridState from scroll-anchoring onto a
+                            // moved first book and cancelling Modifier.animateItem() when a book
+                            // glides to slot 0 after closing the reader.
+                            item(key = "__top_anchor__", span = { GridItemSpan(maxLineSpan) }) {
+                                Spacer(Modifier.height(0.dp))
+                            }
                             items(state.books, key = { it.bookId }) { book ->
                                 BookGridItem(
                                     book = book,
@@ -246,7 +266,7 @@ fun LibraryScreen(
                                     onDetails = { viewModel.openPreview(book) },
                                     onEdit = { viewModel.startEditBook(book) },
                                     onDelete = { viewModel.startDeleteBook(book) },
-                                    modifier = Modifier.animateItem(),
+                                    modifier = Modifier.animateItem(placementSpec = itemPlacementSpec),
                                 )
                             }
                         }

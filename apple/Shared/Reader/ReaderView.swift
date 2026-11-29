@@ -786,6 +786,7 @@ struct ReaderView: View {
         if tts.state.active && tts.state.bookId == activeBookId {
             showTtsExitConfirm = true
         } else {
+            vm.showHud = false
             vm.flushProgress(onSaved: {}, onSynced: onLibraryRefreshNeeded)
             onBack()
         }

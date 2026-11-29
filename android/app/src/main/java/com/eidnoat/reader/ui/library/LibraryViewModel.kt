@@ -78,7 +78,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshLibrary(applyRemoteShelfState: Boolean = false) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
+            _uiState.update { if (it.books.isEmpty()) it.copy(isLoading = true) else it }
             if (applyRemoteShelfState) {
                 applyShelfState()
             }

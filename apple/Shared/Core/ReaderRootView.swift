@@ -69,9 +69,11 @@ struct ReaderRootView: View {
                 #if os(iOS)
                 .fullScreenCover(item: $openedBook, onDismiss: {
                     let libVm = libraryVM
-                    // Refresh & smoothly reorder ONLY after the zoom-back-to-cover animation completes.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-                        libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
+                    // Refresh & smoothly reorder strictly after the zoom-back-to-cover animation settles.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        if openedBook == nil {
+                            libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
+                        }
                     }
                 }) { wrap in
                     let libVm = libraryVM
@@ -108,7 +110,7 @@ struct ReaderRootView: View {
                                 closeBookMac(libVm: libVm)
                             },
                             onLibraryRefreshNeeded: {
-                                if openedBook == nil {
+                                if openedBook == nil && !macTransitioning {
                                     libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
                                 }
                             },
@@ -270,7 +272,8 @@ struct ReaderRootView: View {
                 openedBook = nil
                 macHeroOrigin = nil
                 macTransitioning = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    guard macTransitionToken == token, openedBook == nil, !macTransitioning else { return }
                     libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
                 }
             }

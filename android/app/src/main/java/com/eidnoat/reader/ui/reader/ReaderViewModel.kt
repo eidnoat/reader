@@ -121,6 +121,21 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         getApplication<Application>().getString(id, *args)
 
     fun openBook(book: BookSummaryDto, isTablet: Boolean, activeTtsSection: Int? = null) {
+        // Always start reading cleanly without lingering HUD bars or popups from the previous session.
+        _uiState.update {
+            it.copy(
+                showHud = false,
+                showSettings = false,
+                showToc = false,
+                showSearch = false,
+                showNotes = false,
+                hasTextSelection = false,
+                pendingNoteEdit = null,
+                footnotePopup = null,
+                fullscreenImageUrl = null,
+                undoSnapshot = null,
+            )
+        }
         val liveTts = TtsPlayer.state.value
         val resolvedTtsSec = activeTtsSection
             ?: if (liveTts.active && liveTts.bookId == book.bookId) liveTts.section else null

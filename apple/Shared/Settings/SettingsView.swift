@@ -17,17 +17,58 @@ struct SettingsRowIcon: View {
     }
 }
 
+private struct SettingsMainSnapshot {
+    var ttsStats: TtsCacheStatsDto? = nil
+    var fonts: [CustomAssetDto] = []
+    var textures: [CustomAssetDto] = []
+    var webdav: WebDavConfigDto? = nil
+    var defaultSettings: ViewSettingsState? = nil
+}
+
+private struct DefaultLayoutSnapshot {
+    var settings: ViewSettingsState
+    var customFonts: [CustomAssetDto] = []
+    var customTextures: [CustomAssetDto] = []
+}
+
+private final class SettingsViewCache: @unchecked Sendable {
+    static let shared = SettingsViewCache()
+    private let lock = NSLock()
+    private var _main: SettingsMainSnapshot? = nil
+    private var _defaultLayout: DefaultLayoutSnapshot? = nil
+
+    var main: SettingsMainSnapshot? {
+        get { lock.withLock { _main } }
+        set { lock.withLock { _main = newValue } }
+    }
+
+    var defaultLayout: DefaultLayoutSnapshot? {
+        get { lock.withLock { _defaultLayout } }
+        set { lock.withLock { _defaultLayout = newValue } }
+    }
+}
+
 struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var langManager = AppLanguageManager.shared
     var onLibraryChanged: () -> Void
 
-    @State private var ttsStats: TtsCacheStatsDto? = nil
-    @State private var fonts: [CustomAssetDto] = []
-    @State private var textures: [CustomAssetDto] = []
-    @State private var webdav: WebDavConfigDto? = nil
-    @State private var defaultSettings: ViewSettingsState? = nil
+    @State private var ttsStats: TtsCacheStatsDto?
+    @State private var fonts: [CustomAssetDto]
+    @State private var textures: [CustomAssetDto]
+    @State private var webdav: WebDavConfigDto?
+    @State private var defaultSettings: ViewSettingsState?
     @State private var statusMessage: String? = nil
+
+    init(onLibraryChanged: @escaping () -> Void) {
+        self.onLibraryChanged = onLibraryChanged
+        let cached = SettingsViewCache.shared.main
+        self._ttsStats = State(initialValue: cached?.ttsStats)
+        self._fonts = State(initialValue: cached?.fonts ?? [])
+        self._textures = State(initialValue: cached?.textures ?? [])
+        self._webdav = State(initialValue: cached?.webdav)
+        self._defaultSettings = State(initialValue: cached?.defaultSettings)
+    }
 
     var body: some View {
         Form {
@@ -164,14 +205,24 @@ struct SettingsView: View {
     }
 
     private func reload() async {
-        guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
-        ttsStats = try? await engine.getTtsCacheStats()
-        fonts = (try? await engine.listCustomAssets(kind: "font")) ?? []
-        textures = (try? await engine.listCustomAssets(kind: "texture")) ?? []
-        webdav = try? await WebDavActions.loadConfig()
-        if let raw = try? engine.getViewSettingsJson(isTablet: ReaderEngineHolder.isTabletLike, bookId: nil) {
-            defaultSettings = ViewSettingsState.fromJson(raw)
-        }
+        let isTablet = ReaderEngineHolder.isTabletLike
+        let loaded = await Task.detached(priority: .userInitiated) { () -> SettingsMainSnapshot? in
+            guard let engine = try? ReaderEngineHolder.shared.engine() else { return nil }
+            let stats = try? await engine.getTtsCacheStats()
+            let f = (try? await engine.listCustomAssets(kind: "font")) ?? []
+            let t = (try? await engine.listCustomAssets(kind: "texture")) ?? []
+            let wd = try? await WebDavActions.loadConfig()
+            let ds: ViewSettingsState? = (try? engine.getViewSettingsJson(isTablet: isTablet, bookId: nil))
+                .map { ViewSettingsState.fromJson($0) }
+            return SettingsMainSnapshot(ttsStats: stats, fonts: f, textures: t, webdav: wd, defaultSettings: ds)
+        }.value
+        guard let loaded else { return }
+        SettingsViewCache.shared.main = loaded
+        ttsStats = loaded.ttsStats
+        fonts = loaded.fonts
+        textures = loaded.textures
+        webdav = loaded.webdav
+        defaultSettings = loaded.defaultSettings
     }
 }
 
@@ -180,12 +231,20 @@ struct DefaultReadingLayoutView: View {
     private let isTablet = ReaderEngineHolder.isTabletLike
     private var globalScope: String { isTablet ? "global:tablet" : "global:phone" }
 
-    @State private var settings = ReaderEngineHolder.isTabletLike
-        ? ViewSettingsState.defaultForTablet()
-        : ViewSettingsState()
-    @State private var customFonts: [CustomAssetDto] = []
-    @State private var customTextures: [CustomAssetDto] = []
+    @State private var settings: ViewSettingsState
+    @State private var customFonts: [CustomAssetDto]
+    @State private var customTextures: [CustomAssetDto]
     @State private var toastMessage: String? = nil
+
+    init() {
+        let cached = SettingsViewCache.shared.defaultLayout
+        let fallback = ReaderEngineHolder.isTabletLike
+            ? ViewSettingsState.defaultForTablet()
+            : ViewSettingsState()
+        self._settings = State(initialValue: cached?.settings ?? fallback)
+        self._customFonts = State(initialValue: cached?.customFonts ?? [])
+        self._customTextures = State(initialValue: cached?.customTextures ?? [])
+    }
 
     var body: some View {
         ViewSettingsEditor(
@@ -226,17 +285,35 @@ struct DefaultReadingLayoutView: View {
             }
         }
         .task {
-            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
-            if let raw = try? engine.getViewSettingsJson(isTablet: isTablet, bookId: nil) {
-                settings = ViewSettingsState.fromJson(raw)
-            }
-            customFonts = (try? await engine.listCustomAssets(kind: "font")) ?? []
-            customTextures = (try? await engine.listCustomAssets(kind: "texture")) ?? []
+            let tablet = isTablet
+            let loaded = await Task.detached(priority: .userInitiated) { () -> DefaultLayoutSnapshot? in
+                guard let engine = try? ReaderEngineHolder.shared.engine() else { return nil }
+                let parsed: ViewSettingsState = (try? engine.getViewSettingsJson(isTablet: tablet, bookId: nil))
+                    .map { ViewSettingsState.fromJson($0) }
+                    ?? (tablet ? ViewSettingsState.defaultForTablet() : ViewSettingsState())
+                let f = (try? await engine.listCustomAssets(kind: "font")) ?? []
+                let t = (try? await engine.listCustomAssets(kind: "texture")) ?? []
+                return DefaultLayoutSnapshot(settings: parsed, customFonts: f, customTextures: t)
+            }.value
+            guard let loaded else { return }
+            SettingsViewCache.shared.defaultLayout = loaded
+            settings = loaded.settings
+            customFonts = loaded.customFonts
+            customTextures = loaded.customTextures
         }
     }
 
     private func updateGlobal(_ transform: (inout ViewSettingsState) -> Void) {
         transform(&settings)
+        SettingsViewCache.shared.defaultLayout = DefaultLayoutSnapshot(
+            settings: settings,
+            customFonts: customFonts,
+            customTextures: customTextures
+        )
+        if var cachedMain = SettingsViewCache.shared.main {
+            cachedMain.defaultSettings = settings
+            SettingsViewCache.shared.main = cachedMain
+        }
         let json = settings.toJson()
         let scope = globalScope
         Task.detached(priority: .utility) {

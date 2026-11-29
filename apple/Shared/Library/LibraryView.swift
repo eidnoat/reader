@@ -202,6 +202,7 @@ struct LibraryView: View {
                                     )
                                 }
                             }
+                            .animation(.spring(response: 0.42, dampingFraction: 0.86), value: vm.books.map(\.bookId))
                             .padding(.top, isMacOS ? 4 : 8)
                             .padding(.bottom, 24)
                         }

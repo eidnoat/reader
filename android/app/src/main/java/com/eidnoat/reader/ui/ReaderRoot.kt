@@ -4,17 +4,13 @@ import android.net.Uri
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,7 +51,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
@@ -73,6 +68,7 @@ import com.eidnoat.reader.ui.settings.DefaultReadingLayoutScreen
 import com.eidnoat.reader.ui.settings.SettingsScreen
 import com.eidnoat.reader.ui.webdav.WebDavActions
 import com.eidnoat.reader.ui.webdav.WebDavScreen
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.reader_ffi.BookSummaryDto
@@ -92,11 +88,15 @@ fun ReaderRoot(
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var settingsSubPage by rememberSaveable { mutableStateOf(SettingsSubPage.Main) }
+    var displayedSubPage by remember { mutableStateOf(settingsSubPage) }
+    val settingsProgress = remember { Animatable(if (showSettings) 1f else 0f) }
+    val subPageProgress = remember { Animatable(if (settingsSubPage != SettingsSubPage.Main) 1f else 0f) }
     var activeBook by remember { mutableStateOf<BookSummaryDto?>(null) }
     var activeBookOrigin by remember { mutableStateOf<Rect?>(null) }
     var mountReader by remember { mutableStateOf(false) }
     var readerContentReady by remember { mutableStateOf(false) }
     var isTransitioningBook by remember { mutableStateOf(false) }
+    var postCloseSyncJob by remember { mutableStateOf<Job?>(null) }
     val heroProgress = remember { Animatable(0f) }
     val curtainAlpha = remember { Animatable(1f) }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
@@ -112,6 +112,37 @@ fun ReaderRoot(
     val surfaceBg = MaterialTheme.colorScheme.background
     var readerPaperBg by remember { mutableStateOf(surfaceBg) }
 
+    LaunchedEffect(showSettings) {
+        if (showSettings) {
+            settingsProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 320, easing = heroEasing),
+            )
+        } else {
+            settingsProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 280, easing = heroEasing),
+            )
+            settingsSubPage = SettingsSubPage.Main
+            subPageProgress.snapTo(0f)
+        }
+    }
+
+    LaunchedEffect(settingsSubPage) {
+        if (settingsSubPage != SettingsSubPage.Main) {
+            displayedSubPage = settingsSubPage
+            subPageProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 300, easing = heroEasing),
+            )
+        } else {
+            subPageProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 260, easing = heroEasing),
+            )
+        }
+    }
+
     fun resolveBookPaperBg(bookId: String): Color = runCatching {
         val settings = ViewSettingsState.fromJson(
             ReaderCoreHolder.engine().getViewSettingsJson(layoutClass.isTabletLike(), bookId),
@@ -121,6 +152,9 @@ fun ReaderRoot(
 
     fun openBookWithHero(book: BookSummaryDto, origin: Rect?) {
         if (isTransitioningBook || activeBook != null) return
+        // Cancel any pending post-close refresh/sync so the shelf never reorders behind an open reader.
+        postCloseSyncJob?.cancel()
+        postCloseSyncJob = null
         isTransitioningBook = true
         activeBookOrigin = origin
         readerPaperBg = resolveBookPaperBg(book.bookId)
@@ -176,17 +210,27 @@ fun ReaderRoot(
             activeBook = null
             activeBookOrigin = null
             isTransitioningBook = false
-            // Phase 3: Refresh shelf AFTER book has landed back in its original slot (smooth animateItem reorder)
-            delay(50)
-            libraryRefreshSignal += 1
-            delay(800)
-            WebDavActions.syncIfEnabled(context)
-            libraryRefreshSignal += 1
+            // Phase 3: Refresh shelf strictly AFTER landing back in its original slot,
+            // guarded so a later book open cancels/defers background sync refreshes.
+            postCloseSyncJob?.cancel()
+            postCloseSyncJob = scope.launch {
+                delay(80)
+                if (activeBook == null && !isTransitioningBook) {
+                    libraryRefreshSignal += 1
+                }
+                delay(850)
+                WebDavActions.syncIfEnabled(context)
+                if (activeBook == null && !isTransitioningBook) {
+                    libraryRefreshSignal += 1
+                }
+            }
         }
     }
 
     LaunchedEffect(incomingUri) {
         if (incomingUri != null) {
+            postCloseSyncJob?.cancel()
+            postCloseSyncJob = null
             mountReader = false
             readerContentReady = false
             activeBook = null
@@ -196,6 +240,8 @@ fun ReaderRoot(
             curtainAlpha.snapTo(1f)
             showSettings = false
             settingsSubPage = SettingsSubPage.Main
+            settingsProgress.snapTo(0f)
+            subPageProgress.snapTo(0f)
         }
     }
 
@@ -216,135 +262,204 @@ fun ReaderRoot(
             .fillMaxSize()
             .onSizeChanged { rootSize = it },
     ) {
-        Scaffold(
-            topBar = {
-                if (showSettings) {
-                    val titleRes = when (settingsSubPage) {
-                        SettingsSubPage.CloudSync -> R.string.cloud_sync_title
-                        SettingsSubPage.DefaultReadingSettings -> R.string.default_reading_settings_title
-                        SettingsSubPage.Main -> R.string.nav_settings
-                    }
-                    TopAppBar(
-                        navigationIcon = {
-                            IconButton(onClick = navigateBackFromSettings) {
-                                Icon(
-                                    Icons.AutoMirrored.Outlined.ArrowBack,
-                                    contentDescription = stringResource(R.string.action_back),
-                                )
-                            }
-                        },
-                        title = {
-                            Text(
-                                stringResource(titleRes),
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        },
-                    )
-                }
-            },
-        ) { innerPadding ->
-            val contentModifier = Modifier
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-            AnimatedContent(
-                targetState = Pair(showSettings, settingsSubPage),
-                transitionSpec = {
-                    val fromDepth = when {
-                        !initialState.first -> 0
-                        initialState.second == SettingsSubPage.Main -> 1
-                        else -> 2
-                    }
-                    val toDepth = when {
-                        !targetState.first -> 0
-                        targetState.second == SettingsSubPage.Main -> 1
-                        else -> 2
-                    }
-                    val forward = toDepth >= fromDepth
-                    val spec = tween<IntOffset>(240, easing = FastOutSlowInEasing)
-                    if (forward) {
-                        (slideInHorizontally(spec) { it / 4 } + fadeIn(tween(220)))
-                            .togetherWith(slideOutHorizontally(spec) { -it / 6 } + fadeOut(tween(160)))
-                    } else {
-                        (slideInHorizontally(spec) { -it / 4 } + fadeIn(tween(220)))
-                            .togetherWith(slideOutHorizontally(spec) { it / 4 } + fadeOut(tween(160)))
-                    }
+        val fullW = rootSize.width.toFloat().coerceAtLeast(1f)
+        val settingsP = settingsProgress.value.coerceIn(0f, 1f)
+        val subPageP = subPageProgress.value.coerceIn(0f, 1f)
+
+        // Layer 0: LibraryScreen stays permanently mounted (zero TopAppBar snap or grid recreation on Settings push/pop)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationX = -fullW * 0.22f * settingsP
                 },
-                label = "LibrarySettingsTransition",
-            ) { (inSettings, subPage) ->
-                if (!inSettings) {
-                    LibraryScreen(
-                        modifier = contentModifier,
-                        layoutClass = layoutClass,
-                        incomingUri = incomingUri,
-                        onIncomingUriConsumed = onIncomingUriConsumed,
-                        onOpenBook = { b, bounds ->
-                            if (b.hasLocalFile) {
-                                openBookWithHero(b, bounds)
-                            } else if (b.hasFileOnRemote && downloadingBook == null) {
-                                downloadingBook = b
-                                downloadBytes = 0L
-                                downloadTotalBytes = b.fileSize.toLong().takeIf { it > 0L }
-                                scope.launch {
-                                    val pollJob = launch {
-                                        while (true) {
-                                            val prog = runCatching {
-                                                ReaderCoreHolder.engine().getDownloadProgress(b.bookId)
-                                            }.getOrNull()
-                                            if (prog != null) {
-                                                downloadBytes = prog.downloadedBytes.toLong()
-                                                val tot = prog.totalBytes?.toLong()
-                                                if (tot != null && tot > 0L) {
-                                                    downloadTotalBytes = tot
-                                                }
+        ) {
+            Scaffold { innerPadding ->
+                LibraryScreen(
+                    modifier = Modifier
+                        .padding(innerPadding)
+                        .consumeWindowInsets(innerPadding),
+                    layoutClass = layoutClass,
+                    incomingUri = incomingUri,
+                    onIncomingUriConsumed = onIncomingUriConsumed,
+                    onOpenBook = { b, bounds ->
+                        if (b.hasLocalFile) {
+                            openBookWithHero(b, bounds)
+                        } else if (b.hasFileOnRemote && downloadingBook == null) {
+                            downloadingBook = b
+                            downloadBytes = 0L
+                            downloadTotalBytes = b.fileSize.toLong().takeIf { it > 0L }
+                            scope.launch {
+                                val pollJob = launch {
+                                    while (true) {
+                                        val prog = runCatching {
+                                            ReaderCoreHolder.engine().getDownloadProgress(b.bookId)
+                                        }.getOrNull()
+                                        if (prog != null) {
+                                            downloadBytes = prog.downloadedBytes.toLong()
+                                            val tot = prog.totalBytes?.toLong()
+                                            if (tot != null && tot > 0L) {
+                                                downloadTotalBytes = tot
                                             }
-                                            delay(150)
                                         }
-                                    }
-                                    try {
-                                        runCatching { WebDavActions.downloadBook(context, b.bookId) }
-                                            .onSuccess {
-                                                libraryRefreshSignal += 1
-                                                openBookWithHero(it, bounds)
-                                            }
-                                            .onFailure {
-                                                Toast.makeText(
-                                                    context,
-                                                    context.getString(R.string.download_failed_fmt, it.message.orEmpty()),
-                                                    Toast.LENGTH_LONG,
-                                                ).show()
-                                            }
-                                    } finally {
-                                        pollJob.cancel()
-                                        downloadingBook = null
-                                        downloadBytes = 0L
-                                        downloadTotalBytes = null
+                                        delay(150)
                                     }
                                 }
+                                try {
+                                    runCatching { WebDavActions.downloadBook(context, b.bookId) }
+                                        .onSuccess {
+                                            libraryRefreshSignal += 1
+                                            openBookWithHero(it, bounds)
+                                        }
+                                        .onFailure {
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.download_failed_fmt, it.message.orEmpty()),
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                        }
+                                } finally {
+                                    pollJob.cancel()
+                                    downloadingBook = null
+                                    downloadBytes = 0L
+                                    downloadTotalBytes = null
+                                }
                             }
+                        }
+                    },
+                    onOpenSettings = {
+                        settingsSubPage = SettingsSubPage.Main
+                        showSettings = true
+                    },
+                    refreshSignal = libraryRefreshSignal,
+                )
+            }
+        }
+
+        // Layer 1: Settings push/pop overlay (pure GPU translationX + parallax, TopAppBar slides with page!)
+        if (showSettings || settingsP > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.16f * settingsP))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationX = fullW * (1f - settingsP)
+                        shadowElevation = if (settingsP < 0.999f) 24f else 0f
+                    }
+                    .background(surfaceBg),
+            ) {
+                // Layer 1a: Settings Main (stays mounted with subtle parallax while sub-page slides over it)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = -fullW * 0.22f * subPageP
                         },
-                        onOpenSettings = {
-                            settingsSubPage = SettingsSubPage.Main
-                            showSettings = true
+                ) {
+                    Scaffold(
+                        topBar = {
+                            TopAppBar(
+                                navigationIcon = {
+                                    IconButton(onClick = { showSettings = false }) {
+                                        Icon(
+                                            Icons.AutoMirrored.Outlined.ArrowBack,
+                                            contentDescription = stringResource(R.string.action_back),
+                                        )
+                                    }
+                                },
+                                title = {
+                                    Text(
+                                        stringResource(R.string.nav_settings),
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                },
+                            )
                         },
-                        refreshSignal = libraryRefreshSignal,
-                    )
-                } else {
-                    when (subPage) {
-                        SettingsSubPage.Main -> SettingsScreen(
-                            modifier = contentModifier,
+                    ) { innerPadding ->
+                        SettingsScreen(
+                            modifier = Modifier
+                                .padding(innerPadding)
+                                .consumeWindowInsets(innerPadding),
                             layoutClass = layoutClass,
                             onOpenCloudSync = { settingsSubPage = SettingsSubPage.CloudSync },
                             onOpenDefaultReadingLayout = { settingsSubPage = SettingsSubPage.DefaultReadingSettings },
                         )
-                        SettingsSubPage.CloudSync -> WebDavScreen(
-                            modifier = contentModifier,
-                            layoutClass = layoutClass,
-                            onLibraryChanged = { libraryRefreshSignal += 1 },
-                        )
-                        SettingsSubPage.DefaultReadingSettings -> DefaultReadingLayoutScreen(
-                            modifier = contentModifier,
-                            layoutClass = layoutClass,
-                        )
+                    }
+                }
+
+                // Layer 1b: Settings Sub-Page overlay (CloudSync / DefaultReadingSettings)
+                if (settingsSubPage != SettingsSubPage.Main || subPageP > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.14f * subPageP))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
+                    )
+                    val activeSub = if (settingsSubPage != SettingsSubPage.Main) settingsSubPage else displayedSubPage
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationX = fullW * (1f - subPageP)
+                                shadowElevation = if (subPageP < 0.999f) 24f else 0f
+                            }
+                            .background(surfaceBg),
+                    ) {
+                        val subTitleRes = when (activeSub) {
+                            SettingsSubPage.CloudSync -> R.string.cloud_sync_title
+                            SettingsSubPage.DefaultReadingSettings -> R.string.default_reading_settings_title
+                            SettingsSubPage.Main -> R.string.nav_settings
+                        }
+                        Scaffold(
+                            topBar = {
+                                TopAppBar(
+                                    navigationIcon = {
+                                        IconButton(onClick = { settingsSubPage = SettingsSubPage.Main }) {
+                                            Icon(
+                                                Icons.AutoMirrored.Outlined.ArrowBack,
+                                                contentDescription = stringResource(R.string.action_back),
+                                            )
+                                        }
+                                    },
+                                    title = {
+                                        Text(
+                                            stringResource(subTitleRes),
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    },
+                                )
+                            },
+                        ) { innerPadding ->
+                            val subMod = Modifier
+                                .padding(innerPadding)
+                                .consumeWindowInsets(innerPadding)
+                            when (activeSub) {
+                                SettingsSubPage.CloudSync -> WebDavScreen(
+                                    modifier = subMod,
+                                    layoutClass = layoutClass,
+                                    onLibraryChanged = { libraryRefreshSignal += 1 },
+                                )
+                                SettingsSubPage.DefaultReadingSettings -> DefaultReadingLayoutScreen(
+                                    modifier = subMod,
+                                    layoutClass = layoutClass,
+                                )
+                                SettingsSubPage.Main -> Unit
+                            }
+                        }
                     }
                 }
             }

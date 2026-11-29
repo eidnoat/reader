@@ -97,6 +97,18 @@ final class ReaderViewModel: ObservableObject {
     private var undoPageTurnsSinceJump: Int = 0
 
     func openBook(_ initialBook: BookSummaryDto, isTablet: Bool, activeTtsSection: Int? = nil) {
+        // Always start reading cleanly without lingering HUD bars or sheets from a previous session.
+        showHud = false
+        showSettings = false
+        showToc = false
+        showSearch = false
+        showNotes = false
+        hasTextSelection = false
+        pendingNoteEdit = nil
+        footnotePopup = nil
+        fullscreenImageUrl = nil
+        undoSnapshot = nil
+
         self.isTablet = isTablet
         let liveTts = AppleTtsPlayer.shared.state
         let resolvedTtsSec = activeTtsSection ?? ((liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil)

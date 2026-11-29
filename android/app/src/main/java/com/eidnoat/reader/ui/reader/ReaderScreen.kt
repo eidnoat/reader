@@ -439,6 +439,7 @@ fun ReaderScreen(
         if (liveTts.active && liveTts.bookId == book.bookId) {
             showTtsExitConfirm = true
         } else {
+            viewModel.hideHud()
             viewModel.flushProgress()
             onBack()
         }
