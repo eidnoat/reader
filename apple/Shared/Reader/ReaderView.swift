@@ -577,7 +577,7 @@ struct ReaderView: View {
                         showSearchPopover: $showMacSearch,
                         showTts: $showTts,
                         onCloseWindow: {
-                            macWindowHolder.requestClose()
+                            macWindowHolder.requestClose(fallback: onBack)
                         },
                         onMiniaturizeWindow: {
                             macWindowHolder.window?.miniaturize(nil)
@@ -1185,6 +1185,14 @@ struct ReaderView: View {
 
             // macOS standard reader shortcuts with Command modifier
             if mods == .command {
+                if chars == "w" {
+                    windowHolder?.requestClose()
+                    return nil
+                }
+                if chars == "m" {
+                    hostWin.miniaturize(nil)
+                    return nil
+                }
                 if chars == "f" {
                     tocBinding.wrappedValue = false
                     annotationsBinding.wrappedValue = false

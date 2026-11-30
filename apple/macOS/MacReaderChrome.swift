@@ -131,7 +131,13 @@ struct MacReaderTopBarOverlay: View {
                 }
                 .padding(.leading, 14)
 
-                Spacer(minLength: 16)
+                // Dedicated non-overlapping center window drag & double-click zoom handle
+                if !isFullscreen {
+                    MacTitlebarDragArea()
+                        .frame(minWidth: 16, maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Spacer(minLength: 16)
+                }
 
                 HStack(spacing: 6) {
                     MacReaderTopBarButton(

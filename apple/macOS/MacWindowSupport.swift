@@ -48,8 +48,11 @@ final class MacWindowHolder {
     var initialTopBarWorkItem: DispatchWorkItem?
     var didFlushOnClose: Bool = false
 
-    func requestClose() {
-        guard let win = window else { return }
+    func requestClose(fallback: (() -> Void)? = nil) {
+        guard let win = window else {
+            fallback?()
+            return
+        }
         if win.delegate?.windowShouldClose?(win) ?? true {
             win.close()
         }
@@ -77,6 +80,28 @@ final class MacWindowHolder {
 
     deinit {
         teardownMonitors()
+    }
+}
+
+struct MacTitlebarDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> DragNSView {
+        DragNSView()
+    }
+
+    func updateNSView(_ nsView: DragNSView, context: Context) {}
+
+    final class DragNSView: NSView {
+        override func mouseDown(with event: NSEvent) {
+            guard let win = window else {
+                super.mouseDown(with: event)
+                return
+            }
+            if event.clickCount == 2 {
+                win.zoom(nil)
+            } else {
+                win.performDrag(with: event)
+            }
+        }
     }
 }
 
@@ -221,6 +246,7 @@ struct MacWindowBridge: NSViewRepresentable {
             lastTopHover = false
 
             applyToolbarStyling(to: window)
+            applySystemTrafficLightsHiddenIfNeeded(on: window)
             window.minSize = parent.minSize
 
             let restoredFrame = restoreInitialFrame(on: window)
@@ -276,6 +302,7 @@ struct MacWindowBridge: NSViewRepresentable {
                 nc.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
                     guard let self, let window, !self.isClosing else { return }
                     self.parent.onFullscreenChanged?(true)
+                    self.applySystemTrafficLightsHiddenIfNeeded(on: window, isFullscreenOverride: true)
                     self.updateTrafficLights(on: window, visible: true, animated: false)
                 }
             )
@@ -283,6 +310,7 @@ struct MacWindowBridge: NSViewRepresentable {
                 nc.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
                     guard let self, let window, !self.isClosing else { return }
                     self.parent.onFullscreenChanged?(true)
+                    self.applySystemTrafficLightsHiddenIfNeeded(on: window, isFullscreenOverride: true)
                     self.updateTrafficLights(on: window, visible: true, animated: false)
                 }
             )
@@ -291,6 +319,7 @@ struct MacWindowBridge: NSViewRepresentable {
                     guard let self, let window, !self.isClosing else { return }
                     self.applyToolbarStyling(to: window)
                     self.parent.onFullscreenChanged?(false)
+                    self.applySystemTrafficLightsHiddenIfNeeded(on: window, isFullscreenOverride: false)
                     self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible, animated: false)
                 }
             )
@@ -384,26 +413,31 @@ struct MacWindowBridge: NSViewRepresentable {
         }
 
         /// When the reader window renders unified SwiftUI traffic lights inside `MacReaderTopBarOverlay`,
-        /// hide AppKit's standard window buttons visually and move them offscreen in windowed mode
-        /// WITHOUT setting `isHidden = true` — because AppKit's `NSWindow.performClose(_:)` (and Cmd+W)
-        /// refuses to close a window whose `standardWindowButton(.closeButton)` has `isHidden == true`.
-        func applySystemTrafficLightsHiddenIfNeeded(on window: NSWindow) {
+        /// hide AppKit's `NSTitlebarContainerView` (or `NSTitlebarView`) in windowed mode so it never
+        /// intercepts `mouseDown:` clicks over our top-bar buttons or traffic lights (`y = 0..28pt`).
+        /// Restored automatically when entering macOS fullscreen so the native fullscreen bar works.
+        func applySystemTrafficLightsHiddenIfNeeded(on window: NSWindow, isFullscreenOverride: Bool? = nil) {
             guard !isClosing, parent.hideSystemTrafficLights else { return }
-            let isFs = window.styleMask.contains(.fullScreen)
+            let isFs = isFullscreenOverride ?? window.styleMask.contains(.fullScreen)
+            if let closeBtn = window.standardWindowButton(.closeButton),
+               let titlebarView = closeBtn.superview
+            {
+                let themeFrame = window.contentView?.superview
+                if let container = titlebarView.superview, container !== themeFrame {
+                    container.isHidden = !isFs
+                } else {
+                    titlebarView.isHidden = !isFs
+                }
+            }
             let buttons: [NSButton] = [
                 window.standardWindowButton(.closeButton),
                 window.standardWindowButton(.miniaturizeButton),
                 window.standardWindowButton(.zoomButton),
             ].compactMap { $0 }
             for btn in buttons {
-                btn.isHidden = false
+                btn.isHidden = !isFs
                 if isFs {
                     btn.alphaValue = 1.0
-                } else {
-                    btn.alphaValue = 0.0
-                    if btn.frame.origin.x > -100 {
-                        btn.setFrameOrigin(NSPoint(x: -200, y: btn.frame.origin.y))
-                    }
                 }
             }
         }
