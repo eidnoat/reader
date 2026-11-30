@@ -141,7 +141,7 @@ struct ReaderView: View {
                             .font(.body)
                             .foregroundColor(fgColor)
                         Button(L10n.string("reader_back_to_library")) {
-                            vm.flushProgress(onSaved: {}, onSynced: onLibraryRefreshNeeded)
+                            vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
                             onBack()
                         }
                         .buttonStyle(.borderedProminent)
@@ -455,59 +455,6 @@ struct ReaderView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                         .zIndex(15)
                     }
-
-                    VStack(spacing: 0) {
-                        MacReaderTopBarOverlay(
-                            book: book,
-                            currentSectionTitle: currentSectionTitle,
-                            currentTocIndex: currentTocIdx,
-                            vm: vm,
-                            isPdf: isPdf,
-                            isTtsActive: tts.state.active && tts.state.bookId == book.bookId,
-                            isDarkPalette: palette.isDark,
-                            isFullscreen: isMacFullscreen,
-                            isWindowKey: isMacWindowKey,
-                            topInset: macTopInset,
-                            fgColor: fgColor,
-                            showHeaderTitle: vm.settings.showHeader && isReaderChromeVisible,
-                            controlsVisible: isMacControlsVisible,
-                            showTocPopover: $showMacToc,
-                            showAnnotationsPopover: $showMacAnnotations,
-                            showSearchPopover: $showMacSearch,
-                            showTts: $showTts,
-                            onCloseWindow: {
-                                macWindowHolder.window?.performClose(nil)
-                            },
-                            onMiniaturizeWindow: {
-                                macWindowHolder.window?.miniaturize(nil)
-                            },
-                            onZoomWindow: {
-                                guard let win = macWindowHolder.window else { return }
-                                if NSEvent.modifierFlags.contains(.option) {
-                                    win.zoom(nil)
-                                } else {
-                                    win.toggleFullScreen(nil)
-                                }
-                            },
-                            onEditNote: { note in
-                                vm.onHighlightTap(note.noteId)
-                            },
-                            onCopyExported: { text in
-                                copyToPlatformClipboard(text)
-                            },
-                            onStartTtsFromCurrentPage: { ttsSettings in
-                                startTtsFromCurrentPage(activeBook: book, ttsSettings: ttsSettings)
-                            },
-                            onLocateTtsReading: {
-                                locateTtsReadingPosition()
-                            },
-                            onUserNavigate: {
-                                pauseAutoFollowIfTtsActive()
-                            }
-                        )
-                        Spacer(minLength: 0)
-                    }
-                    .zIndex(20)
                     #endif
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -604,6 +551,65 @@ struct ReaderView: View {
                         .zIndex(25)
                     }
                 }
+
+                #if os(macOS)
+                // Always render the macOS top-bar overlay (including traffic lights) even while loading
+                // or showing an error so the window can always be closed, minimized, or zoomed.
+                let macActiveBook = vm.book ?? initialBook
+                let macHeaderReady = !vm.isLoading && vm.errorMessage == nil && (isPdf || webController.hasPaintedActiveSlot)
+                VStack(spacing: 0) {
+                    MacReaderTopBarOverlay(
+                        book: macActiveBook,
+                        currentSectionTitle: currentSectionTitle,
+                        currentTocIndex: currentTocIdx,
+                        vm: vm,
+                        isPdf: isPdf,
+                        isTtsActive: tts.state.active && tts.state.bookId == macActiveBook.bookId,
+                        isDarkPalette: palette.isDark,
+                        isFullscreen: isMacFullscreen,
+                        isWindowKey: isMacWindowKey,
+                        topInset: macTopInset,
+                        fgColor: fgColor,
+                        showHeaderTitle: vm.settings.showHeader && macHeaderReady,
+                        controlsVisible: vm.isLoading || vm.errorMessage != nil || isMacControlsVisible,
+                        showTocPopover: $showMacToc,
+                        showAnnotationsPopover: $showMacAnnotations,
+                        showSearchPopover: $showMacSearch,
+                        showTts: $showTts,
+                        onCloseWindow: {
+                            macWindowHolder.requestClose()
+                        },
+                        onMiniaturizeWindow: {
+                            macWindowHolder.window?.miniaturize(nil)
+                        },
+                        onZoomWindow: {
+                            guard let win = macWindowHolder.window else { return }
+                            if NSEvent.modifierFlags.contains(.option) {
+                                win.zoom(nil)
+                            } else {
+                                win.toggleFullScreen(nil)
+                            }
+                        },
+                        onEditNote: { note in
+                            vm.onHighlightTap(note.noteId)
+                        },
+                        onCopyExported: { text in
+                            copyToPlatformClipboard(text)
+                        },
+                        onStartTtsFromCurrentPage: { ttsSettings in
+                            startTtsFromCurrentPage(activeBook: macActiveBook, ttsSettings: ttsSettings)
+                        },
+                        onLocateTtsReading: {
+                            locateTtsReadingPosition()
+                        },
+                        onUserNavigate: {
+                            pauseAutoFollowIfTtsActive()
+                        }
+                    )
+                    Spacer(minLength: 0)
+                }
+                .zIndex(30)
+                #endif
             }
             #if os(macOS)
             .frame(width: macFullWidth, height: macFullHeight, alignment: .topLeading)
@@ -655,6 +661,9 @@ struct ReaderView: View {
                         isMacWindowKey = isKey
                     }
                 },
+                onWindowWillClose: {
+                    flushMacProgressOnCloseOnce()
+                },
                 shouldConfirmClose: {
                     let activeId = vm.book?.bookId ?? initialBook.bookId
                     return tts.state.active && tts.state.bookId == activeId
@@ -665,7 +674,7 @@ struct ReaderView: View {
                 closeCancelTitle: L10n.string("action_cancel"),
                 onConfirmedClose: {
                     tts.stop()
-                    vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
+                    flushMacProgressOnCloseOnce()
                 }
             )
         )
@@ -694,6 +703,7 @@ struct ReaderView: View {
             showMacToc = false
             showMacAnnotations = false
             showMacSearch = false
+            macWindowHolder.didFlushOnClose = false
             macInitialTopBarVisible = true
             macWindowHolder.initialTopBarWorkItem?.cancel()
             let hideWork = DispatchWorkItem { [weak holder = macWindowHolder] in
@@ -708,9 +718,9 @@ struct ReaderView: View {
         .onDisappear {
             #if os(macOS)
             macWindowHolder.teardownMonitors()
-            vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
+            flushMacProgressOnCloseOnce()
             #else
-            vm.flushProgress(onSaved: {}, onSynced: onLibraryRefreshNeeded)
+            vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
             UIApplication.shared.isIdleTimerDisabled = false
             #endif
         }
@@ -924,7 +934,7 @@ struct ReaderView: View {
         .alert(L10n.string("tts_exit_confirm_title"), isPresented: $showTtsExitConfirm) {
             Button(L10n.string("tts_exit_confirm_action"), role: .destructive) {
                 tts.stop()
-                vm.flushProgress(onSaved: {}, onSynced: onLibraryRefreshNeeded)
+                vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
                 onBack()
             }
             Button(L10n.string("action_cancel"), role: .cancel) {}
@@ -968,13 +978,21 @@ struct ReaderView: View {
         }
     }
 
+    #if os(macOS)
+    private func flushMacProgressOnCloseOnce() {
+        guard !macWindowHolder.didFlushOnClose else { return }
+        macWindowHolder.didFlushOnClose = true
+        vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
+    }
+    #endif
+
     private func requestExitReader() {
         let activeBookId = vm.book?.bookId ?? initialBook.bookId
         if tts.state.active && tts.state.bookId == activeBookId {
             showTtsExitConfirm = true
         } else {
             vm.showHud = false
-            vm.flushProgress(onSaved: {}, onSynced: onLibraryRefreshNeeded)
+            vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
             onBack()
         }
     }

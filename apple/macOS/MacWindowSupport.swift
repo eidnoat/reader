@@ -46,6 +46,14 @@ final class MacWindowHolder {
     weak var window: NSWindow?
     var keyMonitor: Any?
     var initialTopBarWorkItem: DispatchWorkItem?
+    var didFlushOnClose: Bool = false
+
+    func requestClose() {
+        guard let win = window else { return }
+        if win.delegate?.windowShouldClose?(win) ?? true {
+            win.close()
+        }
+    }
 
     func teardownMonitors() {
         let work = initialTopBarWorkItem
@@ -95,6 +103,7 @@ struct MacWindowBridge: NSViewRepresentable {
     var onTopHoverChanged: ((Bool) -> Void)? = nil
     var onFullscreenChanged: ((Bool) -> Void)? = nil
     var onKeyStateChanged: ((Bool) -> Void)? = nil
+    var onWindowWillClose: (() -> Void)? = nil
     var shouldConfirmClose: (() -> Bool)? = nil
     var closeConfirmTitle: String = ""
     var closeConfirmMessage: String = ""
@@ -253,6 +262,7 @@ struct MacWindowBridge: NSViewRepresentable {
                     if let window {
                         self.persistFrameIfReady(window)
                     }
+                    self.parent.onWindowWillClose?()
                     self.markClosingAndTeardown()
                 }
             )
@@ -374,8 +384,9 @@ struct MacWindowBridge: NSViewRepresentable {
         }
 
         /// When the reader window renders unified SwiftUI traffic lights inside `MacReaderTopBarOverlay`,
-        /// hide AppKit's standard window buttons in windowed mode (so both alignment and fade are 100%
-        /// frame-locked in one compositing group) while restoring them in macOS fullscreen.
+        /// hide AppKit's standard window buttons visually and move them offscreen in windowed mode
+        /// WITHOUT setting `isHidden = true` — because AppKit's `NSWindow.performClose(_:)` (and Cmd+W)
+        /// refuses to close a window whose `standardWindowButton(.closeButton)` has `isHidden == true`.
         func applySystemTrafficLightsHiddenIfNeeded(on window: NSWindow) {
             guard !isClosing, parent.hideSystemTrafficLights else { return }
             let isFs = window.styleMask.contains(.fullScreen)
@@ -385,9 +396,14 @@ struct MacWindowBridge: NSViewRepresentable {
                 window.standardWindowButton(.zoomButton),
             ].compactMap { $0 }
             for btn in buttons {
-                btn.isHidden = !isFs
+                btn.isHidden = false
                 if isFs {
                     btn.alphaValue = 1.0
+                } else {
+                    btn.alphaValue = 0.0
+                    if btn.frame.origin.x > -100 {
+                        btn.setFrameOrigin(NSPoint(x: -200, y: btn.frame.origin.y))
+                    }
                 }
             }
         }

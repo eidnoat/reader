@@ -79,7 +79,7 @@ final class LibraryViewModel: ObservableObject {
             let syncOn = await WebDavActions.isCloudSyncEnabled()
 
             if animated && !self.books.isEmpty {
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
                     self.books = fetchedBooks
                 }
             } else {
@@ -153,7 +153,7 @@ final class LibraryViewModel: ObservableObject {
     func onSortModeChanged(_ mode: String) {
         sortMode = mode
         persistShelfState()
-        refreshLibrary()
+        refreshLibrary(animated: true)
     }
 
     func pullToRefresh() async {

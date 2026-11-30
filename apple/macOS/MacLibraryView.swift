@@ -398,7 +398,7 @@ struct MacLibraryView: View {
                     )
                 }
             }
-            .animation(.spring(response: 0.34, dampingFraction: 0.88), value: vm.books.map(\.bookId))
+            .animation(.spring(response: 0.42, dampingFraction: 0.86), value: vm.books.map(\.bookId))
             .padding(.horizontal, 28)
             .padding(.top, 20)
             .padding(.bottom, 32)

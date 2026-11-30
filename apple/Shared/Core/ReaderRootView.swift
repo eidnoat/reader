@@ -25,6 +25,7 @@ struct ReaderRootView: View {
     @StateObject private var libraryVM = LibraryViewModel()
     @State private var navPath: [AppDestination] = []
     @State private var openedBook: IdentifiableOpenBook? = nil
+    @State private var isDismissingReader: Bool = false
     @Namespace private var bookZoomNamespace
     @Binding var showFileImporter: Bool
     var pendingOpenUrl: URL? = nil
@@ -64,6 +65,7 @@ struct ReaderRootView: View {
                 }
             }
             .fullScreenCover(item: $openedBook, onDismiss: {
+                isDismissingReader = false
                 let libVm = libraryVM
                 // Refresh & smoothly reorder strictly after the zoom-back-to-cover animation settles.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
@@ -112,10 +114,11 @@ struct ReaderRootView: View {
             initialBook: book,
             systemColorScheme: colorScheme,
             onBack: {
+                isDismissingReader = true
                 openedBook = nil
             },
             onLibraryRefreshNeeded: {
-                if openedBook == nil {
+                if openedBook == nil && !isDismissingReader {
                     libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
                 }
             }
