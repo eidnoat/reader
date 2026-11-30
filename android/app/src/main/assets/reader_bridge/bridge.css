@@ -5,6 +5,7 @@
   --reader-font-family: "LXGWWenKai", "Noto Serif CJK SC", Georgia, serif;
   --reader-font-size: 20px;
   --reader-font-weight: 400;
+  --reader-text-stroke: 0px transparent;
   --reader-line-height: 31px;
   --reader-para-spacing: 0.6em;
   --reader-indent: 2em;
@@ -144,6 +145,8 @@ body.writing-vertical-rl #reader-clip {
   font-family: var(--reader-font-family);
   font-size: var(--reader-font-size);
   font-weight: var(--reader-font-weight);
+  font-synthesis: weight style;
+  -webkit-text-stroke: var(--reader-text-stroke);
   line-height: var(--reader-line-height);
   letter-spacing: var(--reader-letter-spacing);
   text-align: var(--reader-align);
@@ -347,6 +350,17 @@ body.override-font #reader-content *:not(pre):not(code):not(kbd) {
   font-family: var(--reader-font-family) !important;
 }
 
+body.override-font #reader-content,
+body.override-font #reader-content p,
+body.override-font #reader-content div,
+body.override-font #reader-content span,
+body.override-font #reader-content li,
+body.override-font #reader-content blockquote,
+body.override-font #reader-content dd {
+  font-weight: var(--reader-font-weight) !important;
+  -webkit-text-stroke: var(--reader-text-stroke) !important;
+}
+
 body.override-layout #reader-content,
 body.override-layout #reader-content p,
 body.override-layout #reader-content div,
@@ -354,6 +368,7 @@ body.override-layout #reader-content span,
 body.override-layout #reader-content li {
   font-size: var(--reader-font-size) !important;
   font-weight: var(--reader-font-weight) !important;
+  -webkit-text-stroke: var(--reader-text-stroke) !important;
   line-height: var(--reader-line-height) !important;
   letter-spacing: var(--reader-letter-spacing) !important;
   text-align: var(--reader-align) !important;
@@ -365,10 +380,18 @@ body.override-layout #reader-content a.reader-footnote-ref * {
   line-height: inherit !important;
 }
 
+body.override-font #reader-content h1 *,
+body.override-font #reader-content h2 *,
+body.override-font #reader-content h3 *,
+body.override-font #reader-content b *,
+body.override-font #reader-content strong *,
 body.override-layout #reader-content h1 *,
 body.override-layout #reader-content h2 *,
-body.override-layout #reader-content h3 * {
+body.override-layout #reader-content h3 *,
+body.override-layout #reader-content b *,
+body.override-layout #reader-content strong * {
   font-size: inherit !important;
+  font-weight: inherit !important;
   line-height: inherit !important;
 }
 

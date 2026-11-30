@@ -369,6 +369,14 @@ final class LibraryViewModel: ObservableObject {
         if AppleTtsPlayer.shared.state.bookId == book.bookId {
             AppleTtsPlayer.shared.stop()
         }
+        #if os(macOS)
+        MacOpenBookCache.shared.remove(book.bookId)
+        NotificationCenter.default.post(
+            name: .readerBookDeleted,
+            object: nil,
+            userInfo: ["bookId": book.bookId]
+        )
+        #endif
         Task {
             do {
                 try await ReaderEngineHolder.shared.engine().deleteBook(

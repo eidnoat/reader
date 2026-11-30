@@ -647,7 +647,7 @@
       const css =
         "@font-face { font-family: 'LXGWWenKai'; src: url('" +
         url +
-        "') format('truetype'); font-weight: 100 900; font-style: normal; font-display: swap; }";
+        "') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }";
       if (styleEl.textContent !== css) {
         styleEl.textContent = css;
       }
@@ -1351,15 +1351,26 @@
       ? "'" + cfg.customFontFamily + "', "
       : "";
     const fallbackFamily = cfg.fontFamily === "lxgw-wenkai"
-      ? "'LXGWWenKai', 'Noto Serif CJK SC', Georgia, serif"
+      ? "'LXGWWenKai', 'Songti SC', 'Noto Serif CJK SC', Georgia, serif"
       : cfg.fontFamily === "sans-serif"
-        ? "system-ui, 'Noto Sans CJK SC', sans-serif"
+        ? "-apple-system, 'PingFang SC', 'Noto Sans CJK SC', system-ui, sans-serif"
         : cfg.fontFamily === "monospace"
-          ? "ui-monospace, 'SF Mono', 'Noto Sans Mono CJK SC', monospace"
-          : "Georgia, 'Noto Serif CJK SC', serif";
+          ? "ui-monospace, 'SF Mono', 'PingFang SC', 'Noto Sans Mono CJK SC', monospace"
+          : "Georgia, 'Songti SC', 'Noto Serif CJK SC', serif";
     root.setProperty("--reader-font-family", primaryFamily + fallbackFamily);
 
-    root.setProperty("--reader-font-weight", String(cfg.fontWeight || 400));
+    const weightNum = Number(cfg.fontWeight) || 400;
+    const isSingleWeightFont = !!cfg.customFontId || cfg.fontFamily === "lxgw-wenkai";
+    root.setProperty("--reader-font-weight", String(weightNum));
+    let strokeVal = "0px transparent";
+    if (isSingleWeightFont) {
+      if (weightNum >= 700) {
+        strokeVal = "0.024em currentColor";
+      } else if (weightNum >= 500 && weightNum < 600) {
+        strokeVal = "0.018em currentColor";
+      }
+    }
+    root.setProperty("--reader-text-stroke", strokeVal);
     root.setProperty("--reader-para-spacing", (cfg.paragraphSpacingEm ?? 0.6) + "em");
     root.setProperty("--reader-indent", (cfg.textIndentEm ?? 2) + "em");
     root.setProperty("--reader-letter-spacing", (cfg.letterSpacingPx ?? 0.2) + "px");

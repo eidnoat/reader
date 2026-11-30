@@ -28,14 +28,18 @@ struct ReaderView: View {
     @State private var didNotifyContentReady = false
     @State private var showDelayedSpinner = false
     #if os(macOS)
+    @State private var macWindowHolder = MacWindowHolder()
     @State private var keyMonitor: Any? = nil
     @State private var hoverLeftEdge = false
     @State private var hoverRightEdge = false
+    @State private var hoverTopBar = false
+    @State private var isMacFullscreen = false
+    @State private var macInitialTopBarVisible = true
     @State private var showMacSidebar = false
     @State private var macSidebarTab: MacReaderSidebarTab = .toc
 
     private var isMacTopBarVisible: Bool {
-        vm.showHud || showMacSidebar || vm.showSettings || showTts
+        isMacFullscreen || vm.showHud || hoverTopBar || macInitialTopBarVisible || showMacSidebar || vm.showSettings || showTts
     }
 
     private var isMacBottomBarVisible: Bool {
@@ -112,18 +116,23 @@ struct ReaderView: View {
 
         GeometryReader { geo in
             let wide = geo.size.width >= 760
-            #if os(iOS)
+            #if os(macOS)
+            let macTopInset = geo.safeAreaInsets.top
+            let macFullWidth = max(1, geo.size.width)
+            let macFullHeight = max(1, geo.size.height + macTopInset)
+            #else
             let dockSettings = ReaderEngineHolder.isTabletLike && wide
             #endif
             let pdfTwoPage = isPdf && ReaderEngineHolder.isTabletLike && wide && vm.settings.readingFlow != "scrolled"
 
-            ZStack {
+            ZStack(alignment: .topLeading) {
                 bgColor.ignoresSafeArea()
 
                 if vm.isLoading {
                     if showDelayedSpinner {
                         ProgressView()
                             .tint(fgColor)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 } else if let err = vm.errorMessage {
                     VStack(spacing: 12) {
@@ -137,6 +146,7 @@ struct ReaderView: View {
                         .buttonStyle(.borderedProminent)
                     }
                     .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let book = vm.book {
                     let isReaderChromeVisible = isPdf || webController.hasPaintedActiveSlot
                     #if os(macOS)
@@ -147,31 +157,8 @@ struct ReaderView: View {
                     let hideFooterForMacChrome = false
                     #endif
 
-                    HStack(spacing: 0) {
-                        #if os(macOS)
-                        if showMacSidebar {
-                            MacReaderSidebar(
-                                vm: vm,
-                                currentTocIndex: currentTocIdx,
-                                isPdf: isPdf,
-                                isDarkPalette: palette.isDark,
-                                selectedTab: $macSidebarTab,
-                                onEditNote: { note in
-                                    vm.onHighlightTap(note.noteId)
-                                },
-                                onCopyExported: { text in
-                                    copyToPlatformClipboard(text)
-                                }
-                            )
-                            .padding(.top, 52)
-                            .transition(.move(edge: .leading))
-                            Divider()
-                                .padding(.top, 52)
-                        }
-                        #endif
-
-                        ZStack {
-                            VStack(spacing: 0) {
+                    ZStack {
+                        VStack(spacing: 0) {
                                 if vm.settings.showHeader {
                                     HStack(spacing: 12) {
                                         Text(book.title)
@@ -470,7 +457,7 @@ struct ReaderView: View {
                     }
 
                     #if os(macOS)
-                    if !vm.showSettings && !showTts && !vm.hasTextSelection && vm.footnotePopup == nil {
+                    if !showMacSidebar && !vm.showSettings && !showTts && !vm.hasTextSelection && vm.footnotePopup == nil {
                         MacEdgePageButtons(
                             fgColor: fgColor,
                             bgColor: barBgColor,
@@ -507,37 +494,57 @@ struct ReaderView: View {
                             .padding(.bottom, 20)
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .zIndex(15)
                     }
                     #endif
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .animation(.easeInOut(duration: 0.18), value: hideHeaderForMacChrome)
                     .animation(.easeInOut(duration: 0.18), value: hideFooterForMacChrome)
 
                     #if os(macOS)
-                    VStack(spacing: 0) {
-                        MacReaderTopBar(
-                            book: book,
-                            currentSectionTitle: currentSectionTitle,
-                            vm: vm,
-                            isPdf: isPdf,
-                            isTtsActive: tts.state.active && tts.state.bookId == book.bookId,
-                            isDarkPalette: palette.isDark,
-                            showSidebar: $showMacSidebar,
-                            sidebarTab: $macSidebarTab,
-                            showTts: $showTts,
-                            onBack: requestExitReader,
-                            onStartTtsFromCurrentPage: { ttsSettings in
-                                startTtsFromCurrentPage(activeBook: book, ttsSettings: ttsSettings)
-                            }
-                        )
-                        Spacer()
+                    // Translucent top bar backdrop ONLY over the reading canvas (sidebar sits above with seamless Finder material)
+                    if !isMacFullscreen && macTopInset > 0 {
+                        VStack(spacing: 0) {
+                            Rectangle()
+                                .fill(.regularMaterial)
+                                .frame(height: macTopInset)
+                            Divider()
+                            Spacer()
+                        }
+                        .frame(width: macFullWidth, height: macFullHeight)
+                        .opacity(isMacTopBarVisible ? 1 : 0)
+                        .animation(.easeInOut(duration: 0.18), value: isMacTopBarVisible)
+                        .allowsHitTesting(false)
+                        .zIndex(12)
                     }
-                    .offset(y: isMacTopBarVisible ? 0 : -54)
-                    .opacity(isMacTopBarVisible ? 1 : 0)
-                    .allowsHitTesting(isMacTopBarVisible)
-                    .animation(.easeInOut(duration: 0.18), value: isMacTopBarVisible)
+
+                    // Full-height Finder-style Reader sidebar sliding smoothly on GPU (zero WKWebView reflow)
+                    MacReaderSidebar(
+                        vm: vm,
+                        currentTocIndex: currentTocIdx,
+                        isPdf: isPdf,
+                        isDarkPalette: palette.isDark,
+                        topInset: isMacFullscreen ? 0 : macTopInset,
+                        selectedTab: $macSidebarTab,
+                        onEditNote: { note in
+                            vm.onHighlightTap(note.noteId)
+                        },
+                        onCopyExported: { text in
+                            copyToPlatformClipboard(text)
+                        }
+                    )
+                    .frame(width: 280, height: macFullHeight)
+                    .shadow(
+                        color: Color.black.opacity(showMacSidebar ? (palette.isDark ? 0.34 : 0.14) : 0),
+                        radius: 14,
+                        x: 4,
+                        y: 0
+                    )
+                    .offset(x: showMacSidebar ? 0 : -284)
+                    .opacity(showMacSidebar ? 1 : 0)
+                    .allowsHitTesting(showMacSidebar)
+                    .animation(.timingCurve(0.25, 0.85, 0.25, 1.0, duration: 0.24), value: showMacSidebar)
                     .zIndex(20)
                     #else
                     // HUD Overlay (iOS / iPadOS)
@@ -611,6 +618,10 @@ struct ReaderView: View {
                     #endif
                 }
             }
+            #if os(macOS)
+            .frame(width: macFullWidth, height: macFullHeight, alignment: .topLeading)
+            .offset(y: -macTopInset)
+            #endif
             .readerToast(
                 message: $vm.snackbarMessage,
                 duration: 2.4,
@@ -633,12 +644,47 @@ struct ReaderView: View {
         }
         .ignoresSafeArea(.keyboard)
         #if os(macOS)
-        .ignoresSafeArea(.container, edges: .top)
-        #endif
-        #if os(iOS)
+        .background(
+            MacWindowBridge(
+                frameAutosaveKey: MacWindowFrameKey.reader,
+                defaultSize: CGSize(width: 1040, height: 760),
+                minSize: CGSize(width: 680, height: 520),
+                cascadeMultipleWindows: true,
+                trafficLightsVisible: isMacTopBarVisible,
+                windowHolder: macWindowHolder,
+                onTopHoverChanged: { hovering in
+                    if hoverTopBar != hovering {
+                        hoverTopBar = hovering
+                    }
+                },
+                onFullscreenChanged: { fs in
+                    if isMacFullscreen != fs {
+                        isMacFullscreen = fs
+                    }
+                }
+            )
+        )
+        .modifier(
+            MacReaderToolbarModifier(
+                book: vm.book ?? initialBook,
+                currentSectionTitle: currentSectionTitle,
+                vm: vm,
+                isPdf: isPdf,
+                isTtsActive: tts.state.active && tts.state.bookId == (vm.book?.bookId ?? initialBook.bookId),
+                isVisible: isMacTopBarVisible,
+                showSidebar: $showMacSidebar,
+                sidebarTab: $macSidebarTab,
+                showTts: $showTts,
+                onStartTtsFromCurrentPage: { ttsSettings in
+                    startTtsFromCurrentPage(activeBook: vm.book ?? initialBook, ttsSettings: ttsSettings)
+                }
+            )
+        )
+        .preferredColorScheme(palette.isDark ? .dark : .light)
+        #else
         .background(ReaderModalDismissGuard())
-        #endif
         .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
+        #endif
         .onAppear {
             let liveTts = tts.state
             let activeSec = (liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil
@@ -655,7 +701,12 @@ struct ReaderView: View {
             #elseif os(macOS)
             hoverLeftEdge = false
             hoverRightEdge = false
+            hoverTopBar = false
             showMacSidebar = false
+            macInitialTopBarVisible = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                macInitialTopBarVisible = false
+            }
             installKeyMonitorIfNeeded()
             #endif
         }
@@ -974,8 +1025,14 @@ struct ReaderView: View {
         }
         if vm.showHud {
             vm.showHud = false
+            #if os(macOS)
+            macInitialTopBarVisible = false
+            #endif
             return
         }
+        #if os(macOS)
+        macInitialTopBarVisible = false
+        #endif
         let step = pdfTwoPage ? 2 : 1
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
@@ -1014,6 +1071,7 @@ struct ReaderView: View {
     private func handleNextKey(pdfStep: Int = 1) {
         #if os(macOS)
         if vm.showHud { vm.showHud = false }
+        if macInitialTopBarVisible { macInitialTopBarVisible = false }
         #endif
         pauseAutoFollowIfTtsActive()
         let pdfMode = (vm.book?.format ?? initialBook.format).caseInsensitiveCompare("PDF") == .orderedSame
@@ -1023,6 +1081,7 @@ struct ReaderView: View {
     private func handlePrevKey(pdfStep: Int = 1) {
         #if os(macOS)
         if vm.showHud { vm.showHud = false }
+        if macInitialTopBarVisible { macInitialTopBarVisible = false }
         #endif
         pauseAutoFollowIfTtsActive()
         let pdfMode = (vm.book?.format ?? initialBook.format).caseInsensitiveCompare("PDF") == .orderedSame
@@ -1038,9 +1097,13 @@ struct ReaderView: View {
         let sidebarBinding = $showMacSidebar
         let sidebarTabBinding = $macSidebarTab
         let showTtsBinding = $showTts
-        let exitAction = requestExitReader
+        let initialTopBarBinding = $macInitialTopBarVisible
+        let windowHolder = macWindowHolder
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let hostWin = windowHolder.window, event.window === hostWin else {
+                return event
+            }
             if model.pendingNoteEdit != nil || model.fullscreenImageUrl != nil
                 || model.pdfExtractedText != nil || model.exportedMarkdown != nil
             {
@@ -1065,10 +1128,6 @@ struct ReaderView: View {
                     sidebarBinding.wrappedValue.toggle()
                     return nil
                 }
-                if chars == "[" {
-                    exitAction()
-                    return nil
-                }
                 return event
             }
 
@@ -1088,6 +1147,7 @@ struct ReaderView: View {
             let pdfStep = model.isPdfTwoPageSpread ? 2 : 1
             let turnNext = {
                 if model.showHud { model.showHud = false }
+                if initialTopBarBinding.wrappedValue { initialTopBarBinding.wrappedValue = false }
                 if let activeId = model.book?.bookId,
                    AppleTtsPlayer.shared.state.active,
                    AppleTtsPlayer.shared.state.bookId == activeId,
@@ -1099,6 +1159,7 @@ struct ReaderView: View {
             }
             let turnPrev = {
                 if model.showHud { model.showHud = false }
+                if initialTopBarBinding.wrappedValue { initialTopBarBinding.wrappedValue = false }
                 if let activeId = model.book?.bookId,
                    AppleTtsPlayer.shared.state.active,
                    AppleTtsPlayer.shared.state.bookId == activeId,

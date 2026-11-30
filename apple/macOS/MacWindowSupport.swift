@@ -1,0 +1,413 @@
+import AppKit
+import SwiftUI
+
+enum MacSceneID {
+    static let library = "library"
+    static let reader = "reader"
+}
+
+enum MacWindowFrameKey {
+    static let library = "mac_window_frame_library"
+    static let reader = "mac_window_frame_reader"
+}
+
+extension Notification.Name {
+    static let readerBookDeleted = Notification.Name("com.eidnoat.reader.bookDeleted")
+}
+
+final class MacOpenBookCache {
+    static let shared = MacOpenBookCache()
+    private let lock = NSLock()
+    private var books: [String: BookSummaryDto] = [:]
+
+    private init() {}
+
+    func store(_ book: BookSummaryDto) {
+        lock.lock()
+        books[book.bookId] = book
+        lock.unlock()
+    }
+
+    func book(for bookId: String) -> BookSummaryDto? {
+        lock.lock()
+        defer { lock.unlock() }
+        return books[bookId]
+    }
+
+    func remove(_ bookId: String) {
+        lock.lock()
+        books.removeValue(forKey: bookId)
+        lock.unlock()
+    }
+}
+
+final class MacWindowHolder {
+    weak var window: NSWindow?
+}
+
+struct MacSidebarVisualEffect: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+struct MacWindowBridge: NSViewRepresentable {
+    let frameAutosaveKey: String
+    let defaultSize: CGSize
+    let minSize: CGSize
+    var cascadeMultipleWindows: Bool = false
+    var trafficLightsVisible: Bool = true
+    var windowHolder: MacWindowHolder? = nil
+    var onTopHoverChanged: ((Bool) -> Void)? = nil
+    var onFullscreenChanged: ((Bool) -> Void)? = nil
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> BridgeView {
+        let view = BridgeView()
+        view.trackMouseExit = onTopHoverChanged != nil
+        view.onWindowChange = { [weak coord = context.coordinator] win in
+            coord?.attach(to: win)
+        }
+        view.onMouseExitWindow = { [weak coord = context.coordinator] in
+            coord?.clearTopHover()
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: BridgeView, context: Context) {
+        context.coordinator.parent = self
+        nsView.trackMouseExit = onTopHoverChanged != nil
+        if let win = nsView.window {
+            context.coordinator.attach(to: win)
+            context.coordinator.applyToolbarStyling(to: win)
+            context.coordinator.updateTrafficLights(on: win, visible: trafficLightsVisible, animated: true)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: BridgeView, coordinator: Coordinator) {
+        coordinator.teardown()
+    }
+
+    final class BridgeView: NSView {
+        var onWindowChange: ((NSWindow?) -> Void)?
+        var onMouseExitWindow: (() -> Void)?
+        var trackMouseExit: Bool = false
+        private var exitTrackingArea: NSTrackingArea?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChange?(window)
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let existing = exitTrackingArea {
+                removeTrackingArea(existing)
+                exitTrackingArea = nil
+            }
+            guard trackMouseExit else { return }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            exitTrackingArea = area
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            super.mouseExited(with: event)
+            onMouseExitWindow?()
+        }
+    }
+
+    final class Coordinator {
+        var parent: MacWindowBridge
+        private weak var attachedWindow: NSWindow?
+        private var observers: [NSObjectProtocol] = []
+        private var mouseMonitor: Any?
+        private var didRestoreFrame = false
+        private var isTrackingUserChanges = false
+        private var lastTrafficLightsVisible: Bool?
+        private var lastTopHover = false
+
+        init(parent: MacWindowBridge) {
+            self.parent = parent
+        }
+
+        deinit {
+            teardown()
+        }
+
+        func attach(to window: NSWindow?) {
+            guard let window else { return }
+            parent.windowHolder?.window = window
+
+            if attachedWindow === window {
+                applyToolbarStyling(to: window)
+                return
+            }
+
+            teardown()
+            attachedWindow = window
+            didRestoreFrame = false
+            isTrackingUserChanges = false
+            lastTrafficLightsVisible = nil
+            lastTopHover = false
+
+            applyToolbarStyling(to: window)
+            window.minSize = parent.minSize
+
+            let restoredFrame = restoreInitialFrame(on: window)
+            didRestoreFrame = true
+
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, self.attachedWindow === window else { return }
+                self.applyToolbarStyling(to: window)
+                if let restoredFrame, !window.styleMask.contains(.fullScreen) {
+                    let cur = window.frame
+                    if abs(cur.width - restoredFrame.width) > 2 || abs(cur.height - restoredFrame.height) > 2 {
+                        window.setFrame(restoredFrame, display: true)
+                    }
+                }
+                self.isTrackingUserChanges = true
+                self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible, animated: false)
+                self.parent.onFullscreenChanged?(window.styleMask.contains(.fullScreen))
+            }
+
+            let nc = NotificationCenter.default
+            observers.append(
+                nc.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                    guard let self, let window else { return }
+                    self.persistFrameIfReady(window)
+                }
+            )
+            observers.append(
+                nc.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                    guard let self, let window else { return }
+                    self.persistFrameIfReady(window)
+                }
+            )
+            observers.append(
+                nc.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                    guard let self, let window else { return }
+                    self.persistFrameIfReady(window)
+                }
+            )
+            observers.append(
+                nc.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self, weak window] _ in
+                    guard let self, let window else { return }
+                    self.persistFrameIfReady(window)
+                }
+            )
+            observers.append(
+                nc.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                    guard let self, let window else { return }
+                    self.parent.onFullscreenChanged?(true)
+                    self.updateTrafficLights(on: window, visible: true, animated: false)
+                }
+            )
+            observers.append(
+                nc.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                    guard let self, let window else { return }
+                    self.parent.onFullscreenChanged?(true)
+                    self.updateTrafficLights(on: window, visible: true, animated: false)
+                }
+            )
+            observers.append(
+                nc.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                    guard let self, let window else { return }
+                    self.applyToolbarStyling(to: window)
+                    self.parent.onFullscreenChanged?(false)
+                    self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible, animated: false)
+                }
+            )
+            observers.append(
+                nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                    guard let self else { return }
+                    if self.lastTopHover {
+                        self.lastTopHover = false
+                        self.parent.onTopHoverChanged?(false)
+                    }
+                }
+            )
+
+            if parent.onTopHoverChanged != nil {
+                mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseExited]) { [weak self, weak window] event in
+                    guard let self, let window, event.window === window else { return event }
+                    if window.styleMask.contains(.fullScreen) {
+                        if self.lastTopHover {
+                            self.lastTopHover = false
+                            self.parent.onTopHoverChanged?(false)
+                        }
+                        return event
+                    }
+                    let loc = event.locationInWindow
+                    let w = window.frame.width
+                    let h = window.frame.height
+                    let distFromTop = h - loc.y
+                    let threshold: CGFloat = self.lastTopHover ? 60 : 40
+                    let inBand = event.type != .mouseExited
+                        && loc.x >= 0 && loc.x <= w
+                        && distFromTop >= 0 && distFromTop <= threshold
+                    if inBand != self.lastTopHover {
+                        self.lastTopHover = inBand
+                        self.parent.onTopHoverChanged?(inBand)
+                    }
+                    return event
+                }
+            }
+        }
+
+        func clearTopHover() {
+            if lastTopHover {
+                lastTopHover = false
+                parent.onTopHoverChanged?(false)
+            }
+        }
+
+        func applyToolbarStyling(to window: NSWindow) {
+            if !window.styleMask.contains(.fullSizeContentView) {
+                window.styleMask.insert(.fullSizeContentView)
+            }
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.toolbar?.showsBaselineSeparator = false
+        }
+
+        func updateTrafficLights(on window: NSWindow, visible: Bool, animated: Bool) {
+            let effectiveVisible = window.styleMask.contains(.fullScreen) ? true : visible
+            if lastTrafficLightsVisible == effectiveVisible {
+                return
+            }
+            lastTrafficLightsVisible = effectiveVisible
+            let alpha: CGFloat = effectiveVisible ? 1.0 : 0.0
+            let buttons: [NSButton] = [
+                window.standardWindowButton(.closeButton),
+                window.standardWindowButton(.miniaturizeButton),
+                window.standardWindowButton(.zoomButton),
+            ].compactMap { $0 }
+
+            if animated {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.18
+                    for btn in buttons {
+                        btn.animator().alphaValue = alpha
+                    }
+                }
+            } else {
+                for btn in buttons {
+                    btn.alphaValue = alpha
+                }
+            }
+        }
+
+        private func restoreInitialFrame(on window: NSWindow) -> NSRect? {
+            guard !didRestoreFrame, !window.styleMask.contains(.fullScreen) else { return nil }
+            let key = parent.frameAutosaveKey
+            let savedRaw = UserDefaults.standard.string(forKey: key)
+            let targetScreen = bestScreen(for: savedRaw.map { NSRectFromString($0) }, fallback: window.screen ?? NSScreen.main)
+            let visibleBounds = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+            var target: NSRect
+            if let savedRaw {
+                let parsed = NSRectFromString(savedRaw)
+                if parsed.width >= parent.minSize.width && parsed.height >= parent.minSize.height {
+                    target = clampedRect(parsed, into: visibleBounds, minSize: parent.minSize)
+                } else {
+                    target = centeredRect(size: parent.defaultSize, in: visibleBounds, minSize: parent.minSize)
+                }
+            } else {
+                target = centeredRect(size: parent.defaultSize, in: visibleBounds, minSize: parent.minSize)
+            }
+
+            if parent.cascadeMultipleWindows {
+                target = cascadedIfOverlapping(target, excluding: window, in: visibleBounds)
+            }
+
+            window.setFrame(target, display: true)
+            return target
+        }
+
+        private func persistFrameIfReady(_ window: NSWindow) {
+            guard isTrackingUserChanges, !window.styleMask.contains(.fullScreen) else { return }
+            let frame = window.frame
+            guard frame.width >= parent.minSize.width && frame.height >= parent.minSize.height else { return }
+            UserDefaults.standard.set(NSStringFromRect(frame), forKey: parent.frameAutosaveKey)
+        }
+
+        private func bestScreen(for rect: NSRect?, fallback: NSScreen?) -> NSScreen? {
+            guard let rect, rect.width > 0, rect.height > 0 else { return fallback }
+            var best: NSScreen?
+            var bestArea: CGFloat = 0
+            for screen in NSScreen.screens {
+                let inter = screen.visibleFrame.intersection(rect)
+                let area = inter.isNull ? 0 : inter.width * inter.height
+                if area > bestArea {
+                    bestArea = area
+                    best = screen
+                }
+            }
+            return best ?? fallback
+        }
+
+        private func clampedRect(_ rect: NSRect, into bounds: NSRect, minSize: CGSize) -> NSRect {
+            let w = min(max(rect.width, minSize.width), max(minSize.width, bounds.width))
+            let h = min(max(rect.height, minSize.height), max(minSize.height, bounds.height))
+            let x = min(max(rect.origin.x, bounds.minX), max(bounds.minX, bounds.maxX - w))
+            let y = min(max(rect.origin.y, bounds.minY), max(bounds.minY, bounds.maxY - h))
+            return NSRect(x: x, y: y, width: w, height: h)
+        }
+
+        private func centeredRect(size: CGSize, in bounds: NSRect, minSize: CGSize) -> NSRect {
+            let w = min(max(size.width, minSize.width), max(minSize.width, bounds.width))
+            let h = min(max(size.height, minSize.height), max(minSize.height, bounds.height))
+            let x = bounds.minX + (bounds.width - w) / 2
+            let y = bounds.minY + (bounds.height - h) / 2
+            return NSRect(x: x.rounded(), y: y.rounded(), width: w.rounded(), height: h.rounded())
+        }
+
+        private func cascadedIfOverlapping(_ rect: NSRect, excluding current: NSWindow, in bounds: NSRect) -> NSRect {
+            var candidate = rect
+            let otherOrigins = NSApp.windows
+                .filter { $0 !== current && $0.isVisible && !$0.isMiniaturized }
+                .map { $0.frame.origin }
+            for _ in 0..<8 {
+                let collides = otherOrigins.contains { o in
+                    abs(o.x - candidate.origin.x) < 16 && abs(o.y - candidate.origin.y) < 16
+                }
+                if !collides { break }
+                candidate.origin.x += 26
+                candidate.origin.y -= 26
+                if candidate.maxX > bounds.maxX || candidate.minY < bounds.minY {
+                    candidate.origin.x = bounds.minX + 36
+                    candidate.origin.y = bounds.maxY - candidate.height - 36
+                }
+            }
+            return clampedRect(candidate, into: bounds, minSize: parent.minSize)
+        }
+
+        func teardown() {
+            let nc = NotificationCenter.default
+            for obs in observers {
+                nc.removeObserver(obs)
+            }
+            observers.removeAll()
+            if let monitor = mouseMonitor {
+                NSEvent.removeMonitor(monitor)
+                mouseMonitor = nil
+            }
+            attachedWindow = nil
+        }
+    }
+}

@@ -28,8 +28,6 @@ struct MacLibraryView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openSettings) private var openSettings
     @ObservedObject var vm: LibraryViewModel
-    var isReaderOpen: Bool
-    var activeReaderTitle: String
     var onOpenBook: (BookSummaryDto) -> Void
     @Binding var showFileImporter: Bool
 
@@ -50,10 +48,6 @@ struct MacLibraryView: View {
         }
     }
 
-    private var isRefreshingActivity: Bool {
-        vm.isImporting || vm.isSyncing
-    }
-
     /// Computes a fixed column count from the settled target width so sidebar toggling
     /// performs ONE single smooth layout pass rather than 30 intermediate column-count jumps.
     private func gridColumns(for availableWidth: CGFloat) -> [GridItem] {
@@ -66,29 +60,48 @@ struct MacLibraryView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let totalWidth = max(1, geo.size.width)
+        GeometryReader { outerGeo in
+            let topInset = outerGeo.safeAreaInsets.top
+            let totalWidth = max(1, outerGeo.size.width)
+            let fullHeight = max(1, outerGeo.size.height + topInset)
             let targetContentWidth = max(320, totalWidth - (showSidebar ? macSidebarWidth : 0))
 
             ZStack(alignment: .leading) {
                 // Main bookshelf detail canvas anchored to the trailing edge;
-                // width snaps once to target while cards glide smoothly into place without intermediate jitter.
-                detailCanvas(availableWidth: targetContentWidth)
-                    .frame(width: targetContentWidth, height: geo.size.height)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                // top bar strip matches windowBackgroundColor with a Finder-style hairline ONLY on the right pane.
+                VStack(spacing: 0) {
+                    if topInset > 0 {
+                        Color(nsColor: .windowBackgroundColor)
+                            .frame(height: topInset)
+                        Divider()
+                    }
+                    detailCanvas(availableWidth: targetContentWidth)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(width: targetContentWidth, height: fullHeight)
+                .frame(maxWidth: .infinity, alignment: .trailing)
 
-                // Native macOS translucent sidebar sliding smoothly on GPU
-                sidebarPanel
-                    .frame(width: macSidebarWidth)
-                    .frame(maxHeight: .infinity)
+                // Full-height Finder-style translucent sidebar extending seamlessly behind the traffic lights (no horizontal divider)
+                sidebarPanel(topInset: topInset)
+                    .frame(width: macSidebarWidth, height: fullHeight)
                     .offset(x: showSidebar ? 0 : -macSidebarWidth)
                     .opacity(showSidebar ? 1 : 0)
                     .allowsHitTesting(showSidebar)
                     .zIndex(5)
             }
+            .frame(width: totalWidth, height: fullHeight, alignment: .topLeading)
+            .offset(y: -topInset)
             .animation(.timingCurve(0.25, 0.85, 0.25, 1.0, duration: 0.24), value: showSidebar)
         }
+        .background(
+            MacWindowBridge(
+                frameAutosaveKey: MacWindowFrameKey.library,
+                defaultSize: CGSize(width: 1120, height: 740),
+                minSize: CGSize(width: 880, height: 600)
+            )
+        )
         .navigationTitle("")
+        .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button {
@@ -166,9 +179,7 @@ struct MacLibraryView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .readerTriggerSync)) { _ in
-            if !isReaderOpen {
-                vm.syncWebDav()
-            }
+            vm.syncWebDav()
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
@@ -219,7 +230,7 @@ struct MacLibraryView: View {
         }
     }
 
-    private var sidebarPanel: some View {
+    private func sidebarPanel(topInset: CGFloat) -> some View {
         HStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
@@ -227,7 +238,7 @@ struct MacLibraryView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 12)
-                        .padding(.top, 12)
+                        .padding(.top, 8)
                         .padding(.bottom, 6)
 
                     MacSidebarRowButton(
@@ -253,8 +264,9 @@ struct MacLibraryView: View {
                 .padding(.horizontal, 10)
                 .padding(.bottom, 16)
             }
+            .padding(.top, topInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(MacSidebarVisualEffect().ignoresSafeArea())
+            .background(MacSidebarVisualEffect())
 
             Divider()
         }
@@ -313,18 +325,6 @@ struct MacLibraryView: View {
             } else {
                 gridBooksView(availableWidth: availableWidth)
             }
-
-            // Sleek pull-to-refresh style floating circular indicator (zero layout jump)
-            VStack {
-                if isRefreshingActivity {
-                    MacFloatingRefreshIndicator()
-                        .padding(.top, 12)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-                Spacer()
-            }
-            .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isRefreshingActivity)
-            .allowsHitTesting(false)
 
             // Smooth GPU-composited trailing Book Details panel (zero LazyVGrid reflow stutter)
             if let splitBook = vm.previewBook {
@@ -533,18 +533,6 @@ struct MacLibraryView: View {
     }
 }
 
-private struct MacSidebarVisualEffect: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .sidebar
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
-}
-
 private struct MacSidebarRowButton: View {
     let title: String
     let icon: String
@@ -622,24 +610,6 @@ private struct MacSyncToolbarIcon: View {
     }
 }
 
-private struct MacFloatingRefreshIndicator: View {
-    var body: some View {
-        ProgressView()
-            .progressViewStyle(.circular)
-            .controlSize(.small)
-            .frame(width: 32, height: 32)
-            .background(
-                Circle()
-                    .fill(.regularMaterial)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-                    )
-                    .shadow(color: Color.black.opacity(0.18), radius: 8, y: 3)
-            )
-    }
-}
-
 private struct MacIdentifiableBook: Identifiable {
     let book: BookSummaryDto
     var id: String { book.bookId }
@@ -661,14 +631,6 @@ private struct MacBookGridCard: View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .bottomTrailing) {
                 BookCoverView(book: book)
-                    .background(
-                        GeometryReader { geo in
-                            Color.clear.preference(
-                                key: BookCoverFramesKey.self,
-                                value: [book.bookId: geo.frame(in: .global)]
-                            )
-                        }
-                    )
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(
