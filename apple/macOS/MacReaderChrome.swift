@@ -10,6 +10,7 @@ struct MacReaderTopBarOverlay: View {
     let isTtsActive: Bool
     let isDarkPalette: Bool
     let isFullscreen: Bool
+    let isWindowKey: Bool
     let topInset: CGFloat
     let fgColor: Color
     let showHeaderTitle: Bool
@@ -18,6 +19,9 @@ struct MacReaderTopBarOverlay: View {
     @Binding var showAnnotationsPopover: Bool
     @Binding var showSearchPopover: Bool
     @Binding var showTts: Bool
+    var onCloseWindow: () -> Void
+    var onMiniaturizeWindow: () -> Void
+    var onZoomWindow: () -> Void
     var onEditNote: (BookNoteDto) -> Void
     var onCopyExported: (String) -> Void
     var onStartTtsFromCurrentPage: (TtsUserSettings) -> Void
@@ -61,10 +65,22 @@ struct MacReaderTopBarOverlay: View {
             .animation(.easeInOut(duration: 0.16), value: controlsVisible)
             .animation(.easeInOut(duration: 0.14), value: showHeaderTitle)
 
-            // Single unified compositingGroup for ALL leading + trailing controls so every
-            // button renders into one texture and fades at the exact same opacity on every frame.
+            // Single unified compositingGroup for traffic lights + ALL leading/trailing controls so every
+            // control aligns horizontally to the exact pixel and fades as one single texture on every frame.
             HStack(spacing: 0) {
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
+                    if !isFullscreen {
+                        MacTrafficLightButtons(
+                            isWindowKey: isWindowKey,
+                            isDarkPalette: isDarkPalette,
+                            controlsVisible: controlsVisible,
+                            onClose: onCloseWindow,
+                            onMiniaturize: onMiniaturizeWindow,
+                            onZoom: onZoomWindow
+                        )
+                        .padding(.trailing, 10)
+                    }
+
                     MacReaderTopBarButton(
                         systemName: "list.bullet",
                         tint: showTocPopover ? Color.accentColor : fgColor,
@@ -113,11 +129,11 @@ struct MacReaderTopBarOverlay: View {
                         )
                     }
                 }
-                .padding(.leading, isFullscreen ? 14 : 80)
+                .padding(.leading, 14)
 
                 Spacer(minLength: 16)
 
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     MacReaderTopBarButton(
                         systemName: isTtsActive ? "waveform" : "speaker.wave.2",
                         tint: (isTtsActive || showTts) ? Color.accentColor : fgColor,
@@ -230,15 +246,112 @@ struct MacReaderTopBarOverlay: View {
                 }
                 .padding(.trailing, 14)
             }
-            .frame(height: 28)
+            .frame(height: 30)
             .padding(.top, 7)
             .compositingGroup()
             .opacity(controlsVisible ? 1 : 0)
             .allowsHitTesting(controlsVisible)
             .animation(.easeInOut(duration: 0.16), value: controlsVisible)
         }
-        .frame(height: max(46, topInset), alignment: .top)
+        .frame(height: max(48, topInset), alignment: .top)
         .frame(maxWidth: .infinity, alignment: .top)
+    }
+}
+
+private struct MacTrafficLightButtons: View {
+    let isWindowKey: Bool
+    let isDarkPalette: Bool
+    let controlsVisible: Bool
+    var onClose: () -> Void
+    var onMiniaturize: () -> Void
+    var onZoom: () -> Void
+
+    @State private var isHoveringGroup = false
+
+    private var showActiveColors: Bool {
+        isWindowKey || isHoveringGroup
+    }
+
+    private var inactiveFill: Color {
+        Color.primary.opacity(isDarkPalette ? 0.22 : 0.16)
+    }
+
+    private var inactiveStroke: Color {
+        Color.primary.opacity(isDarkPalette ? 0.12 : 0.10)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            MacTrafficLightDot(
+                fill: showActiveColors ? Color(hex: "#FF5F57") : inactiveFill,
+                stroke: showActiveColors ? Color(hex: "#E0443E") : inactiveStroke,
+                glyphColor: Color(hex: "#4D0000").opacity(0.75),
+                symbolName: "xmark",
+                showGlyph: isHoveringGroup,
+                action: onClose
+            )
+            MacTrafficLightDot(
+                fill: showActiveColors ? Color(hex: "#FEBC2E") : inactiveFill,
+                stroke: showActiveColors ? Color(hex: "#D89E24") : inactiveStroke,
+                glyphColor: Color(hex: "#6B4200").opacity(0.75),
+                symbolName: "minus",
+                showGlyph: isHoveringGroup,
+                action: onMiniaturize
+            )
+            MacTrafficLightDot(
+                fill: showActiveColors ? Color(hex: "#28C840") : inactiveFill,
+                stroke: showActiveColors ? Color(hex: "#1AAB29") : inactiveStroke,
+                glyphColor: Color(hex: "#004D00").opacity(0.75),
+                symbolName: "arrow.up.left.and.arrow.down.right",
+                showGlyph: isHoveringGroup,
+                action: onZoom
+            )
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onHover { isHoveringGroup = $0 }
+        .onChange(of: controlsVisible) { _, visible in
+            if !visible {
+                isHoveringGroup = false
+            }
+        }
+    }
+}
+
+private struct MacTrafficLightDot: View {
+    let fill: Color
+    let stroke: Color
+    let glyphColor: Color
+    let symbolName: String
+    let showGlyph: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(fill)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(stroke, lineWidth: 0.5)
+                    )
+                if showGlyph {
+                    Image(systemName: symbolName)
+                        .font(.system(size: symbolName == "arrow.up.left.and.arrow.down.right" ? 6.5 : 7.0, weight: .bold))
+                        .foregroundStyle(glyphColor)
+                }
+            }
+            .frame(width: 12, height: 12)
+            .contentShape(Circle().inset(by: -2))
+        }
+        .buttonStyle(MacTrafficLightPressStyle())
+    }
+}
+
+private struct MacTrafficLightPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .brightness(configuration.isPressed ? -0.14 : 0.0)
     }
 }
 
@@ -254,18 +367,18 @@ private struct MacReaderTopBarButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(tint)
-                .frame(width: 28, height: 26)
+                .frame(width: 32, height: 30)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(
                             isActive
                                 ? tint.opacity(0.14)
                                 : (isHovering ? Color.primary.opacity(0.08) : Color.clear)
                         )
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }

@@ -33,6 +33,7 @@ struct ReaderView: View {
     @State private var hoverRightEdge = false
     @State private var hoverTopBar = false
     @State private var isMacFullscreen = false
+    @State private var isMacWindowKey = true
     @State private var macInitialTopBarVisible = true
     @State private var showMacToc = false
     @State private var showMacAnnotations = false
@@ -153,10 +154,10 @@ struct ReaderView: View {
                     ZStack {
                         VStack(spacing: 0) {
                             #if os(macOS)
-                            // Reserve the 46pt transparent top strip for MacReaderTopBarOverlay
+                            // Reserve the 48pt transparent top strip for MacReaderTopBarOverlay
                             // (2-line centered title/chapter + hover-revealed unified controls).
                             Color.clear
-                                .frame(height: max(46, macTopInset))
+                                .frame(height: max(48, macTopInset))
                             #else
                             if vm.settings.showHeader {
                                 HStack(spacing: 12) {
@@ -465,6 +466,7 @@ struct ReaderView: View {
                             isTtsActive: tts.state.active && tts.state.bookId == book.bookId,
                             isDarkPalette: palette.isDark,
                             isFullscreen: isMacFullscreen,
+                            isWindowKey: isMacWindowKey,
                             topInset: macTopInset,
                             fgColor: fgColor,
                             showHeaderTitle: vm.settings.showHeader && isReaderChromeVisible,
@@ -473,6 +475,20 @@ struct ReaderView: View {
                             showAnnotationsPopover: $showMacAnnotations,
                             showSearchPopover: $showMacSearch,
                             showTts: $showTts,
+                            onCloseWindow: {
+                                macWindowHolder.window?.performClose(nil)
+                            },
+                            onMiniaturizeWindow: {
+                                macWindowHolder.window?.miniaturize(nil)
+                            },
+                            onZoomWindow: {
+                                guard let win = macWindowHolder.window else { return }
+                                if NSEvent.modifierFlags.contains(.option) {
+                                    win.zoom(nil)
+                                } else {
+                                    win.toggleFullScreen(nil)
+                                }
+                            },
                             onEditNote: { note in
                                 vm.onHighlightTap(note.noteId)
                             },
@@ -622,6 +638,7 @@ struct ReaderView: View {
                 minSize: CGSize(width: 680, height: 520),
                 cascadeMultipleWindows: true,
                 trafficLightsVisible: isMacControlsVisible,
+                hideSystemTrafficLights: true,
                 windowHolder: macWindowHolder,
                 onTopHoverChanged: { hovering in
                     if hoverTopBar != hovering {
@@ -631,6 +648,11 @@ struct ReaderView: View {
                 onFullscreenChanged: { fs in
                     if isMacFullscreen != fs {
                         isMacFullscreen = fs
+                    }
+                },
+                onKeyStateChanged: { isKey in
+                    if isMacWindowKey != isKey {
+                        isMacWindowKey = isKey
                     }
                 },
                 shouldConfirmClose: {
