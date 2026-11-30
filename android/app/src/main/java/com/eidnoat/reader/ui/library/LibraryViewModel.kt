@@ -9,6 +9,7 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.eidnoat.reader.R
+import com.eidnoat.reader.core.AppLocaleManager
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.tts.TtsPlayer
 import com.eidnoat.reader.ui.webdav.WebDavActions
@@ -67,7 +68,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
     private fun str(@StringRes id: Int, vararg args: Any): String =
-        getApplication<Application>().getString(id, *args)
+        AppLocaleManager.localizedContext(getApplication()).getString(id, *args)
 
     @Volatile
     private var lastAppliedShelfUpdatedAt = 0L
@@ -164,7 +165,6 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 val saved = ReaderCoreHolder.engine().saveShelfState(s.groupFilter, s.sortMode, true)
                 lastAppliedShelfUpdatedAt = saved.updatedAt
             }
-            WebDavActions.triggerBackgroundSync(getApplication())
         }
     }
 

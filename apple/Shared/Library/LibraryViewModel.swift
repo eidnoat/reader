@@ -128,7 +128,6 @@ final class LibraryViewModel: ObservableObject {
             ) {
                 self.lastAppliedShelfUpdatedAt = saved.updatedAt
             }
-            WebDavActions.triggerBackgroundSync()
         }
     }
 

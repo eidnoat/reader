@@ -180,7 +180,7 @@ func resolveReaderPalette(_ settings: ViewSettingsState, isSystemDark: Bool) -> 
     }
 
     if settings.themePreset == "custom", let activeId = settings.activeCustomThemeId {
-        if let custom = settings.customThemes.first(where: { $0.id == activeId }), (!forceDark || custom.isDark) {
+        if let custom = settings.customThemes.first(where: { $0.id == activeId }), custom.isDark == forceDark {
             return ResolvedPalette(
                 id: custom.id,
                 name: custom.name,
@@ -196,7 +196,7 @@ func resolveReaderPalette(_ settings: ViewSettingsState, isSystemDark: Bool) -> 
     if forceDark && !chosen.isDark {
         return BUILTIN_THEME_PRESETS.first { $0.id == "darkgray" } ?? BUILTIN_THEME_PRESETS[4]
     }
-    if !forceDark && settings.colorMode == "light" && chosen.isDark {
+    if !forceDark && chosen.isDark {
         return BUILTIN_THEME_PRESETS[1]
     }
     return chosen

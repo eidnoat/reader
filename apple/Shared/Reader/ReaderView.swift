@@ -645,6 +645,7 @@ struct ReaderView: View {
                 cascadeMultipleWindows: true,
                 trafficLightsVisible: isMacControlsVisible,
                 hideSystemTrafficLights: true,
+                windowAppearanceOverride: effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light),
                 windowHolder: macWindowHolder,
                 onTopHoverChanged: { hovering in
                     if hoverTopBar != hovering {
@@ -678,7 +679,7 @@ struct ReaderView: View {
                 }
             )
         )
-        .preferredColorScheme(palette.isDark ? .dark : .light)
+        .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
         #else
         .background(ReaderModalDismissGuard())
         .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
@@ -1066,15 +1067,11 @@ struct ReaderView: View {
             showMacSearch = false
             return
         }
-        #endif
         if vm.showHud {
             vm.showHud = false
-            #if os(macOS)
             macInitialTopBarVisible = false
-            #endif
             return
         }
-        #if os(macOS)
         macInitialTopBarVisible = false
         let step = pdfTwoPage ? 2 : 1
         switch vm.settings.tapZoneMode {
@@ -1102,11 +1099,16 @@ struct ReaderView: View {
         }
         #else
         let step = pdfTwoPage ? 2 : 1
+        let toggleHud = {
+            if !vm.showHud {
+                vm.expireUndoIfNeeded()
+            }
+            vm.showHud.toggle()
+        }
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
             if normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65 {
-                vm.expireUndoIfNeeded()
-                vm.showHud = true
+                toggleHud()
             } else {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
@@ -1119,8 +1121,7 @@ struct ReaderView: View {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
             } else {
-                vm.expireUndoIfNeeded()
-                vm.showHud = true
+                toggleHud()
             }
         default:
             if normX < 0.33 {
@@ -1130,8 +1131,7 @@ struct ReaderView: View {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             } else {
-                vm.expireUndoIfNeeded()
-                vm.showHud = true
+                toggleHud()
             }
         }
         #endif
@@ -1468,10 +1468,7 @@ private struct ReaderHudOverlayView: View {
                 .ignoresSafeArea(edges: .top)
             )
 
-            Color.black.opacity(0.001)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture { vm.showHud = false }
+            Spacer(minLength: 0)
 
             // Floating undo pill above dock
             if let snap = vm.undoSnapshot {

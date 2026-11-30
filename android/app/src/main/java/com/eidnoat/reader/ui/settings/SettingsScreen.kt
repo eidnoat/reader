@@ -28,6 +28,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -147,7 +148,7 @@ fun SettingsScreen(
             }
         }
 
-        var selectedLang by remember { mutableStateOf(AppLocaleManager.getLanguage(ctx)) }
+        val selectedLang by AppLocaleManager.languageFlow.collectAsState()
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -165,7 +166,6 @@ fun SettingsScreen(
                             selected = selectedLang == lang,
                             onClick = {
                                 if (selectedLang != lang) {
-                                    selectedLang = lang
                                     AppLocaleManager.setLanguage(ctx, lang)
                                 }
                             },

@@ -771,20 +771,8 @@ pub fn sync_all(
         }
     }
 
-    if cfg.sync_shelf {
-        let local_shelf = storage.get_shelf_state()?;
-        let remote_updated = index.shelf.as_ref().map(|s| s.updated_at).unwrap_or(0);
-        if local_shelf.updated_at > remote_updated {
-            index.shelf = Some(local_shelf);
-            index_dirty = true;
-            out.result.metadata_updated += 1;
-        } else if let Some(ref remote_shelf) = index.shelf {
-            if remote_shelf.updated_at > local_shelf.updated_at {
-                storage.save_shelf_state(remote_shelf)?;
-                out.result.metadata_updated += 1;
-            }
-        }
-    }
+    // Active bookshelf view selection (selected group / sort mode / layout) is kept device-local
+    // rather than synced across devices.
 
     if index_dirty {
         client.put(&index_path, serde_json::to_vec_pretty(&index)?)?;

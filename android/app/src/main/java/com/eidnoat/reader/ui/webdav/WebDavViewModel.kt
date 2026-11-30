@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.eidnoat.reader.R
+import com.eidnoat.reader.core.AppLocaleManager
 import com.eidnoat.reader.core.ReaderCoreHolder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,7 +41,7 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
     private var toastSeq = 0L
 
     private fun str(@StringRes id: Int, vararg args: Any): String =
-        getApplication<Application>().getString(id, *args)
+        AppLocaleManager.localizedContext(getApplication()).getString(id, *args)
 
     init {
         viewModelScope.launch {

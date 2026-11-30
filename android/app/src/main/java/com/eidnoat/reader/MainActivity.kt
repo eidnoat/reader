@@ -12,9 +12,14 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.eidnoat.reader.core.AppLocaleManager
 import com.eidnoat.reader.ui.ReaderRoot
@@ -31,16 +36,30 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        AppLocaleManager.init(this)
         enableEdgeToEdge()
         enableHighRefreshRate()
         incomingUri = extractViewUri(intent)
         setContent {
-            ReaderTheme {
-                ReaderRoot(
-                    incomingUri = incomingUri,
-                    onIncomingUriConsumed = { incomingUri = null },
-                    onRegisterVolumeKeyHandler = { volumeKeyHandler = it },
-                )
+            val currentLanguage by AppLocaleManager.languageFlow.collectAsState()
+            val baseConfig = LocalConfiguration.current
+            val localizedContext = remember(currentLanguage, baseConfig) {
+                AppLocaleManager.wrapActivityContext(this@MainActivity, baseConfig, currentLanguage)
+            }
+            val localizedConfig = remember(localizedContext) {
+                Configuration(localizedContext.resources.configuration)
+            }
+            CompositionLocalProvider(
+                LocalContext provides localizedContext,
+                LocalConfiguration provides localizedConfig,
+            ) {
+                ReaderTheme {
+                    ReaderRoot(
+                        incomingUri = incomingUri,
+                        onIncomingUriConsumed = { incomingUri = null },
+                        onRegisterVolumeKeyHandler = { volumeKeyHandler = it },
+                    )
+                }
             }
         }
     }
@@ -57,6 +76,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        AppLocaleManager.syncFromSystem(this)
         enableHighRefreshRate()
     }
 

@@ -553,7 +553,7 @@ fn note(
 }
 
 #[test]
-fn syncs_bookshelf_group_and_shelf_state() {
+fn syncs_bookshelf_group_without_syncing_shelf_selection() {
     use reader_model::ShelfState;
     let url = start_server();
     let dir_a = tmp("shelf_a");
@@ -574,6 +574,13 @@ fn syncs_bookshelf_group_and_shelf_state() {
         updated_at: 500,
     })
     .unwrap();
+    b.save_shelf_state(&ShelfState {
+        selected_group: Some("历史".into()),
+        sort_mode: Some("updated_desc".into()),
+        is_grid_view: Some(true),
+        updated_at: 100,
+    })
+    .unwrap();
 
     let ca = cfg(&url, "A", ConflictPolicy::Silent);
     let cb = cfg(&url, "B", ConflictPolicy::Silent);
@@ -587,10 +594,11 @@ fn syncs_bookshelf_group_and_shelf_state() {
             .as_deref(),
         Some("小说")
     );
+    // Device B's local bookshelf selection must not be overwritten by device A.
     let shelf_b = b.get_shelf_state().unwrap();
-    assert_eq!(shelf_b.selected_group.as_deref(), Some("小说"));
-    assert_eq!(shelf_b.sort_mode.as_deref(), Some("title_asc"));
-    assert_eq!(shelf_b.is_grid_view, Some(false));
+    assert_eq!(shelf_b.selected_group.as_deref(), Some("历史"));
+    assert_eq!(shelf_b.sort_mode.as_deref(), Some("updated_desc"));
+    assert_eq!(shelf_b.is_grid_view, Some(true));
 
     // B changes the group later; A receives it.
     b.update_book_metadata(

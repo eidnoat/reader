@@ -45,6 +45,11 @@ final class ViewSettingsStateTests: XCTestCase {
         XCTAssertEqual(resolveReaderPalette(settings, isSystemDark: false).id, "sepia")
         XCTAssertEqual(resolveReaderPalette(settings, isSystemDark: true).id, "darkgray")
 
+        // Dark preset with colorMode == "system" must still switch back to light when system is light.
+        settings.themePreset = "darkgray"
+        XCTAssertFalse(resolveReaderPalette(settings, isSystemDark: false).isDark)
+        XCTAssertTrue(resolveReaderPalette(settings, isSystemDark: true).isDark)
+
         settings.colorMode = "oled"
         XCTAssertEqual(resolveReaderPalette(settings, isSystemDark: false).id, "oledblack")
         XCTAssertTrue(resolveReaderPalette(settings, isSystemDark: false).isDark)

@@ -51,13 +51,14 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.automirrored.outlined.TextSnippet
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Tune
@@ -396,15 +397,16 @@ fun ReaderScreen(
         onDispose { view.keepScreenOn = false }
     }
 
-    DisposableEffect(book.bookId, book.createdAt, isSystemDark) {
+    val latestIsSystemDark by rememberUpdatedState(isSystemDark)
+    DisposableEffect(book.bookId, book.createdAt) {
         val activity = context.findActivity()
         onDispose {
             viewModel.flushProgress()
             if (activity != null) {
                 val controller = WindowCompat.getInsetsController(activity.window, view)
                 controller.show(WindowInsetsCompat.Type.systemBars())
-                controller.isAppearanceLightStatusBars = !isSystemDark
-                controller.isAppearanceLightNavigationBars = !isSystemDark
+                controller.isAppearanceLightStatusBars = !latestIsSystemDark
+                controller.isAppearanceLightNavigationBars = !latestIsSystemDark
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
         }
@@ -909,10 +911,10 @@ fun ReaderScreen(
                         book = book,
                         state = state,
                         isPdf = isPdf,
+                        isTtsActive = ttsState.active && ttsState.bookId == book.bookId,
                         barBgColor = barBgColor,
                         barFgColor = fgColor,
                         onBack = requestExitReader,
-                        onDismissHud = viewModel::hideHud,
                         onToggleBookmark = viewModel::toggleBookmark,
                         onOpenSearch = { viewModel.setShowSearch(true) },
                         onOpenNotes = { viewModel.setShowNotes(true) },
@@ -1355,10 +1357,10 @@ private fun ReaderHudOverlay(
     book: BookSummaryDto,
     state: ReaderUiState,
     isPdf: Boolean,
+    isTtsActive: Boolean,
     barBgColor: Color,
     barFgColor: Color,
     onBack: () -> Unit,
-    onDismissHud: () -> Unit,
     onToggleBookmark: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenNotes: () -> Unit,
@@ -1419,7 +1421,20 @@ private fun ReaderHudOverlay(
                             Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.reader_hud_search))
                         }
                         IconButton(onClick = onOpenTts) {
-                            Icon(Icons.Outlined.RecordVoiceOver, contentDescription = stringResource(R.string.reader_hud_tts))
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(
+                                        color = if (isTtsActive) barFgColor.copy(alpha = 0.14f) else Color.Transparent,
+                                        shape = CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (isTtsActive) Icons.Outlined.GraphicEq else Icons.AutoMirrored.Outlined.VolumeUp,
+                                    contentDescription = stringResource(R.string.reader_hud_tts),
+                                )
+                            }
                         }
                         if (isPdf) {
                             IconButton(onClick = onExtractPdfText) {
@@ -1435,16 +1450,8 @@ private fun ReaderHudOverlay(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismissHud,
-                ),
-        )
+        // Leave the center area non-clickable so swipes and left/right tap paging still work while HUD is shown.
+        Spacer(modifier = Modifier.weight(1f))
 
         Surface(
             color = barBgColor,

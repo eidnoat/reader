@@ -8,6 +8,7 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.eidnoat.reader.R
+import com.eidnoat.reader.core.AppLocaleManager
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.tts.TtsPlayer
 import com.eidnoat.reader.ui.webdav.WebDavActions
@@ -118,7 +119,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun str(@StringRes id: Int, vararg args: Any): String =
-        getApplication<Application>().getString(id, *args)
+        AppLocaleManager.localizedContext(getApplication()).getString(id, *args)
 
     fun openBook(book: BookSummaryDto, isTablet: Boolean, activeTtsSection: Int? = null) {
         // Always start reading cleanly without lingering HUD bars or popups from the previous session.

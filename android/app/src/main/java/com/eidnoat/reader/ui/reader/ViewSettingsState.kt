@@ -227,7 +227,7 @@ fun resolveReaderPalette(settings: ViewSettingsState, isSystemDark: Boolean): Re
 
     if (settings.themePreset == "custom" && settings.activeCustomThemeId != null) {
         settings.customThemes.firstOrNull { it.id == settings.activeCustomThemeId }?.let { c ->
-            if (!forceDark || c.isDark) {
+            if (c.isDark == forceDark) {
                 return ResolvedPalette(c.id, c.name, c.backgroundHex, c.textHex, c.accentHex, c.isDark)
             }
         }
@@ -238,7 +238,7 @@ fun resolveReaderPalette(settings: ViewSettingsState, isSystemDark: Boolean): Re
 
     return when {
         forceDark && !chosen.isDark -> BUILTIN_THEME_PRESETS.first { it.id == "darkgray" }
-        !forceDark && settings.colorMode == "light" && chosen.isDark -> BUILTIN_THEME_PRESETS[1]
+        !forceDark && chosen.isDark -> BUILTIN_THEME_PRESETS[1]
         else -> chosen
     }
 }

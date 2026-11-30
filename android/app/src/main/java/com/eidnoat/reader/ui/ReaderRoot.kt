@@ -49,12 +49,15 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
+import com.eidnoat.reader.ui.adaptive.findActivity
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.adaptive.rememberDeviceLayoutClass
 import com.eidnoat.reader.ui.library.BookCoverHeroSurface
@@ -108,9 +111,19 @@ fun ReaderRoot(
     val isSystemDark = isSystemInDarkTheme()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val view = LocalView.current
     val heroEasing = remember { CubicBezierEasing(0.32f, 0.72f, 0f, 1f) }
     val surfaceBg = MaterialTheme.colorScheme.background
     var readerPaperBg by remember { mutableStateOf(surfaceBg) }
+
+    LaunchedEffect(isSystemDark, activeBook == null) {
+        if (activeBook == null) {
+            val activity = context.findActivity() ?: return@LaunchedEffect
+            val controller = WindowCompat.getInsetsController(activity.window, view)
+            controller.isAppearanceLightStatusBars = !isSystemDark
+            controller.isAppearanceLightNavigationBars = !isSystemDark
+        }
+    }
 
     LaunchedEffect(showSettings) {
         if (showSettings) {

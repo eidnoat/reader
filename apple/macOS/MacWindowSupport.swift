@@ -124,6 +124,7 @@ struct MacWindowBridge: NSViewRepresentable {
     var cascadeMultipleWindows: Bool = false
     var trafficLightsVisible: Bool = true
     var hideSystemTrafficLights: Bool = false
+    var windowAppearanceOverride: ColorScheme? = nil
     var windowHolder: MacWindowHolder? = nil
     var onTopHoverChanged: ((Bool) -> Void)? = nil
     var onFullscreenChanged: ((Bool) -> Void)? = nil
@@ -154,6 +155,7 @@ struct MacWindowBridge: NSViewRepresentable {
         guard !coord.isClosing else { return }
         if let win = nsView.window, win.isVisible {
             coord.attach(to: win)
+            coord.applyWindowAppearance(on: win, override: windowAppearanceOverride)
             coord.updateTrafficLights(on: win, visible: trafficLightsVisible, animated: true)
         }
     }
@@ -197,6 +199,21 @@ struct MacWindowBridge: NSViewRepresentable {
             isClosing = true
             parent.windowHolder?.teardownMonitors()
             teardown()
+        }
+
+        func applyWindowAppearance(on window: NSWindow, override: ColorScheme?) {
+            let targetName: NSAppearance.Name?
+            switch override {
+            case .some(.dark):
+                targetName = .darkAqua
+            case .some(.light):
+                targetName = .aqua
+            default:
+                targetName = nil
+            }
+            if window.appearance?.name != targetName {
+                window.appearance = targetName.flatMap { NSAppearance(named: $0) }
+            }
         }
 
         private func installCloseDelegateProxyIfNeeded(on window: NSWindow) {
@@ -246,6 +263,7 @@ struct MacWindowBridge: NSViewRepresentable {
             lastTopHover = false
 
             applyToolbarStyling(to: window)
+            applyWindowAppearance(on: window, override: parent.windowAppearanceOverride)
             applySystemTrafficLightsHiddenIfNeeded(on: window)
             window.minSize = parent.minSize
 
