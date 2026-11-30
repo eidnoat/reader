@@ -209,19 +209,35 @@
     callNative("onChapterBoundary", dir);
   }
 
+  function resetShellBox(el) {
+    if (!el || !el.style) return;
+    el.style.setProperty("margin", "0", "important");
+    el.style.setProperty("padding", "0", "important");
+    el.style.setProperty("border", "0", "important");
+    el.style.setProperty("box-sizing", "border-box", "important");
+    el.style.setProperty("min-width", "0", "important");
+    el.style.setProperty("min-height", "0", "important");
+    el.style.setProperty("max-height", "none", "important");
+    el.style.setProperty("float", "none", "important");
+  }
+
   function ensureStage() {
     if (!stageEl || !clipEl || !contentEl) {
       stageEl = document.createElement("div");
       stageEl.id = "reader-stage";
+      resetShellBox(stageEl);
 
       const texEl = document.createElement("div");
       texEl.className = "reader-paper-tex";
+      resetShellBox(texEl);
 
       clipEl = document.createElement("div");
       clipEl.id = "reader-clip";
+      resetShellBox(clipEl);
 
       contentEl = document.createElement("div");
       contentEl.id = "reader-content";
+      resetShellBox(contentEl);
 
       while (document.body.firstChild) {
         const node = document.body.firstChild;
@@ -239,6 +255,7 @@
       clipEl.appendChild(contentEl);
       spineEl = document.createElement("div");
       spineEl.id = "reader-spine";
+      resetShellBox(spineEl);
       clipEl.appendChild(spineEl);
       stageEl.appendChild(texEl);
       stageEl.appendChild(clipEl);
@@ -247,6 +264,7 @@
     if (!scrollHintEl) {
       scrollHintEl = document.createElement("div");
       scrollHintEl.id = "reader-scroll-hint";
+      scrollHintEl.style.setProperty("margin", "0", "important");
       document.body.appendChild(scrollHintEl);
     }
     classifyImages();
@@ -1169,7 +1187,7 @@
       const rightPx = Math.max(0, winW - exactClipW - leftPx);
 
       const rawClipH = Math.max(120, winH - mTop - mBottom);
-      const bottomGuard = Math.min(Math.max(10, Math.ceil(fontSizePx * 0.55)), Math.floor(rawClipH * 0.12));
+      const bottomGuard = Math.min(Math.max(8, Math.ceil(fontSizePx * 0.35)), Math.floor(rawClipH * 0.10));
       const exactClipH = Math.max(120, rawClipH - bottomGuard);
       const topPx = mTop;
 
@@ -1188,30 +1206,34 @@
 
       const useFullBleedClip = activeCols === 1 || gapPx >= Math.max(leftPx, rightPx);
       const topExtra = Math.min(2, topPx);
-      const bottomExtra = Math.max(0, Math.min(winH - topPx - exactClipH, bottomGuard + Math.min(8, mBottom)));
+      const bottomExtra = Math.max(
+        0,
+        Math.min(winH - topPx - exactClipH, Math.max(4, Math.ceil(fontSizePx * 0.25)))
+      );
       const clipBandTop = topPx - topExtra;
       const clipBandH = Math.min(winH - clipBandTop, exactClipH + topExtra + bottomExtra);
-      clipEl.style.position = "absolute";
-      clipEl.style.top = clipBandTop + "px";
-      clipEl.style.height = clipBandH + "px";
+      clipEl.style.setProperty("position", "absolute", "important");
+      clipEl.style.setProperty("top", clipBandTop + "px", "important");
+      clipEl.style.setProperty("height", clipBandH + "px", "important");
       if (useFullBleedClip) {
-        clipEl.style.left = "0px";
-        clipEl.style.width = winW + "px";
+        clipEl.style.setProperty("left", "0px", "important");
+        clipEl.style.setProperty("width", winW + "px", "important");
         contentLeftPx = leftPx;
       } else {
-        clipEl.style.left = leftPx + "px";
-        clipEl.style.width = exactClipW + "px";
+        clipEl.style.setProperty("left", leftPx + "px", "important");
+        clipEl.style.setProperty("width", exactClipW + "px", "important");
         contentLeftPx = 0;
       }
-      clipEl.style.right = "";
-      clipEl.style.bottom = "";
+      clipEl.style.removeProperty("right");
+      clipEl.style.removeProperty("bottom");
 
-      contentEl.style.left = contentLeftPx + "px";
-      contentEl.style.top = topExtra + "px";
-      contentEl.style.width = exactClipW + "px";
-      contentEl.style.height = exactClipH + "px";
-      contentEl.style.padding = "0";
-      contentEl.style.maxWidth = "none";
+      contentEl.style.setProperty("margin", "0", "important");
+      contentEl.style.setProperty("left", contentLeftPx + "px", "important");
+      contentEl.style.setProperty("top", topExtra + "px", "important");
+      contentEl.style.setProperty("width", exactClipW + "px", "important");
+      contentEl.style.setProperty("height", exactClipH + "px", "important");
+      contentEl.style.setProperty("padding", "0", "important");
+      contentEl.style.setProperty("max-width", "none", "important");
       const colCountVal = activeCols === 2 ? "2" : "auto";
       contentEl.style.columnCount = colCountVal;
       contentEl.style.webkitColumnCount = colCountVal;
@@ -1274,17 +1296,18 @@
       if (spineEl) {
         spineEl.style.display = "none";
       }
-      clipEl.style.position = "relative";
-      clipEl.style.top = "";
-      clipEl.style.bottom = "";
-      clipEl.style.left = "";
-      clipEl.style.right = "";
-      clipEl.style.width = "";
-      clipEl.style.height = "";
-      contentEl.style.left = "";
-      contentEl.style.top = "";
-      contentEl.style.width = "";
-      contentEl.style.height = "";
+      clipEl.style.setProperty("position", "relative", "important");
+      clipEl.style.removeProperty("top");
+      clipEl.style.removeProperty("bottom");
+      clipEl.style.removeProperty("left");
+      clipEl.style.removeProperty("right");
+      clipEl.style.removeProperty("width");
+      clipEl.style.removeProperty("height");
+      contentEl.style.setProperty("margin", "0 auto", "important");
+      contentEl.style.removeProperty("left");
+      contentEl.style.removeProperty("top");
+      contentEl.style.removeProperty("width");
+      contentEl.style.removeProperty("height");
       contentEl.style.columnCount = "auto";
       contentEl.style.webkitColumnCount = "auto";
       contentEl.style.columnWidth = "auto";
@@ -1292,8 +1315,8 @@
       contentEl.style.columnGap = "normal";
       contentEl.style.transform = "none";
       currentContentTx = 0;
-      contentEl.style.maxWidth = isVertical ? "none" : maxW + "px";
-      contentEl.style.padding = mTop + "px " + mRightBase + "px " + mBottom + "px " + mLeftBase + "px";
+      contentEl.style.setProperty("max-width", isVertical ? "none" : maxW + "px", "important");
+      contentEl.style.setProperty("padding", mTop + "px " + mRightBase + "px " + mBottom + "px " + mLeftBase + "px", "important");
       document.documentElement.style.setProperty("--reader-col-width", Math.max(200, winW - mLeftBase - mRightBase) + "px");
       document.documentElement.style.setProperty("--reader-col-height", Math.max(160, winH - mTop - mBottom) + "px");
       classifyImages();
