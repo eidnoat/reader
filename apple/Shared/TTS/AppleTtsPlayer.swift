@@ -1,6 +1,11 @@
 import AVFoundation
 import Foundation
 import MediaPlayer
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 struct TtsPlaybackState: Equatable {
     var active: Bool = false
@@ -41,6 +46,9 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var previewSeq: UInt64 = 0
     private var playbackTask: Task<Void, Never>?
     private var sleepTask: Task<Void, Never>?
+    private var artworkLoadTask: Task<Void, Never>?
+    private var currentArtwork: MPMediaItemArtwork?
+    private var currentArtworkBookId: String?
     private var userPaused = false
     private var chapterSleepOriginSection: Int?
     private var awaitingAudioEnd: CheckedContinuation<Bool, Never>?
@@ -107,6 +115,7 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             previewing: false,
             error: nil
         )
+        loadBookArtworkIfNeeded(bookId: bookId, bookTitle: bookTitle)
         updateNowPlaying()
 
         playbackTask = Task { [weak self] in
@@ -342,6 +351,8 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         playbackTask = nil
         sleepTask?.cancel()
         sleepTask = nil
+        artworkLoadTask?.cancel()
+        artworkLoadTask = nil
     }
 
     private func loadSectionSentences(bookId: String, section: Int) async throws -> [String] {
@@ -691,6 +702,166 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    private func loadBookArtworkIfNeeded(bookId: String, bookTitle: String) {
+        if currentArtworkBookId == bookId && currentArtwork != nil {
+            return
+        }
+        currentArtwork = nil
+        currentArtworkBookId = bookId
+        artworkLoadTask?.cancel()
+        artworkLoadTask = Task { [weak self] in
+            guard let self else { return }
+            let coverPath: String? = (try? await ReaderEngineHolder.shared.engine().getBook(bookId: bookId))?.coverPath
+            guard !Task.isCancelled else { return }
+            let artwork: MPMediaItemArtwork? = await Task.detached(priority: .userInitiated) {
+                Self.buildPlatformArtwork(coverPath: coverPath, bookTitle: bookTitle)
+            }.value
+            guard !Task.isCancelled else { return }
+            guard self.state.active, self.state.bookId == bookId else { return }
+            self.currentArtwork = artwork
+            self.currentArtworkBookId = bookId
+            self.updateNowPlaying()
+        }
+    }
+
+    private nonisolated static func buildPlatformArtwork(coverPath: String?, bookTitle: String) -> MPMediaItemArtwork? {
+        #if canImport(UIKit)
+        let image: UIImage
+        if let path = coverPath, !path.isEmpty, let loaded = UIImage(contentsOfFile: path) {
+            image = scaledUIImage(loaded, maxSide: 600)
+        } else {
+            image = renderFallbackCoverUIImage(title: bookTitle)
+        }
+        return MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        #elseif canImport(AppKit)
+        let image: NSImage
+        if let path = coverPath, !path.isEmpty, let loaded = NSImage(contentsOfFile: path) {
+            image = scaledNSImage(loaded, maxSide: 600)
+        } else {
+            image = renderFallbackCoverNSImage(title: bookTitle)
+        }
+        return MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        #else
+        return nil
+        #endif
+    }
+
+    #if canImport(UIKit)
+    private nonisolated static func scaledUIImage(_ source: UIImage, maxSide: CGFloat) -> UIImage {
+        let size = source.size
+        guard size.width > 0 && size.height > 0 else { return source }
+        let maxDim = max(size.width, size.height)
+        guard maxDim > maxSide else { return source }
+        let scale = maxSide / maxDim
+        let target = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+        let renderer = UIGraphicsImageRenderer(size: target)
+        return renderer.image { _ in
+            source.draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
+
+    private nonisolated static func renderFallbackCoverUIImage(title: String) -> UIImage {
+        let size = CGSize(width: 512, height: 512)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let colors = [
+                UIColor(red: 0.24, green: 0.27, blue: 0.34, alpha: 1.0).cgColor,
+                UIColor(red: 0.14, green: 0.16, blue: 0.22, alpha: 1.0).cgColor,
+            ] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            }
+            let displayTitle = title.isEmpty ? "Reader" : title
+            let style = NSMutableParagraphStyle()
+            style.alignment = .center
+            style.lineBreakMode = .byTruncatingTail
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 44, weight: .semibold),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.92),
+                .paragraphStyle: style,
+            ]
+            let insetRect = CGRect(x: 48, y: 156, width: size.width - 96, height: 220)
+            (displayTitle as NSString).draw(with: insetRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs, context: nil)
+        }
+    }
+    #elseif canImport(AppKit)
+    private nonisolated static func scaledNSImage(_ source: NSImage, maxSide: CGFloat) -> NSImage {
+        let size = source.size
+        guard size.width > 0 && size.height > 0 else { return source }
+        let maxDim = max(size.width, size.height)
+        guard maxDim > maxSide else { return source }
+        let scale = maxSide / maxDim
+        let width = max(1, Int((size.width * scale).rounded()))
+        let height = max(1, Int((size.height * scale).rounded()))
+        let target = NSSize(width: width, height: height)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ), let ctx = NSGraphicsContext(bitmapImageRep: rep) else {
+            return source
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        source.draw(in: NSRect(origin: .zero, size: target), from: .zero, operation: .copy, fraction: 1.0)
+        NSGraphicsContext.restoreGraphicsState()
+        let img = NSImage(size: target)
+        img.addRepresentation(rep)
+        return img
+    }
+
+    private nonisolated static func renderFallbackCoverNSImage(title: String) -> NSImage {
+        let width = 512
+        let height = 512
+        let size = NSSize(width: width, height: height)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ), let ctx = NSGraphicsContext(bitmapImageRep: rep) else {
+            return NSImage(size: size)
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        let rect = NSRect(origin: .zero, size: size)
+        let gradient = NSGradient(
+            starting: NSColor(calibratedRed: 0.24, green: 0.27, blue: 0.34, alpha: 1.0),
+            ending: NSColor(calibratedRed: 0.14, green: 0.16, blue: 0.22, alpha: 1.0)
+        )
+        gradient?.draw(in: rect, angle: -45)
+        let displayTitle = title.isEmpty ? "Reader" : title
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byTruncatingTail
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 44, weight: .semibold),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.92),
+            .paragraphStyle: style,
+        ]
+        let insetRect = NSRect(x: 48, y: 156, width: size.width - 96, height: 200)
+        (displayTitle as NSString).draw(with: insetRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+        let img = NSImage(size: size)
+        img.addRepresentation(rep)
+        return img
+    }
+    #endif
+
     private func updateNowPlaying() {
         guard state.active else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -699,8 +870,13 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: state.bookTitle.isEmpty ? "Reader" : state.bookTitle,
             MPMediaItemPropertyArtist: state.currentText.isEmpty ? L10n.string("tts_panel_title") : state.currentText,
+            MPMediaItemPropertyAlbumTitle: state.bookTitle.isEmpty ? "Reader" : state.bookTitle,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyPlaybackRate: state.playing ? currentSettings.rate : 0.0,
         ]
+        if let artwork = currentArtwork, currentArtworkBookId == state.bookId {
+            info[MPMediaItemPropertyArtwork] = artwork
+        }
         if let player = audioPlayer {
             info[MPMediaItemPropertyPlaybackDuration] = player.duration
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = player.currentTime

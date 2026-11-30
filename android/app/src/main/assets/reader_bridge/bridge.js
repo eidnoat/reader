@@ -1132,7 +1132,9 @@
       const leftPx = Math.max(0, Math.floor((winW - exactClipW) / 2));
       const rightPx = Math.max(0, winW - exactClipW - leftPx);
 
-      const exactClipH = Math.max(120, winH - mTop - mBottom);
+      const rawClipH = Math.max(120, winH - mTop - mBottom);
+      const bottomGuard = Math.min(Math.max(10, Math.ceil(fontSizePx * 0.55)), Math.floor(rawClipH * 0.12));
+      const exactClipH = Math.max(120, rawClipH - bottomGuard);
       const topPx = mTop;
 
       clipLeftPx = leftPx;
@@ -1150,8 +1152,9 @@
 
       const useFullBleedClip = activeCols === 1 || gapPx >= Math.max(leftPx, rightPx);
       const topExtra = Math.min(2, topPx);
+      const bottomExtra = Math.max(0, Math.min(winH - topPx - exactClipH, bottomGuard + Math.min(8, mBottom)));
       const clipBandTop = topPx - topExtra;
-      const clipBandH = Math.min(winH - clipBandTop, exactClipH + topExtra);
+      const clipBandH = Math.min(winH - clipBandTop, exactClipH + topExtra + bottomExtra);
       clipEl.style.position = "absolute";
       clipEl.style.top = clipBandTop + "px";
       clipEl.style.height = clipBandH + "px";

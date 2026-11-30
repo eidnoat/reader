@@ -38,69 +38,70 @@ struct MacReaderToolbarModifier: ViewModifier {
             .navigationTitle("")
             .toolbarBackground(.hidden, for: .windowToolbar)
             .toolbar {
-                // Leading buttons (right next to the 3 native traffic lights): Contents & Annotations
-                ToolbarItemGroup(placement: .navigation) {
-                    Button {
-                        let next = !showTocPopover
-                        closeOtherPopovers(keeping: "toc")
-                        showTocPopover = next
-                    } label: {
-                        Image(systemName: "list.bullet")
-                            .foregroundStyle(showTocPopover ? Color.accentColor : fgColor)
-                    }
-                    .help(L10n.string("reader_hud_toc"))
-                    .opacity(controlsVisible ? 1 : 0)
-                    .allowsHitTesting(controlsVisible)
-                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
-                    .popover(isPresented: $showTocPopover, arrowEdge: .bottom) {
-                        MacReaderTocPopover(
-                            vm: vm,
-                            currentTocIndex: currentTocIndex,
-                            isPdf: isPdf,
-                            isDarkPalette: isDarkPalette,
-                            onDismiss: { showTocPopover = false }
-                        )
-                    }
+                // Single unified leading cluster so all leading buttons animate in lockstep with the traffic lights
+                ToolbarItem(placement: .navigation) {
+                    HStack(spacing: 4) {
+                        MacReaderTopBarButton(
+                            systemName: "list.bullet",
+                            tint: showTocPopover ? Color.accentColor : fgColor,
+                            isActive: showTocPopover
+                        ) {
+                            let next = !showTocPopover
+                            closeOtherPopovers(keeping: "toc")
+                            showTocPopover = next
+                        }
+                        .help(L10n.string("reader_hud_toc"))
+                        .popover(isPresented: $showTocPopover, arrowEdge: .bottom) {
+                            MacReaderTocPopover(
+                                vm: vm,
+                                currentTocIndex: currentTocIndex,
+                                isPdf: isPdf,
+                                isDarkPalette: isDarkPalette,
+                                onDismiss: { showTocPopover = false }
+                            )
+                        }
 
-                    Button {
-                        let next = !showAnnotationsPopover
-                        closeOtherPopovers(keeping: "annotations")
-                        showAnnotationsPopover = next
-                    } label: {
-                        Image(systemName: "note.text")
-                            .foregroundStyle(showAnnotationsPopover ? Color.accentColor : fgColor)
+                        MacReaderTopBarButton(
+                            systemName: "note.text",
+                            tint: showAnnotationsPopover ? Color.accentColor : fgColor,
+                            isActive: showAnnotationsPopover
+                        ) {
+                            let next = !showAnnotationsPopover
+                            closeOtherPopovers(keeping: "annotations")
+                            showAnnotationsPopover = next
+                        }
+                        .help(L10n.string("reader_hud_annotations"))
+                        .popover(isPresented: $showAnnotationsPopover, arrowEdge: .bottom) {
+                            MacReaderAnnotationsPopover(
+                                vm: vm,
+                                isPdf: isPdf,
+                                isDarkPalette: isDarkPalette,
+                                onEditNote: { note in
+                                    showAnnotationsPopover = false
+                                    onEditNote(note)
+                                },
+                                onCopyExported: onCopyExported,
+                                onDismiss: { showAnnotationsPopover = false }
+                            )
+                        }
                     }
-                    .help(L10n.string("reader_hud_annotations"))
                     .opacity(controlsVisible ? 1 : 0)
                     .allowsHitTesting(controlsVisible)
-                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
-                    .popover(isPresented: $showAnnotationsPopover, arrowEdge: .bottom) {
-                        MacReaderAnnotationsPopover(
-                            vm: vm,
-                            isPdf: isPdf,
-                            isDarkPalette: isDarkPalette,
-                            onEditNote: { note in
-                                showAnnotationsPopover = false
-                                onEditNote(note)
-                            },
-                            onCopyExported: onCopyExported,
-                            onDismiss: { showAnnotationsPopover = false }
-                        )
-                    }
+                    .animation(.easeInOut(duration: 0.16), value: controlsVisible)
                 }
 
                 // Centered 2-line Book Title & Chapter Title directly on paper (always visible when header enabled)
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
                         Text(book.title)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(fgColor.opacity(controlsVisible ? 0.88 : 0.62))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(fgColor.opacity(controlsVisible ? 0.86 : 0.60))
                             .lineLimit(1)
 
                         if !currentSectionTitle.isEmpty {
                             Text(currentSectionTitle)
-                                .font(.system(size: 10.5, weight: .regular))
-                                .foregroundStyle(fgColor.opacity(controlsVisible ? 0.64 : 0.46))
+                                .font(.system(size: 9.5, weight: .regular))
+                                .foregroundStyle(fgColor.opacity(controlsVisible ? 0.62 : 0.44))
                                 .lineLimit(1)
                         }
                     }
@@ -108,123 +109,147 @@ struct MacReaderToolbarModifier: ViewModifier {
                     .frame(maxWidth: 440)
                     .opacity(showHeaderTitle ? 1 : 0)
                     .allowsHitTesting(false)
-                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
+                    .animation(.easeInOut(duration: 0.16), value: controlsVisible)
                     .animation(.easeInOut(duration: 0.14), value: showHeaderTitle)
                 }
 
-                // Trailing buttons: TTS, AA Appearance, Search, Bookmark (+ PDF Extract)
-                ToolbarItemGroup(placement: .automatic) {
-                    Button {
-                        let next = !showTts
-                        closeOtherPopovers(keeping: "tts")
-                        showTts = next
-                    } label: {
-                        Image(systemName: isTtsActive ? "waveform" : "speaker.wave.2")
-                            .foregroundStyle((isTtsActive || showTts) ? Color.accentColor : fgColor)
-                    }
-                    .help(L10n.string("reader_hud_tts"))
-                    .opacity(controlsVisible ? 1 : 0)
-                    .allowsHitTesting(controlsVisible)
-                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
-                    .popover(isPresented: $showTts, arrowEdge: .bottom) {
-                        TtsPanelView(
-                            bookId: book.bookId,
-                            bookTitle: book.title,
-                            section: isPdf ? vm.pdfPageIndex : vm.sectionIndex,
-                            onStartFromCurrentPage: onStartTtsFromCurrentPage,
-                            onDismiss: { showTts = false }
-                        )
-                        .frame(width: 440, height: 520)
-                    }
-
-                    Button {
-                        let next = !vm.showSettings
-                        closeOtherPopovers(keeping: "settings")
-                        vm.showSettings = next
-                    } label: {
-                        Image(systemName: "textformat.size")
-                            .foregroundStyle(vm.showSettings ? Color.accentColor : fgColor)
-                    }
-                    .help(L10n.string("reader_hud_settings"))
-                    .opacity(controlsVisible ? 1 : 0)
-                    .allowsHitTesting(controlsVisible)
-                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
-                    .popover(isPresented: $vm.showSettings, arrowEdge: .bottom) {
-                        ViewSettingsEditor(
-                            settings: vm.settings,
-                            customFonts: vm.customFonts,
-                            customTextures: vm.customTextures,
-                            isGlobalDefaultMode: false,
-                            isTablet: vm.isTablet,
-                            hasBookOverride: vm.hasBookOverride,
-                            isTxt: book.format.caseInsensitiveCompare("TXT") == .orderedSame,
-                            isPdf: isPdf,
-                            txtEncoding: vm.txtEncoding,
-                            txtCustomRegex: vm.txtCustomRegex,
-                            pdfFitWidth: vm.pdfFitWidth,
-                            pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
-                            showInlineHeader: true,
-                            onUpdateSettings: { vm.updateSettings($0) },
-                            onResetToDefaults: { vm.resetToGlobalDefaults() },
-                            onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
-                            onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
-                            onTxtEncodingChange: { vm.setTxtEncoding($0) },
-                            onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
-                            onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
-                            onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
-                            onDismiss: { vm.showSettings = false }
-                        )
-                        .frame(width: 380, height: 520)
-                        .toggleStyle(.switch)
-                        .tint(.accentColor)
-                    }
-
-                    Button {
-                        let next = !showSearchPopover
-                        closeOtherPopovers(keeping: "search")
-                        showSearchPopover = next
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(showSearchPopover ? Color.accentColor : fgColor)
-                    }
-                    .help(L10n.string("reader_hud_search"))
-                    .opacity(controlsVisible ? 1 : 0)
-                    .allowsHitTesting(controlsVisible)
-                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
-                    .popover(isPresented: $showSearchPopover, arrowEdge: .bottom) {
-                        MacReaderSearchPopover(
-                            vm: vm,
-                            isPdf: isPdf,
-                            isDarkPalette: isDarkPalette,
-                            onDismiss: { showSearchPopover = false }
-                        )
-                    }
-
-                    Button {
-                        vm.toggleBookmark()
-                    } label: {
-                        Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
-                            .foregroundStyle(isBookmarked ? Color.orange : fgColor)
-                    }
-                    .help(L10n.string(isBookmarked ? "reader_hud_bookmark_remove" : "reader_hud_bookmark_add"))
-                    .opacity(controlsVisible ? 1 : 0)
-                    .allowsHitTesting(controlsVisible)
-                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
-
-                    if isPdf {
-                        Button {
-                            vm.extractCurrentPdfPageText()
-                        } label: {
-                            Image(systemName: "doc.text.viewfinder")
-                                .foregroundStyle(fgColor)
+                // Single unified trailing cluster so all trailing buttons animate synchronously on the exact same frame
+                ToolbarItem(placement: .automatic) {
+                    HStack(spacing: 4) {
+                        MacReaderTopBarButton(
+                            systemName: isTtsActive ? "waveform" : "speaker.wave.2",
+                            tint: (isTtsActive || showTts) ? Color.accentColor : fgColor,
+                            isActive: isTtsActive || showTts
+                        ) {
+                            let next = !showTts
+                            closeOtherPopovers(keeping: "tts")
+                            showTts = next
                         }
-                        .help(L10n.string("reader_hud_extract_text"))
-                        .opacity(controlsVisible ? 1 : 0)
-                        .allowsHitTesting(controlsVisible)
-                        .animation(.easeInOut(duration: 0.18), value: controlsVisible)
+                        .help(L10n.string("reader_hud_tts"))
+                        .popover(isPresented: $showTts, arrowEdge: .bottom) {
+                            TtsPanelView(
+                                bookId: book.bookId,
+                                bookTitle: book.title,
+                                section: isPdf ? vm.pdfPageIndex : vm.sectionIndex,
+                                onStartFromCurrentPage: onStartTtsFromCurrentPage,
+                                onDismiss: { showTts = false }
+                            )
+                            .frame(width: 440, height: 520)
+                        }
+
+                        MacReaderTopBarButton(
+                            systemName: "textformat.size",
+                            tint: vm.showSettings ? Color.accentColor : fgColor,
+                            isActive: vm.showSettings
+                        ) {
+                            let next = !vm.showSettings
+                            closeOtherPopovers(keeping: "settings")
+                            vm.showSettings = next
+                        }
+                        .help(L10n.string("reader_hud_settings"))
+                        .popover(isPresented: $vm.showSettings, arrowEdge: .bottom) {
+                            ViewSettingsEditor(
+                                settings: vm.settings,
+                                customFonts: vm.customFonts,
+                                customTextures: vm.customTextures,
+                                isGlobalDefaultMode: false,
+                                isTablet: vm.isTablet,
+                                hasBookOverride: vm.hasBookOverride,
+                                isTxt: book.format.caseInsensitiveCompare("TXT") == .orderedSame,
+                                isPdf: isPdf,
+                                txtEncoding: vm.txtEncoding,
+                                txtCustomRegex: vm.txtCustomRegex,
+                                pdfFitWidth: vm.pdfFitWidth,
+                                pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
+                                showInlineHeader: true,
+                                onUpdateSettings: { vm.updateSettings($0) },
+                                onResetToDefaults: { vm.resetToGlobalDefaults() },
+                                onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
+                                onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
+                                onTxtEncodingChange: { vm.setTxtEncoding($0) },
+                                onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
+                                onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
+                                onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
+                                onDismiss: { vm.showSettings = false }
+                            )
+                            .frame(width: 380, height: 520)
+                            .toggleStyle(.switch)
+                            .tint(.accentColor)
+                        }
+
+                        MacReaderTopBarButton(
+                            systemName: "magnifyingglass",
+                            tint: showSearchPopover ? Color.accentColor : fgColor,
+                            isActive: showSearchPopover
+                        ) {
+                            let next = !showSearchPopover
+                            closeOtherPopovers(keeping: "search")
+                            showSearchPopover = next
+                        }
+                        .help(L10n.string("reader_hud_search"))
+                        .popover(isPresented: $showSearchPopover, arrowEdge: .bottom) {
+                            MacReaderSearchPopover(
+                                vm: vm,
+                                isPdf: isPdf,
+                                isDarkPalette: isDarkPalette,
+                                onDismiss: { showSearchPopover = false }
+                            )
+                        }
+
+                        MacReaderTopBarButton(
+                            systemName: isBookmarked ? "bookmark.fill" : "bookmark",
+                            tint: isBookmarked ? Color.orange : fgColor,
+                            isActive: isBookmarked
+                        ) {
+                            vm.toggleBookmark()
+                        }
+                        .help(L10n.string(isBookmarked ? "reader_hud_bookmark_remove" : "reader_hud_bookmark_add"))
+
+                        if isPdf {
+                            MacReaderTopBarButton(
+                                systemName: "doc.text.viewfinder",
+                                tint: fgColor,
+                                isActive: false
+                            ) {
+                                vm.extractCurrentPdfPageText()
+                            }
+                            .help(L10n.string("reader_hud_extract_text"))
+                        }
                     }
+                    .opacity(controlsVisible ? 1 : 0)
+                    .allowsHitTesting(controlsVisible)
+                    .animation(.easeInOut(duration: 0.16), value: controlsVisible)
                 }
             }
+    }
+}
+
+private struct MacReaderTopBarButton: View {
+    let systemName: String
+    let tint: Color
+    let isActive: Bool
+    var action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: 30, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(
+                            isActive
+                                ? tint.opacity(0.14)
+                                : (isHovering ? Color.primary.opacity(0.08) : Color.clear)
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
     }
 }
 

@@ -157,13 +157,13 @@ struct ReaderView: View {
                                 if vm.settings.showHeader {
                                     VStack(spacing: 1) {
                                         Text(book.title)
-                                            .font(.system(size: 12.5, weight: .semibold))
-                                            .foregroundStyle(fgColor.opacity(0.62))
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .foregroundStyle(fgColor.opacity(0.60))
                                             .lineLimit(1)
                                         if !currentSectionTitle.isEmpty {
                                             Text(currentSectionTitle)
-                                                .font(.system(size: 10.5))
-                                                .foregroundStyle(fgColor.opacity(0.46))
+                                                .font(.system(size: 9.5))
+                                                .foregroundStyle(fgColor.opacity(0.44))
                                                 .lineLimit(1)
                                         }
                                     }
@@ -440,7 +440,7 @@ struct ReaderView: View {
                         }
                     }
 
-                    // TTS Mini Bar (above footer when HUD & sheets are closed)
+                    // Compact bottom-left circular TTS control button (when HUD & sheets are closed)
                     if tts.state.active &&
                         tts.state.bookId == book.bookId &&
                         !vm.showHud &&
@@ -451,23 +451,31 @@ struct ReaderView: View {
                         let detached = !tts.state.autoFollow || tts.state.section != activeSec
                         VStack {
                             Spacer()
-                            TtsMiniBarView(
-                                ttsState: tts.state,
-                                detachedFromReading: detached,
-                                containerColor: barBgColor,
-                                contentColor: fgColor,
-                                onJumpBackToReading: {
-                                    tts.setAutoFollow(true)
-                                    vm.jumpToSection(tts.state.section, pendingAnchor: nil)
-                                    if !isPdf && !tts.state.currentText.isEmpty {
-                                        webController.highlightTtsText(tts.state.currentText, autoFollow: true)
-                                    }
-                                },
-                                onOpenTtsPanel: { showTts = true },
-                                onStop: { tts.stop() }
-                            )
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 28)
+                            HStack {
+                                TtsMiniBarView(
+                                    ttsState: tts.state,
+                                    detachedFromReading: detached,
+                                    containerColor: barBgColor,
+                                    contentColor: fgColor,
+                                    onJumpBackToReading: {
+                                        tts.setAutoFollow(true)
+                                        vm.jumpToSection(tts.state.section, pendingAnchor: nil)
+                                        if !isPdf && !tts.state.currentText.isEmpty {
+                                            webController.highlightTtsText(tts.state.currentText, autoFollow: true)
+                                        }
+                                    },
+                                    onOpenTtsPanel: { showTts = true },
+                                    onStop: { tts.stop() }
+                                )
+                                Spacer()
+                            }
+                            #if os(macOS)
+                            .padding(.leading, 24)
+                            .padding(.bottom, 34)
+                            #else
+                            .padding(.leading, 18)
+                            .padding(.bottom, 30)
+                            #endif
                         }
                     }
 

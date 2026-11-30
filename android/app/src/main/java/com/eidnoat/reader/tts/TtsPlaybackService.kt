@@ -189,6 +189,13 @@ class TtsPlaybackService : MediaSessionService() {
             .setSilent(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .apply {
+                TtsPlayer.currentArtworkBitmap?.let { bmp ->
+                    if (!bmp.isRecycled) {
+                        setLargeIcon(bmp)
+                    }
+                }
+            }
             .addAction(
                 android.R.drawable.ic_media_previous,
                 getString(R.string.tts_prev_sentence),

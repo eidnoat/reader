@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 enum MacSceneID {
@@ -111,7 +112,7 @@ struct MacWindowBridge: NSViewRepresentable {
         guard !coord.isClosing else { return }
         if let win = nsView.window, win.isVisible {
             coord.attach(to: win)
-            coord.updateTrafficLights(on: win, visible: trafficLightsVisible)
+            coord.updateTrafficLights(on: win, visible: trafficLightsVisible, animated: true)
         }
     }
 
@@ -187,7 +188,7 @@ struct MacWindowBridge: NSViewRepresentable {
                     }
                 }
                 self.isTrackingUserChanges = true
-                self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible)
+                self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible, animated: false)
                 self.parent.onFullscreenChanged?(window.styleMask.contains(.fullScreen))
             }
 
@@ -223,14 +224,14 @@ struct MacWindowBridge: NSViewRepresentable {
                 nc.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
                     guard let self, let window, !self.isClosing else { return }
                     self.parent.onFullscreenChanged?(true)
-                    self.updateTrafficLights(on: window, visible: true)
+                    self.updateTrafficLights(on: window, visible: true, animated: false)
                 }
             )
             observers.append(
                 nc.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
                     guard let self, let window, !self.isClosing else { return }
                     self.parent.onFullscreenChanged?(true)
-                    self.updateTrafficLights(on: window, visible: true)
+                    self.updateTrafficLights(on: window, visible: true, animated: false)
                 }
             )
             observers.append(
@@ -238,7 +239,7 @@ struct MacWindowBridge: NSViewRepresentable {
                     guard let self, let window, !self.isClosing else { return }
                     self.applyToolbarStyling(to: window)
                     self.parent.onFullscreenChanged?(false)
-                    self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible)
+                    self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible, animated: false)
                 }
             )
             observers.append(
@@ -326,7 +327,7 @@ struct MacWindowBridge: NSViewRepresentable {
             window.toolbar?.showsBaselineSeparator = false
         }
 
-        func updateTrafficLights(on window: NSWindow, visible: Bool) {
+        func updateTrafficLights(on window: NSWindow, visible: Bool, animated: Bool) {
             guard !isClosing, window.isVisible else { return }
             let effectiveVisible = window.styleMask.contains(.fullScreen) ? true : visible
             if lastTrafficLightsVisible == effectiveVisible {
@@ -334,8 +335,24 @@ struct MacWindowBridge: NSViewRepresentable {
             }
             lastTrafficLightsVisible = effectiveVisible
             let alpha: CGFloat = effectiveVisible ? 1.0 : 0.0
-            for btnType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-                window.standardWindowButton(btnType)?.alphaValue = alpha
+            let buttons: [NSButton] = [
+                window.standardWindowButton(.closeButton),
+                window.standardWindowButton(.miniaturizeButton),
+                window.standardWindowButton(.zoomButton),
+            ].compactMap { $0 }
+
+            if animated {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.16
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    for btn in buttons {
+                        btn.animator().alphaValue = alpha
+                    }
+                }
+            } else {
+                for btn in buttons {
+                    btn.alphaValue = alpha
+                }
             }
         }
 

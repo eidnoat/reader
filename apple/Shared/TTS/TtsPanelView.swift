@@ -347,68 +347,75 @@ struct TtsMiniBarView: View {
     var onStop: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button(action: { AppleTtsPlayer.shared.prevSentence() }) {
-                Image(systemName: "backward.end.fill")
-                    .font(.subheadline)
-            }
-            .buttonStyle(.plain)
-
-            Button(action: { AppleTtsPlayer.shared.togglePause() }) {
-                Image(systemName: ttsState.playing ? "pause.fill" : "play.fill")
-                    .font(.subheadline)
-            }
-            .buttonStyle(.plain)
-
-            Button(action: { AppleTtsPlayer.shared.nextSentence() }) {
-                Image(systemName: "forward.end.fill")
-                    .font(.subheadline)
-            }
-            .buttonStyle(.plain)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(
-                    ttsState.currentText.isEmpty
-                        ? (ttsState.preparing
-                            ? L10n.string("tts_synthesizing")
-                            : L10n.format("tts_minibar_reading_sec_fmt", ttsState.section + 1))
-                        : ttsState.currentText
+        Button(action: onOpenTtsPanel) {
+            ZStack(alignment: .topTrailing) {
+                ZStack {
+                    if ttsState.preparing {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(contentColor)
+                    } else {
+                        Image(systemName: ttsState.playing ? "waveform" : "play.fill")
+                            .font(.system(size: ttsState.playing ? 17 : 15.5, weight: .semibold))
+                            .foregroundColor(contentColor)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .background(
+                    Circle()
+                        .fill(containerColor)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(contentColor.opacity(0.14), lineWidth: 0.75)
+                        )
+                        .shadow(color: Color.black.opacity(0.20), radius: 8, y: 3)
                 )
-                .font(.caption.weight(.medium))
-                .lineLimit(1)
 
-                let rateLabel = String(format: "%.2g", (ttsState.rate * 100).rounded() / 100)
-                Text("\(ttsState.sentence + 1)/\(max(1, ttsState.total)) · \(rateLabel)x")
-                    .font(.caption2)
-                    .foregroundColor(contentColor.opacity(0.68))
-                    .monospacedDigit()
+                if detachedFromReading {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 9, height: 9)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(containerColor, lineWidth: 1.5)
+                        )
+                        .offset(x: -2, y: 2)
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpenTtsPanel)
-
-            if detachedFromReading {
-                Button(L10n.string("tts_minibar_back_to_reading"), action: onJumpBackToReading)
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.plain)
-            }
-
-            Button(action: onStop) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.subheadline)
-                    .opacity(0.75)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.string("tts_stop"))
+            .contentShape(Circle())
         }
-        .foregroundColor(contentColor)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(containerColor)
-                .shadow(color: Color.black.opacity(0.18), radius: 10, y: 4)
-        )
+        .buttonStyle(TtsControlPressStyle())
+        .accessibilityLabel(L10n.string("tts_panel_title"))
+        .help(L10n.string("tts_panel_title"))
+        .contextMenu {
+            Button {
+                AppleTtsPlayer.shared.togglePause()
+            } label: {
+                Label(
+                    L10n.string(ttsState.playing ? "tts_pause" : "tts_resume"),
+                    systemImage: ttsState.playing ? "pause.fill" : "play.fill"
+                )
+            }
+            Button {
+                AppleTtsPlayer.shared.prevSentence()
+            } label: {
+                Label(L10n.string("tts_prev_sentence"), systemImage: "backward.end.fill")
+            }
+            Button {
+                AppleTtsPlayer.shared.nextSentence()
+            } label: {
+                Label(L10n.string("tts_next_sentence"), systemImage: "forward.end.fill")
+            }
+            if detachedFromReading {
+                Button(action: onJumpBackToReading) {
+                    Label(L10n.string("tts_minibar_back_to_reading"), systemImage: "arrow.uturn.backward")
+                }
+            }
+            Divider()
+            Button(role: .destructive, action: onStop) {
+                Label(L10n.string("tts_stop"), systemImage: "stop.fill")
+            }
+        }
     }
 }
 

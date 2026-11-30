@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -31,8 +32,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -42,13 +45,10 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.SkipNext
-import androidx.compose.material.icons.outlined.SkipPrevious
-import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -937,19 +937,11 @@ fun ReaderScreen(
                         detachedFromReading = detached,
                         containerColor = barBgColor,
                         contentColor = fgColor,
-                        onJumpBackToReading = {
-                            TtsPlayer.setAutoFollow(true)
-                            viewModel.jumpToSection(ttsState.section, pendingAnchor = null)
-                            if (!isPdf && ttsState.currentText.isNotBlank()) {
-                                webController.highlightTtsText(ttsState.currentText, true)
-                            }
-                        },
                         onOpenTtsPanel = { showTts = true },
-                        onStop = { TtsPlayer.stop(context) },
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
+                            .align(Alignment.BottomStart)
                             .windowInsetsPadding(WindowInsets.safeDrawing)
-                            .padding(horizontal = 16.dp, vertical = 28.dp),
+                            .padding(start = 18.dp, bottom = 32.dp),
                     )
                 }
 
@@ -1128,67 +1120,44 @@ private fun TtsMiniBar(
     detachedFromReading: Boolean,
     containerColor: Color,
     contentColor: Color,
-    onJumpBackToReading: () -> Unit,
     onOpenTtsPanel: () -> Unit,
-    onStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        onClick = onOpenTtsPanel,
-        modifier = modifier.fillMaxWidth(),
-        color = containerColor,
-        contentColor = contentColor,
-        shape = RoundedCornerShape(16.dp),
-        tonalElevation = 6.dp,
-        shadowElevation = 6.dp,
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                IconButton(onClick = TtsPlayer::prevSentence) {
-                    Icon(Icons.Outlined.SkipPrevious, contentDescription = stringResource(R.string.tts_prev_sentence))
-                }
-                IconButton(onClick = TtsPlayer::togglePause) {
+    Box(modifier = modifier) {
+        Surface(
+            onClick = onOpenTtsPanel,
+            modifier = Modifier.size(46.dp),
+            color = containerColor,
+            contentColor = contentColor,
+            shape = CircleShape,
+            border = BorderStroke(0.75.dp, contentColor.copy(alpha = 0.14f)),
+            tonalElevation = 6.dp,
+            shadowElevation = 6.dp,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (ttsState.preparing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = contentColor,
+                    )
+                } else {
                     Icon(
-                        imageVector = if (ttsState.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                        contentDescription = stringResource(if (ttsState.playing) R.string.tts_pause else R.string.tts_resume),
+                        imageVector = if (ttsState.playing) Icons.Outlined.GraphicEq else Icons.Outlined.PlayArrow,
+                        contentDescription = stringResource(R.string.tts_panel_title),
+                        modifier = Modifier.size(22.dp),
                     )
-                }
-                IconButton(onClick = TtsPlayer::nextSentence) {
-                    Icon(Icons.Outlined.SkipNext, contentDescription = stringResource(R.string.tts_next_sentence))
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = ttsState.currentText.ifBlank {
-                            if (ttsState.preparing) {
-                                stringResource(R.string.tts_synthesizing)
-                            } else {
-                                stringResource(R.string.tts_minibar_reading_sec_fmt, ttsState.section + 1)
-                            }
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val rateLabel = ((ttsState.rate * 100.0).roundToInt() / 100.0)
-                    Text(
-                        text = "${ttsState.sentence + 1}/${ttsState.total.coerceAtLeast(1)} · ${rateLabel}x",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = contentColor.copy(alpha = 0.7f),
-                    )
-                }
-                if (detachedFromReading) {
-                    TextButton(onClick = onJumpBackToReading) {
-                        Text(stringResource(R.string.tts_minibar_back_to_reading))
-                    }
-                }
-                IconButton(onClick = onStop) {
-                    Icon(Icons.Outlined.Stop, contentDescription = stringResource(R.string.tts_stop))
                 }
             }
+        }
+        if (detachedFromReading) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 2.dp, end = 2.dp)
+                    .size(9.dp)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+            )
         }
     }
 }

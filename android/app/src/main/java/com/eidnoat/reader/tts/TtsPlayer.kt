@@ -2,7 +2,17 @@ package com.eidnoat.reader.tts
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
 import android.net.ConnectivityManager
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -37,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -59,6 +70,7 @@ data class TtsState(
     val autoFollow: Boolean = true,
     val previewing: Boolean = false,
     val error: String? = null,
+    val artworkVersion: Int = 0,
 )
 
 data class TtsSettings(val voiceId: String, val lang: String, val rate: Double)
@@ -93,7 +105,95 @@ object TtsPlayer {
     @Volatile
     private var chapterSleepOriginSection: Int? = null
 
+    @Volatile
+    var currentArtworkBitmap: Bitmap? = null
+        private set
+
+    @Volatile
+    private var currentArtworkBytes: ByteArray? = null
+
+    @Volatile
+    private var currentArtworkBookId: String? = null
+
     private val sentencesBySection = ConcurrentHashMap<Int, List<String>>()
+
+    private fun loadOrRenderBookArtwork(bookId: String, coverPath: String?, bookTitle: String): Pair<Bitmap, ByteArray> {
+        if (currentArtworkBookId == bookId) {
+            val bmp = currentArtworkBitmap
+            val bytes = currentArtworkBytes
+            if (bmp != null && bytes != null) {
+                return bmp to bytes
+            }
+        }
+        val decoded: Bitmap? = coverPath?.takeIf { it.isNotBlank() }?.let { path ->
+            runCatching {
+                val file = File(path)
+                if (!file.exists()) return@runCatching null
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, boundsOpts)
+                val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+                var sample = 1
+                while (maxDim / (sample * 2) >= 512) {
+                    sample *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val raw = BitmapFactory.decodeFile(path, decodeOpts) ?: return@runCatching null
+                val rawMax = maxOf(raw.width, raw.height)
+                if (rawMax > 512) {
+                    val scale = 512f / rawMax.toFloat()
+                    val w = (raw.width * scale).toInt().coerceAtLeast(1)
+                    val h = (raw.height * scale).toInt().coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(raw, w, h, true).also {
+                        if (it !== raw) raw.recycle()
+                    }
+                } else {
+                    raw
+                }
+            }.getOrNull()
+        }
+        val bitmap = decoded ?: renderFallbackCoverBitmap(bookTitle)
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)
+        val bytes = out.toByteArray()
+        currentArtworkBitmap = bitmap
+        currentArtworkBytes = bytes
+        currentArtworkBookId = bookId
+        return bitmap to bytes
+    }
+
+    private fun renderFallbackCoverBitmap(title: String): Bitmap {
+        val size = 512
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f,
+                0f,
+                size.toFloat(),
+                size.toFloat(),
+                Color.rgb(61, 69, 87),
+                Color.rgb(36, 41, 56),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(235, 255, 255, 255)
+            textSize = 44f
+            isFakeBoldText = true
+        }
+        val label = title.ifBlank { "Reader" }
+        val textWidth = size - 96
+        val layout = StaticLayout.Builder.obtain(label, 0, label.length, textPaint, textWidth)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setMaxLines(4)
+            .build()
+        canvas.save()
+        canvas.translate(48f, ((size - layout.height) / 2f).coerceAtLeast(48f))
+        layout.draw(canvas)
+        canvas.restore()
+        return bmp
+    }
 
     private fun startPlaybackService(app: Context) {
         val intent = Intent(app, TtsPlaybackService::class.java).setAction(TtsPlaybackService.ACTION_START)
@@ -524,6 +624,15 @@ object TtsPlayer {
         val totalSections = withContext(Dispatchers.IO) {
             runCatching { engine.getBookSectionWeights(bookId).size }.getOrNull()
         }
+        val artworkBytes = withContext(Dispatchers.IO) {
+            runCatching {
+                val coverPath = runCatching { engine.getBook(bookId)?.coverPath }.getOrNull()
+                loadOrRenderBookArtwork(bookId, coverPath, bookTitle).second
+            }.getOrNull()
+        }
+        if (artworkBytes != null && sessionSeq.get() == token) {
+            _state.update { it.copy(artworkVersion = it.artworkVersion + 1) }
+        }
 
         withContext(Dispatchers.Main) {
             if (sessionSeq.get() != token) return@withContext
@@ -626,12 +735,17 @@ object TtsPlayer {
                 }
                 failures = 0
 
+                val metadataBuilder = MediaMetadata.Builder()
+                    .setTitle(bookTitle.ifBlank { text })
+                    .setArtist(text)
+                    .setAlbumTitle(bookTitle.ifBlank { app.getString(R.string.app_name) })
+                if (artworkBytes != null) {
+                    metadataBuilder.setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                }
                 val item = MediaItem.Builder()
                     .setMediaId(encodeTtsMediaId(section, index, sentences.size))
                     .setUri(Uri.fromFile(File(audioPath)))
-                    .setMediaMetadata(
-                        MediaMetadata.Builder().setTitle(text).setArtist(bookTitle).build(),
-                    )
+                    .setMediaMetadata(metadataBuilder.build())
                     .build()
 
                 val liveSpeed = clampTtsRate(_state.value.rate).toFloat()
