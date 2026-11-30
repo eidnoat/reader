@@ -118,6 +118,7 @@ struct MacWindowBridge: NSViewRepresentable {
         guard !coord.isClosing else { return }
         if let win = nsView.window, win.isVisible {
             coord.attach(to: win)
+            coord.repositionTrafficLightsIfNeeded(on: win)
             coord.updateTrafficLights(on: win, visible: trafficLightsVisible, animated: true)
         }
     }
@@ -226,6 +227,7 @@ struct MacWindowBridge: NSViewRepresentable {
                     }
                 }
                 self.isTrackingUserChanges = true
+                self.repositionTrafficLightsIfNeeded(on: window)
                 self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible, animated: false)
                 self.parent.onFullscreenChanged?(window.styleMask.contains(.fullScreen))
             }
@@ -234,6 +236,7 @@ struct MacWindowBridge: NSViewRepresentable {
             observers.append(
                 nc.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self, weak window] _ in
                     guard let self, let window, !self.isClosing else { return }
+                    self.repositionTrafficLightsIfNeeded(on: window)
                     self.persistFrameIfReady(window)
                 }
             )
@@ -276,6 +279,7 @@ struct MacWindowBridge: NSViewRepresentable {
                 nc.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
                     guard let self, let window, !self.isClosing else { return }
                     self.applyToolbarStyling(to: window)
+                    self.repositionTrafficLightsIfNeeded(on: window)
                     self.parent.onFullscreenChanged?(false)
                     self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible, animated: false)
                 }
@@ -311,7 +315,7 @@ struct MacWindowBridge: NSViewRepresentable {
             let screenPt = NSEvent.mouseLocation
             let frame = window.frame
             let distFromTop = frame.maxY - screenPt.y
-            let threshold: CGFloat = lastTopHover ? 64 : 44
+            let threshold: CGFloat = lastTopHover ? 68 : 48
             let inBand = screenPt.x >= frame.minX
                 && screenPt.x <= frame.maxX
                 && distFromTop >= 0
@@ -359,6 +363,37 @@ struct MacWindowBridge: NSViewRepresentable {
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.toolbar?.showsBaselineSeparator = false
+        }
+
+        /// In `.hiddenTitleBar` (toolbar-less reader windows), AppKit places traffic lights at
+        /// centerY ≈ 14pt from the window top edge. Nudge them cleanly down inside the 28pt titlebar
+        /// (centerY ≈ 19pt, leading x = 14/34/54) so they match Apple Books / Finder breathing room
+        /// and align horizontally with `MacReaderTopBarOverlay` without clipping.
+        func repositionTrafficLightsIfNeeded(on window: NSWindow) {
+            guard !isClosing,
+                  parent.onTopHoverChanged != nil,
+                  window.toolbar == nil,
+                  !window.styleMask.contains(.fullScreen)
+            else { return }
+            let pairs: [(NSWindow.ButtonType, CGFloat)] = [
+                (.closeButton, 14),
+                (.miniaturizeButton, 34),
+                (.zoomButton, 54),
+            ]
+            for (kind, targetX) in pairs {
+                guard let btn = window.standardWindowButton(kind),
+                      let sup = btn.superview
+                else { continue }
+                let supH = sup.bounds.height
+                let btnH = btn.frame.height
+                // Keep 1pt safety inset inside NSTitlebarView so zero clipping occurs in either flip mode.
+                let targetY: CGFloat = sup.isFlipped
+                    ? min(max(0, supH - btnH - 1), 11)
+                    : max(1, supH - btnH - 11)
+                if abs(btn.frame.origin.x - targetX) > 0.5 || abs(btn.frame.origin.y - targetY) > 0.5 {
+                    btn.setFrameOrigin(NSPoint(x: targetX, y: targetY))
+                }
+            }
         }
 
         func updateTrafficLights(on window: NSWindow, visible: Bool, animated: Bool) {

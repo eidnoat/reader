@@ -55,7 +55,7 @@ struct MacReaderTopBarOverlay: View {
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: 440)
-            .padding(.top, 5)
+            .padding(.top, 9)
             .opacity(showHeaderTitle ? 1 : 0)
             .allowsHitTesting(false)
             .animation(.easeInOut(duration: 0.16), value: controlsVisible)
@@ -113,7 +113,7 @@ struct MacReaderTopBarOverlay: View {
                         )
                     }
                 }
-                .padding(.leading, isFullscreen ? 14 : 76)
+                .padding(.leading, isFullscreen ? 14 : 80)
 
                 Spacer(minLength: 16)
 
@@ -228,16 +228,16 @@ struct MacReaderTopBarOverlay: View {
                         .help(L10n.string("reader_hud_extract_text"))
                     }
                 }
-                .padding(.trailing, 12)
+                .padding(.trailing, 14)
             }
-            .frame(height: isFullscreen ? 30 : max(28, topInset))
-            .padding(.top, isFullscreen ? 4 : 0)
+            .frame(height: 28)
+            .padding(.top, 7)
             .compositingGroup()
             .opacity(controlsVisible ? 1 : 0)
             .allowsHitTesting(controlsVisible)
             .animation(.easeInOut(duration: 0.16), value: controlsVisible)
         }
-        .frame(height: max(38, topInset), alignment: .top)
+        .frame(height: max(46, topInset), alignment: .top)
         .frame(maxWidth: .infinity, alignment: .top)
     }
 }

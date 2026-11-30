@@ -407,7 +407,83 @@ struct TtsMiniBarView: View {
     var onOpenTtsPanel: () -> Void
     var onStop: () -> Void
 
+    #if os(macOS)
+    @State private var showQuickMenu = false
+    #endif
+
+    private var buttonCircleLabel: some View {
+        ZStack(alignment: .topTrailing) {
+            ZStack {
+                if ttsState.preparing {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(contentColor)
+                } else {
+                    TtsWaveformBarsView(
+                        isAnimating: ttsState.playing,
+                        color: contentColor
+                    )
+                }
+            }
+            .frame(width: 44, height: 44)
+            .background(
+                Circle()
+                    .fill(containerColor)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(contentColor.opacity(0.14), lineWidth: 0.75)
+                    )
+                    .shadow(color: Color.black.opacity(0.20), radius: 8, y: 3)
+            )
+
+            if detachedFromReading {
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 9, height: 9)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(containerColor, lineWidth: 1.5)
+                    )
+                    .offset(x: -2, y: 2)
+            }
+        }
+        .contentShape(Circle())
+    }
+
     var body: some View {
+        #if os(macOS)
+        // On macOS, SwiftUI `Menu` with `.borderlessButton` strips non-Text/Image custom shapes
+        // (turning the button invisible). Use a standard `Button` + floating `.popover` quick menu.
+        Button {
+            showQuickMenu.toggle()
+        } label: {
+            buttonCircleLabel
+        }
+        .buttonStyle(TtsControlPressStyle())
+        .accessibilityLabel(L10n.string("tts_panel_title"))
+        .help(L10n.string("tts_panel_title"))
+        .popover(isPresented: $showQuickMenu, arrowEdge: .top) {
+            MacTtsQuickMenuPopover(
+                isPlaying: ttsState.playing,
+                onTogglePause: {
+                    showQuickMenu = false
+                    AppleTtsPlayer.shared.togglePause()
+                },
+                onLocateReadingPosition: {
+                    showQuickMenu = false
+                    onLocateReadingPosition()
+                },
+                onOpenTtsPanel: {
+                    showQuickMenu = false
+                    onOpenTtsPanel()
+                },
+                onStop: {
+                    showQuickMenu = false
+                    onStop()
+                }
+            )
+        }
+        #else
         Menu {
             Button {
                 AppleTtsPlayer.shared.togglePause()
@@ -432,52 +508,91 @@ struct TtsMiniBarView: View {
                 Label(L10n.string("tts_stop"), systemImage: "stop.fill")
             }
         } label: {
-            ZStack(alignment: .topTrailing) {
-                ZStack {
-                    if ttsState.preparing {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(contentColor)
-                    } else {
-                        TtsWaveformBarsView(
-                            isAnimating: ttsState.playing,
-                            color: contentColor
-                        )
-                    }
-                }
-                .frame(width: 44, height: 44)
-                .background(
-                    Circle()
-                        .fill(containerColor)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(contentColor.opacity(0.14), lineWidth: 0.75)
-                        )
-                        .shadow(color: Color.black.opacity(0.20), radius: 8, y: 3)
-                )
-
-                if detachedFromReading {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 9, height: 9)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(containerColor, lineWidth: 1.5)
-                        )
-                        .offset(x: -2, y: 2)
-                }
-            }
-            .contentShape(Circle())
+            buttonCircleLabel
         }
-        #if os(macOS)
-        .menuStyle(.borderlessButton)
-        #endif
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel(L10n.string("tts_panel_title"))
         .help(L10n.string("tts_panel_title"))
+        #endif
     }
 }
+
+#if os(macOS)
+private struct MacTtsQuickMenuPopover: View {
+    let isPlaying: Bool
+    var onTogglePause: () -> Void
+    var onLocateReadingPosition: () -> Void
+    var onOpenTtsPanel: () -> Void
+    var onStop: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            MacTtsQuickMenuRow(
+                title: L10n.string(isPlaying ? "tts_pause" : "tts_resume"),
+                systemImage: isPlaying ? "pause.fill" : "play.fill",
+                tint: .primary,
+                action: onTogglePause
+            )
+            MacTtsQuickMenuRow(
+                title: L10n.string("tts_locate_reading"),
+                systemImage: "scope",
+                tint: .primary,
+                action: onLocateReadingPosition
+            )
+            Divider()
+                .padding(.vertical, 4)
+            MacTtsQuickMenuRow(
+                title: L10n.string("tts_open_settings"),
+                systemImage: "slider.horizontal.3",
+                tint: .primary,
+                action: onOpenTtsPanel
+            )
+            MacTtsQuickMenuRow(
+                title: L10n.string("tts_stop"),
+                systemImage: "stop.fill",
+                tint: .red,
+                action: onStop
+            )
+        }
+        .padding(6)
+        .frame(width: 196)
+    }
+}
+
+private struct MacTtsQuickMenuRow: View {
+    let title: String
+    let systemImage: String
+    let tint: Color
+    var action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .frame(width: 16, alignment: .center)
+                Text(title)
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isHovering ? Color.primary.opacity(0.08) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+    }
+}
+#endif
 
 private struct TtsControlPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {

@@ -153,10 +153,10 @@ struct ReaderView: View {
                     ZStack {
                         VStack(spacing: 0) {
                             #if os(macOS)
-                            // Reserve the 38pt transparent top strip for MacReaderTopBarOverlay
+                            // Reserve the 46pt transparent top strip for MacReaderTopBarOverlay
                             // (2-line centered title/chapter + hover-revealed unified controls).
                             Color.clear
-                                .frame(height: max(38, macTopInset))
+                                .frame(height: max(46, macTopInset))
                             #else
                             if vm.settings.showHeader {
                                 HStack(spacing: 12) {
