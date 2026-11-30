@@ -358,9 +358,12 @@
 "tts_voice_group_other" = "Other";
 "tts_minibar_reading_sec_fmt" = "Reading section %1$ld";
 "tts_minibar_back_to_reading" = "Jump Back";
-"tts_exit_confirm_title" = "Stop voice reading?";
-"tts_exit_confirm_body" = "Voice reading is currently playing. Returning to the bookshelf will stop playback.";
-"tts_exit_confirm_action" = "Stop & Exit";
+"tts_locate_reading" = "Locate Reading Page";
+"tts_open_settings" = "Read Aloud Settings…";
+"tts_exit_confirm_title" = "Stop Read Aloud?";
+"tts_exit_confirm_body" = "Read Aloud is active. Closing this reading view will also stop playback. Continue?";
+"tts_exit_confirm_body_mac" = "Read Aloud is active. Closing this reader window will also stop playback. Continue?";
+"tts_exit_confirm_action" = "Stop & Close";
 "tts_preview_failed" = "Voice preview failed";
 "tts_playback_failed" = "Read aloud failed";
 "tts_synth_failed" = "Speech synthesis failed";

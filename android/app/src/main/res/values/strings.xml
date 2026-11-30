@@ -370,9 +370,11 @@
     <string name="tts_voice_group_other">Other</string>
     <string name="tts_minibar_reading_sec_fmt">Reading section %1$d</string>
     <string name="tts_minibar_back_to_reading">Jump Back</string>
-    <string name="tts_exit_confirm_title">Stop voice reading?</string>
-    <string name="tts_exit_confirm_body">Voice reading is currently playing. Returning to the bookshelf will stop playback.</string>
-    <string name="tts_exit_confirm_action">Stop &amp; Exit</string>
+    <string name="tts_locate_reading">Locate Reading Page</string>
+    <string name="tts_open_settings">Read Aloud Settings…</string>
+    <string name="tts_exit_confirm_title">Stop Read Aloud?</string>
+    <string name="tts_exit_confirm_body">Read Aloud is active. Closing this reading screen will also stop playback. Continue?</string>
+    <string name="tts_exit_confirm_action">Stop &amp; Close</string>
     <string name="tts_preview_failed">Voice preview failed</string>
     <string name="tts_playback_failed">Read aloud failed</string>
     <string name="tts_synth_failed">Speech synthesis failed</string>

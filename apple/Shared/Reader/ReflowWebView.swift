@@ -653,6 +653,12 @@ private final class ReaderMacWebView: WKWebView {
 
     override func scrollWheel(with event: NSEvent) {
         guard isPaginated else {
+            if !event.momentumPhase.isEmpty,
+               let coord = pagerCoordinator,
+               CACurrentMediaTime() < coord.suppressScrollMomentumUntil
+            {
+                return
+            }
             super.scrollWheel(with: event)
             return
         }
@@ -708,6 +714,7 @@ private final class ReaderMacWebView: WKWebView {
                         }
                     } else if gestureAxis == .vertical && !verticalCommitted && abs(accumY) >= 48 {
                         verticalCommitted = true
+                        pagerCoordinator?.notifyUserNavigate()
                         if accumY < 0 {
                             webController?.nextPage()
                         } else {
@@ -749,6 +756,7 @@ private final class ReaderMacWebView: WKWebView {
         guard abs(delta) >= 0.5 else { return }
         guard event.timestamp - lastWheelFlipTime >= 0.16 else { return }
         lastWheelFlipTime = event.timestamp
+        pagerCoordinator?.notifyUserNavigate()
         if delta < 0 {
             webController?.nextPage()
         } else {
@@ -895,6 +903,12 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private var onSearchHighlightApplied: () -> Void = {}
     private var onExactPaginationPending: (String) -> Void = { _ in }
     private var onExactPaginationReady: (String, [Int]) -> Void = { _, _ in }
+    private var onUserNavigate: () -> Void = {}
+    var suppressScrollMomentumUntil: TimeInterval = 0
+
+    func notifyUserNavigate() {
+        onUserNavigate()
+    }
 
     // Cross-chapter drag & animation state
     private var isDraggingBoundary: Bool = false
@@ -1110,7 +1124,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         onAnchorApplied: @escaping () -> Void,
         onSearchHighlightApplied: @escaping () -> Void,
         onExactPaginationPending: @escaping (String) -> Void,
-        onExactPaginationReady: @escaping (String, [Int]) -> Void
+        onExactPaginationReady: @escaping (String, [Int]) -> Void,
+        onUserNavigate: @escaping () -> Void = {}
     ) {
         guard !destroyed, activeSlot != nil else { return }
 
@@ -1149,6 +1164,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         self.onSearchHighlightApplied = onSearchHighlightApplied
         self.onExactPaginationPending = onExactPaginationPending
         self.onExactPaginationReady = onExactPaginationReady
+        self.onUserNavigate = onUserNavigate
 
         schemeHandler.bookId = bookId
         schemeHandler.bookTitle = bookTitle
@@ -2037,7 +2053,11 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         case "onChapterBoundary":
             guard slot === activeSlot else { return }
             let dir = (args.first as? NSNumber)?.intValue ?? 1
+            suppressScrollMomentumUntil = CACurrentMediaTime() + 0.55
             handleActiveChapterBoundary(dir)
+        case "onUserNavigate":
+            guard slot === activeSlot else { return }
+            onUserNavigate()
         case "onPositionChanged":
             let cur = (args.count > 0 ? (args[0] as? NSNumber)?.intValue : nil) ?? 1
             let tot = (args.count > 1 ? (args[1] as? NSNumber)?.intValue : nil) ?? 1
@@ -2285,6 +2305,7 @@ struct ReflowWebView: View {
     var onSearchHighlightApplied: () -> Void
     var onExactPaginationPending: (String) -> Void = { _ in }
     var onExactPaginationReady: (String, [Int]) -> Void = { _, _ in }
+    var onUserNavigate: () -> Void = {}
 
     var body: some View {
         PlatformReflowWebViewRepresentable(
@@ -2320,7 +2341,8 @@ struct ReflowWebView: View {
             onAnchorApplied: onAnchorApplied,
             onSearchHighlightApplied: onSearchHighlightApplied,
             onExactPaginationPending: onExactPaginationPending,
-            onExactPaginationReady: onExactPaginationReady
+            onExactPaginationReady: onExactPaginationReady,
+            onUserNavigate: onUserNavigate
         )
     }
 }
@@ -2361,6 +2383,7 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
     var onSearchHighlightApplied: () -> Void
     var onExactPaginationPending: (String) -> Void
     var onExactPaginationReady: (String, [Int]) -> Void
+    var onUserNavigate: () -> Void
 
     func makeCoordinator() -> ReflowWebPagerCoordinator {
         ReflowWebPagerCoordinator(controller: controller)
@@ -2405,7 +2428,8 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
             onAnchorApplied: onAnchorApplied,
             onSearchHighlightApplied: onSearchHighlightApplied,
             onExactPaginationPending: onExactPaginationPending,
-            onExactPaginationReady: onExactPaginationReady
+            onExactPaginationReady: onExactPaginationReady,
+            onUserNavigate: onUserNavigate
         )
     }
 
@@ -2449,6 +2473,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     var onSearchHighlightApplied: () -> Void
     var onExactPaginationPending: (String) -> Void
     var onExactPaginationReady: (String, [Int]) -> Void
+    var onUserNavigate: () -> Void
 
     func makeCoordinator() -> ReflowWebPagerCoordinator {
         ReflowWebPagerCoordinator(controller: controller)
@@ -2493,7 +2518,8 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
             onAnchorApplied: onAnchorApplied,
             onSearchHighlightApplied: onSearchHighlightApplied,
             onExactPaginationPending: onExactPaginationPending,
-            onExactPaginationReady: onExactPaginationReady
+            onExactPaginationReady: onExactPaginationReady,
+            onUserNavigate: onUserNavigate
         )
     }
 

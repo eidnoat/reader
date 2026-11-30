@@ -80,6 +80,40 @@
   let revealTimerId = null;
   let pinnedToLast = false;
   let resizeAnchor = -1;
+  let programmaticScrollUntil = 0;
+  let lastScrollMoveMs = 0;
+  let lastClampedScrollY = 0;
+  let lastScrollBoundaryMs = 0;
+  let wheelOverscrollDir = 0;
+  let wheelOverscrollAccum = 0;
+  let wheelOverscrollCount = 0;
+  let wheelOverscrollFirstMs = 0;
+  let wheelOverscrollLastMs = 0;
+  let wheelOverscrollHintTimer = null;
+  let lastUserNavNotifyMs = 0;
+
+  function markProgrammaticScroll(durationMs) {
+    programmaticScrollUntil = Math.max(programmaticScrollUntil, Date.now() + (durationMs || 350));
+  }
+
+  function notifyUserNavigate() {
+    const now = Date.now();
+    if (now - lastUserNavNotifyMs < 120) return;
+    lastUserNavNotifyMs = now;
+    callNative("onUserNavigate");
+  }
+
+  function resetWheelOverscroll(shouldHideHint) {
+    wheelOverscrollDir = 0;
+    wheelOverscrollAccum = 0;
+    wheelOverscrollCount = 0;
+    wheelOverscrollFirstMs = 0;
+    if (wheelOverscrollHintTimer) {
+      clearTimeout(wheelOverscrollHintTimer);
+      wheelOverscrollHintTimer = null;
+    }
+    if (shouldHideHint) hideScrollHint();
+  }
 
   function effectiveAnim() {
     return "push";
@@ -1418,6 +1452,7 @@
       pageIndex = Math.max(0, Math.min(pageTotal - 1, Math.floor((absX + 2) / stridePx)));
       applyPageTransform(silent);
     } else {
+      markProgrammaticScroll(350);
       window.scrollTo(0, Math.max(0, window.scrollY + rect.top - 48));
       if (!silent) notifyPosition();
     }
@@ -1450,6 +1485,7 @@
       pageIndex = Math.max(0, Math.min(pageTotal - 1, Math.floor((absX + 2) / stridePx)));
       applyPageTransform(silent);
     } else {
+      markProgrammaticScroll(350);
       window.scrollTo(0, Math.max(0, window.scrollY + rect.top - 48));
       if (!silent) notifyPosition();
     }
@@ -1464,6 +1500,7 @@
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
         applyPageTransform(silent);
       } else {
+        markProgrammaticScroll(350);
         window.scrollTo(0, 0);
         if (!silent) notifyPosition();
       }
@@ -1475,6 +1512,7 @@
         applyPageTransform(silent);
       } else {
         const scrollBottom = () => {
+          markProgrammaticScroll(350);
           const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
           window.scrollTo(0, maxScroll);
         };
@@ -1493,6 +1531,7 @@
         pageIndex = Math.round(f * Math.max(0, pageTotal - 1));
         applyPageTransform(silent);
       } else {
+        markProgrammaticScroll(350);
         const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         window.scrollTo(0, f * maxScroll);
         if (!silent) notifyPosition();
@@ -1675,6 +1714,9 @@
     if (dir === 0) {
       applyPageTransform(true);
       return;
+    }
+    if (committed) {
+      notifyUserNavigate();
     }
     pinnedToLast = false;
     const boundaryPage = pageIndex + dir;
@@ -2126,7 +2168,59 @@
     });
 
     window.addEventListener("wheel", (e) => {
-      if (!currentCfg || currentCfg.readingFlow !== "paginated" || currentCfg.writingMode === "vertical-rl") {
+      if (!currentCfg || currentCfg.writingMode === "vertical-rl") {
+        return;
+      }
+      if (currentCfg.readingFlow === "scrolled") {
+        const rawDy = e.deltaY || 0;
+        const rawDx = e.deltaX || 0;
+        if (Math.abs(rawDy) < 1 || Math.abs(rawDx) > Math.abs(rawDy) * 1.4) {
+          return;
+        }
+        const scale = e.deltaMode === 1 ? 32 : (e.deltaMode === 2 ? 240 : 1);
+        const effectiveDy = rawDy * scale;
+        notifyUserNavigate();
+
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        const y = window.scrollY || 0;
+        const atBottom = maxScroll <= 2 || y >= maxScroll - 3;
+        const atTop = maxScroll <= 2 || y <= 3;
+        const wantDir = (atBottom && effectiveDy > 0) ? 1 : ((atTop && effectiveDy < 0) ? -1 : 0);
+        if (wantDir === 0) {
+          resetWheelOverscroll(true);
+          return;
+        }
+        const now = Date.now();
+        if (now - lastScrollBoundaryMs < 650 || now - lastScrollMoveMs < 200) {
+          return;
+        }
+        if (wheelOverscrollDir !== wantDir || now - wheelOverscrollLastMs > 420) {
+          wheelOverscrollDir = wantDir;
+          wheelOverscrollAccum = 0;
+          wheelOverscrollCount = 0;
+          wheelOverscrollFirstMs = now;
+        }
+        wheelOverscrollLastMs = now;
+        wheelOverscrollAccum += Math.abs(effectiveDy);
+        wheelOverscrollCount += 1;
+
+        showScrollHint(wantDir, Math.min(80, Math.round(wheelOverscrollAccum)));
+        if (wheelOverscrollHintTimer) clearTimeout(wheelOverscrollHintTimer);
+        wheelOverscrollHintTimer = setTimeout(() => resetWheelOverscroll(true), 460);
+
+        const enoughAccum = wheelOverscrollAccum >= 70;
+        const enoughNotches =
+          wheelOverscrollCount >= 2 &&
+          wheelOverscrollAccum >= 20 &&
+          now - wheelOverscrollFirstMs >= 70;
+        if (enoughAccum || enoughNotches) {
+          lastScrollBoundaryMs = now;
+          resetWheelOverscroll(true);
+          triggerChapterBoundary(wantDir);
+        }
+        return;
+      }
+      if (currentCfg.readingFlow !== "paginated") {
         return;
       }
       const magX = Math.abs(e.deltaX || 0);
@@ -2137,6 +2231,7 @@
       lastWheelFlipMs = now;
       const delta = magX > magY ? e.deltaX : e.deltaY;
       if (delta !== 0) {
+        notifyUserNavigate();
         turnPaginatedPage(delta > 0 ? 1 : -1);
       }
     }, { passive: true });
@@ -2149,6 +2244,15 @@
     let scrollTimer = null;
     window.addEventListener("scroll", () => {
       if (currentCfg && currentCfg.readingFlow === "scrolled") {
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        const clampedY = Math.max(0, Math.min(maxScroll, window.scrollY || 0));
+        if (Math.abs(clampedY - lastClampedScrollY) >= 2) {
+          lastClampedScrollY = clampedY;
+          lastScrollMoveMs = Date.now();
+          if (Date.now() > programmaticScrollUntil) {
+            notifyUserNavigate();
+          }
+        }
         if (scrollTimer) clearTimeout(scrollTimer);
         scrollTimer = setTimeout(notifyPosition, 150);
       }
@@ -2225,6 +2329,10 @@
       macDragActive = false;
       macDragRawDx = 0;
       lastAppliedConfigStr = "";
+      markProgrammaticScroll(500);
+      lastScrollBoundaryMs = Date.now();
+      lastScrollMoveMs = 0;
+      resetWheelOverscroll(true);
       cancelOngoingAnimation();
       ensureStage();
       const notes = typeof notesJson === "string" ? JSON.parse(notesJson || "[]") : (notesJson || []);
@@ -2242,6 +2350,8 @@
         goToAnchorInternal(anchor || "", true);
       }
       if (ttsSnippet) highlightTtsInternal(ttsSnippet, ttsAutoFollow !== false, true);
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      lastClampedScrollY = Math.max(0, Math.min(maxScroll, window.scrollY || 0));
       notifyPosition();
       revealDocument();
     },
@@ -2292,6 +2402,7 @@
         pageIndex = Math.round(clamped * Math.max(0, pageTotal - 1));
         applyPageTransform(false);
       } else {
+        markProgrammaticScroll(350);
         const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         window.scrollTo(0, clamped * maxScroll);
         notifyPosition();
@@ -2409,6 +2520,7 @@
 
     handleNativeFallbackSwipe(dir) {
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
+        notifyUserNavigate();
         turnPaginatedPage(dir >= 0 ? 1 : -1);
       }
     },

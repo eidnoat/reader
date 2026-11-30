@@ -15,6 +15,7 @@ struct TtsPanelView: View {
     let bookTitle: String
     let section: Int
     var onStartFromCurrentPage: (TtsUserSettings) -> Void
+    var onLocateReadingPosition: () -> Void = {}
     var onDismiss: () -> Void
 
     @State private var settings = TtsUserSettings.load()
@@ -154,6 +155,29 @@ struct TtsPanelView: View {
                                 Spacer(minLength: 0)
                             }
                             .padding(.vertical, 2)
+
+                            // Locate current spoken page (re-enables auto-follow)
+                            if tts.state.bookId == bookId {
+                                Button {
+                                    onLocateReadingPosition()
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "scope")
+                                            .font(.system(size: 13.5, weight: .semibold))
+                                        Text(L10n.string("tts_locate_reading"))
+                                            .font(.subheadline.weight(.medium))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 40)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(Color.accentColor.opacity(0.14))
+                                    )
+                                }
+                                .buttonStyle(TtsControlPressStyle())
+                            }
 
                             // Secondary sleek pill actions: Restart from current page + Stop
                             HStack(spacing: 10) {
@@ -337,17 +361,77 @@ struct TtsPanelView: View {
     }
 }
 
+struct TtsWaveformBarsView: View {
+    let isAnimating: Bool
+    let color: Color
+
+    private let staticHeights: [CGFloat] = [0.36, 0.74, 0.54, 0.34]
+    private let phases: [Double] = [0.0, 1.35, 2.6, 3.85]
+    private let speeds: [Double] = [5.4, 6.7, 5.9, 7.1]
+
+    var body: some View {
+        Group {
+            if isAnimating {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    barsRow(heights: (0..<4).map { idx in
+                        let wave = 0.5 + 0.5 * sin(t * speeds[idx] + phases[idx])
+                        return CGFloat(0.24 + 0.72 * wave)
+                    })
+                }
+            } else {
+                barsRow(heights: staticHeights)
+            }
+        }
+        .frame(width: 18, height: 18)
+    }
+
+    private func barsRow(heights: [CGFloat]) -> some View {
+        HStack(alignment: .center, spacing: 2.5) {
+            ForEach(0..<4, id: \.self) { idx in
+                Capsule(style: .continuous)
+                    .fill(color)
+                    .frame(width: 2.5, height: max(4, 18 * heights[idx]))
+            }
+        }
+        .frame(width: 18, height: 18, alignment: .center)
+    }
+}
+
 struct TtsMiniBarView: View {
     let ttsState: TtsPlaybackState
     let detachedFromReading: Bool
     let containerColor: Color
     let contentColor: Color
-    var onJumpBackToReading: () -> Void
+    var onLocateReadingPosition: () -> Void
     var onOpenTtsPanel: () -> Void
     var onStop: () -> Void
 
     var body: some View {
-        Button(action: onOpenTtsPanel) {
+        Menu {
+            Button {
+                AppleTtsPlayer.shared.togglePause()
+            } label: {
+                Label(
+                    L10n.string(ttsState.playing ? "tts_pause" : "tts_resume"),
+                    systemImage: ttsState.playing ? "pause.fill" : "play.fill"
+                )
+            }
+
+            Button(action: onLocateReadingPosition) {
+                Label(L10n.string("tts_locate_reading"), systemImage: "scope")
+            }
+
+            Divider()
+
+            Button(action: onOpenTtsPanel) {
+                Label(L10n.string("tts_open_settings"), systemImage: "slider.horizontal.3")
+            }
+
+            Button(role: .destructive, action: onStop) {
+                Label(L10n.string("tts_stop"), systemImage: "stop.fill")
+            }
+        } label: {
             ZStack(alignment: .topTrailing) {
                 ZStack {
                     if ttsState.preparing {
@@ -355,9 +439,10 @@ struct TtsMiniBarView: View {
                             .controlSize(.small)
                             .tint(contentColor)
                     } else {
-                        Image(systemName: ttsState.playing ? "waveform" : "play.fill")
-                            .font(.system(size: ttsState.playing ? 17 : 15.5, weight: .semibold))
-                            .foregroundColor(contentColor)
+                        TtsWaveformBarsView(
+                            isAnimating: ttsState.playing,
+                            color: contentColor
+                        )
                     }
                 }
                 .frame(width: 44, height: 44)
@@ -384,38 +469,13 @@ struct TtsMiniBarView: View {
             }
             .contentShape(Circle())
         }
-        .buttonStyle(TtsControlPressStyle())
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        #endif
+        .menuIndicator(.hidden)
+        .fixedSize()
         .accessibilityLabel(L10n.string("tts_panel_title"))
         .help(L10n.string("tts_panel_title"))
-        .contextMenu {
-            Button {
-                AppleTtsPlayer.shared.togglePause()
-            } label: {
-                Label(
-                    L10n.string(ttsState.playing ? "tts_pause" : "tts_resume"),
-                    systemImage: ttsState.playing ? "pause.fill" : "play.fill"
-                )
-            }
-            Button {
-                AppleTtsPlayer.shared.prevSentence()
-            } label: {
-                Label(L10n.string("tts_prev_sentence"), systemImage: "backward.end.fill")
-            }
-            Button {
-                AppleTtsPlayer.shared.nextSentence()
-            } label: {
-                Label(L10n.string("tts_next_sentence"), systemImage: "forward.end.fill")
-            }
-            if detachedFromReading {
-                Button(action: onJumpBackToReading) {
-                    Label(L10n.string("tts_minibar_back_to_reading"), systemImage: "arrow.uturn.backward")
-                }
-            }
-            Divider()
-            Button(role: .destructive, action: onStop) {
-                Label(L10n.string("tts_stop"), systemImage: "stop.fill")
-            }
-        }
     }
 }
 

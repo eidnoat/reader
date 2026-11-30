@@ -370,9 +370,11 @@
     <string name="tts_voice_group_other">其他</string>
     <string name="tts_minibar_reading_sec_fmt">第 %1$d 节朗读中</string>
     <string name="tts_minibar_back_to_reading">回到朗读</string>
+    <string name="tts_locate_reading">定位到朗读页</string>
+    <string name="tts_open_settings">朗读设置…</string>
     <string name="tts_exit_confirm_title">停止语音朗读？</string>
-    <string name="tts_exit_confirm_body">当前正在进行语音朗读，返回书架后将停止继续播放，确定要退出吗？</string>
-    <string name="tts_exit_confirm_action">停止并退出</string>
+    <string name="tts_exit_confirm_body">当前正在进行语音朗读，关闭阅读界面后将同步停止当前朗读，确定要关闭吗？</string>
+    <string name="tts_exit_confirm_action">停止并关闭</string>
     <string name="tts_preview_failed">试听失败</string>
     <string name="tts_playback_failed">朗读失败</string>
     <string name="tts_synth_failed">语音合成失败</string>

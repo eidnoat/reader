@@ -10,6 +10,14 @@ import android.os.Build
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -28,6 +36,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -45,15 +54,19 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -301,11 +314,10 @@ fun ReaderScreen(
                 }
                 val liveTts = TtsPlayer.state.value
                 if (liveTts.active && liveTts.bookId == book.bookId) {
-                    TtsPlayer.setAutoFollow(true)
-                    if (liveTts.section != latestSectionIdx) {
+                    if (liveTts.autoFollow && liveTts.section != latestSectionIdx) {
                         viewModel.jumpToSection(liveTts.section, pendingAnchor = null)
-                    } else if (!isPdf && webController.bridgeReady && liveTts.currentText.isNotBlank()) {
-                        webController.highlightTtsText(liveTts.currentText, true)
+                    } else if (!isPdf && webController.bridgeReady && liveTts.section == latestSectionIdx && liveTts.currentText.isNotBlank()) {
+                        webController.highlightTtsText(liveTts.currentText, liveTts.autoFollow)
                     }
                 }
             }
@@ -398,8 +410,22 @@ fun ReaderScreen(
     }
 
     val pauseAutoFollowIfTtsActive = {
-        if (ttsState.active && ttsState.bookId == book.bookId) {
+        val liveTts = TtsPlayer.state.value
+        if (liveTts.active && liveTts.bookId == book.bookId && liveTts.autoFollow) {
             TtsPlayer.setAutoFollow(false)
+        }
+    }
+
+    val locateTtsReadingPosition = {
+        val liveTts = TtsPlayer.state.value
+        if (liveTts.active && liveTts.bookId == book.bookId) {
+            TtsPlayer.setAutoFollow(true)
+            val activeSec = if (isPdf) state.pdfPageIndex else state.sectionIndex
+            if (liveTts.section != activeSec) {
+                viewModel.jumpToSection(liveTts.section, pendingAnchor = null)
+            } else if (!isPdf && webController.bridgeReady && liveTts.currentText.isNotBlank()) {
+                webController.highlightTtsText(liveTts.currentText, true)
+            }
         }
     }
 
@@ -586,7 +612,13 @@ fun ReaderScreen(
                                 darkBgColor = bgColor,
                                 darkFgColor = fgColor,
                                 highlightQuery = state.pendingSearchQuery,
-                                onPageSelected = viewModel::onPdfPageChanged,
+                                onPageSelected = { page ->
+                                    val liveTts = TtsPlayer.state.value
+                                    if (liveTts.active && liveTts.bookId == book.bookId && page != liveTts.section) {
+                                        pauseAutoFollowIfTtsActive()
+                                    }
+                                    viewModel.onPdfPageChanged(page)
+                                },
                                 onPrevPage = {
                                     pauseAutoFollowIfTtsActive()
                                     viewModel.prevPdfPage(if (pdfTwoPage) 2 else 1)
@@ -644,10 +676,14 @@ fun ReaderScreen(
                                 onHighlightTap = viewModel::onHighlightTap,
                                 onImageTap = viewModel::showFullscreenImage,
                                 onFootnoteTap = viewModel::showFootnote,
-                                onInternalLink = { href -> viewModel.jumpToEpubHref(href, webController) },
+                                onInternalLink = { href ->
+                                    pauseAutoFollowIfTtsActive()
+                                    viewModel.jumpToEpubHref(href, webController)
+                                },
                                 onRequestReload = viewModel::reloadCurrentSectionAtLocator,
                                 onExactPaginationPending = viewModel::onExactPaginationPending,
                                 onExactPaginationReady = viewModel::onExactPaginationReady,
+                                onUserNavigate = pauseAutoFollowIfTtsActive,
                             )
                         }
 
@@ -882,7 +918,10 @@ fun ReaderScreen(
                         onOpenToc = { viewModel.setShowToc(true) },
                         onOpenSettings = { viewModel.setShowSettings(true) },
                         onOpenTts = { showTts = true },
-                        onUndoJump = viewModel::undoLastJump,
+                        onUndoJump = {
+                            pauseAutoFollowIfTtsActive()
+                            viewModel.undoLastJump()
+                        },
                         onDismissUndo = viewModel::dismissUndoJump,
                         onExtractPdfText = viewModel::extractCurrentPdfPageText,
                     )
@@ -924,24 +963,26 @@ fun ReaderScreen(
                     }
                 }
 
-                if (ttsState.active &&
-                    ttsState.bookId == book.bookId &&
-                    !state.showHud &&
-                    !state.showSettings &&
-                    !state.showToc
-                ) {
+                if (ttsState.active && ttsState.bookId == book.bookId) {
                     val activeSec = if (isPdf) state.pdfPageIndex else state.sectionIndex
                     val detached = !ttsState.autoFollow || ttsState.section != activeSec
+                    val ttsBottomPadding by animateDpAsState(
+                        targetValue = if (state.showHud) 86.dp else 32.dp,
+                        label = "ttsFabBottomPadding",
+                    )
                     TtsMiniBar(
                         ttsState = ttsState,
                         detachedFromReading = detached,
                         containerColor = barBgColor,
                         contentColor = fgColor,
+                        onTogglePause = TtsPlayer::togglePause,
+                        onLocateReadingPosition = locateTtsReadingPosition,
+                        onStop = { TtsPlayer.stop(context) },
                         onOpenTtsPanel = { showTts = true },
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .windowInsetsPadding(WindowInsets.safeDrawing)
-                            .padding(start = 18.dp, bottom = 32.dp),
+                            .padding(start = 18.dp, bottom = ttsBottomPadding),
                     )
                 }
 
@@ -978,6 +1019,10 @@ fun ReaderScreen(
                         }
                     }
                 },
+                onLocateReadingPosition = {
+                    showTts = false
+                    locateTtsReadingPosition()
+                },
                 onDismiss = { showTts = false },
             )
         }
@@ -1007,7 +1052,10 @@ fun ReaderScreen(
                 isPdf = isPdf,
                 containerColor = barBgColor,
                 contentColor = fgColor,
-                onSelect = viewModel::jumpToTocItem,
+                onSelect = {
+                    pauseAutoFollowIfTtsActive()
+                    viewModel.jumpToTocItem(it)
+                },
                 onDismiss = { viewModel.setShowToc(false) },
             )
         }
@@ -1022,7 +1070,10 @@ fun ReaderScreen(
                 containerColor = barBgColor,
                 contentColor = fgColor,
                 onQueryChange = viewModel::runSearch,
-                onSelectHit = viewModel::jumpToSearchHit,
+                onSelectHit = {
+                    pauseAutoFollowIfTtsActive()
+                    viewModel.jumpToSearchHit(it)
+                },
                 onDismiss = { viewModel.setShowSearch(false) },
             )
         }
@@ -1034,7 +1085,10 @@ fun ReaderScreen(
                 isPdf = isPdf,
                 containerColor = barBgColor,
                 contentColor = fgColor,
-                onJump = viewModel::jumpToNote,
+                onJump = {
+                    pauseAutoFollowIfTtsActive()
+                    viewModel.jumpToNote(it)
+                },
                 onEdit = { note ->
                     viewModel.setShowNotes(false)
                     viewModel.onHighlightTap(note.noteId)
@@ -1115,17 +1169,66 @@ fun ReaderScreen(
 }
 
 @Composable
+private fun TtsWaveformBars(
+    isAnimating: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val staticHeights = remember { listOf(0.36f, 0.74f, 0.54f, 0.34f) }
+    val heights: List<Float> = if (isAnimating) {
+        val transition = rememberInfiniteTransition(label = "ttsWaveform")
+        val durations = remember { listOf(520, 440, 580, 470) }
+        val offsets = remember { listOf(0, 140, 260, 90) }
+        List(4) { idx ->
+            val v by transition.animateFloat(
+                initialValue = 0.24f,
+                targetValue = 0.96f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = durations[idx], easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse,
+                    initialStartOffset = StartOffset(offsets[idx]),
+                ),
+                label = "ttsBar$idx",
+            )
+            v
+        }
+    } else {
+        staticHeights
+    }
+
+    Row(
+        modifier = modifier.size(18.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        heights.forEach { frac ->
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .height((18f * frac).coerceAtLeast(4f).dp)
+                    .background(color, CircleShape),
+            )
+        }
+    }
+}
+
+@Composable
 private fun TtsMiniBar(
     ttsState: TtsState,
     detachedFromReading: Boolean,
     containerColor: Color,
     contentColor: Color,
+    onTogglePause: () -> Unit,
+    onLocateReadingPosition: () -> Unit,
+    onStop: () -> Unit,
     onOpenTtsPanel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
     Box(modifier = modifier) {
         Surface(
-            onClick = onOpenTtsPanel,
+            onClick = { menuExpanded = true },
             modifier = Modifier.size(46.dp),
             color = containerColor,
             contentColor = contentColor,
@@ -1142,10 +1245,9 @@ private fun TtsMiniBar(
                         color = contentColor,
                     )
                 } else {
-                    Icon(
-                        imageVector = if (ttsState.playing) Icons.Outlined.GraphicEq else Icons.Outlined.PlayArrow,
-                        contentDescription = stringResource(R.string.tts_panel_title),
-                        modifier = Modifier.size(22.dp),
+                    TtsWaveformBars(
+                        isAnimating = ttsState.playing,
+                        color = contentColor,
                     )
                 }
             }
@@ -1157,6 +1259,90 @@ private fun TtsMiniBar(
                     .padding(top = 2.dp, end = 2.dp)
                     .size(9.dp)
                     .background(MaterialTheme.colorScheme.primary, CircleShape),
+            )
+        }
+
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+            containerColor = containerColor,
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = stringResource(if (ttsState.playing) R.string.tts_pause else R.string.tts_resume),
+                        color = contentColor,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (ttsState.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        contentDescription = null,
+                        tint = contentColor,
+                    )
+                },
+                onClick = {
+                    menuExpanded = false
+                    onTogglePause()
+                },
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = stringResource(R.string.tts_locate_reading),
+                        color = contentColor,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.MyLocation,
+                        contentDescription = null,
+                        tint = contentColor,
+                    )
+                },
+                onClick = {
+                    menuExpanded = false
+                    onLocateReadingPosition()
+                },
+            )
+            HorizontalDivider(color = contentColor.copy(alpha = 0.12f))
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = stringResource(R.string.tts_open_settings),
+                        color = contentColor,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = null,
+                        tint = contentColor,
+                    )
+                },
+                onClick = {
+                    menuExpanded = false
+                    onOpenTtsPanel()
+                },
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = stringResource(R.string.tts_stop),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Stop,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                },
+                onClick = {
+                    menuExpanded = false
+                    onStop()
+                },
             )
         }
     }

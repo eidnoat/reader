@@ -375,6 +375,7 @@ class NativeJsCallbacks(
     private val onFootnoteTapCallback: (String, String, Float, Float, Float) -> Unit,
     private val onInternalLinkCallback: (String) -> Unit,
     private val onTouchHeartbeatCallback: () -> Unit = {},
+    private val onUserNavigateCallback: () -> Unit = {},
 ) {
     constructor(
         mainHandler: Handler,
@@ -388,6 +389,7 @@ class NativeJsCallbacks(
         onFootnoteTapCallback: (String, String, Float, Float, Float) -> Unit,
         onInternalLinkCallback: (String) -> Unit,
         onTouchHeartbeatCallback: () -> Unit = {},
+        onUserNavigateCallback: () -> Unit = {},
     ) : this(
         dispatch = { block -> mainHandler.post(block) },
         onReadyCallback = onReadyCallback,
@@ -400,11 +402,17 @@ class NativeJsCallbacks(
         onFootnoteTapCallback = onFootnoteTapCallback,
         onInternalLinkCallback = onInternalLinkCallback,
         onTouchHeartbeatCallback = onTouchHeartbeatCallback,
+        onUserNavigateCallback = onUserNavigateCallback,
     )
 
     @JavascriptInterface
     fun onTouchHeartbeat() {
         onTouchHeartbeatCallback()
+    }
+
+    @JavascriptInterface
+    fun onUserNavigate() {
+        dispatch { onUserNavigateCallback() }
     }
 
     @JavascriptInterface
@@ -938,6 +946,7 @@ internal class ReflowPagerContainer(
     private var onRequestReload: () -> Unit = {}
     private var onExactPaginationPending: (String) -> Unit = {}
     private var onExactPaginationReady: (String, List<Int>) -> Unit = { _, _ -> }
+    private var onUserNavigate: () -> Unit = {}
 
     private var prevSlot: WebViewSlot
     private var activeSlot: WebViewSlot
@@ -1092,6 +1101,9 @@ internal class ReflowPagerContainer(
                 },
                 onTouchHeartbeatCallback = {
                     if (!destroyed && slot === activeSlot) slot.webView.markJsTouchHeartbeat()
+                },
+                onUserNavigateCallback = {
+                    if (!destroyed && slot === activeSlot) onUserNavigate()
                 },
             )
             addJavascriptInterface(bridgeObj, "AndroidReaderBridge")
@@ -1269,6 +1281,7 @@ internal class ReflowPagerContainer(
         onRequestReload: () -> Unit,
         onExactPaginationPending: (String) -> Unit,
         onExactPaginationReady: (String, List<Int>) -> Unit,
+        onUserNavigate: () -> Unit = {},
     ) {
         if (destroyed) return
         val wasPaginated = this.isHorizontalPaginated
@@ -1303,6 +1316,7 @@ internal class ReflowPagerContainer(
         this.onRequestReload = onRequestReload
         this.onExactPaginationPending = onExactPaginationPending
         this.onExactPaginationReady = onExactPaginationReady
+        this.onUserNavigate = onUserNavigate
 
         if (bgChanged) {
             val bgInt = parseAndroidHexColor(bgHex, Color.TRANSPARENT)
@@ -2036,6 +2050,7 @@ fun ReflowReaderView(
     onRequestReload: () -> Unit = {},
     onExactPaginationPending: (String) -> Unit = {},
     onExactPaginationReady: (String, List<Int>) -> Unit = { _, _ -> },
+    onUserNavigate: () -> Unit = {},
 ) {
     val latestOnTap by rememberUpdatedState(onTap)
     val latestOnBoundary by rememberUpdatedState(onChapterBoundary)
@@ -2051,6 +2066,7 @@ fun ReflowReaderView(
     val latestOnRequestReload by rememberUpdatedState(onRequestReload)
     val latestOnExactPaginationPending by rememberUpdatedState(onExactPaginationPending)
     val latestOnExactPaginationReady by rememberUpdatedState(onExactPaginationReady)
+    val latestOnUserNavigate by rememberUpdatedState(onUserNavigate)
 
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val pagerContainerHolder = remember { arrayOfNulls<ReflowPagerContainer>(1) }
@@ -2149,6 +2165,7 @@ fun ReflowReaderView(
                 onRequestReload = latestOnRequestReload,
                 onExactPaginationPending = latestOnExactPaginationPending,
                 onExactPaginationReady = latestOnExactPaginationReady,
+                onUserNavigate = latestOnUserNavigate,
             )
         },
     )

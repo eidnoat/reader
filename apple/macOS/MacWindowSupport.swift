@@ -93,6 +93,12 @@ struct MacWindowBridge: NSViewRepresentable {
     var windowHolder: MacWindowHolder? = nil
     var onTopHoverChanged: ((Bool) -> Void)? = nil
     var onFullscreenChanged: ((Bool) -> Void)? = nil
+    var shouldConfirmClose: (() -> Bool)? = nil
+    var closeConfirmTitle: String = ""
+    var closeConfirmMessage: String = ""
+    var closeConfirmActionTitle: String = ""
+    var closeCancelTitle: String = ""
+    var onConfirmedClose: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -133,6 +139,7 @@ struct MacWindowBridge: NSViewRepresentable {
     final class Coordinator {
         var parent: MacWindowBridge
         private weak var attachedWindow: NSWindow?
+        private var closeDelegateProxy: MacWindowCloseDelegateProxy?
         private var observers: [NSObjectProtocol] = []
         private var mouseMonitor: Any?
         private var hoverLeaveTimer: Timer?
@@ -156,11 +163,41 @@ struct MacWindowBridge: NSViewRepresentable {
             teardown()
         }
 
+        private func installCloseDelegateProxyIfNeeded(on window: NSWindow) {
+            guard !isClosing, parent.shouldConfirmClose != nil else { return }
+            if let existing = closeDelegateProxy, window.delegate === existing {
+                updateCloseDelegateClosures(existing)
+                return
+            }
+            let proxy = MacWindowCloseDelegateProxy()
+            if let current = window.delegate, !(current is MacWindowCloseDelegateProxy) {
+                proxy.originalDelegate = current
+            }
+            updateCloseDelegateClosures(proxy)
+            closeDelegateProxy = proxy
+            window.delegate = proxy
+        }
+
+        private func updateCloseDelegateClosures(_ proxy: MacWindowCloseDelegateProxy) {
+            proxy.shouldConfirmClose = { [weak self] in
+                guard let self, !self.isClosing else { return false }
+                return self.parent.shouldConfirmClose?() ?? false
+            }
+            proxy.alertTitle = { [weak self] in self?.parent.closeConfirmTitle ?? "" }
+            proxy.alertMessage = { [weak self] in self?.parent.closeConfirmMessage ?? "" }
+            proxy.confirmButtonTitle = { [weak self] in self?.parent.closeConfirmActionTitle ?? "" }
+            proxy.cancelButtonTitle = { [weak self] in self?.parent.closeCancelTitle ?? "" }
+            proxy.onConfirmedClose = { [weak self] in
+                self?.parent.onConfirmedClose?()
+            }
+        }
+
         func attach(to window: NSWindow?) {
             guard let window, !isClosing else { return }
             parent.windowHolder?.window = window
 
             if attachedWindow === window {
+                installCloseDelegateProxyIfNeeded(on: window)
                 return
             }
 
@@ -181,6 +218,7 @@ struct MacWindowBridge: NSViewRepresentable {
             DispatchQueue.main.async { [weak self, weak window] in
                 guard let self, let window, !self.isClosing, self.attachedWindow === window else { return }
                 self.applyToolbarStyling(to: window)
+                self.installCloseDelegateProxyIfNeeded(on: window)
                 if let restoredFrame, !window.styleMask.contains(.fullScreen) {
                     let cur = window.frame
                     if abs(cur.width - restoredFrame.width) > 2 || abs(cur.height - restoredFrame.height) > 2 {
@@ -270,14 +308,10 @@ struct MacWindowBridge: NSViewRepresentable {
                 stopHoverLeaveWatchdog()
                 return
             }
-            if window.styleMask.contains(.fullScreen) {
-                setTopHover(false)
-                return
-            }
             let screenPt = NSEvent.mouseLocation
             let frame = window.frame
             let distFromTop = frame.maxY - screenPt.y
-            let threshold: CGFloat = lastTopHover ? 68 : 48
+            let threshold: CGFloat = lastTopHover ? 64 : 44
             let inBand = screenPt.x >= frame.minX
                 && screenPt.x <= frame.maxX
                 && distFromTop >= 0
@@ -341,10 +375,17 @@ struct MacWindowBridge: NSViewRepresentable {
                 window.standardWindowButton(.zoomButton),
             ].compactMap { $0 }
 
+            for btn in buttons {
+                if !btn.wantsLayer {
+                    btn.wantsLayer = true
+                }
+            }
+
             if animated {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.16
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    ctx.allowsImplicitAnimation = true
+                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0.0, 0.58, 1.0)
                     for btn in buttons {
                         btn.animator().alphaValue = alpha
                     }
@@ -448,9 +489,15 @@ struct MacWindowBridge: NSViewRepresentable {
             mouseMonitor = nil
             let obsList = observers
             observers.removeAll()
+            let windowRef = attachedWindow
+            let proxyRef = closeDelegateProxy
+            closeDelegateProxy = nil
             attachedWindow = nil
 
             let cleanup: () -> Void = {
+                if let win = windowRef, let proxy = proxyRef, win.delegate === proxy {
+                    win.delegate = proxy.originalDelegate
+                }
                 timer?.invalidate()
                 let nc = NotificationCenter.default
                 for obs in obsList {
@@ -466,5 +513,58 @@ struct MacWindowBridge: NSViewRepresentable {
                 DispatchQueue.main.async(execute: cleanup)
             }
         }
+    }
+}
+
+private final class MacWindowCloseDelegateProxy: NSObject, NSWindowDelegate {
+    weak var originalDelegate: NSWindowDelegate?
+    var shouldConfirmClose: () -> Bool = { false }
+    var alertTitle: () -> String = { "" }
+    var alertMessage: () -> String = { "" }
+    var confirmButtonTitle: () -> String = { "" }
+    var cancelButtonTitle: () -> String = { "" }
+    var onConfirmedClose: () -> Void = {}
+    private var isConfirmingClose = false
+    private var bypassNextCloseCheck = false
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        if super.responds(to: aSelector) { return true }
+        return originalDelegate?.responds(to: aSelector) ?? false
+    }
+
+    override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        if super.responds(to: aSelector) { return self }
+        return originalDelegate
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if bypassNextCloseCheck {
+            bypassNextCloseCheck = false
+            return originalDelegate?.windowShouldClose?(sender) ?? true
+        }
+        guard shouldConfirmClose() else {
+            return originalDelegate?.windowShouldClose?(sender) ?? true
+        }
+        guard !isConfirmingClose else { return false }
+        isConfirmingClose = true
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = alertTitle()
+        alert.informativeText = alertMessage()
+        let confirmBtn = alert.addButton(withTitle: confirmButtonTitle())
+        confirmBtn.hasDestructiveAction = true
+        alert.addButton(withTitle: cancelButtonTitle())
+
+        alert.beginSheetModal(for: sender) { [weak self, weak sender] response in
+            guard let self else { return }
+            self.isConfirmingClose = false
+            if response == .alertFirstButtonReturn {
+                self.onConfirmedClose()
+                self.bypassNextCloseCheck = true
+                sender?.close()
+            }
+        }
+        return false
     }
 }

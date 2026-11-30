@@ -43,7 +43,7 @@ struct ReaderView: View {
     }
 
     private var isMacControlsVisible: Bool {
-        isMacFullscreen || vm.showHud || hoverTopBar || macInitialTopBarVisible || hasAnyMacPopover
+        hoverTopBar || macInitialTopBarVisible || hasAnyMacPopover
     }
     #endif
 
@@ -153,33 +153,10 @@ struct ReaderView: View {
                     ZStack {
                         VStack(spacing: 0) {
                             #if os(macOS)
-                            if isMacFullscreen {
-                                if vm.settings.showHeader {
-                                    VStack(spacing: 1) {
-                                        Text(book.title)
-                                            .font(.system(size: 11.5, weight: .medium))
-                                            .foregroundStyle(fgColor.opacity(0.60))
-                                            .lineLimit(1)
-                                        if !currentSectionTitle.isEmpty {
-                                            Text(currentSectionTitle)
-                                                .font(.system(size: 9.5))
-                                                .foregroundStyle(fgColor.opacity(0.44))
-                                                .lineLimit(1)
-                                        }
-                                    }
-                                    .multilineTextAlignment(.center)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.horizontal, 48)
-                                    .padding(.top, 12)
-                                    .padding(.bottom, 6)
-                                    .opacity(isReaderChromeVisible ? 1 : 0)
-                                    .animation(.easeOut(duration: 0.14), value: isReaderChromeVisible)
-                                }
-                            } else if macTopInset > 0 {
-                                // Reserve the transparent titlebar strip where the centered 2-line title/chapter sits on paper
-                                Color.clear
-                                    .frame(height: macTopInset)
-                            }
+                            // Reserve the 38pt transparent top strip for MacReaderTopBarOverlay
+                            // (2-line centered title/chapter + hover-revealed unified controls).
+                            Color.clear
+                                .frame(height: max(38, macTopInset))
                             #else
                             if vm.settings.showHeader {
                                 HStack(spacing: 12) {
@@ -213,7 +190,12 @@ struct ReaderView: View {
                                     darkBgHex: palette.bgHex,
                                     darkFgHex: palette.fgHex,
                                     highlightQuery: vm.pendingSearchQuery,
-                                    onPageSelected: { vm.onPdfPageChanged($0) },
+                                    onPageSelected: { page in
+                                        if tts.state.active && tts.state.bookId == book.bookId && page != tts.state.section {
+                                            pauseAutoFollowIfTtsActive()
+                                        }
+                                        vm.onPdfPageChanged(page)
+                                    },
                                     onNextPage: {
                                         pauseAutoFollowIfTtsActive()
                                         vm.nextPdfPage(step: pdfTwoPage ? 2 : 1)
@@ -306,6 +288,9 @@ struct ReaderView: View {
                                     },
                                     onExactPaginationReady: { layoutKey, pages in
                                         vm.onExactPaginationReady(layoutKey: layoutKey, pages: pages)
+                                    },
+                                    onUserNavigate: {
+                                        pauseAutoFollowIfTtsActive()
                                     }
                                 )
                             }
@@ -440,45 +425,6 @@ struct ReaderView: View {
                         }
                     }
 
-                    // Compact bottom-left circular TTS control button (when HUD & sheets are closed)
-                    if tts.state.active &&
-                        tts.state.bookId == book.bookId &&
-                        !vm.showHud &&
-                        !vm.showSettings &&
-                        !vm.showToc
-                    {
-                        let activeSec = isPdf ? vm.pdfPageIndex : vm.sectionIndex
-                        let detached = !tts.state.autoFollow || tts.state.section != activeSec
-                        VStack {
-                            Spacer()
-                            HStack {
-                                TtsMiniBarView(
-                                    ttsState: tts.state,
-                                    detachedFromReading: detached,
-                                    containerColor: barBgColor,
-                                    contentColor: fgColor,
-                                    onJumpBackToReading: {
-                                        tts.setAutoFollow(true)
-                                        vm.jumpToSection(tts.state.section, pendingAnchor: nil)
-                                        if !isPdf && !tts.state.currentText.isEmpty {
-                                            webController.highlightTtsText(tts.state.currentText, autoFollow: true)
-                                        }
-                                    },
-                                    onOpenTtsPanel: { showTts = true },
-                                    onStop: { tts.stop() }
-                                )
-                                Spacer()
-                            }
-                            #if os(macOS)
-                            .padding(.leading, 24)
-                            .padding(.bottom, 34)
-                            #else
-                            .padding(.leading, 18)
-                            .padding(.bottom, 30)
-                            #endif
-                        }
-                    }
-
                     #if os(macOS)
                     if !hasAnyMacPopover && !vm.hasTextSelection && vm.footnotePopup == nil {
                         MacEdgePageButtons(
@@ -491,13 +437,16 @@ struct ReaderView: View {
                         )
                     }
 
-                    if vm.showHud, let snap = vm.undoSnapshot {
+                    if let snap = vm.undoSnapshot {
                         VStack {
                             Spacer()
                             MacReaderUndoPill(
                                 label: snap.label,
                                 isDarkPalette: palette.isDark,
-                                onUndo: { vm.undoLastJump() },
+                                onUndo: {
+                                    pauseAutoFollowIfTtsActive()
+                                    vm.undoLastJump()
+                                },
                                 onDismiss: { vm.dismissUndoJump() }
                             )
                             .padding(.bottom, 34)
@@ -505,6 +454,44 @@ struct ReaderView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                         .zIndex(15)
                     }
+
+                    VStack(spacing: 0) {
+                        MacReaderTopBarOverlay(
+                            book: book,
+                            currentSectionTitle: currentSectionTitle,
+                            currentTocIndex: currentTocIdx,
+                            vm: vm,
+                            isPdf: isPdf,
+                            isTtsActive: tts.state.active && tts.state.bookId == book.bookId,
+                            isDarkPalette: palette.isDark,
+                            isFullscreen: isMacFullscreen,
+                            topInset: macTopInset,
+                            fgColor: fgColor,
+                            showHeaderTitle: vm.settings.showHeader && isReaderChromeVisible,
+                            controlsVisible: isMacControlsVisible,
+                            showTocPopover: $showMacToc,
+                            showAnnotationsPopover: $showMacAnnotations,
+                            showSearchPopover: $showMacSearch,
+                            showTts: $showTts,
+                            onEditNote: { note in
+                                vm.onHighlightTap(note.noteId)
+                            },
+                            onCopyExported: { text in
+                                copyToPlatformClipboard(text)
+                            },
+                            onStartTtsFromCurrentPage: { ttsSettings in
+                                startTtsFromCurrentPage(activeBook: book, ttsSettings: ttsSettings)
+                            },
+                            onLocateTtsReading: {
+                                locateTtsReadingPosition()
+                            },
+                            onUserNavigate: {
+                                pauseAutoFollowIfTtsActive()
+                            }
+                        )
+                        Spacer(minLength: 0)
+                    }
+                    .zIndex(20)
                     #endif
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -522,7 +509,11 @@ struct ReaderView: View {
                             barBgColor: barBgColor,
                             barFgColor: fgColor,
                             onBack: requestExitReader,
-                            onOpenTts: { showTts = true }
+                            onOpenTts: { showTts = true },
+                            onUndoJump: {
+                                pauseAutoFollowIfTtsActive()
+                                vm.undoLastJump()
+                            }
                         )
                         .transition(.opacity)
                     }
@@ -564,6 +555,38 @@ struct ReaderView: View {
                         }
                     }
                     #endif
+
+                    // Always-visible bottom-left circular TTS control button whenever Read Aloud is active
+                    if tts.state.active && tts.state.bookId == book.bookId {
+                        let activeSec = isPdf ? vm.pdfPageIndex : vm.sectionIndex
+                        let detached = !tts.state.autoFollow || tts.state.section != activeSec
+                        VStack {
+                            Spacer()
+                            HStack {
+                                TtsMiniBarView(
+                                    ttsState: tts.state,
+                                    detachedFromReading: detached,
+                                    containerColor: barBgColor,
+                                    contentColor: fgColor,
+                                    onLocateReadingPosition: {
+                                        locateTtsReadingPosition()
+                                    },
+                                    onOpenTtsPanel: { showTts = true },
+                                    onStop: { tts.stop() }
+                                )
+                                Spacer()
+                            }
+                            #if os(macOS)
+                            .padding(.leading, 24)
+                            .padding(.bottom, 34)
+                            #else
+                            .padding(.leading, 18)
+                            .padding(.bottom, vm.showHud ? 88 : 30)
+                            .animation(.easeInOut(duration: 0.2), value: vm.showHud)
+                            #endif
+                        }
+                        .zIndex(25)
+                    }
                 }
             }
             #if os(macOS)
@@ -609,33 +632,18 @@ struct ReaderView: View {
                     if isMacFullscreen != fs {
                         isMacFullscreen = fs
                     }
-                }
-            )
-        )
-        .modifier(
-            MacReaderToolbarModifier(
-                book: vm.book ?? initialBook,
-                currentSectionTitle: currentSectionTitle,
-                currentTocIndex: currentTocIdx,
-                vm: vm,
-                isPdf: isPdf,
-                isTtsActive: tts.state.active && tts.state.bookId == (vm.book?.bookId ?? initialBook.bookId),
-                isDarkPalette: palette.isDark,
-                fgColor: fgColor,
-                showHeaderTitle: vm.settings.showHeader && (isPdf || webController.hasPaintedActiveSlot),
-                controlsVisible: isMacControlsVisible,
-                showTocPopover: $showMacToc,
-                showAnnotationsPopover: $showMacAnnotations,
-                showSearchPopover: $showMacSearch,
-                showTts: $showTts,
-                onEditNote: { note in
-                    vm.onHighlightTap(note.noteId)
                 },
-                onCopyExported: { text in
-                    copyToPlatformClipboard(text)
+                shouldConfirmClose: {
+                    let activeId = vm.book?.bookId ?? initialBook.bookId
+                    return tts.state.active && tts.state.bookId == activeId
                 },
-                onStartTtsFromCurrentPage: { ttsSettings in
-                    startTtsFromCurrentPage(activeBook: vm.book ?? initialBook, ttsSettings: ttsSettings)
+                closeConfirmTitle: L10n.string("tts_exit_confirm_title"),
+                closeConfirmMessage: L10n.string("tts_exit_confirm_body_mac"),
+                closeConfirmActionTitle: L10n.string("tts_exit_confirm_action"),
+                closeCancelTitle: L10n.string("action_cancel"),
+                onConfirmedClose: {
+                    tts.stop()
+                    vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
                 }
             )
         )
@@ -738,6 +746,10 @@ struct ReaderView: View {
                 onStartFromCurrentPage: { ttsSettings in
                     startTtsFromCurrentPage(activeBook: activeBook, ttsSettings: ttsSettings)
                 },
+                onLocateReadingPosition: {
+                    showTts = false
+                    locateTtsReadingPosition()
+                },
                 onDismiss: { showTts = false }
             )
         }
@@ -797,7 +809,10 @@ struct ReaderView: View {
                 toc: vm.toc,
                 currentTocIndex: currentTocIdx,
                 isPdf: isPdf,
-                onSelect: { vm.jumpToTocItem($0) },
+                onSelect: {
+                    pauseAutoFollowIfTtsActive()
+                    vm.jumpToTocItem($0)
+                },
                 onDismiss: { vm.showToc = false }
             )
         }
@@ -809,7 +824,10 @@ struct ReaderView: View {
                 isPdf: isPdf,
                 toc: vm.toc,
                 onQueryChange: { vm.runSearch($0) },
-                onSelectHit: { vm.jumpToSearchHit($0) },
+                onSelectHit: {
+                    pauseAutoFollowIfTtsActive()
+                    vm.jumpToSearchHit($0)
+                },
                 onDismiss: { vm.showSearch = false }
             )
         }
@@ -819,7 +837,10 @@ struct ReaderView: View {
                 toc: vm.toc,
                 isPdf: isPdf,
                 exportedMarkdown: $vm.exportedMarkdown,
-                onJump: { vm.jumpToNote($0) },
+                onJump: {
+                    pauseAutoFollowIfTtsActive()
+                    vm.jumpToNote($0)
+                },
                 onEdit: { note in
                     vm.showNotes = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -943,6 +964,18 @@ struct ReaderView: View {
         }
     }
 
+    private func locateTtsReadingPosition() {
+        let activeBookId = vm.book?.bookId ?? initialBook.bookId
+        guard tts.state.active && tts.state.bookId == activeBookId else { return }
+        tts.setAutoFollow(true)
+        let activeSec = isPdf ? vm.pdfPageIndex : vm.sectionIndex
+        if tts.state.section != activeSec {
+            vm.jumpToSection(tts.state.section, pendingAnchor: nil)
+        } else if !isPdf && !tts.state.currentText.isEmpty {
+            webController.highlightTtsText(tts.state.currentText, autoFollow: true)
+        }
+    }
+
     private func checkContentReady() {
         guard !didNotifyContentReady else { return }
         let ready = vm.errorMessage != nil ||
@@ -1003,7 +1036,31 @@ struct ReaderView: View {
         }
         #if os(macOS)
         macInitialTopBarVisible = false
-        #endif
+        let step = pdfTwoPage ? 2 : 1
+        switch vm.settings.tapZoneMode {
+        case "fullscreennext":
+            if !(normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65) {
+                pauseAutoFollowIfTtsActive()
+                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
+            }
+        case "swapped":
+            if normX < 0.33 {
+                pauseAutoFollowIfTtsActive()
+                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
+            } else if normX > 0.67 {
+                pauseAutoFollowIfTtsActive()
+                if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
+            }
+        default:
+            if normX < 0.33 {
+                pauseAutoFollowIfTtsActive()
+                if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
+            } else if normX > 0.67 {
+                pauseAutoFollowIfTtsActive()
+                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
+            }
+        }
+        #else
         let step = pdfTwoPage ? 2 : 1
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
@@ -1037,6 +1094,7 @@ struct ReaderView: View {
                 vm.showHud = true
             }
         }
+        #endif
     }
 
     private func handleNextKey(pdfStep: Int = 1) {
@@ -1269,6 +1327,7 @@ private struct ReaderHudOverlayView: View {
     let barFgColor: Color
     var onBack: () -> Void
     var onOpenTts: () -> Void
+    var onUndoJump: () -> Void
 
     private var isBookmarked: Bool {
         let sec = UInt32(max(0, isPdf ? vm.pdfPageIndex : vm.sectionIndex))
@@ -1370,7 +1429,7 @@ private struct ReaderHudOverlayView: View {
             if let snap = vm.undoSnapshot {
                 HStack(spacing: 8) {
                     Button {
-                        vm.undoLastJump()
+                        onUndoJump()
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "arrow.uturn.backward")

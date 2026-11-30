@@ -2,6 +2,48 @@ import AppKit
 import SwiftUI
 
 final class MacAppDelegate: NSObject, NSApplicationDelegate {
+    private var windowCloseObserver: NSObjectProtocol?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        windowCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: nil,
+            queue: .main
+        ) { note in
+            guard let closingWindow = note.object as? NSWindow,
+                  closingWindow.level == .normal,
+                  !(closingWindow is NSPanel),
+                  closingWindow.canBecomeMain
+            else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                let hasRemainingAppWindow = NSApp.windows.contains { win in
+                    win !== closingWindow
+                        && win.level == .normal
+                        && !(win is NSPanel)
+                        && win.canBecomeMain
+                        && (win.isVisible || win.isMiniaturized)
+                }
+                if !hasRemainingAppWindow {
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let obs = windowCloseObserver {
+            NotificationCenter.default.removeObserver(obs)
+            windowCloseObserver = nil
+        }
+        MainActor.assumeIsolated {
+            AppleTtsPlayer.shared.stop()
+        }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         true
     }
@@ -37,7 +79,7 @@ struct ReaderMacApp: App {
                     .frame(minWidth: 680, minHeight: 520)
             }
         }
-        .windowToolbarStyle(.unified)
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1040, height: 760)
 
         Settings {
