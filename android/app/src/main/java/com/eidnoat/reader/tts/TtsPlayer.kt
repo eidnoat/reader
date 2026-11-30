@@ -313,7 +313,10 @@ object TtsPlayer {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val entry = parseTtsMediaId(mediaItem?.mediaId) ?: return
-            val titleText = mediaItem?.mediaMetadata?.title?.toString().orEmpty()
+            val sentenceText = sentencesBySection[entry.sectionIndex]
+                ?.getOrNull(entry.sentenceIndex)
+                ?.takeIf { it.isNotBlank() }
+                ?: mediaItem?.mediaMetadata?.artist?.toString().orEmpty()
             val curState = _state.value
 
             if (curState.sleepMode == "chapter") {
@@ -334,7 +337,7 @@ object TtsPlayer {
                                 section = entry.sectionIndex,
                                 sentence = entry.sentenceIndex,
                                 total = entry.sentenceTotal,
-                                currentText = titleText,
+                                currentText = sentenceText,
                                 playing = false,
                                 sleepMode = "off",
                                 sleepRemainingMs = null,
@@ -353,7 +356,7 @@ object TtsPlayer {
                     section = entry.sectionIndex,
                     sentence = entry.sentenceIndex,
                     total = entry.sentenceTotal,
-                    currentText = titleText,
+                    currentText = sentenceText,
                     error = null,
                 )
             }

@@ -283,6 +283,7 @@ fun ReaderScreen(
         ttsState.active,
         ttsState.bookId,
         ttsState.section,
+        ttsState.sentence,
         ttsState.currentText,
         ttsState.autoFollow,
     ) {

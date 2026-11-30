@@ -68,6 +68,8 @@
   let selectionTimer = null;
   let mediaRelayoutTimer = null;
   let lastTtsNormIdx = 0;
+  let lastTtsEndNormIdx = 0;
+  let lastTtsTarget = "";
   let lastTouchEndMs = 0;
   let lastWheelFlipMs = 0;
   let lastAppliedConfigStr = "";
@@ -1626,8 +1628,12 @@
     const target = String(snippet).replace(/[\s\u200B-\u200D\uFEFF]+/g, "").toLowerCase();
     if (!target) return;
 
-    const searchFrom = Math.max(0, lastTtsNormIdx - 40);
-    let idx = normAll.indexOf(target, searchFrom);
+    const searchPrimary = target === lastTtsTarget
+      ? Math.max(0, lastTtsNormIdx)
+      : Math.max(0, lastTtsEndNormIdx);
+    const searchNear = Math.max(0, lastTtsNormIdx - 40);
+    let idx = normAll.indexOf(target, searchPrimary);
+    if (idx < 0) idx = normAll.indexOf(target, searchNear);
     if (idx < 0) idx = normAll.indexOf(target);
     let matchLen = target.length;
 
@@ -1635,7 +1641,8 @@
       for (const probeLen of [18, 10, 5]) {
         if (target.length < probeLen) continue;
         const probe = target.slice(0, probeLen);
-        idx = normAll.indexOf(probe, searchFrom);
+        idx = normAll.indexOf(probe, searchPrimary);
+        if (idx < 0) idx = normAll.indexOf(probe, searchNear);
         if (idx < 0) idx = normAll.indexOf(probe);
         if (idx >= 0) {
           matchLen = probe.length;
@@ -1646,6 +1653,8 @@
 
     if (idx >= 0 && idx + matchLen <= normToRawEnd.length) {
       lastTtsNormIdx = idx;
+      lastTtsEndNormIdx = idx + matchLen;
+      lastTtsTarget = target;
       const rawStart = normToRawStart[idx];
       const rawEnd = normToRawEnd[idx + matchLen - 1];
       wrapCharRange(rawStart, rawEnd, "reader-tts-active", null);
@@ -2321,6 +2330,8 @@
   window.ReaderBridge = {
     initChapter(configJson, notesJson, anchor, searchQuery, ttsSnippet, ttsAutoFollow) {
       lastTtsNormIdx = 0;
+      lastTtsEndNormIdx = 0;
+      lastTtsTarget = "";
       hasDemotedTall = false;
       boundaryInFlight = false;
       pendingRelayout = false;
@@ -2472,6 +2483,9 @@
 
     clearTtsHighlight() {
       clearMarks("reader-tts-active");
+      lastTtsNormIdx = 0;
+      lastTtsEndNormIdx = 0;
+      lastTtsTarget = "";
     },
 
     highlightTtsText(snippet, autoFollow) {
