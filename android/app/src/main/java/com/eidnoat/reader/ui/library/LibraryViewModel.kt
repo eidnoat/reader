@@ -201,6 +201,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     val outcome = runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }
                     outcome
                         .onSuccess { res ->
+                            WebDavActions.recordFullSyncCompleted()
                             val msg = str(
                                 R.string.library_sync_done_fmt,
                                 res.booksAdded.toInt(),
@@ -290,7 +291,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 if (!cfg.enabled || cfg.serverUrl.isBlank()) {
                     return@runCatching null
                 }
-                ReaderCoreHolder.engine().syncWebdav(cfg)
+                ReaderCoreHolder.engine().syncWebdav(cfg).also {
+                    WebDavActions.recordFullSyncCompleted()
+                }
             }
             outcome
                 .onSuccess { res ->

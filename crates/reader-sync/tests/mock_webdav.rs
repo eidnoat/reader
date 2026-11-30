@@ -751,3 +751,88 @@ fn legacy_webdav_config_defaults_new_sync_flags_to_true() {
     let c: WebDavConfig = serde_json::from_str(json).unwrap();
     assert!(c.sync_bookmarks && c.sync_shelf && !c.sync_notes);
 }
+
+#[test]
+fn sync_book_state_syncs_single_book_without_touching_others() {
+    use reader_model::{BookNote, HighlightStyle, NoteType};
+
+    let url = start_server();
+    let dir_a = tmp("book_state_a");
+    let dir_b = tmp("book_state_b");
+    let file_a1 = dir_a.join("bk1.txt");
+    let file_a2 = dir_a.join("bk2.txt");
+    std::fs::write(&file_a1, b"hello 1").unwrap();
+    std::fs::write(&file_a2, b"hello 2").unwrap();
+
+    let a = Storage::open_in_memory().unwrap();
+    let b = Storage::open_in_memory().unwrap();
+    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+
+    a.upsert_book(&book("bk1", file_a1.to_str().unwrap()))
+        .unwrap();
+    a.upsert_book(&book("bk2", file_a2.to_str().unwrap()))
+        .unwrap();
+    a.upsert_progress(&progress("bk1", 0.1, 2000, "devA"))
+        .unwrap();
+    a.upsert_progress(&progress("bk2", 0.2, 2000, "devA"))
+        .unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+
+    // Device A advances BOTH bk1 and bk2 and adds a highlight to bk1, then syncs.
+    a.upsert_progress(&BookProgress {
+        book_id: "bk1".into(),
+        section_index: 4,
+        locator: "char:450".into(),
+        fraction: 0.65,
+        page_current: 7,
+        page_total: 10,
+        updated_at: 9000,
+        device_id: "devA".into(),
+    })
+    .unwrap();
+    a.upsert_note(&BookNote {
+        note_id: "n_bk1".into(),
+        book_id: "bk1".into(),
+        note_type: NoteType::Highlight,
+        section_index: 4,
+        locator: "range:10:20".into(),
+        quote_text: Some("hello".into()),
+        note_text: Some("world".into()),
+        color: "yellow".into(),
+        style: HighlightStyle::Highlight,
+        created_at: 9000,
+        updated_at: 9000,
+        deleted_at: None,
+    })
+    .unwrap();
+    a.upsert_progress(&BookProgress {
+        book_id: "bk2".into(),
+        section_index: 8,
+        locator: "char:800".into(),
+        fraction: 0.9,
+        page_current: 9,
+        page_total: 10,
+        updated_at: 9000,
+        device_id: "devA".into(),
+    })
+    .unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+
+    // Device B opens only bk1 -> calls lightweight sync_book_state("bk1").
+    let out = reader_sync::sync_book_state(&b, &cb, "bk1").unwrap();
+    assert_eq!(out.result.total_books, 1);
+    assert_eq!(out.result.states_downloaded, 1);
+
+    // bk1 progress + note are updated on B.
+    let p1 = b.get_progress("bk1").unwrap().unwrap();
+    assert_eq!(p1.section_index, 4);
+    assert_eq!(p1.locator, "char:450");
+    assert_eq!(b.list_notes("bk1", false).unwrap().len(), 1);
+
+    // bk2 on B was NOT touched!
+    let p2 = b.get_progress("bk2").unwrap().unwrap();
+    assert_eq!(p2.section_index, 1);
+    assert_eq!(p2.locator, "loc-0.2");
+}

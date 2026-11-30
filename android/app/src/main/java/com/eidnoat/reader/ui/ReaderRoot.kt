@@ -33,6 +33,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -40,6 +41,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -54,6 +56,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.view.WindowCompat
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
@@ -111,10 +117,44 @@ fun ReaderRoot(
     val isSystemDark = isSystemInDarkTheme()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext }
+    val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestActiveBook by rememberUpdatedState(activeBook)
+    val latestIsTransitioningBook by rememberUpdatedState(isTransitioningBook)
+    val latestShowSettings by rememberUpdatedState(showSettings)
     val view = LocalView.current
     val heroEasing = remember { CubicBezierEasing(0.32f, 0.72f, 0f, 1f) }
     val surfaceBg = MaterialTheme.colorScheme.background
     var readerPaperBg by remember { mutableStateOf(surfaceBg) }
+
+    // Cold launch & foreground resume auto-sync (cooldown-throttled, skipped while reading or in settings).
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME &&
+                latestActiveBook == null &&
+                !latestIsTransitioningBook &&
+                !latestShowSettings
+            ) {
+                WebDavActions.triggerForegroundSyncIfNeeded(appContext) {
+                    if (latestActiveBook == null && !latestIsTransitioningBook) {
+                        libraryRefreshSignal += 1
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(isSystemDark, activeBook == null) {
+        if (activeBook == null) {
+            val activity = context.findActivity() ?: return@LaunchedEffect
+            val controller = WindowCompat.getInsetsController(activity.window, view)
+            controller.isAppearanceLightStatusBars = !isSystemDark
+            controller.isAppearanceLightNavigationBars = !isSystemDark
+        }
+    }
 
     LaunchedEffect(isSystemDark, activeBook == null) {
         if (activeBook == null) {

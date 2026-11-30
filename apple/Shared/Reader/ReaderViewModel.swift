@@ -90,6 +90,10 @@ final class ReaderViewModel: ObservableObject {
 
     private var initializedBookId: String? = nil
     private var saveProgressTask: Task<Void, Never>? = nil
+    private var bookStateSyncTask: Task<Void, Never>? = nil
+    private var openSessionToken: Int = 0
+    private var isInitialBookSyncInFlight: Bool = false
+    private var userNavigatedSinceOpen: Bool = false
     private var searchTask: Task<Void, Never>? = nil
     private var undoExpiryTask: Task<Void, Never>? = nil
     private var undoAwaitingLanding: Bool = false
@@ -111,6 +115,12 @@ final class ReaderViewModel: ObservableObject {
         snackbarMessage = nil
 
         self.isTablet = isTablet
+        openSessionToken += 1
+        let sessionToken = openSessionToken
+        bookStateSyncTask?.cancel()
+        bookStateSyncTask = nil
+        isInitialBookSyncInFlight = false
+        userNavigatedSinceOpen = false
         let liveTts = AppleTtsPlayer.shared.state
         let resolvedTtsSec = activeTtsSection ?? ((liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil)
 
@@ -169,6 +179,14 @@ final class ReaderViewModel: ObservableObject {
                 self.overallFraction = progress?.fraction ?? reopenEst?.overallFraction ?? 0.0
                 self.currentLocator = anchor ?? "page:\(nextPdfPage)"
                 self.pendingWebAnchor = anchor
+                self.startOpenBookStateSync(
+                    bookId: initialBook.bookId,
+                    isPdf: isPdf,
+                    initialSection: nextSec,
+                    initialLocator: anchor ?? "page:\(nextPdfPage)",
+                    initialPdfPage: nextPdfPage,
+                    sessionToken: sessionToken
+                )
             }
             return
         }
@@ -250,6 +268,14 @@ final class ReaderViewModel: ObservableObject {
                 self.currentLocator = locator
                 self.pendingWebAnchor = (isPdf || liveTtsSec != nil) ? nil : locator
                 self.isLoading = false
+                self.startOpenBookStateSync(
+                    bookId: freshBook.bookId,
+                    isPdf: isPdf,
+                    initialSection: clampedSec,
+                    initialLocator: locator,
+                    initialPdfPage: pdfPage,
+                    sessionToken: sessionToken
+                )
             } catch {
                 self.isLoading = false
                 self.errorMessage = error.localizedDescription
@@ -452,6 +478,7 @@ final class ReaderViewModel: ObservableObject {
         locator: String
     ) {
         guard let book else { return }
+        userNavigatedSinceOpen = true
         let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
         let clampedSec = min(max(0, newSectionIndex), max(0, secTotal - 1))
         let safeChapTotal = max(1, pageTot)
@@ -493,6 +520,7 @@ final class ReaderViewModel: ObservableObject {
 
     func onChapterBoundary(_ dir: Int) {
         guard let book else { return }
+        userNavigatedSinceOpen = true
         let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
         let nextSec = sectionIndex + dir
         if nextSec < 0 {
@@ -530,6 +558,9 @@ final class ReaderViewModel: ObservableObject {
 
     func onPdfPageChanged(_ pageIdx: Int) {
         let clamped = min(max(0, pageIdx), max(0, pdfPageCount - 1))
+        if clamped != pdfPageIndex {
+            userNavigatedSinceOpen = true
+        }
         let frac = pdfPageCount <= 1 ? 1.0 : Double(clamped) / Double(pdfPageCount - 1)
         pdfPageIndex = clamped
         pageCurrent = clamped + 1
@@ -650,6 +681,7 @@ final class ReaderViewModel: ObservableObject {
 
     func undoLastJump() {
         guard let snap = undoSnapshot else { return }
+        userNavigatedSinceOpen = true
         dismissUndoJump()
         if book?.format.caseInsensitiveCompare("PDF") == .orderedSame {
             onPdfPageChanged(snap.pdfPageIndex)
@@ -662,6 +694,7 @@ final class ReaderViewModel: ObservableObject {
 
     func jumpToTocItem(_ item: TocItemDto) {
         guard let book else { return }
+        userNavigatedSinceOpen = true
         let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
         pushUndoSnapshot(labelKey: "reader_jump_before_toc")
         showToc = false
@@ -716,6 +749,7 @@ final class ReaderViewModel: ObservableObject {
 
     func jumpToOverallFraction(_ targetFraction: Double, webController: ReflowWebController) {
         guard let book else { return }
+        userNavigatedSinceOpen = true
         let clamped = min(1.0, max(0.0, targetFraction))
         pushUndoSnapshot(labelKey: "reader_jump_before_slider")
         if book.format.caseInsensitiveCompare("PDF") == .orderedSame {
@@ -757,6 +791,7 @@ final class ReaderViewModel: ObservableObject {
 
     func jumpToSearchHit(_ hit: SearchHitDto) {
         guard let book else { return }
+        userNavigatedSinceOpen = true
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         pushUndoSnapshot(labelKey: "reader_jump_before_search")
         showSearch = false
@@ -777,6 +812,7 @@ final class ReaderViewModel: ObservableObject {
 
     func jumpToNote(_ note: BookNoteDto) {
         guard let book else { return }
+        userNavigatedSinceOpen = true
         pushUndoSnapshot(labelKey: "reader_jump_before_note")
         showNotes = false
         if book.format.caseInsensitiveCompare("PDF") == .orderedSame {
@@ -1081,8 +1117,104 @@ final class ReaderViewModel: ObservableObject {
         footnotePopup = FootnotePopupState(title: title, body: body, anchorX: normX, anchorTopY: normTop, anchorBottomY: normBottom)
     }
 
+    func markUserNavigated() {
+        userNavigatedSinceOpen = true
+    }
+
+    private func startOpenBookStateSync(
+        bookId: String,
+        isPdf: Bool,
+        initialSection: Int,
+        initialLocator: String,
+        initialPdfPage: Int,
+        sessionToken: Int
+    ) {
+        bookStateSyncTask?.cancel()
+        isInitialBookSyncInFlight = true
+        bookStateSyncTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.openSessionToken == sessionToken {
+                    self.isInitialBookSyncInFlight = false
+                }
+            }
+            guard let outcome = await WebDavActions.syncBookStateIfEnabled(bookId: bookId) else {
+                if self.openSessionToken == sessionToken && self.userNavigatedSinceOpen {
+                    self.scheduleProgressSave()
+                }
+                return
+            }
+            guard !Task.isCancelled,
+                  self.openSessionToken == sessionToken,
+                  self.book?.bookId == bookId
+            else { return }
+
+            if outcome.statesDownloaded > 0 {
+                await self.refreshNotes(bookId: bookId)
+                let liveTts = AppleTtsPlayer.shared.state
+                let ttsDriving = liveTts.active && liveTts.bookId == bookId
+                if !self.userNavigatedSinceOpen && !ttsDriving,
+                   let engine = try? ReaderEngineHolder.shared.engine(),
+                   let syncedProgress = try? await engine.getProgress(bookId: bookId)
+                {
+                    guard !Task.isCancelled,
+                          self.openSessionToken == sessionToken,
+                          self.book?.bookId == bookId,
+                          !self.userNavigatedSinceOpen
+                    else { return }
+
+                    if isPdf {
+                        let pdfTot = max(1, self.pdfPageCount)
+                        let rawPage = syncedProgress.locator
+                            .replacingOccurrences(of: "page:", with: "")
+                            .toInt ?? (Int(syncedProgress.pageCurrent) - 1)
+                        let targetPage = min(max(0, rawPage), max(0, pdfTot - 1))
+                        if targetPage != initialPdfPage {
+                            self.saveProgressTask?.cancel()
+                            self.pdfPageIndex = targetPage
+                            self.pageCurrent = targetPage + 1
+                            self.pageTotal = pdfTot
+                            self.overallFraction = pdfTot <= 1 ? 0.0 : Double(targetPage) / Double(pdfTot - 1)
+                            self.currentLocator = "page:\(targetPage)"
+                        }
+                    } else if let currentBook = self.book {
+                        let secTotal = self.sectionCountFor(currentBook, spine: self.epubSpine, toc: self.toc)
+                        let targetSec = min(max(0, Int(syncedProgress.sectionIndex)), max(0, secTotal - 1))
+                        let targetLoc = syncedProgress.locator.isEmpty ? "char:0" : syncedProgress.locator
+                        if targetSec != initialSection || targetLoc != initialLocator {
+                            self.saveProgressTask?.cancel()
+                            self.sectionIndex = targetSec
+                            self.currentLocator = targetLoc
+                            self.pendingWebAnchor = targetLoc
+                            self.overallFraction = min(1.0, max(0.0, syncedProgress.fraction))
+                            if let exact = self.exactSectionPages, !self.sectionWeights.isEmpty {
+                                let est = estimateWholeBookPagination(
+                                    sectionWeights: self.sectionWeights,
+                                    observedSectionPages: self.observedSectionPages,
+                                    currentSection: targetSec,
+                                    chapterPageCurrent: 1,
+                                    chapterPageTotal: exact.indices.contains(targetSec) ? exact[targetSec] : 1,
+                                    exactSectionPages: exact
+                                )
+                                self.pageCurrent = est.pageCurrent
+                                self.pageTotal = est.pageTotal
+                            }
+                        }
+                    }
+                }
+            }
+
+            if self.userNavigatedSinceOpen {
+                self.scheduleProgressSave()
+            }
+        }
+    }
+
     func flushProgress(onSaved: (@MainActor @Sendable () -> Void)? = nil, onSynced: (@MainActor @Sendable () -> Void)? = nil) {
         saveProgressTask?.cancel()
+        bookStateSyncTask?.cancel()
+        bookStateSyncTask = nil
+        isInitialBookSyncInFlight = false
         guard let book else {
             if let onSaved {
                 Task { @MainActor in onSaved() }
@@ -1112,6 +1244,11 @@ final class ReaderViewModel: ObservableObject {
     }
 
     private func scheduleProgressSave() {
+        // Avoid overwriting local progress.updated_at with initial WebView render
+        // while the lightweight open-book sync is checking remote state.json.
+        if isInitialBookSyncInFlight && !userNavigatedSinceOpen {
+            return
+        }
         saveProgressTask?.cancel()
         saveProgressTask = Task {
             try? await Task.sleep(nanoseconds: 600_000_000)

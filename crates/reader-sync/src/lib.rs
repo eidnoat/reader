@@ -6,7 +6,7 @@ pub use engine::{
     delete_remote_book, download_book, download_book_with_progress, download_to,
     list_pending_cloud_deletes, list_pending_cloud_state_resets, read_log,
     remove_pending_cloud_delete, remove_pending_cloud_state_reset, resolve_conflict, sync_all,
-    test_connection, ProgressConflict, SyncOutcome,
+    sync_book_state, test_connection, ProgressConflict, SyncOutcome,
 };
 
 use reader_model::{TtsVoice, WebDavConfig};

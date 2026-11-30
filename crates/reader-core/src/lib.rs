@@ -1,12 +1,12 @@
 use reader_formats::convert_xhtml_chinese;
 use reader_formats::detect_format;
 use reader_formats::epub::{
-    epub_spine_section_weights, extract_epub_spine_plain_text, infer_mime_type, inspect_epub,
-    read_epub_resource, visit_epub_spine_texts,
+    epub_spine_section_weights, evict_epub_cache, extract_epub_spine_plain_text, infer_mime_type,
+    inspect_epub, read_epub_resource, read_epub_spine, read_epub_toc, visit_epub_spine_texts,
 };
 use reader_formats::pdf::{
-    extract_pdf_page_text, inspect_pdf, is_valid_pdf_header, render_pdf_page,
-    set_pdfium_search_dir, PdfPageTextData, PdfRenderedPage,
+    extract_pdf_page_text, inspect_pdf, inspect_pdf_without_cover, is_valid_pdf_header,
+    render_pdf_page, set_pdfium_search_dir, PdfPageTextData, PdfRenderedPage,
 };
 use reader_formats::txt::{
     decode_txt_slice, index_txt_file, index_txt_file_with_encoding, is_valid_encoding_label,
@@ -19,6 +19,7 @@ use reader_model::{
 };
 use reader_storage::Storage;
 pub use reader_storage::{LibraryQuery, LibrarySort};
+pub use reader_sync::SyncOutcome;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -295,11 +296,14 @@ impl AppCore {
                     cover_path = Some(p);
                     cover_sha256 = Some(sha);
                 }
-                for spine in meta.spine.iter().take(MAX_EPUB_FTS_SPINES) {
-                    if let Ok(plain) = extract_epub_spine_plain_text(&dest_path, spine.index) {
-                        fts_sections.push((spine.index, plain));
+                let empty_skip = BTreeMap::new();
+                let _ = visit_epub_spine_texts(&dest_path, &empty_skip, |sec_idx, plain| {
+                    if (sec_idx as usize) >= MAX_EPUB_FTS_SPINES {
+                        return false;
                     }
-                }
+                    fts_sections.push((sec_idx, plain));
+                    true
+                });
             }
             BookFormat::Pdf => {
                 if !is_valid_pdf_header(&dest_path)? {
@@ -492,6 +496,7 @@ impl AppCore {
         if let Some(book) = self.storage.get_book(book_id)? {
             if delete_local_file {
                 if let Some(local) = book.local_path {
+                    evict_epub_cache(Path::new(&local));
                     let _ = std::fs::remove_file(local);
                 }
                 if let Some(cover) = book.cover_path {
@@ -537,8 +542,8 @@ impl AppCore {
                     })
                     .collect())
             }
-            BookFormat::Epub => Ok(inspect_epub(&path, &book.original_filename)?.toc),
-            BookFormat::Pdf => Ok(inspect_pdf(&path)?.toc),
+            BookFormat::Epub => read_epub_toc(&path),
+            BookFormat::Pdf => Ok(inspect_pdf_without_cover(&path)?.toc),
         }
     }
 
@@ -563,10 +568,9 @@ impl AppCore {
             .get_txt_meta(book_id)?
             .map(|(enc, _)| enc)
             .unwrap_or_else(|| "UTF-8".to_string());
-        let chapters: Vec<TxtChapterSpan> = self.storage.list_txt_chapters(book_id)?;
-        let span = chapters
-            .into_iter()
-            .find(|c| c.chapter_index == chapter_index)
+        let span = self
+            .storage
+            .get_txt_chapter(book_id, chapter_index)?
             .ok_or_else(|| {
                 ReaderError::NotFound(format!("TXT chapter {chapter_index} not found"))
             })?;
@@ -679,8 +683,8 @@ impl AppCore {
                 "book is not EPUB format".to_string(),
             ));
         }
-        let meta = inspect_epub(&path, &book.original_filename)?;
-        Ok(meta.spine.into_iter().map(|s| s.href).collect())
+        let spine = read_epub_spine(&path)?;
+        Ok(spine.into_iter().map(|s| s.href).collect())
     }
 
     pub fn get_book_section_weights(&self, book_id: &str) -> ReaderResult<Vec<u64>> {
@@ -1223,6 +1227,19 @@ impl AppCore {
         }
     }
 
+    pub fn webdav_sync_book_state(
+        &self,
+        cfg: WebDavConfig,
+        book_id: &str,
+    ) -> ReaderResult<reader_sync::SyncOutcome> {
+        let _guard = self
+            .sync_mutex
+            .lock()
+            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
+        let cfg = self.webdav_with_device(cfg)?;
+        reader_sync::sync_book_state(&self.storage, &cfg, book_id)
+    }
+
     pub fn webdav_delete_remote_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<()> {
         let _guard = self
             .sync_mutex
@@ -1321,25 +1338,28 @@ impl AppCore {
                 }
             }
             BookFormat::Epub => {
-                if let Ok(meta) = inspect_epub(&local_path, &book.original_filename) {
+                if let Ok(spine) = read_epub_spine(&local_path) {
                     let mut fts_sections = Vec::new();
-                    for spine in meta.spine.iter().take(MAX_EPUB_FTS_SPINES) {
-                        if let Ok(plain) = extract_epub_spine_plain_text(&local_path, spine.index) {
-                            fts_sections.push((spine.index, plain));
+                    let empty_skip = BTreeMap::new();
+                    let _ = visit_epub_spine_texts(&local_path, &empty_skip, |sec_idx, plain| {
+                        if (sec_idx as usize) >= MAX_EPUB_FTS_SPINES {
+                            return false;
                         }
-                    }
+                        fts_sections.push((sec_idx, plain));
+                        true
+                    });
                     if !fts_sections.is_empty() {
                         self.storage
                             .replace_book_fts_sections(book_id, &fts_sections)?;
                     }
                     if book.page_count.is_none() {
-                        book.page_count = Some(meta.spine.len() as u32);
+                        book.page_count = Some(spine.len() as u32);
                         self.storage.upsert_book(&book)?;
                     }
                 }
             }
             BookFormat::Pdf => {
-                if let Ok(pdf_meta) = inspect_pdf(&local_path) {
+                if let Ok(pdf_meta) = inspect_pdf_without_cover(&local_path) {
                     let mut fts_sections = Vec::new();
                     for page_idx in 0..pdf_meta.page_count.min(MAX_PDF_FTS_PAGES) {
                         if let Ok(text_data) = extract_pdf_page_text(&local_path, page_idx) {

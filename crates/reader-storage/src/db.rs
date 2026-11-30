@@ -255,6 +255,29 @@ impl Storage {
         Ok(())
     }
 
+    pub fn get_txt_chapter(
+        &self,
+        book_id: &str,
+        chapter_index: u32,
+    ) -> ReaderResult<Option<TxtChapterSpan>> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT chapter_index, title, start_byte, end_byte, is_volume FROM txt_chapters WHERE book_id = ?1 AND chapter_index = ?2",
+            params![book_id, chapter_index],
+            |row| {
+                Ok(TxtChapterSpan {
+                    chapter_index: row.get(0)?,
+                    title: row.get(1)?,
+                    start_byte: row.get::<_, i64>(2)? as u64,
+                    end_byte: row.get::<_, i64>(3)? as u64,
+                    is_volume: row.get::<_, i32>(4)? != 0,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| ReaderError::Storage(e.to_string()))
+    }
+
     pub fn list_txt_chapters(&self, book_id: &str) -> ReaderResult<Vec<TxtChapterSpan>> {
         let conn = self.lock()?;
         let mut stmt = conn
@@ -1303,5 +1326,35 @@ mod tests {
         assert_eq!(cleaned.reading_status, ReadingStatus::Unread);
         assert!(cleaned.group_name.is_none());
         assert!(cleaned.cover_sha256.is_none());
+    }
+
+    #[test]
+    fn get_txt_chapter_returns_exact_span_or_none() {
+        let db = Storage::open_in_memory().unwrap();
+        db.upsert_book(&sample_book("b_txt")).unwrap();
+        let spans = vec![
+            TxtChapterSpan {
+                chapter_index: 0,
+                title: "序章".into(),
+                start_byte: 0,
+                end_byte: 120,
+                is_volume: false,
+            },
+            TxtChapterSpan {
+                chapter_index: 1,
+                title: "第一章".into(),
+                start_byte: 120,
+                end_byte: 450,
+                is_volume: false,
+            },
+        ];
+        db.save_txt_index("b_txt", "UTF-8", None, &spans).unwrap();
+
+        let ch1 = db.get_txt_chapter("b_txt", 1).unwrap().unwrap();
+        assert_eq!(ch1.title, "第一章");
+        assert_eq!(ch1.start_byte, 120);
+        assert_eq!(ch1.end_byte, 450);
+        assert!(db.get_txt_chapter("b_txt", 99).unwrap().is_none());
+        assert!(db.get_txt_chapter("nonexistent", 0).unwrap().is_none());
     }
 }

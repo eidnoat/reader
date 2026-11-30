@@ -114,8 +114,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS book_fts USING fts5(
 "#;
 
 pub fn apply_migrations(conn: &mut Connection) -> ReaderResult<()> {
-    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
-        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = ON;",
+    )
+    .map_err(|e| ReaderError::Storage(e.to_string()))?;
 
     let current: u32 = conn
         .query_row("PRAGMA user_version;", [], |row| row.get(0))

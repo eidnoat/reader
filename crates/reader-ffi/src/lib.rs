@@ -828,28 +828,18 @@ impl ReaderEngine {
         let o = self
             .blocking(move |core| core.webdav_sync(cfg.into()))
             .await?;
-        let r = o.result;
-        Ok(SyncOutcomeDto {
-            total_books: r.total_books,
-            books_added: r.books_added,
-            books_deleted: r.books_deleted,
-            metadata_updated: r.metadata_updated,
-            states_downloaded: r.states_downloaded,
-            states_uploaded: r.states_uploaded,
-            files_uploaded: r.files_uploaded,
-            covers_synced: r.covers_synced,
-            failures: r.failures,
-            conflicts: o
-                .conflicts
-                .into_iter()
-                .map(|c| ProgressConflictDto {
-                    book_id: c.book_id,
-                    title: c.title,
-                    local: c.local.into(),
-                    remote: c.remote.into(),
-                })
-                .collect(),
-        })
+        Ok(sync_outcome_to_dto(o))
+    }
+
+    pub async fn sync_webdav_book_state(
+        &self,
+        cfg: WebDavConfigDto,
+        book_id: String,
+    ) -> Result<SyncOutcomeDto, FfiError> {
+        let o = self
+            .blocking(move |core| core.webdav_sync_book_state(cfg.into(), &book_id))
+            .await?;
+        Ok(sync_outcome_to_dto(o))
     }
 
     pub async fn resolve_sync_conflict(
@@ -1026,5 +1016,30 @@ impl ReaderEngine {
                 })
                 .collect(),
         })
+    }
+}
+
+fn sync_outcome_to_dto(o: reader_core::SyncOutcome) -> SyncOutcomeDto {
+    let r = o.result;
+    SyncOutcomeDto {
+        total_books: r.total_books,
+        books_added: r.books_added,
+        books_deleted: r.books_deleted,
+        metadata_updated: r.metadata_updated,
+        states_downloaded: r.states_downloaded,
+        states_uploaded: r.states_uploaded,
+        files_uploaded: r.files_uploaded,
+        covers_synced: r.covers_synced,
+        failures: r.failures,
+        conflicts: o
+            .conflicts
+            .into_iter()
+            .map(|c| ProgressConflictDto {
+                book_id: c.book_id,
+                title: c.title,
+                local: c.local.into(),
+                remote: c.remote.into(),
+            })
+            .collect(),
     }
 }

@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 enum AppDestination: Hashable {
     case settings
@@ -18,6 +21,7 @@ private struct IdentifiableOpenBook: Identifiable, Equatable {
 
 struct ReaderRootView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     #endif
@@ -26,6 +30,7 @@ struct ReaderRootView: View {
     @State private var navPath: [AppDestination] = []
     @State private var openedBook: IdentifiableOpenBook? = nil
     @State private var isDismissingReader: Bool = false
+    @State private var didInitialLaunchSync: Bool = false
     @Namespace private var bookZoomNamespace
     @Binding var showFileImporter: Bool
     var pendingOpenUrl: URL? = nil
@@ -85,7 +90,21 @@ struct ReaderRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .readerLibraryDidChange)) { _ in
             libraryVM.refreshLibrary(applyRemoteShelfState: true, animated: true)
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            triggerForegroundSyncIfAllowed()
+        }
+        #else
+        .onChange(of: scenePhase) { newPhase in
+            if newPhase == .active {
+                triggerForegroundSyncIfAllowed()
+            }
+        }
         #endif
+        .task {
+            guard !didInitialLaunchSync else { return }
+            didInitialLaunchSync = true
+            triggerForegroundSyncIfAllowed()
+        }
         .onChange(of: pendingOpenUrl) { newUrl in
             if let newUrl {
                 openedBook = nil
@@ -94,6 +113,26 @@ struct ReaderRootView: View {
                 onConsumeOpenUrl()
             }
         }
+    }
+
+    private func triggerForegroundSyncIfAllowed() {
+        #if os(macOS)
+        guard !MacWindowStateTracker.shared.hasOpenReaderWindows,
+              !MacWindowStateTracker.shared.isSettingsWindowOpen
+        else { return }
+        let libVm = libraryVM
+        WebDavActions.triggerForegroundSyncIfNeeded {
+            guard !MacWindowStateTracker.shared.hasOpenReaderWindows else { return }
+            libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
+        }
+        #else
+        guard openedBook == nil, !isDismissingReader, navPath.isEmpty else { return }
+        let libVm = libraryVM
+        WebDavActions.triggerForegroundSyncIfNeeded {
+            guard openedBook == nil, !isDismissingReader else { return }
+            libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
+        }
+        #endif
     }
 
     #if os(iOS)

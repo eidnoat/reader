@@ -413,6 +413,7 @@ fun ReaderScreen(
     }
 
     val pauseAutoFollowIfTtsActive = {
+        viewModel.markUserNavigated()
         val liveTts = TtsPlayer.state.value
         if (liveTts.active && liveTts.bookId == book.bookId && liveTts.autoFollow) {
             TtsPlayer.setAutoFollow(false)

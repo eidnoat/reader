@@ -36,9 +36,38 @@ private actor BackgroundSyncCoalescer {
     }
 }
 
+private actor ForegroundSyncGate {
+    private var inFlight = false
+    private var lastSyncUptime: TimeInterval? = nil
+
+    func recordFullSyncCompleted() {
+        lastSyncUptime = ProcessInfo.processInfo.systemUptime
+    }
+
+    func tryBegin(cooldown: TimeInterval) -> Bool {
+        guard !inFlight else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastSyncUptime, now - last < cooldown {
+            return false
+        }
+        inFlight = true
+        return true
+    }
+
+    func end(recordCooldown: Bool) {
+        inFlight = false
+        if recordCooldown {
+            lastSyncUptime = ProcessInfo.processInfo.systemUptime
+        }
+    }
+}
+
 /// Glue between the Rust WebDAV sync engine and the Keychain-backed credential store.
 enum WebDavActions {
+    static let foregroundSyncCooldown: TimeInterval = 45
+
     private static let coalescer = BackgroundSyncCoalescer()
+    private static let foregroundGate = ForegroundSyncGate()
 
     static func loadConfig() async throws -> WebDavConfigDto {
         var cfg = try await ReaderEngineHolder.shared.engine().loadWebdavSettings()
@@ -53,9 +82,25 @@ enum WebDavActions {
         try await ReaderEngineHolder.shared.engine().saveWebdavSettings(cfg: sanitized)
     }
 
+    static func recordFullSyncCompleted() {
+        Task {
+            await foregroundGate.recordFullSyncCompleted()
+        }
+    }
+
+    static func hasRemoteChanges(_ outcome: SyncOutcomeDto) -> Bool {
+        outcome.booksAdded > 0
+            || outcome.booksDeleted > 0
+            || outcome.metadataUpdated > 0
+            || outcome.statesDownloaded > 0
+            || outcome.coversSynced > 0
+    }
+
     static func syncNow() async throws -> SyncOutcomeDto {
         let cfg = try await loadConfig()
-        return try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+        let outcome = try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+        await foregroundGate.recordFullSyncCompleted()
+        return outcome
     }
 
     static func syncIfEnabled() async -> SyncOutcomeDto? {
@@ -63,7 +108,44 @@ enum WebDavActions {
               cfg.enabled,
               !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return nil }
-        return try? await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+        guard let outcome = try? await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg) else {
+            return nil
+        }
+        await foregroundGate.recordFullSyncCompleted()
+        return outcome
+    }
+
+    /// Lightweight single-book state sync (`books/<bookId>/state.json` only) on book open.
+    static func syncBookStateIfEnabled(bookId: String) async -> SyncOutcomeDto? {
+        guard let cfg = try? await loadConfig(),
+              cfg.enabled,
+              !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return try? await ReaderEngineHolder.shared.engine().syncWebdavBookState(cfg: cfg, bookId: bookId)
+    }
+
+    /// Cooldown-throttled full sync for cold launch & foreground resume (only called outside reading).
+    static func triggerForegroundSyncIfNeeded(
+        cooldown: TimeInterval = foregroundSyncCooldown,
+        onRemoteChanges: (@MainActor @Sendable () -> Void)? = nil
+    ) {
+        Task.detached(priority: .utility) {
+            guard await foregroundGate.tryBegin(cooldown: cooldown) else { return }
+            guard let cfg = try? await loadConfig(),
+                  cfg.enabled,
+                  !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                await foregroundGate.end(recordCooldown: false)
+                return
+            }
+            let outcome = try? await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+            await foregroundGate.end(recordCooldown: true)
+            if let outcome, hasRemoteChanges(outcome), let onRemoteChanges {
+                await MainActor.run {
+                    onRemoteChanges()
+                }
+            }
+        }
     }
 
     static func isCloudSyncEnabled() async -> Bool {

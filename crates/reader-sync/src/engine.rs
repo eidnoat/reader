@@ -824,6 +824,70 @@ pub fn sync_all(
     Ok(out)
 }
 
+/// Lightweight single-book state sync (`books/<book_id>/state.json` only).
+/// Used when opening a book so progress/notes/bookmarks catch up in 1 HTTP GET
+/// without scanning `index.json` or other books.
+pub fn sync_book_state(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    book_id: &str,
+) -> ReaderResult<SyncOutcome> {
+    let mut out = SyncOutcome::default();
+    if !cfg.enabled || cfg.server_url.trim().is_empty() {
+        return Ok(out);
+    }
+    let Some(book) = storage.get_book(book_id)? else {
+        return Ok(out);
+    };
+    if book.deleted_at.is_some() {
+        return Ok(out);
+    }
+    let pending_state_resets: HashSet<String> = list_pending_cloud_state_resets(storage)?
+        .into_iter()
+        .collect();
+    let reset_remote_state = pending_state_resets.contains(&book.book_id);
+    if !(cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks || reset_remote_state) {
+        return Ok(out);
+    }
+
+    let client = WebDavClient::new(cfg)?;
+    let base = build_sync_base_path(cfg);
+    out.result.total_books = 1;
+
+    if cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks {
+        sync_state(
+            storage,
+            cfg,
+            &client,
+            &base,
+            &book,
+            reset_remote_state,
+            &mut out,
+        )?;
+    } else if reset_remote_state {
+        let state_path = format!("{}/state.json", book_dir(&base, &book.book_id));
+        client.delete(&state_path)?;
+        let _ = remove_pending_cloud_state_reset(storage, &book.book_id);
+    }
+
+    if out.result.states_uploaded > 0
+        || out.result.states_downloaded > 0
+        || !out.conflicts.is_empty()
+    {
+        append_log(
+            storage,
+            &format!(
+                "book sync ok ({}): up={} down={} conflicts={}",
+                book.book_id,
+                out.result.states_uploaded,
+                out.result.states_downloaded,
+                out.conflicts.len()
+            ),
+        );
+    }
+    Ok(out)
+}
+
 fn sync_state(
     storage: &Storage,
     cfg: &WebDavConfig,

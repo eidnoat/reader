@@ -111,6 +111,10 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     private var initializedBookId: String? = null
     private var saveProgressJob: Job? = null
+    private var bookStateSyncJob: Job? = null
+    private var openSessionToken: Int = 0
+    private var isInitialBookSyncInFlight: Boolean = false
+    private var userNavigatedSinceOpen: Boolean = false
     private var searchJob: Job? = null
     private var undoExpiryJob: Job? = null
     private var undoAwaitingLanding: Boolean = false
@@ -140,6 +144,12 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val liveTts = TtsPlayer.state.value
         val resolvedTtsSec = activeTtsSection
             ?: if (liveTts.active && liveTts.bookId == book.bookId) liveTts.section else null
+        openSessionToken += 1
+        val sessionToken = openSessionToken
+        bookStateSyncJob?.cancel()
+        bookStateSyncJob = null
+        isInitialBookSyncInFlight = false
+        userNavigatedSinceOpen = false
         if (initializedBookId == book.bookId) {
             viewModelScope.launch {
                 val refreshed = withContext(Dispatchers.IO) {
@@ -225,6 +235,14 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             undoSnapshot = if (progress == null) null else it.undoSnapshot,
                         )
                     }
+                    startOpenBookStateSync(
+                        bookId = book.bookId,
+                        isPdf = isPdf,
+                        initialSection = nextSec,
+                        initialLocator = anchor ?: "page:$nextPdfPage",
+                        initialPdfPage = nextPdfPage,
+                        sessionToken = sessionToken,
+                    )
                 }
             }
             return
@@ -351,6 +369,14 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             isLoading = false,
                         )
                     }
+                    startOpenBookStateSync(
+                        bookId = p.book.bookId,
+                        isPdf = isPdf,
+                        initialSection = clampedSec,
+                        initialLocator = if (liveTtsSec != null) "char:0" else p.progressLocator,
+                        initialPdfPage = pdfPage,
+                        sessionToken = sessionToken,
+                    )
                 }
                 .onFailure { err ->
                     _uiState.update {
@@ -580,6 +606,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         val state = _uiState.value
         val book = state.book ?: return
+        userNavigatedSinceOpen = true
         val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
         val clampedSec = newSectionIndex.coerceIn(0, (secTotal - 1).coerceAtLeast(0))
         val safeChapTotal = pageTot.coerceAtLeast(1)
@@ -655,6 +682,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun onChapterBoundary(dir: Int) {
         val state = _uiState.value
         val book = state.book ?: return
+        userNavigatedSinceOpen = true
         val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
         val nextSec = state.sectionIndex + dir
         if (nextSec < 0) {
@@ -695,6 +723,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun onPdfPageChanged(pageIdx: Int) {
         val state = _uiState.value
         val clamped = pageIdx.coerceIn(0, (state.pdfPageCount - 1).coerceAtLeast(0))
+        if (clamped != state.pdfPageIndex) {
+            userNavigatedSinceOpen = true
+        }
         val frac = if (state.pdfPageCount <= 1) 1.0 else clamped.toDouble() / (state.pdfPageCount - 1).toDouble()
         _uiState.update {
             it.copy(
@@ -793,6 +824,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun undoLastJump() {
         val snap = _uiState.value.undoSnapshot ?: return
+        userNavigatedSinceOpen = true
         val isPdf = _uiState.value.book?.format.equals("PDF", ignoreCase = true)
         clearUndoSnapshotState()
         if (isPdf) {
@@ -850,6 +882,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun jumpToTocItem(item: TocItemDto) {
         val state = _uiState.value
         val book = state.book ?: return
+        userNavigatedSinceOpen = true
         val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
         pushUndoSnapshot(str(R.string.reader_jump_before_toc))
         when (book.format.uppercase()) {
@@ -914,6 +947,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun jumpToOverallFraction(targetFraction: Double, webController: ReflowWebController) {
         val state = _uiState.value
         val book = state.book ?: return
+        userNavigatedSinceOpen = true
         val clamped = targetFraction.coerceIn(0.0, 1.0)
         pushUndoSnapshot(str(R.string.reader_jump_before_slider))
 
@@ -967,6 +1001,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun jumpToSearchHit(hit: SearchHitDto) {
         val state = _uiState.value
         val book = state.book ?: return
+        userNavigatedSinceOpen = true
         val q = state.searchQuery.trim()
         pushUndoSnapshot(str(R.string.reader_jump_before_search))
         _uiState.update { it.copy(showSearch = false) }
@@ -991,6 +1026,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun jumpToNote(note: BookNoteDto) {
         val state = _uiState.value
         val book = state.book ?: return
+        userNavigatedSinceOpen = true
         pushUndoSnapshot(str(R.string.reader_jump_before_note))
         _uiState.update { it.copy(showNotes = false) }
         if (book.format.equals("PDF", ignoreCase = true)) {
@@ -1486,7 +1522,114 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun markUserNavigated() {
+        userNavigatedSinceOpen = true
+    }
+
+    private fun startOpenBookStateSync(
+        bookId: String,
+        isPdf: Boolean,
+        initialSection: Int,
+        initialLocator: String,
+        initialPdfPage: Int,
+        sessionToken: Int,
+    ) {
+        bookStateSyncJob?.cancel()
+        isInitialBookSyncInFlight = true
+        bookStateSyncJob = viewModelScope.launch {
+            try {
+                val outcome = WebDavActions.syncBookStateIfEnabled(getApplication(), bookId)
+                if (openSessionToken != sessionToken || _uiState.value.book?.bookId != bookId) {
+                    return@launch
+                }
+                if (outcome != null && outcome.statesDownloaded.toInt() > 0) {
+                    refreshNotes(bookId)
+                    val liveTts = TtsPlayer.state.value
+                    val ttsDriving = liveTts.active && liveTts.bookId == bookId
+                    if (!userNavigatedSinceOpen && !ttsDriving) {
+                        val syncedProgress = withContext(Dispatchers.IO) {
+                            runCatching { ReaderCoreHolder.engine().getProgress(bookId) }.getOrNull()
+                        }
+                        if (syncedProgress != null &&
+                            openSessionToken == sessionToken &&
+                            _uiState.value.book?.bookId == bookId &&
+                            !userNavigatedSinceOpen
+                        ) {
+                            val currentState = _uiState.value
+                            if (isPdf) {
+                                val pdfTot = currentState.pdfPageCount.coerceAtLeast(1)
+                                val rawPage = syncedProgress.locator
+                                    .removePrefix("page:")
+                                    .toIntOrNull()
+                                    ?: (syncedProgress.pageCurrent.toInt() - 1)
+                                val targetPage = rawPage.coerceIn(0, (pdfTot - 1).coerceAtLeast(0))
+                                if (targetPage != initialPdfPage) {
+                                    saveProgressJob?.cancel()
+                                    val frac = if (pdfTot <= 1) 0.0 else targetPage.toDouble() / (pdfTot - 1).toDouble()
+                                    _uiState.update {
+                                        it.copy(
+                                            pdfPageIndex = targetPage,
+                                            pageCurrent = targetPage + 1,
+                                            pageTotal = pdfTot,
+                                            overallFraction = frac.coerceIn(0.0, 1.0),
+                                            currentLocator = "page:$targetPage",
+                                        )
+                                    }
+                                }
+                            } else {
+                                val currentBook = currentState.book
+                                if (currentBook != null) {
+                                    val secTotal = sectionCountFor(currentBook, currentState.epubSpine, currentState.toc)
+                                    val targetSec = syncedProgress.sectionIndex.toInt().coerceIn(0, (secTotal - 1).coerceAtLeast(0))
+                                    val targetLoc = syncedProgress.locator.ifBlank { "char:0" }
+                                    if (targetSec != initialSection || targetLoc != initialLocator) {
+                                        saveProgressJob?.cancel()
+                                        val exact = currentState.exactSectionPages
+                                        val est = if (exact != null && currentState.sectionWeights.isNotEmpty()) {
+                                            estimateWholeBookPagination(
+                                                sectionWeights = currentState.sectionWeights,
+                                                observedSectionPages = currentState.observedSectionPages,
+                                                currentSection = targetSec,
+                                                chapterPageCurrent = 1,
+                                                chapterPageTotal = exact.getOrNull(targetSec) ?: 1,
+                                                exactSectionPages = exact,
+                                            )
+                                        } else {
+                                            null
+                                        }
+                                        _uiState.update {
+                                            it.copy(
+                                                sectionIndex = targetSec,
+                                                currentLocator = targetLoc,
+                                                pendingWebAnchor = targetLoc,
+                                                overallFraction = syncedProgress.fraction.coerceIn(0.0, 1.0),
+                                                pageCurrent = est?.pageCurrent ?: it.pageCurrent,
+                                                pageTotal = est?.pageTotal ?: it.pageTotal,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (openSessionToken == sessionToken) {
+                    isInitialBookSyncInFlight = false
+                    if (userNavigatedSinceOpen) {
+                        scheduleProgressSave()
+                    }
+                }
+            }
+        }
+    }
+
     private fun scheduleProgressSave() {
+        // Avoid overwriting local progress.updated_at with initial WebView render
+        // while the lightweight open-book sync is checking remote state.json.
+        if (isInitialBookSyncInFlight && !userNavigatedSinceOpen) {
+            return
+        }
         saveProgressJob?.cancel()
         saveProgressJob = viewModelScope.launch {
             delay(600)
@@ -1496,6 +1639,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun flushProgress() {
         saveProgressJob?.cancel()
+        bookStateSyncJob?.cancel()
+        bookStateSyncJob = null
+        isInitialBookSyncInFlight = false
         val state = _uiState.value
         val book = state.book ?: return
         val isPdf = book.format.equals("PDF", ignoreCase = true)

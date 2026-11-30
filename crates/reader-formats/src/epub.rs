@@ -3,11 +3,284 @@ use percent_encoding::percent_decode_str;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use reader_model::{ReaderError, ReaderResult, TocItem};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 use zip::ZipArchive;
+
+const MAX_CACHED_EPUBS: usize = 2;
+
+type EpubCacheKey = (PathBuf, u64, Option<SystemTime>);
+
+struct EpubEntryIndex {
+    exact_raw: HashMap<String, usize>,
+    exact_norm: HashMap<String, usize>,
+    exact_ci: HashMap<String, usize>,
+    sizes: Vec<u64>,
+}
+
+impl EpubEntryIndex {
+    fn build(archive: &mut ZipArchive<File>) -> Self {
+        let count = archive.len();
+        let mut exact_raw = HashMap::with_capacity(count);
+        let mut exact_norm = HashMap::with_capacity(count * 2);
+        let mut exact_ci = HashMap::with_capacity(count * 2);
+        let mut sizes = vec![1u64; count];
+
+        for (i, size_slot) in sizes.iter_mut().enumerate() {
+            if let Ok(entry) = archive.by_index(i) {
+                *size_slot = entry.size().max(1);
+                let raw = entry.name().to_string();
+                let name_norm = raw.replace('\\', "/");
+                let name_dec = percent_decode_str(&name_norm)
+                    .decode_utf8_lossy()
+                    .into_owned();
+                let name_clean = normalize_zip_path("", &name_norm);
+                let clean_dec = percent_decode_str(&name_clean)
+                    .decode_utf8_lossy()
+                    .into_owned();
+
+                exact_raw.entry(raw).or_insert(i);
+                exact_norm.entry(name_norm.clone()).or_insert(i);
+                exact_norm.entry(name_dec.clone()).or_insert(i);
+                exact_norm.entry(name_clean.clone()).or_insert(i);
+                exact_norm.entry(clean_dec.clone()).or_insert(i);
+
+                exact_ci.entry(name_norm.to_ascii_lowercase()).or_insert(i);
+                exact_ci.entry(name_dec.to_ascii_lowercase()).or_insert(i);
+                exact_ci.entry(name_clean.to_ascii_lowercase()).or_insert(i);
+                exact_ci.entry(clean_dec.to_ascii_lowercase()).or_insert(i);
+            }
+        }
+
+        Self {
+            exact_raw,
+            exact_norm,
+            exact_ci,
+            sizes,
+        }
+    }
+
+    fn resolve(&self, target: &str) -> Option<usize> {
+        let clean = normalize_zip_path("", target);
+        let decoded = percent_decode_str(&clean).decode_utf8_lossy().into_owned();
+        if let Some(&idx) = self
+            .exact_raw
+            .get(&clean)
+            .or_else(|| self.exact_raw.get(&decoded))
+        {
+            return Some(idx);
+        }
+        if let Some(&idx) = self
+            .exact_norm
+            .get(&clean)
+            .or_else(|| self.exact_norm.get(&decoded))
+        {
+            return Some(idx);
+        }
+        let clean_ci = clean.to_ascii_lowercase();
+        let decoded_ci = decoded.to_ascii_lowercase();
+        self.exact_ci
+            .get(&clean_ci)
+            .or_else(|| self.exact_ci.get(&decoded_ci))
+            .copied()
+    }
+
+    fn entry_size(&self, target: &str) -> u64 {
+        self.resolve(target)
+            .and_then(|idx| self.sizes.get(idx).copied())
+            .unwrap_or(1)
+            .max(1)
+    }
+
+    fn read_bytes(&self, archive: &mut ZipArchive<File>, target: &str) -> ReaderResult<Vec<u8>> {
+        let idx = self
+            .resolve(target)
+            .ok_or_else(|| ReaderError::NotFound(format!("EPUB entry not found: {target}")))?;
+        let mut entry = archive
+            .by_index(idx)
+            .map_err(|e| ReaderError::InvalidFormat(format!("EPUB zip error ({target}): {e}")))?;
+        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        entry.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    fn read_text(&self, archive: &mut ZipArchive<File>, target: &str) -> ReaderResult<String> {
+        let bytes = self.read_bytes(archive, target)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+struct CachedEpub {
+    key: EpubCacheKey,
+    archive: ZipArchive<File>,
+    index: EpubEntryIndex,
+    opf: Option<ParsedOpf>,
+    spine: Option<Vec<EpubSpineItem>>,
+    toc: Option<Vec<TocItem>>,
+    weights: Option<Vec<u64>>,
+}
+
+impl CachedEpub {
+    fn open(path: &Path, key: EpubCacheKey) -> ReaderResult<Self> {
+        let file = File::open(path)?;
+        let mut archive = ZipArchive::new(file)
+            .map_err(|e| ReaderError::InvalidFormat(format!("invalid EPUB archive: {e}")))?;
+        let index = EpubEntryIndex::build(&mut archive);
+        Ok(Self {
+            key,
+            archive,
+            index,
+            opf: None,
+            spine: None,
+            toc: None,
+            weights: None,
+        })
+    }
+
+    fn ensure_opf(&mut self) -> ReaderResult<&ParsedOpf> {
+        if self.opf.is_none() {
+            let container_xml = self
+                .index
+                .read_text(&mut self.archive, "META-INF/container.xml")?;
+            let opf_path = parse_container_rootfile(&container_xml)?;
+            let opf_dir = dir_of(&opf_path).to_string();
+            let opf_xml = self.index.read_text(&mut self.archive, &opf_path)?;
+            let opf = parse_opf(&opf_xml, &opf_dir)?;
+            self.opf = Some(opf);
+        }
+        Ok(self.opf.as_ref().expect("opf initialized"))
+    }
+
+    fn ensure_spine(&mut self) -> ReaderResult<&[EpubSpineItem]> {
+        if self.spine.is_none() {
+            let spine = build_spine(self.ensure_opf()?);
+            if spine.is_empty() {
+                return Err(ReaderError::InvalidFormat(
+                    "EPUB has no readable spine items".to_string(),
+                ));
+            }
+            self.spine = Some(spine);
+        }
+        Ok(self.spine.as_deref().expect("spine initialized"))
+    }
+
+    fn ensure_toc(&mut self) -> ReaderResult<&[TocItem]> {
+        if self.toc.is_none() {
+            self.ensure_spine()?;
+            let nav_hrefs: Vec<String> = {
+                let opf = self.opf.as_ref().expect("opf initialized");
+                opf.manifest_order
+                    .iter()
+                    .filter_map(|id| opf.manifest.get(id))
+                    .filter(|item| item.properties.split_whitespace().any(|p| p == "nav"))
+                    .map(|item| item.href.clone())
+                    .collect()
+            };
+
+            let mut toc: Vec<TocItem> = Vec::new();
+            for href in nav_hrefs {
+                if let Ok(nav_xml) = self.index.read_text(&mut self.archive, &href) {
+                    toc = parse_nav_toc(&nav_xml, dir_of(&href));
+                    if !toc.is_empty() {
+                        break;
+                    }
+                }
+            }
+            if toc.is_empty() {
+                let ncx_href: Option<String> = {
+                    let opf = self.opf.as_ref().expect("opf initialized");
+                    opf.spine_toc_id
+                        .as_deref()
+                        .and_then(|id| opf.manifest.get(id))
+                        .map(|e| e.href.clone())
+                        .or_else(|| {
+                            opf.manifest_order.iter().find_map(|id| {
+                                let e = opf.manifest.get(id)?;
+                                (e.media_type == "application/x-dtbncx+xml").then(|| e.href.clone())
+                            })
+                        })
+                };
+                if let Some(href) = ncx_href {
+                    if let Ok(ncx_xml) = self.index.read_text(&mut self.archive, &href) {
+                        toc = parse_ncx_toc(&ncx_xml, dir_of(&href));
+                    }
+                }
+            }
+            if toc.is_empty() {
+                let spine = self.spine.as_deref().expect("spine initialized");
+                toc = spine
+                    .iter()
+                    .map(|s| TocItem {
+                        index: s.index,
+                        title: format!("第 {} 章", s.index + 1),
+                        href: s.href.clone(),
+                        level: 0,
+                        page: None,
+                    })
+                    .collect();
+            }
+            self.toc = Some(toc);
+        }
+        Ok(self.toc.as_deref().expect("toc initialized"))
+    }
+
+    fn ensure_weights(&mut self) -> ReaderResult<&[u64]> {
+        if self.weights.is_none() {
+            let spine = build_spine(self.ensure_opf()?);
+            let weights: Vec<u64> = spine
+                .into_iter()
+                .map(|item| self.index.entry_size(&item.href))
+                .collect();
+            self.weights = Some(weights);
+        }
+        Ok(self.weights.as_deref().expect("weights initialized"))
+    }
+}
+
+static EPUB_CACHE: OnceLock<Mutex<VecDeque<CachedEpub>>> = OnceLock::new();
+
+fn with_cached_epub<T>(
+    path: &Path,
+    f: impl FnOnce(&mut CachedEpub) -> ReaderResult<T>,
+) -> ReaderResult<T> {
+    let meta = std::fs::metadata(path)?;
+    let key: EpubCacheKey = (path.to_path_buf(), meta.len(), meta.modified().ok());
+    let cache_mutex =
+        EPUB_CACHE.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_CACHED_EPUBS)));
+    let mut cache = cache_mutex
+        .lock()
+        .map_err(|_| ReaderError::Internal("EPUB cache mutex poisoned".to_string()))?;
+
+    if let Some(pos) = cache.iter().position(|c| c.key == key) {
+        if let Some(hit) = cache.remove(pos) {
+            cache.push_back(hit);
+        }
+        let entry = cache.back_mut().expect("just pushed");
+        return f(entry);
+    }
+
+    // Evict any stale version of the same path before opening a fresh handle.
+    cache.retain(|c| c.key.0 != key.0);
+    let opened = CachedEpub::open(path, key)?;
+    if cache.len() >= MAX_CACHED_EPUBS {
+        cache.pop_front();
+    }
+    cache.push_back(opened);
+    let entry = cache.back_mut().expect("just pushed");
+    f(entry)
+}
+
+pub fn evict_epub_cache(path: &Path) {
+    if let Some(cache_mutex) = EPUB_CACHE.get() {
+        if let Ok(mut cache) = cache_mutex.lock() {
+            cache.retain(|c| c.key.0 != path);
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EpubSpineItem {
@@ -58,47 +331,6 @@ pub fn normalize_zip_path(base_dir: &str, rel_href: &str) -> String {
 
 fn dir_of(path: &str) -> &str {
     path.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
-}
-
-fn find_zip_entry_name(archive: &ZipArchive<File>, target: &str) -> Option<String> {
-    let clean = normalize_zip_path("", target);
-    let decoded = percent_decode_str(&clean).decode_utf8_lossy().into_owned();
-
-    let mut exact_ci: Option<String> = None;
-    for name in archive.file_names() {
-        if name == clean || name == decoded {
-            return Some(name.to_string());
-        }
-        let name_norm = name.replace('\\', "/");
-        let name_dec = percent_decode_str(&name_norm)
-            .decode_utf8_lossy()
-            .into_owned();
-        if name_norm == clean || name_dec == clean || name_dec == decoded {
-            return Some(name.to_string());
-        }
-        if exact_ci.is_none()
-            && (name_norm.eq_ignore_ascii_case(&clean) || name_dec.eq_ignore_ascii_case(&decoded))
-        {
-            exact_ci = Some(name.to_string());
-        }
-    }
-    exact_ci
-}
-
-fn read_zip_bytes(archive: &mut ZipArchive<File>, target: &str) -> ReaderResult<Vec<u8>> {
-    let name = find_zip_entry_name(archive, target)
-        .ok_or_else(|| ReaderError::NotFound(format!("EPUB entry not found: {target}")))?;
-    let mut entry = archive
-        .by_name(&name)
-        .map_err(|e| ReaderError::InvalidFormat(format!("EPUB zip error ({name}): {e}")))?;
-    let mut bytes = Vec::with_capacity(entry.size() as usize);
-    entry.read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-fn read_zip_text(archive: &mut ZipArchive<File>, target: &str) -> ReaderResult<String> {
-    let bytes = read_zip_bytes(archive, target)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn attr_val(e: &BytesStart<'_>, wanted_local: &str) -> Option<String> {
@@ -537,18 +769,6 @@ fn find_cover_href(opf: &ParsedOpf) -> Option<String> {
     None
 }
 
-fn read_spine_and_opf(path: &Path) -> ReaderResult<(ZipArchive<File>, String, ParsedOpf)> {
-    let file = File::open(path)?;
-    let mut archive = ZipArchive::new(file)
-        .map_err(|e| ReaderError::InvalidFormat(format!("invalid EPUB archive: {e}")))?;
-    let container_xml = read_zip_text(&mut archive, "META-INF/container.xml")?;
-    let opf_path = parse_container_rootfile(&container_xml)?;
-    let opf_dir = dir_of(&opf_path).to_string();
-    let opf_xml = read_zip_text(&mut archive, &opf_path)?;
-    let opf = parse_opf(&opf_xml, &opf_dir)?;
-    Ok((archive, opf_path, opf))
-}
-
 fn build_spine(opf: &ParsedOpf) -> Vec<EpubSpineItem> {
     opf.spine_ids
         .iter()
@@ -563,84 +783,54 @@ fn build_spine(opf: &ParsedOpf) -> Vec<EpubSpineItem> {
         .collect()
 }
 
+pub fn read_epub_toc(path: &Path) -> ReaderResult<Vec<TocItem>> {
+    with_cached_epub(path, |cached| Ok(cached.ensure_toc()?.to_vec()))
+}
+
+pub fn read_epub_spine(path: &Path) -> ReaderResult<Vec<EpubSpineItem>> {
+    with_cached_epub(path, |cached| Ok(cached.ensure_spine()?.to_vec()))
+}
+
 pub fn inspect_epub(path: &Path, fallback_filename: &str) -> ReaderResult<EpubMetadata> {
-    let (mut archive, _, opf) = read_spine_and_opf(path)?;
-    let spine = build_spine(&opf);
-    if spine.is_empty() {
-        return Err(ReaderError::InvalidFormat(
-            "EPUB has no readable spine items".to_string(),
-        ));
-    }
+    with_cached_epub(path, |cached| {
+        let spine = cached.ensure_spine()?.to_vec();
+        let toc = cached.ensure_toc()?.to_vec();
+        let (title, author, language, description, cover_href) = {
+            let opf = cached.ensure_opf()?;
+            let fallback_title = Path::new(fallback_filename)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("未命名 EPUB")
+                .to_string();
+            let title = opf.title.clone().unwrap_or(fallback_title);
+            let author = if opf.creators.is_empty() {
+                "佚名".to_string()
+            } else {
+                opf.creators.join(", ")
+            };
+            (
+                title,
+                author,
+                opf.language.clone(),
+                opf.description.clone(),
+                find_cover_href(opf),
+            )
+        };
 
-    let fallback_title = Path::new(fallback_filename)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("未命名 EPUB")
-        .to_string();
-    let title = opf.title.clone().unwrap_or(fallback_title);
-    let author = if opf.creators.is_empty() {
-        "佚名".to_string()
-    } else {
-        opf.creators.join(", ")
-    };
+        let cover_bytes_jpeg = cover_href
+            .and_then(|href| cached.index.read_bytes(&mut cached.archive, &href).ok())
+            .and_then(|raw| image::load_from_memory(&raw).ok())
+            .and_then(|img| encode_cover_jpeg(img).ok());
 
-    let mut toc: Vec<TocItem> = Vec::new();
-    for id in &opf.manifest_order {
-        if let Some(item) = opf.manifest.get(id) {
-            if item.properties.split_whitespace().any(|p| p == "nav") {
-                if let Ok(nav_xml) = read_zip_text(&mut archive, &item.href) {
-                    toc = parse_nav_toc(&nav_xml, dir_of(&item.href));
-                    if !toc.is_empty() {
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    if toc.is_empty() {
-        let ncx_href = opf
-            .spine_toc_id
-            .as_deref()
-            .and_then(|id| opf.manifest.get(id))
-            .map(|e| e.href.clone())
-            .or_else(|| {
-                opf.manifest_order.iter().find_map(|id| {
-                    let e = opf.manifest.get(id)?;
-                    (e.media_type == "application/x-dtbncx+xml").then(|| e.href.clone())
-                })
-            });
-        if let Some(href) = ncx_href {
-            if let Ok(ncx_xml) = read_zip_text(&mut archive, &href) {
-                toc = parse_ncx_toc(&ncx_xml, dir_of(&href));
-            }
-        }
-    }
-    if toc.is_empty() {
-        toc = spine
-            .iter()
-            .map(|s| TocItem {
-                index: s.index,
-                title: format!("第 {} 章", s.index + 1),
-                href: s.href.clone(),
-                level: 0,
-                page: None,
-            })
-            .collect();
-    }
-
-    let cover_bytes_jpeg = find_cover_href(&opf)
-        .and_then(|href| read_zip_bytes(&mut archive, &href).ok())
-        .and_then(|raw| image::load_from_memory(&raw).ok())
-        .and_then(|img| encode_cover_jpeg(img).ok());
-
-    Ok(EpubMetadata {
-        title,
-        author,
-        language: opf.language,
-        description: opf.description,
-        cover_bytes_jpeg,
-        spine,
-        toc,
+        Ok(EpubMetadata {
+            title,
+            author,
+            language,
+            description,
+            cover_bytes_jpeg,
+            spine,
+            toc,
+        })
     })
 }
 
@@ -671,22 +861,28 @@ pub fn infer_mime_type(href: &str) -> &'static str {
 }
 
 pub fn read_epub_resource(path: &Path, href: &str) -> ReaderResult<(Vec<u8>, String)> {
-    let file = File::open(path)?;
-    let mut archive = ZipArchive::new(file)
-        .map_err(|e| ReaderError::InvalidFormat(format!("invalid EPUB archive: {e}")))?;
     let clean = normalize_zip_path("", href);
-    let bytes = read_zip_bytes(&mut archive, &clean)?;
+    let bytes = with_cached_epub(path, |cached| {
+        cached.index.read_bytes(&mut cached.archive, &clean)
+    })?;
     let mime = infer_mime_type(&clean).to_string();
     Ok((bytes, mime))
 }
 
 pub fn extract_epub_spine_plain_text(path: &Path, spine_index: u32) -> ReaderResult<String> {
-    let (mut archive, _, opf) = read_spine_and_opf(path)?;
-    let spine = build_spine(&opf);
-    let item = spine
-        .get(spine_index as usize)
-        .ok_or_else(|| ReaderError::NotFound(format!("spine index {spine_index} out of range")))?;
-    let xhtml = read_zip_text(&mut archive, &item.href)?;
+    let xhtml = with_cached_epub(path, |cached| {
+        let href = {
+            let spine = cached.ensure_spine()?;
+            spine
+                .get(spine_index as usize)
+                .ok_or_else(|| {
+                    ReaderError::NotFound(format!("spine index {spine_index} out of range"))
+                })?
+                .href
+                .clone()
+        };
+        cached.index.read_text(&mut cached.archive, &href)
+    })?;
     Ok(xhtml_to_plain_text(&xhtml))
 }
 
@@ -698,13 +894,23 @@ pub fn visit_epub_spine_texts<F>(
 where
     F: FnMut(u32, String) -> bool,
 {
-    let (mut archive, _, opf) = read_spine_and_opf(path)?;
+    // Open a dedicated local archive + entry index so user callbacks never run
+    // while holding the global EPUB cache mutex.
+    let file = File::open(path)?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|e| ReaderError::InvalidFormat(format!("invalid EPUB archive: {e}")))?;
+    let index = EpubEntryIndex::build(&mut archive);
+    let container_xml = index.read_text(&mut archive, "META-INF/container.xml")?;
+    let opf_path = parse_container_rootfile(&container_xml)?;
+    let opf_dir = dir_of(&opf_path).to_string();
+    let opf_xml = index.read_text(&mut archive, &opf_path)?;
+    let opf = parse_opf(&opf_xml, &opf_dir)?;
     let spine = build_spine(&opf);
     for item in &spine {
         if skip_indices.contains_key(&item.index) {
             continue;
         }
-        if let Ok(xhtml) = read_zip_text(&mut archive, &item.href) {
+        if let Ok(xhtml) = index.read_text(&mut archive, &item.href) {
             if !on_section(item.index, xhtml_to_plain_text(&xhtml)) {
                 break;
             }
@@ -714,38 +920,7 @@ where
 }
 
 pub fn epub_spine_section_weights(path: &Path) -> ReaderResult<Vec<u64>> {
-    let (mut archive, _, opf) = read_spine_and_opf(path)?;
-    let spine = build_spine(&opf);
-    let mut size_exact: HashMap<String, u64> = HashMap::with_capacity(archive.len() * 2);
-    let mut size_ci: HashMap<String, u64> = HashMap::with_capacity(archive.len() * 2);
-    for i in 0..archive.len() {
-        if let Ok(entry) = archive.by_index(i) {
-            let size = entry.size().max(1);
-            let raw_norm = normalize_zip_path("", &entry.name().replace('\\', "/"));
-            let decoded = percent_decode_str(&raw_norm)
-                .decode_utf8_lossy()
-                .into_owned();
-            size_exact.entry(raw_norm.clone()).or_insert(size);
-            size_exact.entry(decoded.clone()).or_insert(size);
-            size_ci.entry(raw_norm.to_ascii_lowercase()).or_insert(size);
-            size_ci.entry(decoded.to_ascii_lowercase()).or_insert(size);
-        }
-    }
-    Ok(spine
-        .into_iter()
-        .map(|item| {
-            let clean = normalize_zip_path("", &item.href);
-            let decoded = percent_decode_str(&clean).decode_utf8_lossy().into_owned();
-            size_exact
-                .get(&clean)
-                .or_else(|| size_exact.get(&decoded))
-                .or_else(|| size_ci.get(&clean.to_ascii_lowercase()))
-                .or_else(|| size_ci.get(&decoded.to_ascii_lowercase()))
-                .copied()
-                .unwrap_or(1)
-                .max(1)
-        })
-        .collect())
+    with_cached_epub(path, |cached| Ok(cached.ensure_weights()?.to_vec()))
 }
 
 pub fn xhtml_to_plain_text(xhtml: &str) -> String {
@@ -995,5 +1170,29 @@ mod tests {
             plain,
             "第十三章 标题\n第一段话继续内容。\n第二段话\n换行文本。"
         );
+    }
+
+    #[test]
+    fn epub_cache_serves_toc_spine_weights_and_evicts_cleanly() {
+        let path =
+            std::env::temp_dir().join(format!("reader-epub-cache-{}.epub", std::process::id()));
+        create_sample_epub(&path);
+
+        let toc = read_epub_toc(&path).unwrap();
+        let spine = read_epub_spine(&path).unwrap();
+        let weights = epub_spine_section_weights(&path).unwrap();
+        assert_eq!(toc.len(), 2);
+        assert_eq!(spine.len(), 1);
+        assert_eq!(weights.len(), 1);
+        assert!(weights[0] > 100);
+
+        // Case-insensitive + percent-encoded lookup via cached index.
+        let (bytes, mime) = read_epub_resource(&path, "oebps/text/chapter%201.xhtml").unwrap();
+        assert_eq!(mime, "application/xhtml+xml");
+        assert!(String::from_utf8_lossy(&bytes).contains("Hello EPUB world!"));
+
+        evict_epub_cache(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(read_epub_toc(&path).is_err());
     }
 }

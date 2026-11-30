@@ -10,6 +10,7 @@ struct MacSettingsView: View {
     var onLibraryChanged: () -> Void
 
     @State private var selectedTab: SettingsTab = .general
+    @State private var settingsToken = UUID()
 
     private enum SettingsTab: Hashable {
         case general
@@ -49,6 +50,12 @@ struct MacSettingsView: View {
         .tint(.accentColor)
         .id(langManager.language.rawValue)
         .environment(\.locale, langManager.locale)
+        .onAppear {
+            MacWindowStateTracker.shared.settingsWindowOpened(settingsToken)
+        }
+        .onDisappear {
+            MacWindowStateTracker.shared.settingsWindowClosed(settingsToken)
+        }
     }
 }
 

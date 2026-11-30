@@ -126,6 +126,7 @@ struct MacReaderWindowRoot: View {
 
     @State private var book: BookSummaryDto?
     @State private var didAttemptLoad = false
+    @State private var windowToken = UUID()
 
     init(bookId: String) {
         self.bookId = bookId
@@ -158,6 +159,12 @@ struct MacReaderWindowRoot: View {
         }
         .id("\(langManager.language.rawValue)_\(bookId)")
         .environment(\.locale, langManager.locale)
+        .onAppear {
+            MacWindowStateTracker.shared.readerWindowOpened(windowToken)
+        }
+        .onDisappear {
+            MacWindowStateTracker.shared.readerWindowClosed(windowToken)
+        }
         .task(id: bookId) {
             if book == nil {
                 if let cached = MacOpenBookCache.shared.book(for: bookId) {

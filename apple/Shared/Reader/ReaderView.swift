@@ -1000,6 +1000,7 @@ struct ReaderView: View {
     }
 
     private func pauseAutoFollowIfTtsActive() {
+        vm.markUserNavigated()
         let activeBookId = vm.book?.bookId ?? initialBook.bookId
         if tts.state.active && tts.state.bookId == activeBookId && tts.state.autoFollow {
             tts.setAutoFollow(false)

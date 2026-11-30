@@ -50,6 +50,7 @@ pub struct PdfPageTextData {
 enum PdfCommand {
     Inspect {
         path: PathBuf,
+        include_cover: bool,
         reply: mpsc::SyncSender<ReaderResult<PdfMetadata>>,
     },
     RenderPage {
@@ -252,7 +253,11 @@ fn run_worker_loop(pdfium: &'static Pdfium, rx: mpsc::Receiver<PdfCommand>) {
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
-            PdfCommand::Inspect { path, reply } => {
+            PdfCommand::Inspect {
+                path,
+                include_cover,
+                reply,
+            } => {
                 let res = (|| {
                     let doc = open_cached_doc(pdfium, &mut cache, &path)?;
                     let meta = doc.metadata();
@@ -269,7 +274,7 @@ fn run_worker_loop(pdfium: &'static Pdfium, rx: mpsc::Receiver<PdfCommand>) {
                     let mut toc = Vec::new();
                     walk_bookmarks(doc.bookmarks().root(), 0, &mut toc);
 
-                    let cover_jpeg = if page_count > 0 {
+                    let cover_jpeg = if include_cover && page_count > 0 {
                         render_doc_page(doc, 0, 512).ok().and_then(|p| {
                             RgbaImage::from_raw(p.width, p.height, p.rgba).and_then(|rgba_img| {
                                 encode_cover_jpeg(DynamicImage::ImageRgba8(rgba_img)).ok()
@@ -387,7 +392,20 @@ fn call_worker<T>(
 
 pub fn inspect_pdf(path: &Path) -> ReaderResult<PdfMetadata> {
     let p = path.to_path_buf();
-    call_worker(|reply| PdfCommand::Inspect { path: p, reply })
+    call_worker(|reply| PdfCommand::Inspect {
+        path: p,
+        include_cover: true,
+        reply,
+    })
+}
+
+pub fn inspect_pdf_without_cover(path: &Path) -> ReaderResult<PdfMetadata> {
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::Inspect {
+        path: p,
+        include_cover: false,
+        reply,
+    })
 }
 
 pub fn render_pdf_page(

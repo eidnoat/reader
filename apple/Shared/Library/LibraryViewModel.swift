@@ -165,6 +165,7 @@ final class LibraryViewModel: ObservableObject {
                 isSyncing = true
                 defer { self.isSyncing = false }
                 let res = try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+                WebDavActions.recordFullSyncCompleted()
                 var msg = L10n.format(
                     "library_sync_done_fmt",
                     Int(res.booksAdded),
@@ -199,6 +200,7 @@ final class LibraryViewModel: ObservableObject {
                     return
                 }
                 let res = try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+                WebDavActions.recordFullSyncCompleted()
                 var msg = L10n.format(
                     "library_sync_done_fmt",
                     Int(res.booksAdded),
