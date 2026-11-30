@@ -60,7 +60,6 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.core.view.WindowCompat
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.ui.adaptive.findActivity
@@ -123,7 +122,6 @@ fun ReaderRoot(
     val latestActiveBook by rememberUpdatedState(activeBook)
     val latestIsTransitioningBook by rememberUpdatedState(isTransitioningBook)
     val latestShowSettings by rememberUpdatedState(showSettings)
-    val view = LocalView.current
     val heroEasing = remember { CubicBezierEasing(0.32f, 0.72f, 0f, 1f) }
     val surfaceBg = MaterialTheme.colorScheme.background
     var readerPaperBg by remember { mutableStateOf(surfaceBg) }
@@ -145,15 +143,6 @@ fun ReaderRoot(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    LaunchedEffect(isSystemDark, activeBook == null) {
-        if (activeBook == null) {
-            val activity = context.findActivity() ?: return@LaunchedEffect
-            val controller = WindowCompat.getInsetsController(activity.window, view)
-            controller.isAppearanceLightStatusBars = !isSystemDark
-            controller.isAppearanceLightNavigationBars = !isSystemDark
-        }
     }
 
     LaunchedEffect(isSystemDark, activeBook == null) {
