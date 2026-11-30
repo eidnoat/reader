@@ -10,7 +10,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -72,10 +75,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -671,6 +677,7 @@ private fun LibraryCompactOverflowMenu(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BookGridItem(
     book: BookSummaryDto,
@@ -682,9 +689,19 @@ private fun BookGridItem(
     modifier: Modifier = Modifier,
 ) {
     var coverBounds by remember(book.bookId) { mutableStateOf<Rect?>(null) }
+    var menuExpanded by remember(book.bookId) { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
     Card(
-        onClick = { onOpen(coverBounds) },
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(CardDefaults.shape)
+            .combinedClickable(
+                onClick = { onOpen(coverBounds) },
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    menuExpanded = true
+                },
+            ),
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
             BookCoverCard(
@@ -717,6 +734,8 @@ private fun BookGridItem(
                     )
                 }
                 BookActionsMenu(
+                    expanded = menuExpanded,
+                    onExpandedChange = { menuExpanded = it },
                     onDetails = onDetails,
                     onEdit = onEdit,
                     onExport = onExport,
@@ -736,15 +755,16 @@ private fun BookGridItem(
 
 @Composable
 private fun BookActionsMenu(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
     onDetails: () -> Unit,
     onEdit: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(
-            onClick = { expanded = true },
+            onClick = { onExpandedChange(true) },
             modifier = Modifier.size(32.dp),
         ) {
             Icon(
@@ -755,13 +775,13 @@ private fun BookActionsMenu(
         }
         DropdownMenu(
             expanded = expanded,
-            onDismissRequest = { expanded = false },
+            onDismissRequest = { onExpandedChange(false) },
         ) {
             DropdownMenuItem(
                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null) },
                 text = { Text(stringResource(R.string.library_action_details)) },
                 onClick = {
-                    expanded = false
+                    onExpandedChange(false)
                     onDetails()
                 },
             )
@@ -769,7 +789,7 @@ private fun BookActionsMenu(
                 leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                 text = { Text(stringResource(R.string.library_action_edit)) },
                 onClick = {
-                    expanded = false
+                    onExpandedChange(false)
                     onEdit()
                 },
             )
@@ -777,7 +797,7 @@ private fun BookActionsMenu(
                 leadingIcon = { Icon(Icons.Outlined.SaveAlt, contentDescription = null) },
                 text = { Text(stringResource(R.string.library_action_export)) },
                 onClick = {
-                    expanded = false
+                    onExpandedChange(false)
                     onExport()
                 },
             )
@@ -785,7 +805,7 @@ private fun BookActionsMenu(
                 leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
                 text = { Text(stringResource(R.string.library_action_delete)) },
                 onClick = {
-                    expanded = false
+                    onExpandedChange(false)
                     onDelete()
                 },
             )
