@@ -28,13 +28,9 @@ struct ReaderView: View {
     @State private var didNotifyContentReady = false
     @State private var showDelayedSpinner = false
     #if os(macOS)
-    @State private var macWindowHolder = MacWindowHolder()
+    @StateObject private var macWindowHolder = MacWindowHolder()
     @State private var hoverLeftEdge = false
     @State private var hoverRightEdge = false
-    @State private var hoverTopBar = false
-    @State private var isMacFullscreen = false
-    @State private var isMacWindowKey = true
-    @State private var macInitialTopBarVisible = true
     @State private var showMacToc = false
     @State private var showMacAnnotations = false
     @State private var showMacSearch = false
@@ -44,7 +40,7 @@ struct ReaderView: View {
     }
 
     private var isMacControlsVisible: Bool {
-        hoverTopBar || macInitialTopBarVisible || hasAnyMacPopover
+        macWindowHolder.isTopBarHovered || hasAnyMacPopover
     }
     #endif
 
@@ -566,12 +562,12 @@ struct ReaderView: View {
                         isPdf: isPdf,
                         isTtsActive: tts.state.active && tts.state.bookId == macActiveBook.bookId,
                         isDarkPalette: palette.isDark,
-                        isFullscreen: isMacFullscreen,
-                        isWindowKey: isMacWindowKey,
+                        isFullscreen: macWindowHolder.isFullscreen,
+                        isWindowKey: macWindowHolder.isWindowKey,
                         topInset: macTopInset,
                         fgColor: fgColor,
                         showHeaderTitle: vm.settings.showHeader && macHeaderReady,
-                        controlsVisible: vm.isLoading || vm.errorMessage != nil || isMacControlsVisible,
+                        controlsVisible: (vm.isLoading && showDelayedSpinner) || vm.errorMessage != nil || isMacControlsVisible,
                         showTocPopover: $showMacToc,
                         showAnnotationsPopover: $showMacAnnotations,
                         showSearchPopover: $showMacSearch,
@@ -642,28 +638,15 @@ struct ReaderView: View {
                 frameAutosaveKey: MacWindowFrameKey.reader,
                 defaultSize: CGSize(width: 1040, height: 760),
                 minSize: CGSize(width: 680, height: 520),
+                bookId: vm.book?.bookId ?? initialBook.bookId,
                 cascadeMultipleWindows: true,
                 trafficLightsVisible: isMacControlsVisible,
                 hideSystemTrafficLights: true,
                 windowAppearanceOverride: effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light),
                 windowHolder: macWindowHolder,
-                onTopHoverChanged: { hovering in
-                    if hoverTopBar != hovering {
-                        hoverTopBar = hovering
-                    }
-                },
+                tracksTopHover: true,
                 onKeyDown: { event, hostWin, targetWin in
                     handleMacKeyDown(event: event, hostWin: hostWin, targetWin: targetWin)
-                },
-                onFullscreenChanged: { fs in
-                    if isMacFullscreen != fs {
-                        isMacFullscreen = fs
-                    }
-                },
-                onKeyStateChanged: { isKey in
-                    if isMacWindowKey != isKey {
-                        isMacWindowKey = isKey
-                    }
                 },
                 onWindowWillClose: {
                     flushMacProgressOnCloseOnce()
@@ -702,28 +685,22 @@ struct ReaderView: View {
             #if os(iOS)
             UIApplication.shared.isIdleTimerDisabled = effectiveSettings.keepScreenOn
             #elseif os(macOS)
+            macWindowHolder.bookId = initialBook.bookId
             hoverLeftEdge = false
             hoverRightEdge = false
-            hoverTopBar = false
             showMacToc = false
             showMacAnnotations = false
             showMacSearch = false
             macWindowHolder.didFlushOnClose = false
             macWindowHolder.isWindowClosing = false
             macWindowHolder.lastRepeatPageTurnTime = 0
-            macInitialTopBarVisible = true
-            macWindowHolder.initialTopBarWorkItem?.cancel()
-            let hideWork = DispatchWorkItem { [weak holder = macWindowHolder] in
-                guard holder?.isWindowClosing != true else { return }
-                macInitialTopBarVisible = false
-            }
-            macWindowHolder.initialTopBarWorkItem = hideWork
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: hideWork)
+            macWindowHolder.setTopBarHovered(false)
+            macWindowHolder.reevaluateTopHover(forceSync: true)
             #endif
         }
         .onDisappear {
             #if os(macOS)
-            if macWindowHolder.isWindowClosing || macWindowHolder.window == nil || macWindowHolder.window?.isVisible == false {
+            if macWindowHolder.isWindowClosing || macWindowHolder.window == nil {
                 macWindowHolder.teardownMonitors()
                 flushMacProgressOnCloseOnce()
             }
@@ -1006,11 +983,6 @@ struct ReaderView: View {
     }
 
     private func pauseAutoFollowIfTtsActive() {
-        #if os(macOS)
-        if macInitialTopBarVisible {
-            macInitialTopBarVisible = false
-        }
-        #endif
         vm.markUserNavigated()
         let activeBookId = vm.book?.bookId ?? initialBook.bookId
         if tts.state.active && tts.state.bookId == activeBookId && tts.state.autoFollow {
@@ -1082,11 +1054,9 @@ struct ReaderView: View {
         }
         if vm.showHud {
             vm.showHud = false
-            macInitialTopBarVisible = false
             macWindowHolder.reevaluateTopHover(forceSync: true)
             return
         }
-        macInitialTopBarVisible = false
         macWindowHolder.reevaluateTopHover(forceSync: true)
         let step = pdfTwoPage ? 2 : 1
         switch vm.settings.tapZoneMode {
@@ -1155,7 +1125,6 @@ struct ReaderView: View {
     private func handleNextKey(pdfStep: Int = 1) {
         #if os(macOS)
         if vm.showHud { vm.showHud = false }
-        if macInitialTopBarVisible { macInitialTopBarVisible = false }
         macWindowHolder.reevaluateTopHover(forceSync: true)
         #endif
         pauseAutoFollowIfTtsActive()
@@ -1166,7 +1135,6 @@ struct ReaderView: View {
     private func handlePrevKey(pdfStep: Int = 1) {
         #if os(macOS)
         if vm.showHud { vm.showHud = false }
-        if macInitialTopBarVisible { macInitialTopBarVisible = false }
         macWindowHolder.reevaluateTopHover(forceSync: true)
         #endif
         pauseAutoFollowIfTtsActive()

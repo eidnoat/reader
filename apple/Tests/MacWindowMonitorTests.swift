@@ -122,5 +122,215 @@ final class MacWindowMonitorTests: XCTestCase {
         XCTAssertEqual(countA, 1)
         XCTAssertEqual(countB, 0)
     }
+
+    @MainActor
+    func testFrontmostReaderWindowReceivesArrowKeysWhenKeyWindowStuckOnLibraryOrSiblingStage() {
+        let hub = MacWindowMonitorHub.shared
+        defer { hub.resetForTesting() }
+
+        let libraryWin = makeTestWindow()
+        let readerA = makeTestWindow()
+        let readerB = makeTestWindow()
+        defer {
+            libraryWin.close()
+            readerA.close()
+            readerB.close()
+        }
+
+        var countA = 0
+        var countB = 0
+        let bridgeA = MacWindowBridge(
+            frameAutosaveKey: "test_stage_a",
+            defaultSize: CGSize(width: 800, height: 600),
+            minSize: CGSize(width: 400, height: 300),
+            bookId: "book-a",
+            onKeyDown: { event, _, _ in
+                if event.keyCode == 124 {
+                    countA += 1
+                    return nil
+                }
+                return event
+            }
+        )
+        let bridgeB = MacWindowBridge(
+            frameAutosaveKey: "test_stage_b",
+            defaultSize: CGSize(width: 800, height: 600),
+            minSize: CGSize(width: 400, height: 300),
+            bookId: "book-b",
+            onKeyDown: { event, _, _ in
+                if event.keyCode == 124 {
+                    countB += 1
+                    return nil
+                }
+                return event
+            }
+        )
+        let coordA = bridgeA.makeCoordinator()
+        let coordB = bridgeB.makeCoordinator()
+        hub.register(window: readerA, coordinator: coordA)
+        hub.register(window: readerB, coordinator: coordB)
+
+        // Reader B comes to the front in Stage Manager, while NSEvent.window / keyWindow is still stuck on Library.
+        hub.orderedWindowsProvider = { [readerB, libraryWin, readerA] }
+        hub.keyWindowProvider = { libraryWin }
+        let staleLibraryEvent = makeArrowKeyEvent(windowNumber: libraryWin.windowNumber, keyCode: 124, timestamp: 3001.0)
+        XCTAssertNil(hub.dispatchKeyDown(staleLibraryEvent))
+        XCTAssertEqual(countA, 0)
+        XCTAssertEqual(countB, 1, "Frontmost Reader B must receive arrow keys even if keyWindow lagged on Library")
+
+        // Switch to Reader A in front while NSEvent.window / keyWindow lagged on Reader B in Stage Manager strip.
+        hub.orderedWindowsProvider = { [readerA, readerB, libraryWin] }
+        hub.keyWindowProvider = { readerB }
+        let staleSiblingEvent = makeArrowKeyEvent(windowNumber: readerB.windowNumber, keyCode: 124, timestamp: 3002.0)
+        XCTAssertNil(hub.dispatchKeyDown(staleSiblingEvent))
+        XCTAssertEqual(countA, 1, "Frontmost Reader A must receive arrow keys instead of background Reader B")
+        XCTAssertEqual(countB, 1)
+
+        // When Library is genuinely frontmost and key, arrow keys must pass through to Library untouched.
+        hub.orderedWindowsProvider = { [libraryWin, readerA, readerB] }
+        hub.keyWindowProvider = { libraryWin }
+        let genuineLibraryEvent = makeArrowKeyEvent(windowNumber: libraryWin.windowNumber, keyCode: 124, timestamp: 3003.0)
+        XCTAssertNotNil(hub.dispatchKeyDown(genuineLibraryEvent))
+        XCTAssertEqual(countA, 1)
+        XCTAssertEqual(countB, 1)
+    }
+
+    @MainActor
+    func testChildPopoverWindowRoutesThroughOwningFrontmostReaderWindow() {
+        let hub = MacWindowMonitorHub.shared
+        defer { hub.resetForTesting() }
+
+        let readerWin = makeTestWindow()
+        let popoverWin = NSWindow(
+            contentRect: NSRect(x: 200, y: 200, width: 320, height: 420),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        readerWin.addChildWindow(popoverWin, ordered: .above)
+        defer {
+            readerWin.removeChildWindow(popoverWin)
+            popoverWin.close()
+            readerWin.close()
+        }
+
+        var observedTarget: NSWindow?
+        let bridge = MacWindowBridge(
+            frameAutosaveKey: "test_popover_child",
+            defaultSize: CGSize(width: 800, height: 600),
+            minSize: CGSize(width: 400, height: 300),
+            onKeyDown: { event, _, targetWin in
+                observedTarget = targetWin
+                if event.keyCode == 53 {
+                    return nil
+                }
+                return event
+            }
+        )
+        let coord = bridge.makeCoordinator()
+        hub.register(window: readerWin, coordinator: coord)
+        hub.orderedWindowsProvider = { [popoverWin, readerWin] }
+        hub.keyWindowProvider = { popoverWin }
+
+        let escEvent = makeArrowKeyEvent(windowNumber: popoverWin.windowNumber, keyCode: 53, timestamp: 4001.0)
+        XCTAssertNil(hub.dispatchKeyDown(escEvent))
+        XCTAssertTrue(observedTarget === popoverWin)
+    }
+
+    @MainActor
+    func testTopBarHoverShowsOnlyInsideTopBandAndNeverSticksOnExitOrTeardown() {
+        let hub = MacWindowMonitorHub.shared
+        defer { hub.resetForTesting() }
+
+        let readerA = makeTestWindow()
+        let readerB = makeTestWindow()
+        defer {
+            readerA.close()
+            readerB.close()
+        }
+
+        let holderA = MacWindowHolder()
+        let holderB = MacWindowHolder()
+        holderA.window = readerA
+        holderB.window = readerB
+
+        let bridgeA = MacWindowBridge(
+            frameAutosaveKey: "test_hover_a",
+            defaultSize: CGSize(width: 800, height: 600),
+            minSize: CGSize(width: 400, height: 300),
+            bookId: "book-a",
+            windowHolder: holderA,
+            tracksTopHover: true
+        )
+        let bridgeB = MacWindowBridge(
+            frameAutosaveKey: "test_hover_b",
+            defaultSize: CGSize(width: 800, height: 600),
+            minSize: CGSize(width: 400, height: 300),
+            bookId: "book-b",
+            windowHolder: holderB,
+            tracksTopHover: true
+        )
+        let coordA = bridgeA.makeCoordinator()
+        let coordB = bridgeB.makeCoordinator()
+        hub.register(window: readerA, coordinator: coordA)
+        hub.register(window: readerB, coordinator: coordB)
+
+        // Hover inside top 20pt of Reader A -> shows Reader A controls only.
+        let frameA = readerA.frame
+        hub.mouseLocationProvider = { NSPoint(x: frameA.midX, y: frameA.maxY - 20) }
+        hub.topWindowNumberAtPoint = { _ in readerA.windowNumber }
+        hub.evaluateAllTopHovers(forceSync: false)
+        XCTAssertTrue(holderA.isTopBarHovered)
+        XCTAssertFalse(holderB.isTopBarHovered)
+
+        // Move cursor down into the reading body (distFromTop = 240pt) -> immediately hides.
+        hub.mouseLocationProvider = { NSPoint(x: frameA.midX, y: frameA.maxY - 240) }
+        hub.evaluateAllTopHovers(forceSync: false)
+        XCTAssertFalse(holderA.isTopBarHovered)
+
+        // Hover top of Reader A again, then switch Reader B in front covering that point -> Reader A hides, Reader B shows.
+        hub.mouseLocationProvider = { NSPoint(x: frameA.midX, y: frameA.maxY - 20) }
+        hub.topWindowNumberAtPoint = { _ in readerA.windowNumber }
+        hub.evaluateAllTopHovers(forceSync: false)
+        XCTAssertTrue(holderA.isTopBarHovered)
+
+        hub.topWindowNumberAtPoint = { _ in readerB.windowNumber }
+        hub.evaluateAllTopHovers(forceSync: false)
+        XCTAssertFalse(holderA.isTopBarHovered, "Covered window must immediately clear top-bar hover")
+        XCTAssertTrue(holderB.isTopBarHovered)
+
+        // Teardown while hovering must reset holder state so controls never stick visible.
+        coordB.teardown(fromDeinit: false)
+        XCTAssertFalse(holderB.isTopBarHovered)
+    }
+
+    @MainActor
+    func testFocusReaderWindowByBookIdLocatesOpenWindow() {
+        let hub = MacWindowMonitorHub.shared
+        defer { hub.resetForTesting() }
+
+        let readerWin = makeTestWindow()
+        defer { readerWin.close() }
+
+        let holder = MacWindowHolder()
+        holder.window = readerWin
+        holder.bookId = "target-book"
+        let bridge = MacWindowBridge(
+            frameAutosaveKey: "test_focus_book",
+            defaultSize: CGSize(width: 800, height: 600),
+            minSize: CGSize(width: 400, height: 300),
+            bookId: "target-book",
+            windowHolder: holder,
+            tracksTopHover: true
+        )
+        let coord = bridge.makeCoordinator()
+        hub.register(window: readerWin, coordinator: coord)
+
+        XCTAssertTrue(hub.focusReaderWindow(forBookId: "target-book"))
+        XCTAssertFalse(hub.focusReaderWindow(forBookId: "other-book"))
+
+        coord.markClosingAndTeardown()
+        XCTAssertFalse(hub.focusReaderWindow(forBookId: "target-book"))
+    }
 }
 #endif

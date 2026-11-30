@@ -630,6 +630,7 @@ private final class ReaderMacWebView: WKWebView {
     }
 
     var isPaginated: Bool = true
+    var isActiveSlot: Bool = true
     weak var webController: ReflowWebController?
     weak var pagerCoordinator: ReflowWebPagerCoordinator?
 
@@ -641,6 +642,21 @@ private final class ReaderMacWebView: WKWebView {
     private var lastDeltaTime: TimeInterval = 0
     private var velocityX: CGFloat = 0
     private var lastWheelFlipTime: TimeInterval = 0
+
+    override var acceptsFirstResponder: Bool {
+        isActiveSlot && super.acceptsFirstResponder
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        isActiveSlot ? super.hitTest(point) : nil
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if MacWindowMonitorHub.shared.dispatchKeyDown(event) == nil {
+            return
+        }
+        super.keyDown(with: event)
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         // Suppress native WKWebView right-click menu so only our custom SelectionActionPill appears.
@@ -763,6 +779,11 @@ private final class ReaderMacWebView: WKWebView {
             webController?.prevPage()
         }
     }
+}
+
+private final class MeasurerMacWebView: WKWebView {
+    override var acceptsFirstResponder: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 private typealias PlatformSlotWebView = ReaderMacWebView
@@ -986,7 +1007,11 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         let proxy = MeasurerScriptMessageProxy(coordinator: self)
         config.userContentController.add(proxy, name: "readerMeasurer")
 
+        #if os(iOS)
         let wv = WKWebView(frame: containerView?.bounds ?? .zero, configuration: config)
+        #else
+        let wv = MeasurerMacWebView(frame: containerView?.bounds ?? .zero, configuration: config)
+        #endif
         wv.allowsBackForwardNavigationGestures = false
         wv.navigationDelegate = self
         #if os(iOS)
@@ -1568,6 +1593,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             slot.webView.isUserInteractionEnabled = isActive
             slot.webView.accessibilityElementsHidden = !isActive
             #else
+            slot.webView.isActiveSlot = isActive
             if isActive || b.width <= 0 {
                 slot.webView.frame = b
             } else {
@@ -1792,6 +1818,14 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         }
 
         setIdleLayout()
+        #if os(macOS)
+        if let win = activeSlot.webView.window,
+           let respView = win.firstResponder as? NSView,
+           respView === oldActive.webView || respView.isDescendant(of: oldActive.webView)
+        {
+            win.makeFirstResponder(activeSlot.webView)
+        }
+        #endif
         controller.attach(activeSlot.webView)
         controller.bridgeReady = activeSlot.isReady
         controller.hasPaintedActiveSlot = activeSlot.isPainted

@@ -43,7 +43,9 @@ struct ReaderRootView: View {
                 vm: libraryVM,
                 onOpenBook: { book in
                     MacOpenBookCache.shared.store(book)
-                    openWindow(id: MacSceneID.reader, value: book.bookId)
+                    if !MacWindowMonitorHub.shared.focusReaderWindow(forBookId: book.bookId) {
+                        openWindow(id: MacSceneID.reader, value: book.bookId)
+                    }
                 },
                 showFileImporter: $showFileImporter
             )
