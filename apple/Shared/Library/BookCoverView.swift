@@ -155,15 +155,11 @@ struct BookCoverView: View {
                     FallbackCoverArtView(book: book)
                 }
             }
-            .overlay(alignment: .top) {
-                HStack(alignment: .top) {
-                    if book.hasFileOnRemote {
-                        CloudStatusBadge(remoteOnly: !book.hasLocalFile)
-                    }
-                    Spacer(minLength: 4)
-                    FormatBadge(format: book.format)
+            .overlay(alignment: .topLeading) {
+                if book.hasFileOnRemote {
+                    CloudStatusBadge(remoteOnly: !book.hasLocalFile)
+                        .padding(6)
                 }
-                .padding(6)
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
@@ -236,27 +232,6 @@ private struct CloudStatusBadge: View {
                     )
             )
             .accessibilityLabel(L10n.string(remoteOnly ? "cover_cloud_download_cd" : "cover_cloud_synced_cd"))
-    }
-}
-
-private struct FormatBadge: View {
-    let format: String
-
-    var body: some View {
-        Text(format.uppercased())
-            .font(.system(size: 8.5, weight: .bold))
-            .tracking(0.3)
-            .foregroundColor(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2.5)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .fill(Color.black.opacity(0.45))
-                    )
-            )
     }
 }
 

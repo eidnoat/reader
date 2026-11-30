@@ -34,6 +34,18 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
+    func applicationShouldSaveApplicationState(_ app: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationShouldRestoreApplicationState(_ app: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+        true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         if let obs = windowCloseObserver {
             NotificationCenter.default.removeObserver(obs)
@@ -125,7 +137,6 @@ struct MacReaderWindowRoot: View {
     @ObservedObject private var langManager = AppLanguageManager.shared
 
     @State private var book: BookSummaryDto?
-    @State private var didAttemptLoad = false
     @State private var windowToken = UUID()
 
     init(bookId: String) {
@@ -148,35 +159,23 @@ struct MacReaderWindowRoot: View {
                         }
                     }
                 )
-            } else if didAttemptLoad {
-                Color(nsColor: .windowBackgroundColor)
+            } else {
+                // Any reader window restored by macOS after Cmd+Q has no entry in MacOpenBookCache;
+                // dismiss it immediately so launching the app always lands on the bookshelf only.
+                Color.clear
                     .onAppear {
                         dismissWindow(id: MacSceneID.reader, value: bookId)
                     }
-            } else {
-                Color(nsColor: .windowBackgroundColor)
             }
         }
         .id("\(langManager.language.rawValue)_\(bookId)")
         .environment(\.locale, langManager.locale)
         .onAppear {
+            guard book != nil else { return }
             MacWindowStateTracker.shared.readerWindowOpened(windowToken)
         }
         .onDisappear {
             MacWindowStateTracker.shared.readerWindowClosed(windowToken)
-        }
-        .task(id: bookId) {
-            if book == nil {
-                if let cached = MacOpenBookCache.shared.book(for: bookId) {
-                    book = cached
-                } else if let engine = try? ReaderEngineHolder.shared.engine(),
-                          let loaded = try? await engine.getBook(bookId: bookId)
-                {
-                    MacOpenBookCache.shared.store(loaded)
-                    book = loaded
-                }
-                didAttemptLoad = true
-            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .readerBookDeleted)) { note in
             if let deletedId = note.userInfo?["bookId"] as? String, deletedId == bookId {

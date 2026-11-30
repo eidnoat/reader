@@ -613,6 +613,7 @@ struct MacWindowBridge: NSViewRepresentable {
             applyToolbarStyling(to: window)
             applyWindowAppearance(on: window, override: parent.windowAppearanceOverride)
             applySystemTrafficLightsHiddenIfNeeded(on: window)
+            window.isRestorable = false
             window.minSize = parent.minSize
 
             let restoredFrame = restoreInitialFrame(on: window)

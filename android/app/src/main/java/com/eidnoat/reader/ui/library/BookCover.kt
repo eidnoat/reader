@@ -211,13 +211,6 @@ fun BookCoverCard(
                     .padding(6.dp),
             )
         }
-
-        FormatBadge(
-            format = book.format,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(6.dp),
-        )
     }
 }
 
@@ -267,26 +260,6 @@ fun CloudStatusBadge(
             modifier = Modifier
                 .padding(horizontal = 4.dp, vertical = 2.dp)
                 .size(13.dp),
-        )
-    }
-}
-
-@Composable
-fun FormatBadge(
-    format: String,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier,
-        color = Color(0xB316120E),
-        shape = RoundedCornerShape(4.dp),
-    ) {
-        Text(
-            text = format.uppercase(),
-            color = Color.White,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
         )
     }
 }
