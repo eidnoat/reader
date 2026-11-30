@@ -1,7 +1,11 @@
 package com.eidnoat.reader.ui.library
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
@@ -39,6 +43,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SwapVert
@@ -81,7 +86,20 @@ import com.eidnoat.reader.R
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.adaptive.libraryGridMinCellDp
+import uniffi.reader_ffi.BookExportInfoDto
 import uniffi.reader_ffi.BookSummaryDto
+
+private class CreateBookDocumentContract : ActivityResultContract<BookExportInfoDto, Uri?>() {
+    override fun createIntent(context: Context, input: BookExportInfoDto): Intent =
+        Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = input.mimeType
+            putExtra(Intent.EXTRA_TITLE, input.suggestedFilename)
+        }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+        if (resultCode == Activity.RESULT_OK) intent?.data else null
+}
 
 private val SORT_OPTIONS = listOf(
     "updated_desc" to R.string.sort_updated_desc,
@@ -118,6 +136,17 @@ fun LibraryScreen(
         if (uris.isNotEmpty()) {
             viewModel.importUris(context, uris)
         }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = CreateBookDocumentContract(),
+    ) { uri ->
+        viewModel.completeBookExport(context, uri)
+    }
+
+    LaunchedEffect(state.pendingExport) {
+        val pending = state.pendingExport ?: return@LaunchedEffect
+        exportLauncher.launch(pending)
     }
 
     LaunchedEffect(refreshSignal) {
@@ -266,6 +295,7 @@ fun LibraryScreen(
                                     onOpen = { bounds -> onOpenBook(book, bounds) },
                                     onDetails = { viewModel.openPreview(book) },
                                     onEdit = { viewModel.startEditBook(book) },
+                                    onExport = { viewModel.requestExportBook(context, book) },
                                     onDelete = { viewModel.startDeleteBook(book) },
                                     modifier = Modifier.animateItem(placementSpec = itemPlacementSpec),
                                 )
@@ -285,6 +315,7 @@ fun LibraryScreen(
                     error = state.previewError,
                     onOpen = { onOpenBook(splitPreviewBook, null) },
                     onEdit = { viewModel.startEditBook(splitPreviewBook) },
+                    onExport = { viewModel.requestExportBook(context, splitPreviewBook) },
                     onDelete = { viewModel.startDeleteBook(splitPreviewBook) },
                     onDismiss = viewModel::dismissPreview,
                     modifier = Modifier.weight(0.35f),
@@ -306,8 +337,8 @@ fun LibraryScreen(
             existingGroups = state.groups,
             onPickCover = { uri -> viewModel.updateCover(context, book.bookId, uri) },
             onDismiss = viewModel::dismissEditBook,
-            onSave = { title, author, group ->
-                viewModel.saveBookMetadata(book.bookId, title, author, group)
+            onSave = { title, author, description, group ->
+                viewModel.saveBookMetadata(book.bookId, title, author, description, group)
             },
         )
     }
@@ -333,6 +364,8 @@ fun LibraryScreen(
                 isLoading = state.previewLoading,
                 error = state.previewError,
                 onOpen = { onOpenBook(book, null) },
+                onEdit = { viewModel.startEditBook(book) },
+                onExport = { viewModel.requestExportBook(context, book) },
                 onDismiss = viewModel::dismissPreview,
             )
         }
@@ -644,6 +677,7 @@ private fun BookGridItem(
     onOpen: (Rect?) -> Unit,
     onDetails: () -> Unit,
     onEdit: () -> Unit,
+    onExport: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -682,7 +716,12 @@ private fun BookGridItem(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                BookActionsMenu(onDetails = onDetails, onEdit = onEdit, onDelete = onDelete)
+                BookActionsMenu(
+                    onDetails = onDetails,
+                    onEdit = onEdit,
+                    onExport = onExport,
+                    onDelete = onDelete,
+                )
             }
             if (book.progressFraction > 0.0) {
                 Spacer(Modifier.height(4.dp))
@@ -699,6 +738,7 @@ private fun BookGridItem(
 private fun BookActionsMenu(
     onDetails: () -> Unit,
     onEdit: () -> Unit,
+    onExport: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -731,6 +771,14 @@ private fun BookActionsMenu(
                 onClick = {
                     expanded = false
                     onEdit()
+                },
+            )
+            DropdownMenuItem(
+                leadingIcon = { Icon(Icons.Outlined.SaveAlt, contentDescription = null) },
+                text = { Text(stringResource(R.string.library_action_export)) },
+                onClick = {
+                    expanded = false
+                    onExport()
                 },
             )
             DropdownMenuItem(

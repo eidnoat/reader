@@ -6,11 +6,12 @@ struct EditBookMetaSheet: View {
     let book: BookSummaryDto
     let existingGroups: [String]
     var onPickCover: (URL) -> Void
-    var onSave: (_ title: String, _ author: String, _ groupName: String?) -> Void
+    var onSave: (_ title: String, _ author: String, _ description: String?, _ groupName: String?) -> Void
     var onDismiss: () -> Void
 
     @State private var title: String
     @State private var author: String
+    @State private var bookDescription: String
     @State private var groupName: String
     @State private var showCoverPicker = false
 
@@ -18,7 +19,7 @@ struct EditBookMetaSheet: View {
         book: BookSummaryDto,
         existingGroups: [String],
         onPickCover: @escaping (URL) -> Void,
-        onSave: @escaping (_ title: String, _ author: String, _ groupName: String?) -> Void,
+        onSave: @escaping (_ title: String, _ author: String, _ description: String?, _ groupName: String?) -> Void,
         onDismiss: @escaping () -> Void
     ) {
         self.book = book
@@ -28,6 +29,7 @@ struct EditBookMetaSheet: View {
         self.onDismiss = onDismiss
         _title = State(initialValue: book.title)
         _author = State(initialValue: book.author)
+        _bookDescription = State(initialValue: book.description ?? "")
         _groupName = State(initialValue: book.groupName ?? "")
     }
 
@@ -72,6 +74,12 @@ struct EditBookMetaSheet: View {
                         }
                     }
                 }
+
+                Section(L10n.string("edit_book_description_label")) {
+                    TextEditor(text: $bookDescription)
+                        .frame(minHeight: 88, maxHeight: 150)
+                        .font(.body)
+                }
             }
             #if os(macOS)
             .formStyle(.grouped)
@@ -86,7 +94,7 @@ struct EditBookMetaSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L10n.string("action_save")) {
-                        onSave(title, author, groupName)
+                        onSave(title, author, bookDescription, groupName)
                     }
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -102,7 +110,7 @@ struct EditBookMetaSheet: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 420, minHeight: 380)
+        .frame(minWidth: 440, minHeight: 480)
         #endif
     }
 }
@@ -182,6 +190,7 @@ struct BookDetailView: View {
     let errorMessage: String?
     var onOpen: () -> Void
     var onEdit: (() -> Void)? = nil
+    var onExport: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
     var onDismiss: () -> Void
 
@@ -222,7 +231,7 @@ struct BookDetailView: View {
                     }
                 }
 
-                HStack(spacing: 8) {
+                FlowWrapLayout(spacing: 8) {
                     Button(L10n.string(book.hasLocalFile ? "book_continue_reading" : "book_download_and_read")) {
                         onOpen()
                     }
@@ -236,9 +245,24 @@ struct BookDetailView: View {
                         Button(L10n.string("action_edit"), action: onEdit)
                             .buttonStyle(.bordered)
                     }
+                    if let onExport {
+                        Button(L10n.string("action_export"), action: onExport)
+                            .buttonStyle(.bordered)
+                    }
                     if let onDelete {
                         Button(L10n.string("action_remove"), action: onDelete)
                             .buttonStyle(.borderless)
+                    }
+                }
+
+                if let desc = book.description?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L10n.string("book_description_title"))
+                            .font(.subheadline.weight(.semibold))
+                        Text(desc)
+                            .font(.caption)
+                            .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 

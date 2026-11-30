@@ -800,15 +800,18 @@ impl Storage {
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn update_book_metadata(
         &self,
         book_id: &str,
         title: &str,
         author: &str,
+        description: Option<&str>,
         group_name: Option<&str>,
         reading_status: ReadingStatus,
         now_ms: i64,
     ) -> ReaderResult<Book> {
+        let normalized_desc = description.map(str::trim).filter(|s| !s.is_empty());
         let normalized_group = group_name.map(str::trim).filter(|s| !s.is_empty());
         let rows_affected = {
             let conn = self.lock()?;
@@ -817,17 +820,19 @@ impl Storage {
                 UPDATE books
                 SET title = ?2,
                     author = ?3,
-                    group_name = ?4,
-                    reading_status = ?5,
-                    meta_updated_at = MAX(meta_updated_at + 1, ?6),
-                    status_updated_at = MAX(status_updated_at + 1, ?6),
-                    updated_at = MAX(updated_at, ?6)
+                    description = ?4,
+                    group_name = ?5,
+                    reading_status = ?6,
+                    meta_updated_at = MAX(meta_updated_at + 1, ?7),
+                    status_updated_at = MAX(status_updated_at + 1, ?7),
+                    updated_at = MAX(updated_at, ?7)
                 WHERE book_id = ?1 AND deleted_at IS NULL
                 "#,
                 params![
                     book_id,
                     title.trim(),
                     author.trim(),
+                    normalized_desc,
                     normalized_group,
                     reading_status.as_str(),
                     now_ms,

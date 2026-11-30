@@ -2,6 +2,15 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
+
+struct ExportedBookFile: Identifiable {
+    let id = UUID()
+    let url: URL
+    let filename: String
+}
 
 @MainActor
 final class LibraryViewModel: ObservableObject {
@@ -29,6 +38,7 @@ final class LibraryViewModel: ObservableObject {
     @Published var previewPdfData: (width: Int, height: Int, rgba: Data)? = nil
     @Published var previewLoading: Bool = false
     @Published var previewError: String? = nil
+    @Published var pendingExportFile: ExportedBookFile? = nil
 
     private let legacyGroupDefaultsKey = "reader.library.selected_group"
     private var lastAppliedShelfUpdatedAt: Int64 = 0
@@ -330,8 +340,9 @@ final class LibraryViewModel: ObservableObject {
         }
     }
 
-    func saveBookMetadata(bookId: String, title: String, author: String, groupName: String?) {
+    func saveBookMetadata(bookId: String, title: String, author: String, description: String?, groupName: String?) {
         let preservedStatus = books.first(where: { $0.bookId == bookId })?.readingStatus ?? "unread"
+        let trimmedDesc = description?.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedGroup = groupName?.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
             do {
@@ -339,6 +350,7 @@ final class LibraryViewModel: ObservableObject {
                     bookId: bookId,
                     title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                     author: author.trimmingCharacters(in: .whitespacesAndNewlines),
+                    description: (trimmedDesc?.isEmpty == false) ? trimmedDesc : nil,
                     groupName: (trimmedGroup?.isEmpty == false) ? trimmedGroup : nil,
                     status: preservedStatus
                 )
@@ -350,6 +362,84 @@ final class LibraryViewModel: ObservableObject {
             } catch {
                 self.snackbarMessage = L10n.format("library_meta_failed_fmt", error.localizedDescription)
             }
+        }
+    }
+
+    func exportBook(_ book: BookSummaryDto) {
+        Task {
+            do {
+                if !book.hasLocalFile {
+                    if book.hasFileOnRemote {
+                        let targetId = book.bookId
+                        self.downloadingBookId = targetId
+                        self.downloadBytes = 0
+                        self.downloadTotalBytes = book.fileSize > 0 ? Int64(book.fileSize) : nil
+                        let pollTask = Task {
+                            while !Task.isCancelled {
+                                try? await Task.sleep(nanoseconds: 120_000_000)
+                                if let prog = try? await ReaderEngineHolder.shared.engine().getDownloadProgress(bookId: targetId) {
+                                    self.downloadBytes = Int64(prog.downloadedBytes)
+                                    if let t = prog.totalBytes, t > 0 {
+                                        self.downloadTotalBytes = Int64(t)
+                                    }
+                                }
+                            }
+                        }
+                        defer {
+                            pollTask.cancel()
+                            self.downloadingBookId = nil
+                            self.downloadBytes = 0
+                            self.downloadTotalBytes = nil
+                        }
+                        _ = try await WebDavActions.downloadBook(bookId: targetId)
+                        self.refreshLibrary()
+                    } else {
+                        self.snackbarMessage = L10n.string("library_export_not_downloaded")
+                        return
+                    }
+                }
+
+                let info = try await ReaderEngineHolder.shared.engine().getBookExportInfo(bookId: book.bookId)
+                let srcUrl = URL(fileURLWithPath: info.localPath)
+
+                #if os(macOS)
+                let panel = NSSavePanel()
+                panel.canCreateDirectories = true
+                panel.nameFieldStringValue = info.suggestedFilename
+                let ext = (info.suggestedFilename as NSString).pathExtension
+                if !ext.isEmpty, let utType = UTType(filenameExtension: ext) {
+                    panel.allowedContentTypes = [utType]
+                }
+                let response = await panel.begin()
+                guard response == .OK, let destUrl = panel.url else { return }
+                let fm = FileManager.default
+                if fm.fileExists(atPath: destUrl.path) {
+                    try fm.removeItem(at: destUrl)
+                }
+                try fm.copyItem(at: srcUrl, to: destUrl)
+                self.snackbarMessage = L10n.format("library_export_success_fmt", destUrl.lastPathComponent)
+                #else
+                let fm = FileManager.default
+                let tempDir = fm.temporaryDirectory.appendingPathComponent("reader_export_\(UUID().uuidString)", isDirectory: true)
+                try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+                let tempFile = tempDir.appendingPathComponent(info.suggestedFilename)
+                try fm.copyItem(at: srcUrl, to: tempFile)
+                self.pendingExportFile = ExportedBookFile(url: tempFile, filename: info.suggestedFilename)
+                #endif
+            } catch {
+                self.snackbarMessage = L10n.format("library_export_failed_fmt", error.localizedDescription)
+            }
+        }
+    }
+
+    func finishIosExport(file: ExportedBookFile, completed: Bool) {
+        let dir = file.url.deletingLastPathComponent()
+        try? FileManager.default.removeItem(at: dir)
+        if pendingExportFile?.id == file.id {
+            pendingExportFile = nil
+        }
+        if completed {
+            snackbarMessage = L10n.format("library_export_success_fmt", file.filename)
         }
     }
 

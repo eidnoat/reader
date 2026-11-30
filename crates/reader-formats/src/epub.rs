@@ -518,7 +518,7 @@ fn parse_opf(xml: &str, opf_dir: &str) -> ReaderResult<ParsedOpf> {
                             "creator" => out.creators.push(val),
                             "language" if out.language.is_none() => out.language = Some(val),
                             "description" if out.description.is_none() => {
-                                out.description = Some(val)
+                                out.description = clean_description_text(&val);
                             }
                             "meta" if meta_cover_property => {
                                 out.meta_cover_id = Some(val);
@@ -542,6 +542,57 @@ fn parse_opf(xml: &str, opf_dir: &str) -> ReaderResult<ParsedOpf> {
     }
 
     Ok(out)
+}
+
+fn clean_description_text(raw: &str) -> Option<String> {
+    let mut normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    for pat in [
+        "<br/>", "<br />", "<br>", "<BR/>", "<BR />", "<BR>", "</p>", "</P>", "</div>", "</DIV>",
+        "</li>", "</LI>",
+    ] {
+        normalized = normalized.replace(pat, "\n");
+    }
+    let mut plain = String::with_capacity(normalized.len());
+    let mut in_tag = false;
+    for ch in normalized.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => plain.push(ch),
+            _ => {}
+        }
+    }
+    let unescaped = plain
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&#39;", "'");
+    let mut lines: Vec<&str> = Vec::new();
+    let mut prev_blank = false;
+    for line in unescaped.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !lines.is_empty() && !prev_blank {
+                lines.push("");
+                prev_blank = true;
+            }
+        } else {
+            lines.push(trimmed);
+            prev_blank = false;
+        }
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    let out = lines.join("\n").trim().to_string();
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
 }
 
 fn resolve_toc_href(doc_dir: &str, raw_href: &str) -> String {

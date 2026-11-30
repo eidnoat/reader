@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.reader_ffi.BookExportInfoDto
 import uniffi.reader_ffi.BookSummaryDto
 import uniffi.reader_ffi.LibraryFilterDto
 import uniffi.reader_ffi.TocItemDto
@@ -47,6 +48,7 @@ data class LibraryUiState(
     val previewPdfBitmap: Bitmap? = null,
     val previewLoading: Boolean = false,
     val previewError: String? = null,
+    val pendingExport: BookExportInfoDto? = null,
 )
 
 private data class LibraryRefreshPayload(
@@ -415,6 +417,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         bookId: String,
         title: String,
         author: String,
+        description: String?,
         groupName: String?,
     ) {
         val preservedStatus = _uiState.value.books.firstOrNull { it.bookId == bookId }?.readingStatus ?: "unread"
@@ -425,6 +428,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         bookId = bookId,
                         title = title.trim(),
                         author = author.trim(),
+                        description = description?.trim()?.ifEmpty { null },
                         groupName = groupName?.trim()?.ifEmpty { null },
                         status = preservedStatus,
                     )
@@ -445,6 +449,68 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 .onFailure { err ->
                     _uiState.update {
                         it.copy(snackbarMessage = str(R.string.library_meta_failed_fmt, err.message.orEmpty()))
+                    }
+                }
+        }
+    }
+
+    fun requestExportBook(context: Context, book: BookSummaryDto) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (!book.hasLocalFile) {
+                        if (book.hasFileOnRemote) {
+                            WebDavActions.downloadBook(appContext, book.bookId)
+                        } else {
+                            error(str(R.string.library_export_not_downloaded))
+                        }
+                    }
+                    ReaderCoreHolder.engine().getBookExportInfo(book.bookId)
+                }
+            }
+            result
+                .onSuccess { info ->
+                    if (!book.hasLocalFile) {
+                        refreshLibrary()
+                    }
+                    _uiState.update { it.copy(pendingExport = info) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(snackbarMessage = str(R.string.library_export_failed_fmt, err.message.orEmpty()))
+                    }
+                }
+        }
+    }
+
+    fun completeBookExport(context: Context, destUri: Uri?) {
+        val info = _uiState.value.pendingExport ?: return
+        _uiState.update { it.copy(pendingExport = null) }
+        if (destUri == null) return
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val src = File(info.localPath)
+                    val out = appContext.contentResolver.openOutputStream(destUri)
+                        ?: error(str(R.string.library_unreadable_file))
+                    out.use { output ->
+                        src.inputStream().use { input ->
+                            input.copyTo(output)
+                        }
+                    }
+                }
+            }
+            result
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(snackbarMessage = str(R.string.library_export_success_fmt, info.suggestedFilename))
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(snackbarMessage = str(R.string.library_export_failed_fmt, err.message.orEmpty()))
                     }
                 }
         }

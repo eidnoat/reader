@@ -32,6 +32,8 @@ pub struct IndexEntry {
     #[serde(default)]
     pub language: Option<String>,
     #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
     pub page_count: Option<u32>,
     pub file_size: u64,
     pub original_filename: String,
@@ -80,6 +82,7 @@ fn entry_from_book(b: &Book, has_file: bool, cover_sha256: Option<String>) -> In
         title: b.title.clone(),
         author: b.author.clone(),
         language: b.language.clone(),
+        description: b.description.clone(),
         page_count: b.page_count,
         file_size: b.file_size,
         original_filename: b.original_filename.clone(),
@@ -100,7 +103,7 @@ fn book_from_entry(e: &IndexEntry) -> Book {
         title: e.title.clone(),
         author: e.author.clone(),
         language: e.language.clone(),
-        description: None,
+        description: e.description.clone(),
         page_count: e.page_count,
         file_size: e.file_size,
         original_filename: e.original_filename.clone(),
@@ -575,6 +578,7 @@ pub fn sync_all(
                         updated.title = local.title.clone();
                         updated.author = local.author.clone();
                         updated.language = local.language.clone();
+                        updated.description = local.description.clone();
                         updated.page_count = local.page_count;
                         updated.deleted_at = None;
                         updated.meta_updated_at = local.meta_updated_at;
@@ -601,6 +605,7 @@ pub fn sync_all(
                         b.title = remote.title.clone();
                         b.author = remote.author.clone();
                         b.language = remote.language.clone();
+                        b.description = remote.description.clone();
                         b.page_count = remote.page_count;
                         b.meta_updated_at = remote.meta_updated_at;
                         local_changed = true;

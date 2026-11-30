@@ -564,6 +564,7 @@ fn syncs_bookshelf_group_without_syncing_shelf_selection() {
     let a = Storage::open_in_memory().unwrap();
     let b = Storage::open_in_memory().unwrap();
     let mut bk = book("bk_shelf", file_a.to_str().unwrap());
+    bk.description = Some("初版简介".into());
     bk.group_name = Some("小说".into());
     bk.status_updated_at = 300;
     a.upsert_book(&bk).unwrap();
@@ -600,11 +601,20 @@ fn syncs_bookshelf_group_without_syncing_shelf_selection() {
     assert_eq!(shelf_b.sort_mode.as_deref(), Some("updated_desc"));
     assert_eq!(shelf_b.is_grid_view, Some(true));
 
-    // B changes the group later; A receives it.
+    assert_eq!(
+        b.get_book("bk_shelf")
+            .unwrap()
+            .unwrap()
+            .description
+            .as_deref(),
+        Some("初版简介")
+    );
+    // B changes the group and description later; A receives them.
     b.update_book_metadata(
         "bk_shelf",
         "Hello",
         "A",
+        Some("修订后的云同步简介"),
         Some("科幻"),
         ReadingStatus::Unread,
         9_000,
@@ -612,14 +622,9 @@ fn syncs_bookshelf_group_without_syncing_shelf_selection() {
     .unwrap();
     reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
-    assert_eq!(
-        a.get_book("bk_shelf")
-            .unwrap()
-            .unwrap()
-            .group_name
-            .as_deref(),
-        Some("科幻")
-    );
+    let synced_a = a.get_book("bk_shelf").unwrap().unwrap();
+    assert_eq!(synced_a.group_name.as_deref(), Some("科幻"));
+    assert_eq!(synced_a.description.as_deref(), Some("修订后的云同步简介"));
 
     // sync_shelf = false leaves local group untouched.
     let mut ca_off = ca.clone();
@@ -628,6 +633,7 @@ fn syncs_bookshelf_group_without_syncing_shelf_selection() {
         "bk_shelf",
         "Hello",
         "A",
+        Some("不应覆盖的简介"),
         Some("历史"),
         ReadingStatus::Unread,
         20_000,

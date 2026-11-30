@@ -59,6 +59,13 @@ pub struct CoreHealth {
     pub cache_dir: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct BookExportInfo {
+    pub local_path: String,
+    pub suggested_filename: String,
+    pub mime_type: String,
+}
+
 pub struct AppCore {
     data_dir: PathBuf,
     cache_dir: PathBuf,
@@ -82,6 +89,46 @@ fn clean_filename_stem(filename: &str) -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or("未命名书籍")
         .to_string()
+}
+
+fn sanitize_filename_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.trim().chars() {
+        if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || ch.is_control() {
+            out.push('_');
+        } else {
+            out.push(ch);
+        }
+    }
+    out.trim_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string()
+}
+
+fn build_export_filename(original_filename: &str, title: &str, ext: &str) -> String {
+    let suffix = format!(".{ext}");
+    let raw_name = Path::new(original_filename)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(sanitize_filename_component)
+        .unwrap_or_default();
+    let candidate = if !raw_name.is_empty() {
+        raw_name
+    } else {
+        let safe_title = sanitize_filename_component(title);
+        if safe_title.is_empty() {
+            "book".to_string()
+        } else {
+            safe_title
+        }
+    };
+    if candidate
+        .to_ascii_lowercase()
+        .ends_with(&suffix.to_ascii_lowercase())
+    {
+        candidate
+    } else {
+        format!("{candidate}{suffix}")
+    }
 }
 
 fn atomic_copy_if_missing(src: &Path, dst: &Path, expected_size: u64) -> ReaderResult<()> {
@@ -319,6 +366,9 @@ impl AppCore {
                     if let Some(a) = pdf_meta.author {
                         author = a;
                     }
+                    if let Some(d) = pdf_meta.description {
+                        description = Some(d);
+                    }
                     page_count = Some(pdf_meta.page_count);
                     if let Some(ref jpeg) = pdf_meta.cover_jpeg {
                         let (p, sha) = self.save_cover_jpeg(&book_id, jpeg)?;
@@ -450,6 +500,7 @@ impl AppCore {
         book_id: &str,
         title: String,
         author: String,
+        description: Option<String>,
         group_name: Option<String>,
         status: ReadingStatus,
     ) -> ReaderResult<Book> {
@@ -468,10 +519,38 @@ impl AppCore {
             book_id,
             clean_title,
             clean_author,
+            description.as_deref(),
             group_name.as_deref(),
             status,
             now_epoch_ms(),
         )
+    }
+
+    pub fn get_book_export_info(&self, book_id: &str) -> ReaderResult<BookExportInfo> {
+        let book = self
+            .storage
+            .get_book(book_id)?
+            .filter(|b| b.deleted_at.is_none())
+            .ok_or_else(|| ReaderError::NotFound(format!("book not found: {book_id}")))?;
+        let local_path = book
+            .local_path
+            .as_deref()
+            .filter(|p| Path::new(p).is_file())
+            .ok_or_else(|| {
+                ReaderError::NotFound(format!("local file is not downloaded for book: {book_id}"))
+            })?
+            .to_string();
+        let (ext, mime_type) = match book.format {
+            BookFormat::Epub => ("epub", "application/epub+zip"),
+            BookFormat::Pdf => ("pdf", "application/pdf"),
+            BookFormat::Txt => ("txt", "text/plain"),
+        };
+        let suggested_filename = build_export_filename(&book.original_filename, &book.title, ext);
+        Ok(BookExportInfo {
+            local_path,
+            suggested_filename,
+            mime_type: mime_type.to_string(),
+        })
     }
 
     pub fn update_book_cover(&self, book_id: &str, source_image_path: &Path) -> ReaderResult<Book> {
@@ -1729,12 +1808,21 @@ mod tests {
                 &txt_book.book_id,
                 "云端风起（修订）".to_string(),
                 "陈墨".to_string(),
+                Some("一部关于云端世界的科幻小说。".to_string()),
                 Some("科幻".to_string()),
                 ReadingStatus::Reading,
             )
             .unwrap();
+        assert_eq!(
+            updated.description.as_deref(),
+            Some("一部关于云端世界的科幻小说。")
+        );
         assert_eq!(updated.group_name.as_deref(), Some("科幻"));
         assert_eq!(core.list_groups().unwrap(), vec!["科幻".to_string()]);
+        let export_info = core.get_book_export_info(&txt_book.book_id).unwrap();
+        assert!(Path::new(&export_info.local_path).is_file());
+        assert_eq!(export_info.mime_type, "text/plain");
+        assert!(export_info.suggested_filename.ends_with(".txt"));
 
         let filtered = core
             .list_books_filtered(&LibraryQuery {
@@ -1870,6 +1958,7 @@ mod tests {
             &original.book_id,
             "自定义标题".to_string(),
             "自定义作者".to_string(),
+            Some("自定义简介".to_string()),
             Some("小说".to_string()),
             ReadingStatus::Reading,
         )

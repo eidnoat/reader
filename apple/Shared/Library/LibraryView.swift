@@ -1,5 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(UIKit)
+import UIKit
+#endif
 
 private let sortOptions: [(key: String, l10nKey: String)] = [
     ("updated_desc", "sort_updated_desc"),
@@ -254,6 +257,7 @@ struct LibraryView: View {
                                         },
                                         onDetails: { vm.openPreview(book) },
                                         onEdit: { vm.editingBook = book },
+                                        onExport: { vm.exportBook(book) },
                                         onDelete: { vm.startDeleteBook(book) }
                                     )
                                 }
@@ -282,6 +286,7 @@ struct LibraryView: View {
                             errorMessage: vm.previewError,
                             onOpen: { vm.openOrDownloadBook(splitBook, onReady: onOpenBook) },
                             onEdit: { vm.editingBook = splitBook },
+                            onExport: { vm.exportBook(splitBook) },
                             onDelete: { vm.startDeleteBook(splitBook) },
                             onDismiss: { vm.previewBook = nil }
                         )
@@ -426,7 +431,7 @@ struct LibraryView: View {
                 book: wrap.book,
                 existingGroups: vm.groups,
                 onPickCover: { url in vm.updateCover(bookId: wrap.book.bookId, imageUrl: url) },
-                onSave: { t, a, g in vm.saveBookMetadata(bookId: wrap.book.bookId, title: t, author: a, groupName: g) },
+                onSave: { t, a, d, g in vm.saveBookMetadata(bookId: wrap.book.bookId, title: t, author: a, description: d, groupName: g) },
                 onDismiss: { vm.editingBook = nil }
             )
         }
@@ -465,11 +470,24 @@ struct LibraryView: View {
                         vm.openOrDownloadBook(wrap.book, onReady: onOpenBook)
                     },
                     onEdit: { vm.editingBook = wrap.book },
+                    onExport: {
+                        vm.previewBook = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            vm.exportBook(wrap.book)
+                        }
+                    },
                     onDelete: { vm.startDeleteBook(wrap.book) },
                     onDismiss: { vm.previewBook = nil }
                 )
             }
         }
+        #if os(iOS)
+        .sheet(item: $vm.pendingExportFile) { exported in
+            IosBookShareSheet(url: exported.url) { completed in
+                vm.finishIosExport(file: exported, completed: completed)
+            }
+        }
+        #endif
     }
 
     private var libraryBackgroundColor: Color {
@@ -671,6 +689,7 @@ private struct BookGridCell: View {
     var onOpen: () -> Void
     var onDetails: () -> Void
     var onEdit: () -> Void
+    var onExport: () -> Void
     var onDelete: () -> Void
 
     var body: some View {
@@ -762,10 +781,28 @@ private struct BookGridCell: View {
     private var menuItems: some View {
         Button(L10n.string("library_action_details"), action: onDetails)
         Button(L10n.string("library_action_edit"), action: onEdit)
+        Button(L10n.string("library_action_export"), action: onExport)
         Divider()
         Button(L10n.string("library_action_delete"), role: .destructive, action: onDelete)
     }
 }
+
+#if os(iOS)
+private struct IosBookShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    var onComplete: (Bool) -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, completed, _, _ in
+            onComplete(completed)
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+#endif
 
 private extension View {
     @ViewBuilder

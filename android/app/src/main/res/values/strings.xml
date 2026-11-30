@@ -60,7 +60,14 @@
     <string name="edit_book_change_cover">Change Cover</string>
     <string name="edit_book_name_label">Title</string>
     <string name="edit_book_author_label">Author</string>
+    <string name="edit_book_description_label">Description (optional)</string>
     <string name="edit_book_group_label">Bookshelf Group (optional)</string>
+    <string name="book_description_title">Description</string>
+    <string name="library_action_export">Export Original File</string>
+    <string name="action_export">Export</string>
+    <string name="library_export_success_fmt">Exported \"%1$s\"</string>
+    <string name="library_export_failed_fmt">Export failed: %1$s</string>
+    <string name="library_export_not_downloaded">This book has not been downloaded yet.</string>
     <string name="action_save">Save</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_close">Close</string>

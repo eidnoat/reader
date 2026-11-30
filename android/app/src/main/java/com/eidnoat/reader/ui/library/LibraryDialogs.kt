@@ -69,10 +69,11 @@ fun EditBookMetaDialog(
     existingGroups: List<String>,
     onPickCover: (Uri) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (title: String, author: String, groupName: String?) -> Unit,
+    onSave: (title: String, author: String, description: String?, groupName: String?) -> Unit,
 ) {
     var title by remember(book.bookId) { mutableStateOf(book.title) }
     var author by remember(book.bookId) { mutableStateOf(book.author) }
+    var description by remember(book.bookId) { mutableStateOf(book.description.orEmpty()) }
     var group by remember(book.bookId) { mutableStateOf(book.groupName.orEmpty()) }
 
     val coverPicker = rememberLauncherForActivityResult(
@@ -113,6 +114,14 @@ fun EditBookMetaDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text(stringResource(R.string.edit_book_description_label)) },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
                     value = group,
                     onValueChange = { group = it },
                     label = { Text(stringResource(R.string.edit_book_group_label)) },
@@ -135,7 +144,7 @@ fun EditBookMetaDialog(
         confirmButton = {
             Button(
                 enabled = title.trim().isNotEmpty(),
-                onClick = { onSave(title, author, group) },
+                onClick = { onSave(title, author, description, group) },
             ) {
                 Text(stringResource(R.string.action_save))
             }
@@ -233,6 +242,8 @@ fun BookPreviewSheet(
     isLoading: Boolean,
     error: String?,
     onOpen: () -> Unit,
+    onEdit: () -> Unit,
+    onExport: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -251,6 +262,8 @@ fun BookPreviewSheet(
                 onDismiss()
                 onOpen()
             },
+            onEdit = onEdit,
+            onExport = onExport,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
@@ -269,6 +282,7 @@ fun BookDetailSidePane(
     error: String?,
     onOpen: () -> Unit,
     onEdit: () -> Unit,
+    onExport: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -310,12 +324,14 @@ fun BookDetailSidePane(
                 error = error,
                 onOpen = onOpen,
                 onEdit = onEdit,
+                onExport = onExport,
                 onDelete = onDelete,
             )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BookDetailContent(
     book: BookSummaryDto,
@@ -326,6 +342,7 @@ private fun BookDetailContent(
     error: String?,
     onOpen: () -> Unit,
     onEdit: (() -> Unit)? = null,
+    onExport: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -391,7 +408,10 @@ private fun BookDetailContent(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Button(onClick = onOpen) {
                 Text(
                     stringResource(
@@ -402,8 +422,26 @@ private fun BookDetailContent(
             if (onEdit != null) {
                 OutlinedButton(onClick = onEdit) { Text(stringResource(R.string.action_edit)) }
             }
+            if (onExport != null) {
+                OutlinedButton(onClick = onExport) { Text(stringResource(R.string.action_export)) }
+            }
             if (onDelete != null) {
                 TextButton(onClick = onDelete) { Text(stringResource(R.string.action_remove)) }
+            }
+        }
+
+        book.description?.trim()?.takeIf { it.isNotEmpty() }?.let { desc ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.book_description_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = desc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 

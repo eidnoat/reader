@@ -18,6 +18,7 @@ static PDF_WORKER: OnceLock<Result<PdfWorkerHandle, String>> = OnceLock::new();
 pub struct PdfMetadata {
     pub title: Option<String>,
     pub author: Option<String>,
+    pub description: Option<String>,
     pub page_count: u32,
     pub toc: Vec<TocItem>,
     pub cover_jpeg: Option<Vec<u8>>,
@@ -269,6 +270,10 @@ fn run_worker_loop(pdfium: &'static Pdfium, rx: mpsc::Receiver<PdfCommand>) {
                         .get(PdfDocumentMetadataTagType::Author)
                         .map(|t| t.value().trim().to_string())
                         .filter(|s| !s.is_empty());
+                    let description = meta
+                        .get(PdfDocumentMetadataTagType::Subject)
+                        .map(|t| t.value().trim().to_string())
+                        .filter(|s| !s.is_empty());
                     let page_count = u32::try_from(doc.pages().len()).unwrap_or(0);
 
                     let mut toc = Vec::new();
@@ -287,6 +292,7 @@ fn run_worker_loop(pdfium: &'static Pdfium, rx: mpsc::Receiver<PdfCommand>) {
                     Ok(PdfMetadata {
                         title,
                         author,
+                        description,
                         page_count,
                         toc,
                         cover_jpeg,

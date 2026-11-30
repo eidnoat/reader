@@ -201,7 +201,7 @@ struct MacLibraryView: View {
                 book: wrap.book,
                 existingGroups: vm.groups,
                 onPickCover: { url in vm.updateCover(bookId: wrap.book.bookId, imageUrl: url) },
-                onSave: { t, a, g in vm.saveBookMetadata(bookId: wrap.book.bookId, title: t, author: a, groupName: g) },
+                onSave: { t, a, d, g in vm.saveBookMetadata(bookId: wrap.book.bookId, title: t, author: a, description: d, groupName: g) },
                 onDismiss: { vm.editingBook = nil }
             )
         }
@@ -348,6 +348,7 @@ struct MacLibraryView: View {
                             errorMessage: vm.previewError,
                             onOpen: { vm.openOrDownloadBook(splitBook, onReady: onOpenBook) },
                             onEdit: { vm.editingBook = splitBook },
+                            onExport: { vm.exportBook(splitBook) },
                             onDelete: { vm.startDeleteBook(splitBook) },
                             onDismiss: {
                                 withAnimation(.easeOut(duration: 0.20)) {
@@ -394,6 +395,7 @@ struct MacLibraryView: View {
                             }
                         },
                         onEdit: { vm.editingBook = book },
+                        onExport: { vm.exportBook(book) },
                         onDelete: { vm.startDeleteBook(book) }
                     )
                 }
@@ -623,6 +625,7 @@ private struct MacBookGridCard: View {
     var onOpen: () -> Void
     var onDetails: () -> Void
     var onEdit: () -> Void
+    var onExport: () -> Void
     var onDelete: () -> Void
 
     @State private var isHovering = false
@@ -748,6 +751,11 @@ private struct MacBookGridCard: View {
             onEdit()
         } label: {
             Label(L10n.string("library_action_edit"), systemImage: "pencil")
+        }
+        Button {
+            onExport()
+        } label: {
+            Label(L10n.string("library_action_export"), systemImage: "square.and.arrow.up")
         }
         Divider()
         Button(role: .destructive) {

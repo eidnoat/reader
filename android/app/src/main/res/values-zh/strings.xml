@@ -60,7 +60,14 @@
     <string name="edit_book_change_cover">更换封面</string>
     <string name="edit_book_name_label">书名</string>
     <string name="edit_book_author_label">作者</string>
+    <string name="edit_book_description_label">简介（可选）</string>
     <string name="edit_book_group_label">书架分组（可选）</string>
+    <string name="book_description_title">简介</string>
+    <string name="library_action_export">导出原文件</string>
+    <string name="action_export">导出</string>
+    <string name="library_export_success_fmt">已导出《%1$s》</string>
+    <string name="library_export_failed_fmt">导出失败: %1$s</string>
+    <string name="library_export_not_downloaded">该书籍尚未下载到本地。</string>
     <string name="action_save">保存</string>
     <string name="action_cancel">取消</string>
     <string name="action_close">关闭</string>

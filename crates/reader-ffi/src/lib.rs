@@ -92,6 +92,13 @@ impl From<Book> for BookSummaryDto {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct BookExportInfoDto {
+    pub local_path: String,
+    pub suggested_filename: String,
+    pub mime_type: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct LibraryFilterDto {
     pub search: Option<String>,
     pub format: Option<String>,
@@ -348,16 +355,38 @@ impl ReaderEngine {
         book_id: String,
         title: String,
         author: String,
+        description: Option<String>,
         group_name: Option<String>,
         status: String,
     ) -> Result<BookSummaryDto, FfiError> {
         let reading_status = ReadingStatus::from_db_str(&status);
         let book = self
             .blocking(move |core| {
-                core.update_book_meta(&book_id, title, author, group_name, reading_status)
+                core.update_book_meta(
+                    &book_id,
+                    title,
+                    author,
+                    description,
+                    group_name,
+                    reading_status,
+                )
             })
             .await?;
         Ok(book.into())
+    }
+
+    pub async fn get_book_export_info(
+        &self,
+        book_id: String,
+    ) -> Result<BookExportInfoDto, FfiError> {
+        let info = self
+            .blocking(move |core| core.get_book_export_info(&book_id))
+            .await?;
+        Ok(BookExportInfoDto {
+            local_path: info.local_path,
+            suggested_filename: info.suggested_filename,
+            mime_type: info.mime_type,
+        })
     }
 
     pub async fn delete_book(

@@ -58,7 +58,14 @@
 "edit_book_change_cover" = "Change Cover";
 "edit_book_name_label" = "Title";
 "edit_book_author_label" = "Author";
+"edit_book_description_label" = "Description (optional)";
 "edit_book_group_label" = "Bookshelf Group (optional)";
+"book_description_title" = "Description";
+"library_action_export" = "Export Original File";
+"action_export" = "Export";
+"library_export_success_fmt" = "Exported \"%1$@\"";
+"library_export_failed_fmt" = "Export failed: %1$@";
+"library_export_not_downloaded" = "This book has not been downloaded yet.";
 "action_save" = "Save";
 "action_cancel" = "Cancel";
 "action_close" = "Close";
