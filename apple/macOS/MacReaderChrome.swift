@@ -237,7 +237,8 @@ struct MacReaderTopBarOverlay: View {
             .allowsHitTesting(controlsVisible)
             .animation(.easeInOut(duration: 0.16), value: controlsVisible)
         }
-        .frame(maxWidth: .infinity, height: max(38, topInset), alignment: .top)
+        .frame(height: max(38, topInset), alignment: .top)
+        .frame(maxWidth: .infinity, alignment: .top)
     }
 }
 
@@ -268,7 +269,7 @@ private struct MacReaderTopBarButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
-        .onChange(of: controlsVisible) { visible in
+        .onChange(of: controlsVisible) { _, visible in
             if !visible {
                 isHovering = false
             }
