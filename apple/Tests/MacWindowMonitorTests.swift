@@ -11,6 +11,7 @@ final class MacWindowMonitorTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        win.isReleasedWhenClosed = false
         win.orderBack(nil)
         return win
     }
@@ -207,11 +208,12 @@ final class MacWindowMonitorTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        popoverWin.isReleasedWhenClosed = false
         readerWin.addChildWindow(popoverWin, ordered: .above)
         defer {
             readerWin.removeChildWindow(popoverWin)
-            popoverWin.close()
-            readerWin.close()
+            popoverWin.orderOut(nil)
+            readerWin.orderOut(nil)
         }
 
         var observedTarget: NSWindow?
