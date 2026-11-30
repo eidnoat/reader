@@ -559,21 +559,20 @@ struct ReaderView: View {
                         currentSectionTitle: currentSectionTitle,
                         currentTocIndex: currentTocIdx,
                         vm: vm,
+                        windowHolder: macWindowHolder,
                         isPdf: isPdf,
                         isTtsActive: tts.state.active && tts.state.bookId == macActiveBook.bookId,
                         isDarkPalette: palette.isDark,
-                        isFullscreen: macWindowHolder.isFullscreen,
-                        isWindowKey: macWindowHolder.isWindowKey,
                         topInset: macTopInset,
                         fgColor: fgColor,
                         showHeaderTitle: vm.settings.showHeader && macHeaderReady,
-                        controlsVisible: (vm.isLoading && showDelayedSpinner) || vm.errorMessage != nil || isMacControlsVisible,
+                        forceControlsVisible: (vm.isLoading && showDelayedSpinner) || vm.errorMessage != nil || hasAnyMacPopover,
                         showTocPopover: $showMacToc,
                         showAnnotationsPopover: $showMacAnnotations,
                         showSearchPopover: $showMacSearch,
                         showTts: $showTts,
                         onCloseWindow: {
-                            macWindowHolder.requestClose(fallback: onBack)
+                            requestMacCloseReaderWindow()
                         },
                         onMiniaturizeWindow: {
                             macWindowHolder.window?.miniaturize(nil)
@@ -649,18 +648,6 @@ struct ReaderView: View {
                     handleMacKeyDown(event: event, hostWin: hostWin, targetWin: targetWin)
                 },
                 onWindowWillClose: {
-                    flushMacProgressOnCloseOnce()
-                },
-                shouldConfirmClose: {
-                    let activeId = vm.book?.bookId ?? initialBook.bookId
-                    return tts.state.active && tts.state.bookId == activeId
-                },
-                closeConfirmTitle: L10n.string("tts_exit_confirm_title"),
-                closeConfirmMessage: L10n.string("tts_exit_confirm_body_mac"),
-                closeConfirmActionTitle: L10n.string("tts_exit_confirm_action"),
-                closeCancelTitle: L10n.string("action_cancel"),
-                onConfirmedClose: {
-                    tts.stop()
                     flushMacProgressOnCloseOnce()
                 }
             )
@@ -969,6 +956,33 @@ struct ReaderView: View {
         macWindowHolder.didFlushOnClose = true
         vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
     }
+
+    private func requestMacCloseReaderWindow() {
+        let activeId = vm.book?.bookId ?? initialBook.bookId
+        if tts.state.active && tts.state.bookId == activeId {
+            if let win = macWindowHolder.window, win.attachedSheet == nil {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = L10n.string("tts_exit_confirm_title")
+                alert.informativeText = L10n.string("tts_exit_confirm_body_mac")
+                let confirmBtn = alert.addButton(withTitle: L10n.string("tts_exit_confirm_action"))
+                confirmBtn.hasDestructiveAction = true
+                alert.addButton(withTitle: L10n.string("action_cancel"))
+                alert.beginSheetModal(for: win) { response in
+                    if response == .alertFirstButtonReturn {
+                        tts.stop()
+                        flushMacProgressOnCloseOnce()
+                        onBack()
+                    }
+                }
+            } else {
+                showTtsExitConfirm = true
+            }
+        } else {
+            flushMacProgressOnCloseOnce()
+            onBack()
+        }
+    }
     #endif
 
     private func requestExitReader() {
@@ -1157,7 +1171,7 @@ struct ReaderView: View {
         // macOS standard reader shortcuts with Command modifier
         if mods == .command {
             if chars == "w" {
-                macWindowHolder.requestClose(fallback: onBack)
+                requestMacCloseReaderWindow()
                 return nil
             }
             if chars == "m" {

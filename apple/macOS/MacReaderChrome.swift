@@ -6,15 +6,14 @@ struct MacReaderTopBarOverlay: View {
     let currentSectionTitle: String
     let currentTocIndex: Int
     @ObservedObject var vm: ReaderViewModel
+    @ObservedObject var windowHolder: MacWindowHolder
     let isPdf: Bool
     let isTtsActive: Bool
     let isDarkPalette: Bool
-    let isFullscreen: Bool
-    let isWindowKey: Bool
     let topInset: CGFloat
     let fgColor: Color
     let showHeaderTitle: Bool
-    let controlsVisible: Bool
+    let forceControlsVisible: Bool
     @Binding var showTocPopover: Bool
     @Binding var showAnnotationsPopover: Bool
     @Binding var showSearchPopover: Bool
@@ -27,6 +26,18 @@ struct MacReaderTopBarOverlay: View {
     var onStartTtsFromCurrentPage: (TtsUserSettings) -> Void
     var onLocateTtsReading: () -> Void
     var onUserNavigate: () -> Void
+
+    private var isFullscreen: Bool {
+        windowHolder.isFullscreen
+    }
+
+    private var isWindowKey: Bool {
+        windowHolder.isWindowKey
+    }
+
+    private var controlsVisible: Bool {
+        forceControlsVisible || windowHolder.isTopBarHovered
+    }
 
     private var isBookmarked: Bool {
         let sec = UInt32(max(0, isPdf ? vm.pdfPageIndex : vm.sectionIndex))
@@ -43,6 +54,10 @@ struct MacReaderTopBarOverlay: View {
 
     var body: some View {
         ZStack(alignment: .top) {
+            MacTopHoverTrackingStrip(windowHolder: windowHolder)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
+
             // Centered 2-line Book Title & Chapter Title directly on paper (always visible when header enabled)
             VStack(spacing: 1) {
                 Text(book.title)

@@ -93,10 +93,26 @@ final class MacWindowHolder: ObservableObject {
     @Published private(set) var isTopBarHovered: Bool = false
     @Published private(set) var isWindowKey: Bool = true
     @Published private(set) var isFullscreen: Bool = false
+
     var bookId: String?
+    var tracksTopHover: Bool = false
+    var onTopHoverChanged: ((Bool) -> Void)?
+    var onKeyDown: ((NSEvent, NSWindow, NSWindow) -> NSEvent?)?
+    var onWindowWillClose: (() -> Void)?
+    var hideSystemTrafficLights: Bool = false
+
     var didFlushOnClose: Bool = false
     var isWindowClosing: Bool = false
     var lastRepeatPageTurnTime: TimeInterval = 0
+
+    private weak var observedWindow: NSWindow?
+    private weak var closedWindow: NSWindow?
+    private var lifecycleObservers: [NSObjectProtocol] = []
+    fileprivate var lastReportedTopHover: Bool? = nil
+
+    var wantsTopHover: Bool {
+        tracksTopHover || onTopHoverChanged != nil
+    }
 
     func setTopBarHovered(_ hovered: Bool) {
         let apply = { [weak self] in
@@ -141,6 +157,160 @@ final class MacWindowHolder: ObservableObject {
         }
     }
 
+    func syncKeyState(for win: NSWindow) {
+        guard !isWindowClosing else { return }
+        let currentKey = MacWindowMonitorHub.shared.keyWindowProvider()
+        let effectivelyKey = win.isKeyWindow
+            || (currentKey != nil && (currentKey?.parent === win || currentKey?.sheetParent === win))
+        setWindowKey(effectivelyKey)
+    }
+
+    func isWindowMarkedClosed(_ win: NSWindow) -> Bool {
+        closedWindow === win
+    }
+
+    /// Binds this `@StateObject` holder directly to `NSWindow` so keyboard & hover tracking
+    /// survive any transient SwiftUI `NSViewRepresentable` dismantle across `WindowGroup` switches.
+    func bindWindow(_ win: NSWindow) {
+        guard !isWindowMarkedClosed(win) else { return }
+        window = win
+        isWindowClosing = false
+        if wantsTopHover {
+            win.acceptsMouseMovedEvents = true
+        }
+        MacWindowMonitorHub.shared.register(window: win, holder: self)
+
+        guard observedWindow !== win else { return }
+        removeLifecycleObservers()
+        observedWindow = win
+        lastReportedTopHover = nil
+
+        let nc = NotificationCenter.default
+        lifecycleObservers.append(
+            nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: win, queue: .main) { [weak self, weak win] _ in
+                guard let self, let win, !self.isWindowClosing else { return }
+                self.window = win
+                if self.hideSystemTrafficLights {
+                    MacWindowStyleHelper.applySystemTrafficLightsHidden(on: win, hide: true)
+                }
+                MacWindowMonitorHub.shared.register(window: win, holder: self)
+                self.syncKeyState(for: win)
+                if self.wantsTopHover {
+                    MacWindowMonitorHub.shared.reevaluateTopHover(for: win, forceSync: true)
+                }
+            }
+        )
+        lifecycleObservers.append(
+            nc.addObserver(forName: NSWindow.didResignKeyNotification, object: win, queue: .main) { [weak self, weak win] _ in
+                DispatchQueue.main.async { [weak self, weak win] in
+                    guard let self, let win, !self.isWindowClosing, win.isVisible else { return }
+                    self.syncKeyState(for: win)
+                    if self.wantsTopHover {
+                        MacWindowMonitorHub.shared.reevaluateTopHover(for: win, forceSync: true)
+                    }
+                }
+            }
+        )
+        lifecycleObservers.append(
+            nc.addObserver(forName: NSWindow.didBecomeMainNotification, object: win, queue: .main) { [weak self, weak win] _ in
+                guard let self, let win, !self.isWindowClosing else { return }
+                self.window = win
+                if self.hideSystemTrafficLights {
+                    MacWindowStyleHelper.applySystemTrafficLightsHidden(on: win, hide: true)
+                }
+                MacWindowMonitorHub.shared.register(window: win, holder: self)
+                if self.onKeyDown != nil {
+                    if !(NSApp?.isActive ?? true) {
+                        NSApp?.activate(ignoringOtherApps: true)
+                    }
+                    if !win.isKeyWindow && MacWindowMonitorHub.shared.canPromoteReaderWindowToKey(win) {
+                        win.makeKeyAndOrderFront(nil)
+                    }
+                    MacWindowMonitorHub.shared.scheduleKeyWindowAssertion(for: win)
+                }
+                self.syncKeyState(for: win)
+                if self.wantsTopHover {
+                    MacWindowMonitorHub.shared.reevaluateTopHover(for: win, forceSync: true)
+                }
+            }
+        )
+        lifecycleObservers.append(
+            nc.addObserver(forName: NSWindow.didResignMainNotification, object: win, queue: .main) { [weak self, weak win] _ in
+                DispatchQueue.main.async { [weak self, weak win] in
+                    guard let self, let win, !self.isWindowClosing, win.isVisible else { return }
+                    self.syncKeyState(for: win)
+                    if self.wantsTopHover {
+                        MacWindowMonitorHub.shared.reevaluateTopHover(for: win, forceSync: true)
+                    }
+                }
+            }
+        )
+        lifecycleObservers.append(
+            nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: win, queue: .main) { [weak self, weak win] _ in
+                guard let self, let win, !self.isWindowClosing else { return }
+                if win.occlusionState.contains(.visible) {
+                    if self.onKeyDown != nil {
+                        MacWindowMonitorHub.shared.scheduleKeyWindowAssertion(for: win)
+                    }
+                    if self.wantsTopHover {
+                        MacWindowMonitorHub.shared.reevaluateTopHover(for: win, forceSync: true)
+                    }
+                } else if self.wantsTopHover {
+                    MacWindowMonitorHub.shared.forceClearTopHover(for: win)
+                }
+            }
+        )
+        lifecycleObservers.append(
+            nc.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: win, queue: .main) { [weak self, weak win] _ in
+                guard let self, let win, !self.isWindowClosing else { return }
+                self.setFullscreen(true)
+                if self.hideSystemTrafficLights {
+                    MacWindowStyleHelper.applySystemTrafficLightsHidden(on: win, hide: true, isFullscreenOverride: true)
+                }
+            }
+        )
+        lifecycleObservers.append(
+            nc.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: win, queue: .main) { [weak self, weak win] _ in
+                guard let self, let win, !self.isWindowClosing else { return }
+                self.setFullscreen(true)
+                if self.hideSystemTrafficLights {
+                    MacWindowStyleHelper.applySystemTrafficLightsHidden(on: win, hide: true, isFullscreenOverride: true)
+                }
+            }
+        )
+        lifecycleObservers.append(
+            nc.addObserver(forName: NSWindow.didExitFullScreenNotification, object: win, queue: .main) { [weak self, weak win] _ in
+                guard let self, let win, !self.isWindowClosing else { return }
+                MacWindowStyleHelper.applyToolbarStyling(to: win)
+                self.setFullscreen(false)
+                if self.hideSystemTrafficLights {
+                    MacWindowStyleHelper.applySystemTrafficLightsHidden(on: win, hide: true, isFullscreenOverride: false)
+                }
+            }
+        )
+        lifecycleObservers.append(
+            nc.addObserver(forName: NSWindow.willCloseNotification, object: win, queue: .main) { [weak self, weak win] _ in
+                guard let self else { return }
+                if let win {
+                    self.closedWindow = win
+                }
+                self.onWindowWillClose?()
+                self.markClosing()
+                self.teardownMonitors()
+            }
+        )
+    }
+
+    private func removeLifecycleObservers() {
+        let obs = lifecycleObservers
+        lifecycleObservers.removeAll()
+        observedWindow = nil
+        let nc = NotificationCenter.default
+        for o in obs {
+            nc.removeObserver(o)
+        }
+    }
+
     func markClosing() {
         isWindowClosing = true
         setTopBarHovered(false)
@@ -162,22 +332,87 @@ final class MacWindowHolder: ObservableObject {
     }
 
     func requestClose(fallback: (() -> Void)? = nil) {
-        guard let win = window else {
-            fallback?()
-            return
-        }
-        if win.delegate?.windowShouldClose?(win) ?? true {
-            win.close()
+        if let fallback {
+            fallback()
+        } else {
+            window?.close()
         }
     }
 
     func teardownMonitors() {
+        let winRef = window ?? observedWindow
+        let holderId = ObjectIdentifier(self)
+        removeLifecycleObservers()
         window = nil
         setTopBarHovered(false)
+        let cleanup = {
+            if let winRef {
+                MacWindowMonitorHub.shared.unregisterHolder(window: winRef, holderId: holderId)
+            } else {
+                MacWindowMonitorHub.shared.unregisterHolder(id: holderId)
+            }
+        }
+        if Thread.isMainThread {
+            cleanup()
+        } else {
+            DispatchQueue.main.async(execute: cleanup)
+        }
     }
 
     deinit {
-        window = nil
+        let obs = lifecycleObservers
+        let holderId = ObjectIdentifier(self)
+        let cleanup = {
+            MacWindowMonitorHub.shared.unregisterHolder(id: holderId)
+            let nc = NotificationCenter.default
+            for o in obs {
+                nc.removeObserver(o)
+            }
+        }
+        if Thread.isMainThread {
+            cleanup()
+        } else {
+            DispatchQueue.main.async(execute: cleanup)
+        }
+    }
+}
+
+private enum MacWindowStyleHelper {
+    static func applyToolbarStyling(to window: NSWindow) {
+        if !window.styleMask.contains(.fullSizeContentView) {
+            window.styleMask.insert(.fullSizeContentView)
+        }
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.toolbar?.showsBaselineSeparator = false
+    }
+
+    /// Hides AppKit's `NSTitlebarContainerView` in windowed mode so custom SwiftUI traffic lights and
+    /// top-bar buttons (`y = 0..28pt`) receive clicks without touching `NSWindow.delegate`.
+    static func applySystemTrafficLightsHidden(on window: NSWindow, hide: Bool, isFullscreenOverride: Bool? = nil) {
+        guard hide else { return }
+        let isFs = isFullscreenOverride ?? window.styleMask.contains(.fullScreen)
+        if let closeBtn = window.standardWindowButton(.closeButton),
+           let titlebarView = closeBtn.superview
+        {
+            let themeFrame = window.contentView?.superview
+            if let container = titlebarView.superview, container !== themeFrame {
+                container.isHidden = !isFs
+            } else {
+                titlebarView.isHidden = !isFs
+            }
+        }
+        let buttons: [NSButton] = [
+            window.standardWindowButton(.closeButton),
+            window.standardWindowButton(.miniaturizeButton),
+            window.standardWindowButton(.zoomButton),
+        ].compactMap { $0 }
+        for btn in buttons {
+            btn.isHidden = !isFs
+            if isFs {
+                btn.alphaValue = 1.0
+            }
+        }
     }
 }
 
@@ -186,8 +421,50 @@ final class MacWindowMonitorHub {
 
     private struct Entry {
         weak var window: NSWindow?
+        weak var holder: MacWindowHolder?
+        let holderId: ObjectIdentifier?
         weak var coordinator: MacWindowBridge.Coordinator?
-        let coordinatorId: ObjectIdentifier
+        let coordinatorId: ObjectIdentifier?
+
+        var isAlive: Bool {
+            guard window != nil else { return false }
+            if holderId != nil {
+                return holder != nil
+            }
+            return coordinator != nil
+        }
+
+        var isClosing: Bool {
+            if let holder {
+                return holder.isWindowClosing
+            }
+            return coordinator?.isClosing ?? true
+        }
+
+        var bookId: String? {
+            holder?.bookId ?? coordinator?.parent.bookId ?? coordinator?.parent.windowHolder?.bookId
+        }
+
+        var wantsTopHover: Bool {
+            if let holder, holder.wantsTopHover { return true }
+            return coordinator?.wantsTopHover ?? false
+        }
+
+        var isTopHoverActive: Bool {
+            if let holder, (holder.isTopBarHovered || holder.lastReportedTopHover == true) {
+                return true
+            }
+            return coordinator?.isTopHoverActive ?? false
+        }
+
+        var keyDownHandler: ((NSEvent, NSWindow, NSWindow) -> NSEvent?)? {
+            holder?.onKeyDown ?? coordinator?.parent.onKeyDown
+        }
+
+        func syncKeyState(for win: NSWindow) {
+            holder?.syncKeyState(for: win)
+            coordinator?.syncKeyState(for: win)
+        }
     }
 
     private struct KeyEventSignature: Equatable {
@@ -214,24 +491,74 @@ final class MacWindowMonitorHub {
 
     private init() {}
 
-    func register(window: NSWindow, coordinator: MacWindowBridge.Coordinator) {
+    func register(window: NSWindow, holder: MacWindowHolder) {
         let key = ObjectIdentifier(window)
+        let existing = entries[key]
         entries[key] = Entry(
             window: window,
-            coordinator: coordinator,
-            coordinatorId: ObjectIdentifier(coordinator)
+            holder: holder,
+            holderId: ObjectIdentifier(holder),
+            coordinator: existing?.coordinator,
+            coordinatorId: existing?.coordinatorId
         )
-        if coordinator.wantsTopHover {
+        if holder.wantsTopHover {
             window.acceptsMouseMovedEvents = true
         }
         installGlobalMonitorsIfNeeded()
         syncHoverWatchdog()
     }
 
+    func register(window: NSWindow, coordinator: MacWindowBridge.Coordinator) {
+        let key = ObjectIdentifier(window)
+        let resolvedHolder = coordinator.parent.windowHolder ?? entries[key]?.holder
+        entries[key] = Entry(
+            window: window,
+            holder: resolvedHolder,
+            holderId: resolvedHolder.map { ObjectIdentifier($0) },
+            coordinator: coordinator,
+            coordinatorId: ObjectIdentifier(coordinator)
+        )
+        if coordinator.wantsTopHover || resolvedHolder?.wantsTopHover == true {
+            window.acceptsMouseMovedEvents = true
+        }
+        installGlobalMonitorsIfNeeded()
+        syncHoverWatchdog()
+    }
+
+    func unregisterHolder(window: NSWindow, holderId: ObjectIdentifier) {
+        let key = ObjectIdentifier(window)
+        if let existing = entries[key], existing.holder == nil || existing.holderId == holderId {
+            entries.removeValue(forKey: key)
+        }
+        pruneDeadEntries()
+        syncHoverWatchdog()
+    }
+
+    func unregisterHolder(id holderId: ObjectIdentifier) {
+        entries = entries.filter { _, entry in
+            guard entry.isAlive else { return false }
+            return entry.holderId != holderId
+        }
+        syncHoverWatchdog()
+    }
+
     func unregister(window: NSWindow, coordinatorId: ObjectIdentifier) {
         let key = ObjectIdentifier(window)
-        if let existing = entries[key], existing.coordinator == nil || existing.coordinatorId == coordinatorId {
-            entries.removeValue(forKey: key)
+        if let existing = entries[key] {
+            // Never remove a live MacWindowHolder registration during a transient SwiftUI NSView dismantle!
+            if let liveHolder = existing.holder, !liveHolder.isWindowClosing {
+                if existing.coordinatorId == coordinatorId {
+                    entries[key] = Entry(
+                        window: existing.window,
+                        holder: liveHolder,
+                        holderId: existing.holderId,
+                        coordinator: nil,
+                        coordinatorId: nil
+                    )
+                }
+            } else if existing.coordinator == nil || existing.coordinatorId == coordinatorId {
+                entries.removeValue(forKey: key)
+            }
         }
         pruneDeadEntries()
         syncHoverWatchdog()
@@ -242,10 +569,24 @@ final class MacWindowMonitorHub {
     }
 
     func unregisterCoordinator(id coordinatorId: ObjectIdentifier) {
-        entries = entries.filter { _, entry in
-            guard entry.window != nil, entry.coordinator != nil else { return false }
-            return entry.coordinatorId != coordinatorId
+        var updated: [ObjectIdentifier: Entry] = [:]
+        for (k, entry) in entries {
+            guard entry.window != nil else { continue }
+            if entry.coordinatorId == coordinatorId {
+                if let liveHolder = entry.holder, !liveHolder.isWindowClosing {
+                    updated[k] = Entry(
+                        window: entry.window,
+                        holder: liveHolder,
+                        holderId: entry.holderId,
+                        coordinator: nil,
+                        coordinatorId: nil
+                    )
+                }
+            } else if entry.isAlive {
+                updated[k] = entry
+            }
         }
+        entries = updated
         syncHoverWatchdog()
     }
 
@@ -256,13 +597,8 @@ final class MacWindowMonitorHub {
         pruneDeadEntries()
         guard !bookId.isEmpty else { return false }
         guard let match = entries.values.first(where: { entry in
-            guard let win = entry.window,
-                  let coord = entry.coordinator,
-                  !coord.isClosing,
-                  !coord.isWindowMarkedClosed(win)
-            else { return false }
-            let entryBookId = coord.parent.bookId ?? coord.parent.windowHolder?.bookId
-            return entryBookId == bookId && (win.isVisible || win.isMiniaturized)
+            guard let win = entry.window, !entry.isClosing else { return false }
+            return entry.bookId == bookId && (win.isVisible || win.isMiniaturized)
         }), let win = match.window else {
             return false
         }
@@ -297,20 +633,21 @@ final class MacWindowMonitorHub {
         pruneDeadEntries()
         guard let entry = entries[ObjectIdentifier(window)],
               let win = entry.window,
-              let coord = entry.coordinator,
-              !coord.isClosing,
-              !coord.isWindowMarkedClosed(win),
-              coord.parent.onKeyDown != nil,
+              !entry.isClosing,
+              entry.keyDownHandler != nil,
               win.isVisible,
               !win.isMiniaturized,
-              win.isOnActiveSpace,
               isAppActiveProvider()
         else { return }
 
+        if win.styleMask.contains(.fullScreen) && !win.isOnActiveSpace {
+            return
+        }
+
         if let frontmost = frontmostNormalWindow(), frontmost !== win {
-            coord.syncKeyState(for: win)
-            if coord.wantsTopHover {
-                coord.evaluateTopHover(for: win, forceSync: true)
+            entry.syncKeyState(for: win)
+            if entry.wantsTopHover {
+                evaluateEntryTopHover(entry, for: win, forceSync: true)
             }
             return
         }
@@ -318,9 +655,9 @@ final class MacWindowMonitorHub {
         if !win.isKeyWindow && canPromoteReaderWindowToKey(win) {
             win.makeKeyAndOrderFront(nil)
         }
-        coord.syncKeyState(for: win)
-        if coord.wantsTopHover {
-            coord.evaluateTopHover(for: win, forceSync: true)
+        entry.syncKeyState(for: win)
+        if entry.wantsTopHover {
+            evaluateEntryTopHover(entry, for: win, forceSync: true)
         }
     }
 
@@ -344,30 +681,41 @@ final class MacWindowMonitorHub {
         return true
     }
 
+    /// Resolves the frontmost normal app window without relying on `window.isOnActiveSpace` for windowed mode,
+    /// because Stage Manager can report stale `isOnActiveSpace == false` when swapping a stage forward.
     func frontmostNormalWindow() -> NSWindow? {
-        for win in orderedWindowsProvider() {
+        let candidates = orderedWindowsProvider().filter { win in
             guard win.isVisible,
                   !win.isMiniaturized,
-                  win.isOnActiveSpace,
                   win.level == .normal,
                   !(win is NSPanel),
                   win.parent == nil,
                   win.sheetParent == nil
-            else { continue }
-            return win
+            else { return false }
+            if win.styleMask.contains(.fullScreen) {
+                return win.isOnActiveSpace
+            }
+            return true
         }
-        return nil
+        if let unoccluded = candidates.first(where: { $0.occlusionState.contains(.visible) }) {
+            return unoccluded
+        }
+        return candidates.first
+    }
+
+    func forceClearTopHover(for window: NSWindow) {
+        guard let entry = entries[ObjectIdentifier(window)] else { return }
+        applyTopHover(false, to: entry, forceSync: true)
     }
 
     func reevaluateTopHover(for window: NSWindow, forceSync: Bool = false) {
         pruneDeadEntries()
         guard let entry = entries[ObjectIdentifier(window)],
               let win = entry.window,
-              let coord = entry.coordinator,
-              !coord.isClosing,
-              coord.wantsTopHover
+              !entry.isClosing,
+              entry.wantsTopHover
         else { return }
-        coord.evaluateTopHover(for: win, forceSync: forceSync)
+        evaluateEntryTopHover(entry, for: win, forceSync: forceSync)
         syncHoverWatchdog()
     }
 
@@ -376,24 +724,86 @@ final class MacWindowMonitorHub {
         let snapshot = Array(entries.values)
         for entry in snapshot {
             guard let win = entry.window,
-                  let coord = entry.coordinator,
-                  !coord.isClosing,
-                  coord.wantsTopHover
+                  !entry.isClosing,
+                  entry.wantsTopHover
             else { continue }
-            coord.evaluateTopHover(for: win, forceSync: forceSync)
+            evaluateEntryTopHover(entry, for: win, forceSync: forceSync)
         }
         syncHoverWatchdog()
+    }
+
+    private func evaluateEntryTopHover(_ entry: Entry, for window: NSWindow, forceSync: Bool) {
+        let isActiveTab = window.tabGroup == nil || window.tabGroup?.selectedWindow === window
+        guard !entry.isClosing, window.isVisible, !window.isMiniaturized, isActiveTab else {
+            applyTopHover(false, to: entry, forceSync: forceSync)
+            return
+        }
+        if window.styleMask.contains(.fullScreen) && !window.isOnActiveSpace {
+            applyTopHover(false, to: entry, forceSync: forceSync)
+            return
+        }
+
+        let screenPt = mouseLocationProvider()
+        let frame = window.frame
+        let distFromTop = frame.maxY - screenPt.y
+        let threshold: CGFloat = entry.isTopHoverActive ? 68 : 48
+        let inRect = screenPt.x >= frame.minX
+            && screenPt.x <= frame.maxX
+            && distFromTop >= 0
+            && distFromTop <= threshold
+
+        var inBand = false
+        if inRect {
+            if window.styleMask.contains(.fullScreen) {
+                inBand = true
+            } else {
+                // Probe WindowServer's real-time visible topmost window at `probePt` (1pt inside window bounds).
+                let probePt = NSPoint(
+                    x: min(max(screenPt.x, frame.minX + 1), max(frame.minX + 1, frame.maxX - 1)),
+                    y: min(max(screenPt.y, frame.minY + 1), max(frame.minY + 1, frame.maxY - 1))
+                )
+                let topWinNum = topWindowNumberAtPoint(probePt)
+                inBand = topWinNum == window.windowNumber
+                    || (window.childWindows ?? []).contains { $0.isVisible && $0.windowNumber == topWinNum }
+
+                // Auto-heal Stage Manager non-key frontmost reader window as soon as user interacts with it.
+                if inBand,
+                   isAppActiveProvider(),
+                   !window.isKeyWindow,
+                   entry.keyDownHandler != nil,
+                   frontmostNormalWindow() === window,
+                   canPromoteReaderWindowToKey(window)
+                {
+                    window.makeKey()
+                    entry.syncKeyState(for: window)
+                }
+            }
+        }
+        applyTopHover(inBand, to: entry, forceSync: forceSync)
+    }
+
+    private func applyTopHover(_ hovering: Bool, to entry: Entry, forceSync: Bool) {
+        if entry.isClosing {
+            entry.holder?.lastReportedTopHover = false
+            entry.holder?.setTopBarHovered(false)
+            entry.coordinator?.clearReportedTopHover()
+            return
+        }
+        if let holder = entry.holder {
+            holder.setTopBarHovered(hovering)
+            if forceSync || hovering != holder.lastReportedTopHover {
+                holder.lastReportedTopHover = hovering
+                holder.onTopHoverChanged?(hovering)
+            }
+        }
+        entry.coordinator?.reportTopHoverIfNeeded(hovering, forceSync: forceSync)
     }
 
     func syncHoverWatchdog() {
         pruneDeadEntries()
         let needsWatchdog = entries.values.contains { entry in
-            guard let win = entry.window,
-                  let coord = entry.coordinator,
-                  !coord.isClosing,
-                  coord.wantsTopHover
-            else { return false }
-            return coord.isTopHoverActive && win.isVisible
+            guard let win = entry.window, !entry.isClosing, entry.wantsTopHover else { return false }
+            return entry.isTopHoverActive && win.isVisible
         }
         if needsWatchdog {
             if hoverWatchdogTimer == nil {
@@ -422,56 +832,52 @@ final class MacWindowMonitorHub {
 
         let frontNormal = frontmostNormalWindow()
 
-        let matched: (hostWin: NSWindow, targetWin: NSWindow, coord: MacWindowBridge.Coordinator)? = {
+        let matched: (hostWin: NSWindow, targetWin: NSWindow, entry: Entry)? = {
             // 1. Child popovers / sheets attached to a registered reader window (e.g. Search popover TextField).
             if let rawTarget,
                let parentWin = rawTarget.parent ?? rawTarget.sheetParent,
                let e = entries[ObjectIdentifier(parentWin)],
                let w = e.window,
-               let c = e.coordinator,
-               !c.isClosing,
-               c.parent.onKeyDown != nil
+               !e.isClosing,
+               e.keyDownHandler != nil
             {
                 if frontNormal == nil || frontNormal === w {
-                    return (w, rawTarget, c)
+                    return (w, rawTarget, e)
                 }
             }
 
-            // 2. If the frontmost visible normal window on the active Space is a registered reader window,
-            //    always route to it even when Stage Manager / hiddenTitleBar left keyWindow nil or on a
-            //    background window (Bookshelf or a sibling reader window in the Stage Manager strip).
+            // 2. If the frontmost visible normal window is a registered reader window, always route to it
+            //    even when Stage Manager / hiddenTitleBar left keyWindow nil or on a background window.
             if let frontNormal,
                let e = entries[ObjectIdentifier(frontNormal)],
                let w = e.window,
-               let c = e.coordinator,
-               !c.isClosing,
-               c.parent.onKeyDown != nil
+               !e.isClosing,
+               e.keyDownHandler != nil
             {
                 if isAppActiveProvider() && !w.isKeyWindow && canPromoteReaderWindowToKey(w) {
                     w.makeKey()
-                    c.syncKeyState(for: w)
+                    e.syncKeyState(for: w)
                 }
-                return (w, w, c)
+                return (w, w, e)
             }
 
             // 3. Direct match on rawTarget when no other reader window supersedes it.
             if let rawTarget,
                let e = entries[ObjectIdentifier(rawTarget)],
                let w = e.window,
-               let c = e.coordinator,
-               !c.isClosing,
-               c.parent.onKeyDown != nil
+               !e.isClosing,
+               e.keyDownHandler != nil
             {
-                return (w, rawTarget, c)
+                return (w, rawTarget, e)
             }
 
             return nil
         }()
 
-        guard let (hostWin, targetWin, coord) = matched,
-              !coord.isClosing,
+        guard let (hostWin, targetWin, entry) = matched,
+              !entry.isClosing,
               hostWin.isVisible,
-              let handler = coord.parent.onKeyDown
+              let handler = entry.keyDownHandler
         else {
             return event
         }
@@ -482,8 +888,6 @@ final class MacWindowMonitorHub {
             return nil
         }
 
-        // Explicitly inspect the optional result without `?? event`, because Swift optional chaining
-        // flattens `((...) -> NSEvent?)?` and `nil ?? event` would turn a consumed `nil` back into `event`.
         if let passThrough = handler(event, hostWin, targetWin) {
             return passThrough
         }
@@ -515,14 +919,16 @@ final class MacWindowMonitorHub {
             if let clickedWin = event.window,
                let entry = entries[ObjectIdentifier(clickedWin)],
                let win = entry.window,
-               let coord = entry.coordinator,
-               !coord.isClosing,
-               coord.parent.onKeyDown != nil,
-               !win.isKeyWindow,
-               canPromoteReaderWindowToKey(win)
+               !entry.isClosing,
+               entry.keyDownHandler != nil
             {
-                win.makeKey()
-                coord.syncKeyState(for: win)
+                if !(NSApp?.isActive ?? true) {
+                    NSApp?.activate(ignoringOtherApps: true)
+                }
+                if !win.isKeyWindow && canPromoteReaderWindowToKey(win) {
+                    win.makeKeyAndOrderFront(nil)
+                    entry.syncKeyState(for: win)
+                }
             }
         }
         evaluateAllTopHovers(forceSync: false)
@@ -584,7 +990,79 @@ final class MacWindowMonitorHub {
 
     private func pruneDeadEntries() {
         entries = entries.filter { _, entry in
-            entry.window != nil && entry.coordinator != nil
+            entry.isAlive
+        }
+    }
+}
+
+/// Top-most pass-through `NSView` placed directly inside `MacReaderTopBarOverlay` (`zIndex(30)`),
+/// guaranteeing AppKit `mouseEntered` / `mouseExited` tracking on the 48pt top bar even when the
+/// window is not yet `keyWindow` or `WKWebView` occupies the reading body below.
+struct MacTopHoverTrackingStrip: NSViewRepresentable {
+    let windowHolder: MacWindowHolder
+
+    func makeNSView(context: Context) -> StripView {
+        let view = StripView()
+        view.windowHolder = windowHolder
+        return view
+    }
+
+    func updateNSView(_ nsView: StripView, context: Context) {
+        nsView.windowHolder = windowHolder
+        if let win = nsView.window, !windowHolder.isWindowMarkedClosed(win) {
+            windowHolder.bindWindow(win)
+        }
+    }
+
+    final class StripView: NSView {
+        weak var windowHolder: MacWindowHolder?
+        private var trackingAreaRef: NSTrackingArea?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let win = window, let holder = windowHolder, !holder.isWindowMarkedClosed(win) {
+                holder.bindWindow(win)
+            }
+            updateTrackingAreas()
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let existing = trackingAreaRef {
+                removeTrackingArea(existing)
+                trackingAreaRef = nil
+            }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            trackingAreaRef = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            if let win = window {
+                MacWindowMonitorHub.shared.reevaluateTopHover(for: win, forceSync: false)
+            }
+            super.mouseEntered(with: event)
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            if let win = window {
+                MacWindowMonitorHub.shared.reevaluateTopHover(for: win, forceSync: false)
+            }
+            super.mouseMoved(with: event)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            if let win = window {
+                MacWindowMonitorHub.shared.reevaluateTopHover(for: win, forceSync: false)
+            }
+            super.mouseExited(with: event)
         }
     }
 }
@@ -601,6 +1079,12 @@ struct MacTitlebarDragArea: NSViewRepresentable {
             guard let win = window else {
                 super.mouseDown(with: event)
                 return
+            }
+            if !(NSApp?.isActive ?? true) {
+                NSApp?.activate(ignoringOtherApps: true)
+            }
+            if !win.isKeyWindow {
+                win.makeKeyAndOrderFront(nil)
             }
             if event.clickCount == 2 {
                 win.zoom(nil)
@@ -639,20 +1123,16 @@ struct MacWindowBridge: NSViewRepresentable {
     var onFullscreenChanged: ((Bool) -> Void)? = nil
     var onKeyStateChanged: ((Bool) -> Void)? = nil
     var onWindowWillClose: (() -> Void)? = nil
-    var shouldConfirmClose: (() -> Bool)? = nil
-    var closeConfirmTitle: String = ""
-    var closeConfirmMessage: String = ""
-    var closeConfirmActionTitle: String = ""
-    var closeCancelTitle: String = ""
-    var onConfirmedClose: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
+        syncHolderCallbacks()
+        return Coordinator(parent: self)
     }
 
     func makeNSView(context: Context) -> BridgeView {
         let view = BridgeView()
         let coord = context.coordinator
+        syncHolderCallbacks()
         view.onWindowChange = { [weak coord] win in
             coord?.attach(to: win)
         }
@@ -669,9 +1149,7 @@ struct MacWindowBridge: NSViewRepresentable {
     func updateNSView(_ nsView: BridgeView, context: Context) {
         let coord = context.coordinator
         coord.parent = self
-        if let bookId {
-            windowHolder?.bookId = bookId
-        }
+        syncHolderCallbacks()
         if let win = nsView.window, !coord.isWindowMarkedClosed(win) {
             if coord.isClosing {
                 guard win.isVisible else { return }
@@ -696,11 +1174,27 @@ struct MacWindowBridge: NSViewRepresentable {
         }
     }
 
+    private func syncHolderCallbacks() {
+        guard let holder = windowHolder else { return }
+        if let bookId {
+            holder.bookId = bookId
+        }
+        holder.tracksTopHover = tracksTopHover
+        holder.hideSystemTrafficLights = hideSystemTrafficLights
+        if onTopHoverChanged != nil {
+            holder.onTopHoverChanged = onTopHoverChanged
+        }
+        if onKeyDown != nil {
+            holder.onKeyDown = onKeyDown
+        }
+        if onWindowWillClose != nil {
+            holder.onWindowWillClose = onWindowWillClose
+        }
+    }
+
     static func dismantleNSView(_ nsView: BridgeView, coordinator: Coordinator) {
         nsView.onWindowChange = nil
         nsView.onMouseActivity = nil
-        // Only mark closing when AppKit actually posted willCloseNotification for this window;
-        // transient SwiftUI dismantles while a sibling window closes must never poison a live windowHolder.
         coordinator.teardown(fromDeinit: false)
     }
 
@@ -745,9 +1239,6 @@ struct MacWindowBridge: NSViewRepresentable {
             addTrackingArea(fullArea)
             fullTrackingAreaRef = fullArea
 
-            // Dedicated 72pt top-strip tracking area (isFlipped == true, so y = 0 is the top edge).
-            // Unlike a full-window tracking area, AppKit fires `mouseExited` on this band the exact
-            // instant the cursor moves downward into WKWebView book content, even on non-key windows.
             if bounds.width > 0 && bounds.height > 0 {
                 let topRect = NSRect(x: 0, y: 0, width: bounds.width, height: min(bounds.height, 72))
                 let topArea = NSTrackingArea(
@@ -781,7 +1272,6 @@ struct MacWindowBridge: NSViewRepresentable {
         var parent: MacWindowBridge
         private weak var attachedWindow: NSWindow?
         private weak var closedWindow: NSWindow?
-        private var closeDelegateProxy: MacWindowCloseDelegateProxy?
         private var observers: [NSObjectProtocol] = []
         private var didRestoreFrame = false
         private var isTrackingUserChanges = false
@@ -806,7 +1296,8 @@ struct MacWindowBridge: NSViewRepresentable {
         }
 
         func isWindowMarkedClosed(_ window: NSWindow) -> Bool {
-            closedWindow === window
+            if closedWindow === window { return true }
+            return parent.windowHolder?.isWindowMarkedClosed(window) ?? false
         }
 
         func recoverForLiveWindow() {
@@ -821,6 +1312,23 @@ struct MacWindowBridge: NSViewRepresentable {
             parent.windowHolder?.markClosing()
             parent.windowHolder?.teardownMonitors()
             teardown(fromDeinit: false)
+        }
+
+        fileprivate func clearReportedTopHover() {
+            lastReportedTopHover = false
+        }
+
+        fileprivate func reportTopHoverIfNeeded(_ hovering: Bool, forceSync: Bool) {
+            guard !isClosing else {
+                lastReportedTopHover = false
+                return
+            }
+            if parent.windowHolder == nil && (forceSync || hovering != lastReportedTopHover) {
+                lastReportedTopHover = hovering
+                parent.onTopHoverChanged?(hovering)
+            } else {
+                lastReportedTopHover = hovering
+            }
         }
 
         func syncKeyState(for window: NSWindow) {
@@ -853,50 +1361,33 @@ struct MacWindowBridge: NSViewRepresentable {
             }
         }
 
-        private func installCloseDelegateProxyIfNeeded(on window: NSWindow) {
-            guard !isClosing, parent.shouldConfirmClose != nil else { return }
-            if let existing = closeDelegateProxy, window.delegate === existing {
-                updateCloseDelegateClosures(existing)
-                return
-            }
-            let proxy = MacWindowCloseDelegateProxy()
-            if let current = window.delegate, !(current is MacWindowCloseDelegateProxy) {
-                proxy.originalDelegate = current
-            }
-            updateCloseDelegateClosures(proxy)
-            closeDelegateProxy = proxy
-            window.delegate = proxy
-        }
-
-        private func updateCloseDelegateClosures(_ proxy: MacWindowCloseDelegateProxy) {
-            proxy.shouldConfirmClose = { [weak self] in
-                guard let self, !self.isClosing else { return false }
-                return self.parent.shouldConfirmClose?() ?? false
-            }
-            proxy.alertTitle = { [weak self] in self?.parent.closeConfirmTitle ?? "" }
-            proxy.alertMessage = { [weak self] in self?.parent.closeConfirmMessage ?? "" }
-            proxy.confirmButtonTitle = { [weak self] in self?.parent.closeConfirmActionTitle ?? "" }
-            proxy.cancelButtonTitle = { [weak self] in self?.parent.closeCancelTitle ?? "" }
-            proxy.onConfirmedClose = { [weak self] in
-                self?.parent.onConfirmedClose?()
-            }
-        }
-
         func attach(to window: NSWindow?) {
             guard let window else { return }
             if isClosing {
-                guard window.isVisible && closedWindow !== window else { return }
+                guard window.isVisible && !isWindowMarkedClosed(window) else { return }
                 isClosing = false
                 closedWindow = nil
             }
-            parent.windowHolder?.window = window
-            parent.windowHolder?.isWindowClosing = false
-            if let bookId = parent.bookId {
-                parent.windowHolder?.bookId = bookId
+
+            if let holder = parent.windowHolder {
+                if let bookId = parent.bookId {
+                    holder.bookId = bookId
+                }
+                holder.tracksTopHover = parent.tracksTopHover
+                holder.hideSystemTrafficLights = parent.hideSystemTrafficLights
+                if parent.onTopHoverChanged != nil {
+                    holder.onTopHoverChanged = parent.onTopHoverChanged
+                }
+                if parent.onKeyDown != nil {
+                    holder.onKeyDown = parent.onKeyDown
+                }
+                if parent.onWindowWillClose != nil {
+                    holder.onWindowWillClose = parent.onWindowWillClose
+                }
+                holder.bindWindow(window)
             }
 
             if attachedWindow === window {
-                installCloseDelegateProxyIfNeeded(on: window)
                 registerInHubIfNeeded(window)
                 return
             }
@@ -910,9 +1401,9 @@ struct MacWindowBridge: NSViewRepresentable {
             lastTrafficLightsVisible = nil
             lastReportedTopHover = nil
 
-            applyToolbarStyling(to: window)
+            MacWindowStyleHelper.applyToolbarStyling(to: window)
             applyWindowAppearance(on: window, override: parent.windowAppearanceOverride)
-            applySystemTrafficLightsHiddenIfNeeded(on: window)
+            MacWindowStyleHelper.applySystemTrafficLightsHidden(on: window, hide: parent.hideSystemTrafficLights)
             window.isRestorable = false
             window.minSize = parent.minSize
 
@@ -921,8 +1412,7 @@ struct MacWindowBridge: NSViewRepresentable {
 
             DispatchQueue.main.async { [weak self, weak window] in
                 guard let self, let window, !self.isClosing, self.attachedWindow === window else { return }
-                self.applyToolbarStyling(to: window)
-                self.installCloseDelegateProxyIfNeeded(on: window)
+                MacWindowStyleHelper.applyToolbarStyling(to: window)
                 if let restoredFrame, !window.styleMask.contains(.fullScreen) {
                     let cur = window.frame
                     if abs(cur.width - restoredFrame.width) > 2 || abs(cur.height - restoredFrame.height) > 2 {
@@ -945,7 +1435,7 @@ struct MacWindowBridge: NSViewRepresentable {
             observers.append(
                 nc.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self, weak window] _ in
                     guard let self, let window, !self.isClosing else { return }
-                    self.applySystemTrafficLightsHiddenIfNeeded(on: window)
+                    MacWindowStyleHelper.applySystemTrafficLightsHidden(on: window, hide: self.parent.hideSystemTrafficLights)
                     self.persistFrameIfReady(window)
                     if self.wantsTopHover {
                         self.evaluateTopHover(for: window, forceSync: false)
@@ -968,7 +1458,9 @@ struct MacWindowBridge: NSViewRepresentable {
                         self.closedWindow = window
                         self.persistFrameIfReady(window)
                     }
-                    self.parent.onWindowWillClose?()
+                    if self.parent.windowHolder == nil {
+                        self.parent.onWindowWillClose?()
+                    }
                     self.markClosingAndTeardown()
                 }
             )
@@ -978,204 +1470,47 @@ struct MacWindowBridge: NSViewRepresentable {
                     self.persistFrameIfReady(window)
                 }
             )
-            observers.append(
-                nc.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    guard let self, let window, !self.isClosing else { return }
-                    self.syncFullscreenState(true)
-                    self.applySystemTrafficLightsHiddenIfNeeded(on: window, isFullscreenOverride: true)
-                    self.updateTrafficLights(on: window, visible: true, animated: false)
-                }
-            )
-            observers.append(
-                nc.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    guard let self, let window, !self.isClosing else { return }
-                    self.syncFullscreenState(true)
-                    self.applySystemTrafficLightsHiddenIfNeeded(on: window, isFullscreenOverride: true)
-                    self.updateTrafficLights(on: window, visible: true, animated: false)
-                }
-            )
-            observers.append(
-                nc.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    guard let self, let window, !self.isClosing else { return }
-                    self.applyToolbarStyling(to: window)
-                    self.syncFullscreenState(false)
-                    self.applySystemTrafficLightsHiddenIfNeeded(on: window, isFullscreenOverride: false)
-                    self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible, animated: false)
-                }
-            )
-            observers.append(
-                nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    guard let self, let window, !self.isClosing, window.isVisible else { return }
-                    self.parent.windowHolder?.window = window
-                    self.parent.windowHolder?.isWindowClosing = false
-                    self.applySystemTrafficLightsHiddenIfNeeded(on: window)
-                    self.registerInHubIfNeeded(window)
-                    self.syncKeyState(for: window)
-                    if self.wantsTopHover {
-                        self.evaluateTopHover(for: window, forceSync: true)
+
+            // When no MacWindowHolder is provided (e.g. Library window), observe fullscreen/key on Coordinator.
+            if parent.windowHolder == nil {
+                observers.append(
+                    nc.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                        guard let self, let window, !self.isClosing else { return }
+                        self.syncFullscreenState(true)
+                        self.updateTrafficLights(on: window, visible: true, animated: false)
                     }
-                }
-            )
-            observers.append(
-                nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    // Defer one runloop tick so closing a window (which fires didResignKey right before willClose)
-                    // sets isClosing = true and never triggers a SwiftUI redraw on a dying window.
-                    DispatchQueue.main.async { [weak self, weak window] in
-                        guard let self, let window, !self.isClosing, window.isVisible else { return }
-                        self.syncKeyState(for: window)
-                        if self.wantsTopHover {
-                            self.evaluateTopHover(for: window, forceSync: true)
-                        }
+                )
+                observers.append(
+                    nc.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                        guard let self, let window, !self.isClosing else { return }
+                        MacWindowStyleHelper.applyToolbarStyling(to: window)
+                        self.syncFullscreenState(false)
+                        self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible, animated: false)
                     }
-                }
-            )
-            observers.append(
-                nc.addObserver(forName: NSWindow.didBecomeMainNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    guard let self, let window, !self.isClosing, window.isVisible else { return }
-                    self.parent.windowHolder?.window = window
-                    self.parent.windowHolder?.isWindowClosing = false
-                    self.applySystemTrafficLightsHiddenIfNeeded(on: window)
-                    self.registerInHubIfNeeded(window)
-                    if self.parent.onKeyDown != nil {
-                        MacWindowMonitorHub.shared.scheduleKeyWindowAssertion(for: window)
-                    }
-                    self.syncKeyState(for: window)
-                    if self.wantsTopHover {
-                        self.evaluateTopHover(for: window, forceSync: true)
-                    }
-                }
-            )
-            observers.append(
-                nc.addObserver(forName: NSWindow.didResignMainNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    DispatchQueue.main.async { [weak self, weak window] in
-                        guard let self, let window, !self.isClosing, window.isVisible else { return }
-                        self.syncKeyState(for: window)
-                        if self.wantsTopHover {
-                            self.evaluateTopHover(for: window, forceSync: true)
-                        }
-                    }
-                }
-            )
-            observers.append(
-                nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    guard let self, let window, !self.isClosing else { return }
-                    if window.occlusionState.contains(.visible) {
-                        if self.parent.onKeyDown != nil {
-                            MacWindowMonitorHub.shared.scheduleKeyWindowAssertion(for: window)
-                        }
-                        if self.wantsTopHover {
-                            self.evaluateTopHover(for: window, forceSync: true)
-                        }
-                    } else if self.wantsTopHover {
-                        self.setTopHover(false, forceSync: true)
-                    }
-                }
-            )
+                )
+            }
 
             registerInHubIfNeeded(window)
         }
 
         private func registerInHubIfNeeded(_ window: NSWindow) {
             guard !isClosing else { return }
+            if let holder = parent.windowHolder {
+                holder.bindWindow(window)
+            }
             if wantsTopHover || parent.onKeyDown != nil || parent.bookId != nil {
                 MacWindowMonitorHub.shared.register(window: window, coordinator: self)
             }
         }
 
         func evaluateTopHover(for window: NSWindow, forceSync: Bool = false) {
-            let isActiveTab = window.tabGroup == nil || window.tabGroup?.selectedWindow === window
-            guard !isClosing, window.isVisible, !window.isMiniaturized, window.isOnActiveSpace, isActiveTab else {
-                setTopHover(false, forceSync: forceSync)
-                return
-            }
-            let hub = MacWindowMonitorHub.shared
-            let screenPt = hub.mouseLocationProvider()
-            let frame = window.frame
-            let distFromTop = frame.maxY - screenPt.y
-            let threshold: CGFloat = isTopHoverActive ? 68 : 48
-            let inRect = screenPt.x >= frame.minX
-                && screenPt.x <= frame.maxX
-                && distFromTop >= 0
-                && distFromTop <= threshold
-            var inBand = false
-            if inRect {
-                if window.styleMask.contains(.fullScreen) {
-                    inBand = true
-                } else {
-                    // Clamp 1pt inside the window bounds so probing the exact top/side pixel still hits this window,
-                    // while rejecting false triggers when another window (or Stage Manager swap) covers our top bar.
-                    let probePt = NSPoint(
-                        x: min(max(screenPt.x, frame.minX + 1), max(frame.minX + 1, frame.maxX - 1)),
-                        y: min(max(screenPt.y, frame.minY + 1), max(frame.minY + 1, frame.maxY - 1))
-                    )
-                    let topWinNum = hub.topWindowNumberAtPoint(probePt)
-                    inBand = topWinNum == window.windowNumber
-                        || (window.childWindows ?? []).contains { $0.isVisible && $0.windowNumber == topWinNum }
-                }
-            }
-            setTopHover(inBand, forceSync: forceSync)
-        }
-
-        private func setTopHover(_ hovering: Bool, forceSync: Bool = false) {
-            guard !isClosing else {
-                lastReportedTopHover = false
-                parent.windowHolder?.setTopBarHovered(false)
-                MacWindowMonitorHub.shared.syncHoverWatchdog()
-                return
-            }
-            // Always synchronize directly against MacWindowHolder so published SwiftUI state can never drift.
-            parent.windowHolder?.setTopBarHovered(hovering)
-            if forceSync || hovering != lastReportedTopHover {
-                lastReportedTopHover = hovering
-                parent.onTopHoverChanged?(hovering)
-            }
-            MacWindowMonitorHub.shared.syncHoverWatchdog()
-        }
-
-        func applyToolbarStyling(to window: NSWindow) {
-            guard !isClosing else { return }
-            if !window.styleMask.contains(.fullSizeContentView) {
-                window.styleMask.insert(.fullSizeContentView)
-            }
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
-            window.toolbar?.showsBaselineSeparator = false
-        }
-
-        /// When the reader window renders unified SwiftUI traffic lights inside `MacReaderTopBarOverlay`,
-        /// hide AppKit's `NSTitlebarContainerView` (or `NSTitlebarView`) in windowed mode so it never
-        /// intercepts `mouseDown:` clicks over our top-bar buttons or traffic lights (`y = 0..28pt`).
-        /// Restored automatically when entering macOS fullscreen so the native fullscreen bar works.
-        func applySystemTrafficLightsHiddenIfNeeded(on window: NSWindow, isFullscreenOverride: Bool? = nil) {
-            guard !isClosing, parent.hideSystemTrafficLights else { return }
-            let isFs = isFullscreenOverride ?? window.styleMask.contains(.fullScreen)
-            if let closeBtn = window.standardWindowButton(.closeButton),
-               let titlebarView = closeBtn.superview
-            {
-                let themeFrame = window.contentView?.superview
-                if let container = titlebarView.superview, container !== themeFrame {
-                    container.isHidden = !isFs
-                } else {
-                    titlebarView.isHidden = !isFs
-                }
-            }
-            let buttons: [NSButton] = [
-                window.standardWindowButton(.closeButton),
-                window.standardWindowButton(.miniaturizeButton),
-                window.standardWindowButton(.zoomButton),
-            ].compactMap { $0 }
-            for btn in buttons {
-                btn.isHidden = !isFs
-                if isFs {
-                    btn.alphaValue = 1.0
-                }
-            }
+            MacWindowMonitorHub.shared.reevaluateTopHover(for: window, forceSync: forceSync)
         }
 
         func updateTrafficLights(on window: NSWindow, visible: Bool, animated: Bool) {
             guard !isClosing, window.isVisible else { return }
             if parent.hideSystemTrafficLights {
-                applySystemTrafficLightsHiddenIfNeeded(on: window)
+                MacWindowStyleHelper.applySystemTrafficLightsHidden(on: window, hide: true)
                 return
             }
             let effectiveVisible = window.styleMask.contains(.fullScreen) ? true : visible
@@ -1301,25 +1636,19 @@ struct MacWindowBridge: NSViewRepresentable {
             let obsList = observers
             observers.removeAll()
             let windowRef = attachedWindow
-            let proxyRef = closeDelegateProxy
             let coordId = ObjectIdentifier(self)
             let wasHovering = lastReportedTopHover == true
-            let holderRef = fromDeinit ? nil : parent.windowHolder
-            let onHoverRef = fromDeinit ? nil : parent.onTopHoverChanged
-            closeDelegateProxy = nil
+            let hasLiveHolder = !fromDeinit && parent.windowHolder != nil && parent.windowHolder?.isWindowClosing != true
+            let onHoverRef = (!fromDeinit && !hasLiveHolder) ? parent.onTopHoverChanged : nil
             attachedWindow = nil
             lastReportedTopHover = false
 
             let cleanup: () -> Void = {
-                holderRef?.setTopBarHovered(false)
                 if wasHovering {
                     onHoverRef?(false)
                 }
                 if let win = windowRef {
                     MacWindowMonitorHub.shared.unregister(window: win, coordinatorId: coordId)
-                    if let proxy = proxyRef, win.delegate === proxy {
-                        win.delegate = proxy.originalDelegate
-                    }
                 } else {
                     MacWindowMonitorHub.shared.unregisterCoordinator(id: coordId)
                 }
@@ -1334,58 +1663,5 @@ struct MacWindowBridge: NSViewRepresentable {
                 DispatchQueue.main.async(execute: cleanup)
             }
         }
-    }
-}
-
-private final class MacWindowCloseDelegateProxy: NSObject, NSWindowDelegate {
-    weak var originalDelegate: NSWindowDelegate?
-    var shouldConfirmClose: () -> Bool = { false }
-    var alertTitle: () -> String = { "" }
-    var alertMessage: () -> String = { "" }
-    var confirmButtonTitle: () -> String = { "" }
-    var cancelButtonTitle: () -> String = { "" }
-    var onConfirmedClose: () -> Void = {}
-    private var isConfirmingClose = false
-    private var bypassNextCloseCheck = false
-
-    override func responds(to aSelector: Selector!) -> Bool {
-        if super.responds(to: aSelector) { return true }
-        return originalDelegate?.responds(to: aSelector) ?? false
-    }
-
-    override func forwardingTarget(for aSelector: Selector!) -> Any? {
-        if super.responds(to: aSelector) { return self }
-        return originalDelegate
-    }
-
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if bypassNextCloseCheck {
-            bypassNextCloseCheck = false
-            return originalDelegate?.windowShouldClose?(sender) ?? true
-        }
-        guard shouldConfirmClose() else {
-            return originalDelegate?.windowShouldClose?(sender) ?? true
-        }
-        guard !isConfirmingClose else { return false }
-        isConfirmingClose = true
-
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = alertTitle()
-        alert.informativeText = alertMessage()
-        let confirmBtn = alert.addButton(withTitle: confirmButtonTitle())
-        confirmBtn.hasDestructiveAction = true
-        alert.addButton(withTitle: cancelButtonTitle())
-
-        alert.beginSheetModal(for: sender) { [weak self, weak sender] response in
-            guard let self else { return }
-            self.isConfirmingClose = false
-            if response == .alertFirstButtonReturn {
-                self.onConfirmedClose()
-                self.bypassNextCloseCheck = true
-                sender?.close()
-            }
-        }
-        return false
     }
 }

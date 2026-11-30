@@ -301,9 +301,65 @@ final class MacWindowMonitorTests: XCTestCase {
         XCTAssertFalse(holderA.isTopBarHovered, "Covered window must immediately clear top-bar hover")
         XCTAssertTrue(holderB.isTopBarHovered)
 
-        // Teardown while hovering must reset holder state so controls never stick visible.
+        // Transient SwiftUI coordinator dismantle must NOT kill a live MacWindowHolder's hover or key routing.
         coordB.teardown(fromDeinit: false)
+        hub.mouseLocationProvider = { NSPoint(x: frameA.midX, y: frameA.maxY - 240) }
+        hub.evaluateAllTopHovers(forceSync: false)
+        XCTAssertFalse(holderB.isTopBarHovered, "Live holder must continue tracking hover exit after coordinator dismantle")
+
+        hub.mouseLocationProvider = { NSPoint(x: frameA.midX, y: frameA.maxY - 20) }
+        hub.topWindowNumberAtPoint = { _ in readerB.windowNumber }
+        hub.evaluateAllTopHovers(forceSync: false)
+        XCTAssertTrue(holderB.isTopBarHovered, "Live holder must continue tracking hover enter after coordinator dismantle")
+
+        // Real window close teardown must immediately clear hover state and unregister.
+        coordB.markClosingAndTeardown()
         XCTAssertFalse(holderB.isTopBarHovered)
+    }
+
+    @MainActor
+    func testTransientCoordinatorDismantlePreservesHolderArrowKeyRoutingAndNeverHijacksWindowDelegate() {
+        let hub = MacWindowMonitorHub.shared
+        defer { hub.resetForTesting() }
+
+        final class DummySwiftUIDelegate: NSObject, NSWindowDelegate {}
+        let swiftUIDelegate = DummySwiftUIDelegate()
+
+        let readerWin = makeTestWindow()
+        readerWin.delegate = swiftUIDelegate
+        defer {
+            readerWin.delegate = nil
+            readerWin.close()
+        }
+
+        var keyTurns = 0
+        let holder = MacWindowHolder()
+        let bridge = MacWindowBridge(
+            frameAutosaveKey: "test_dismantle_survives",
+            defaultSize: CGSize(width: 800, height: 600),
+            minSize: CGSize(width: 400, height: 300),
+            bookId: "book-survive",
+            windowHolder: holder,
+            tracksTopHover: true,
+            onKeyDown: { event, _, _ in
+                if event.keyCode == 124 {
+                    keyTurns += 1
+                    return nil
+                }
+                return event
+            }
+        )
+        let coord = bridge.makeCoordinator()
+        coord.attach(to: readerWin)
+
+        XCTAssertTrue(readerWin.delegate === swiftUIDelegate, "MacWindowBridge must never overwrite SwiftUI's NSWindow.delegate")
+
+        // Simulate transient SwiftUI dismantleNSView during multi-window switching.
+        coord.teardown(fromDeinit: false)
+
+        let arrowEvent = makeArrowKeyEvent(windowNumber: readerWin.windowNumber, keyCode: 124, timestamp: 5001.0)
+        XCTAssertNil(hub.dispatchKeyDown(arrowEvent))
+        XCTAssertEqual(keyTurns, 1, "Arrow keys must still route through live MacWindowHolder after coordinator dismantle")
     }
 
     @MainActor

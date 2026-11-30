@@ -651,6 +651,21 @@ private final class ReaderMacWebView: WKWebView {
         isActiveSlot ? super.hitTest(point) : nil
     }
 
+    override func mouseDown(with event: NSEvent) {
+        if let win = window {
+            if !(NSApp?.isActive ?? true) {
+                NSApp?.activate(ignoringOtherApps: true)
+            }
+            if !win.isKeyWindow && MacWindowMonitorHub.shared.canPromoteReaderWindowToKey(win) {
+                win.makeKeyAndOrderFront(nil)
+            }
+            if win.firstResponder !== self {
+                win.makeFirstResponder(self)
+            }
+        }
+        super.mouseDown(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
         if MacWindowMonitorHub.shared.dispatchKeyDown(event) == nil {
             return
