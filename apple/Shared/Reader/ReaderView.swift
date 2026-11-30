@@ -652,8 +652,8 @@ struct ReaderView: View {
                         hoverTopBar = hovering
                     }
                 },
-                onKeyDown: { event, hostWin in
-                    handleMacKeyDown(event: event, hostWin: hostWin)
+                onKeyDown: { event, hostWin, targetWin in
+                    handleMacKeyDown(event: event, hostWin: hostWin, targetWin: targetWin)
                 },
                 onFullscreenChanged: { fs in
                     if isMacFullscreen != fs {
@@ -709,10 +709,12 @@ struct ReaderView: View {
             showMacAnnotations = false
             showMacSearch = false
             macWindowHolder.didFlushOnClose = false
+            macWindowHolder.isWindowClosing = false
+            macWindowHolder.lastRepeatPageTurnTime = 0
             macInitialTopBarVisible = true
             macWindowHolder.initialTopBarWorkItem?.cancel()
             let hideWork = DispatchWorkItem { [weak holder = macWindowHolder] in
-                guard let win = holder?.window, win.isVisible else { return }
+                guard holder?.isWindowClosing != true else { return }
                 macInitialTopBarVisible = false
             }
             macWindowHolder.initialTopBarWorkItem = hideWork
@@ -721,7 +723,7 @@ struct ReaderView: View {
         }
         .onDisappear {
             #if os(macOS)
-            if macWindowHolder.window == nil || macWindowHolder.window?.isVisible == false {
+            if macWindowHolder.isWindowClosing || macWindowHolder.window == nil || macWindowHolder.window?.isVisible == false {
                 macWindowHolder.teardownMonitors()
                 flushMacProgressOnCloseOnce()
             }
@@ -1081,9 +1083,11 @@ struct ReaderView: View {
         if vm.showHud {
             vm.showHud = false
             macInitialTopBarVisible = false
+            macWindowHolder.reevaluateTopHover(forceSync: true)
             return
         }
         macInitialTopBarVisible = false
+        macWindowHolder.reevaluateTopHover(forceSync: true)
         let step = pdfTwoPage ? 2 : 1
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
@@ -1152,6 +1156,7 @@ struct ReaderView: View {
         #if os(macOS)
         if vm.showHud { vm.showHud = false }
         if macInitialTopBarVisible { macInitialTopBarVisible = false }
+        macWindowHolder.reevaluateTopHover(forceSync: true)
         #endif
         pauseAutoFollowIfTtsActive()
         let pdfMode = (vm.book?.format ?? initialBook.format).caseInsensitiveCompare("PDF") == .orderedSame
@@ -1162,6 +1167,7 @@ struct ReaderView: View {
         #if os(macOS)
         if vm.showHud { vm.showHud = false }
         if macInitialTopBarVisible { macInitialTopBarVisible = false }
+        macWindowHolder.reevaluateTopHover(forceSync: true)
         #endif
         pauseAutoFollowIfTtsActive()
         let pdfMode = (vm.book?.format ?? initialBook.format).caseInsensitiveCompare("PDF") == .orderedSame
@@ -1169,8 +1175,9 @@ struct ReaderView: View {
     }
 
     #if os(macOS)
-    private func handleMacKeyDown(event: NSEvent, hostWin: NSWindow) -> NSEvent? {
-        if vm.pendingNoteEdit != nil || vm.fullscreenImageUrl != nil
+    private func handleMacKeyDown(event: NSEvent, hostWin: NSWindow, targetWin: NSWindow) -> NSEvent? {
+        if hostWin.attachedSheet != nil
+            || vm.pendingNoteEdit != nil || vm.fullscreenImageUrl != nil
             || vm.pdfExtractedText != nil || vm.exportedMarkdown != nil
         {
             return event
@@ -1213,7 +1220,12 @@ struct ReaderView: View {
             return event
         }
 
-        if let textView = hostWin.firstResponder as? NSTextView, textView.isEditable {
+        let isEditingText: Bool = {
+            if let tv = targetWin.firstResponder as? NSTextView, tv.isEditable { return true }
+            if let tv = hostWin.firstResponder as? NSTextView, tv.isEditable { return true }
+            return false
+        }()
+        if isEditingText {
             if event.keyCode == 53 && showMacSearch {
                 showMacSearch = false
                 return nil
@@ -1226,11 +1238,27 @@ struct ReaderView: View {
         }
 
         let pdfStep = vm.isPdfTwoPageSpread ? 2 : 1
+        let shouldFirePaging = {
+            if event.isARepeat {
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - macWindowHolder.lastRepeatPageTurnTime < 0.16 {
+                    return false
+                }
+                macWindowHolder.lastRepeatPageTurnTime = now
+            } else {
+                macWindowHolder.lastRepeatPageTurnTime = ProcessInfo.processInfo.systemUptime
+            }
+            return true
+        }
         let turnNext = {
-            handleNextKey(pdfStep: pdfStep)
+            if shouldFirePaging() {
+                handleNextKey(pdfStep: pdfStep)
+            }
         }
         let turnPrev = {
-            handlePrevKey(pdfStep: pdfStep)
+            if shouldFirePaging() {
+                handlePrevKey(pdfStep: pdfStep)
+            }
         }
 
         switch event.keyCode {
