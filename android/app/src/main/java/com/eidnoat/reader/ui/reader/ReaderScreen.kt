@@ -41,8 +41,6 @@ import androidx.compose.material.icons.automirrored.outlined.TextSnippet
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.ChevronLeft
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -61,8 +59,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -878,7 +874,6 @@ fun ReaderScreen(
                         isPdf = isPdf,
                         barBgColor = barBgColor,
                         barFgColor = fgColor,
-                        accentColor = accentColor,
                         onBack = requestExitReader,
                         onDismissHud = viewModel::hideHud,
                         onToggleBookmark = viewModel::toggleBookmark,
@@ -889,20 +884,6 @@ fun ReaderScreen(
                         onOpenTts = { showTts = true },
                         onUndoJump = viewModel::undoLastJump,
                         onDismissUndo = viewModel::dismissUndoJump,
-                        onJumpFraction = { f ->
-                            pauseAutoFollowIfTtsActive()
-                            viewModel.jumpToOverallFraction(f, webController)
-                        },
-                        onPrevStep = {
-                            pauseAutoFollowIfTtsActive()
-                            if (isPdf) viewModel.prevPdfPage(if (pdfTwoPage) 2 else 1)
-                            else viewModel.onChapterBoundary(-1)
-                        },
-                        onNextStep = {
-                            pauseAutoFollowIfTtsActive()
-                            if (isPdf) viewModel.nextPdfPage(if (pdfTwoPage) 2 else 1)
-                            else viewModel.onChapterBoundary(1)
-                        },
                         onExtractPdfText = viewModel::extractCurrentPdfPageText,
                     )
                 }
@@ -1220,7 +1201,6 @@ private fun ReaderHudOverlay(
     isPdf: Boolean,
     barBgColor: Color,
     barFgColor: Color,
-    accentColor: Color,
     onBack: () -> Unit,
     onDismissHud: () -> Unit,
     onToggleBookmark: () -> Unit,
@@ -1231,20 +1211,11 @@ private fun ReaderHudOverlay(
     onOpenTts: () -> Unit,
     onUndoJump: () -> Unit,
     onDismissUndo: () -> Unit,
-    onJumpFraction: (Double) -> Unit,
-    onPrevStep: () -> Unit,
-    onNextStep: () -> Unit,
     onExtractPdfText: () -> Unit,
 ) {
     val isBookmarked = state.notes.any {
         val sec = if (isPdf) state.pdfPageIndex.toUInt() else state.sectionIndex.toUInt()
         it.noteType == "bookmark" && it.sectionIndex == sec && it.locator == state.currentLocator
-    }
-
-    var dragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(state.overallFraction.toFloat()) }
-    LaunchedEffect(state.overallFraction) {
-        if (!dragging) dragFraction = state.overallFraction.toFloat()
     }
 
     Column(
@@ -1352,102 +1323,25 @@ private fun ReaderHudOverlay(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        IconButton(onClick = onPrevStep) {
-                            Icon(
-                                Icons.Outlined.ChevronLeft,
-                                contentDescription = stringResource(
-                                    if (isPdf) R.string.reader_hud_prev_page else R.string.reader_hud_prev_chapter,
-                                ),
-                            )
-                        }
-                        Slider(
-                            value = dragFraction.coerceIn(0f, 1f),
-                            onValueChange = {
-                                dragging = true
-                                dragFraction = it
-                            },
-                            onValueChangeFinished = {
-                                dragging = false
-                                onJumpFraction(dragFraction.toDouble())
-                            },
-                            colors = SliderDefaults.colors(
-                                thumbColor = accentColor,
-                                activeTrackColor = accentColor,
-                                inactiveTrackColor = barFgColor.copy(alpha = 0.22f),
-                            ),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = if (isPdf && state.pdfPageCount > 0) {
-                                val previewPage = ((dragFraction * (state.pdfPageCount - 1)).roundToInt() + 1)
-                                "$previewPage/${state.pdfPageCount}"
-                            } else {
-                                "${(dragFraction * 100).roundToInt()}%"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = barFgColor,
-                        )
-                        IconButton(onClick = onNextStep) {
-                            Icon(
-                                Icons.Outlined.ChevronRight,
-                                contentDescription = stringResource(
-                                    if (isPdf) R.string.reader_hud_next_page else R.string.reader_hud_next_chapter,
-                                ),
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .clickable(onClick = onOpenToc)
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                        ) {
+                        IconButton(onClick = onOpenToc) {
                             Icon(
                                 Icons.AutoMirrored.Outlined.FormatListBulleted,
                                 contentDescription = stringResource(R.string.reader_hud_toc),
                             )
-                            Text(
-                                text = stringResource(R.string.reader_hud_toc),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
                         }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .clickable(onClick = onOpenNotes)
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                        ) {
+                        IconButton(onClick = onOpenNotes) {
                             Icon(
                                 Icons.Outlined.EditNote,
                                 contentDescription = stringResource(R.string.reader_hud_notes),
                             )
-                            Text(
-                                text = stringResource(R.string.reader_hud_annotations),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
                         }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .clickable(onClick = onOpenSettings)
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                        ) {
+                        IconButton(onClick = onOpenSettings) {
                             Icon(
                                 Icons.Outlined.Tune,
                                 contentDescription = stringResource(R.string.reader_hud_settings),
-                            )
-                            Text(
-                                text = stringResource(R.string.reader_hud_settings_short),
-                                style = MaterialTheme.typography.labelSmall,
                             )
                         }
                     }

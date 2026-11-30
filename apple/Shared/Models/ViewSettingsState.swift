@@ -32,7 +32,7 @@ struct ViewSettingsState: Codable, Equatable {
     var cjkFontFamily: String = "Noto Serif CJK"
     var customFontId: String? = nil
     var fontSizeSp: Double = 24.0
-    var fontWeight: Int = 400
+    var fontWeight: Int = 500
     var lineHeight: Double = 1.55
     var paragraphSpacingEm: Double = 0.6
     var textIndentEm: Int = 2

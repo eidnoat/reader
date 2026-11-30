@@ -669,150 +669,44 @@ private struct MacAnnotationRow: View {
     }
 }
 
-struct MacReaderBottomScrubber: View {
-    @ObservedObject var vm: ReaderViewModel
-    let isPdf: Bool
+struct MacReaderUndoPill: View {
+    let label: String
     let isDarkPalette: Bool
-    var onJumpFraction: (Double) -> Void
-    var onPrevStep: () -> Void
-    var onNextStep: () -> Void
-
-    @State private var dragging = false
-    @State private var dragFraction: Double = 0.0
-
-    private var readoutText: String {
-        if isPdf && vm.pdfPageCount > 0 {
-            let p = Int((dragFraction * Double(vm.pdfPageCount - 1)).rounded()) + 1
-            return "\(p) / \(vm.pdfPageCount)"
-        }
-        if vm.isExactPaginationReady && vm.pageTotal > 0 && !dragging {
-            return "\(vm.pageCurrent) / \(vm.pageTotal) · \(Int((dragFraction * 100).rounded()))%"
-        }
-        return "\(Int((dragFraction * 100).rounded()))%"
-    }
+    var onUndo: () -> Void
+    var onDismiss: () -> Void
 
     var body: some View {
-        VStack(spacing: 8) {
-            if let snap = vm.undoSnapshot {
-                HStack(spacing: 6) {
-                    Button {
-                        vm.undoLastJump()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.uturn.backward")
-                                .font(.caption2.weight(.semibold))
-                            Text(L10n.format("reader_return_undo_fmt", snap.label))
-                                .font(.caption.weight(.medium))
-                        }
-                        .padding(.leading, 10)
-                        .padding(.vertical, 5)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        vm.dismissUndoJump()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.trailing, 8)
-                    }
-                    .buttonStyle(.plain)
+        HStack(spacing: 6) {
+            Button(action: onUndo) {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.caption2.weight(.semibold))
+                    Text(L10n.format("reader_return_undo_fmt", label))
+                        .font(.caption.weight(.medium))
                 }
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(.regularMaterial)
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-                        )
-                )
-                .shadow(color: Color.black.opacity(0.16), radius: 8, y: 2)
+                .padding(.leading, 10)
+                .padding(.vertical, 6)
             }
+            .buttonStyle(.plain)
 
-            HStack(spacing: 10) {
-                MacReaderToolbarIconButton(
-                    systemName: "chevron.left",
-                    isActive: false,
-                    action: onPrevStep
-                )
-                .help(L10n.string(isPdf ? "reader_hud_prev_page" : "reader_hud_prev_chapter"))
-
-                Slider(
-                    value: $dragFraction,
-                    in: 0.0...1.0,
-                    onEditingChanged: { editing in
-                        dragging = editing
-                        if !editing {
-                            onJumpFraction(dragFraction)
-                        }
-                    }
-                )
-                .controlSize(.small)
-
-                Text(readoutText)
-                    .font(.caption.weight(.medium))
+            Button(action: onDismiss) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .frame(minWidth: 44, alignment: .trailing)
-
-                MacReaderToolbarIconButton(
-                    systemName: "chevron.right",
-                    isActive: false,
-                    action: onNextStep
-                )
-                .help(L10n.string(isPdf ? "reader_hud_next_page" : "reader_hud_next_chapter"))
+                    .padding(.trailing, 8)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 42)
-            .frame(maxWidth: 540)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(.regularMaterial)
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-                    )
-            )
-            .shadow(color: Color.black.opacity(isDarkPalette ? 0.34 : 0.14), radius: 12, y: 4)
+            .buttonStyle(.plain)
         }
-        .preferredColorScheme(isDarkPalette ? .dark : .light)
-        .onAppear {
-            dragFraction = vm.overallFraction
-        }
-        .onChange(of: vm.overallFraction) { newVal in
-            if !dragging { dragFraction = newVal }
-        }
-    }
-}
-
-private struct MacReaderToolbarIconButton: View {
-    let systemName: String
-    let isActive: Bool
-    var activeColor: Color = .accentColor
-    var action: () -> Void
-
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 15.5, weight: .medium))
-                .foregroundStyle(isActive ? activeColor : Color.primary)
-                .frame(width: 34, height: 34)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(
-                            isActive
-                                ? activeColor.opacity(0.14)
-                                : (isHovering ? Color.primary.opacity(0.08) : Color.clear)
-                        )
+        .background(
+            Capsule(style: .continuous)
+                .fill(.regularMaterial)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
+        )
+        .shadow(color: Color.black.opacity(isDarkPalette ? 0.30 : 0.14), radius: 8, y: 2)
+        .preferredColorScheme(isDarkPalette ? .dark : .light)
     }
 }
 

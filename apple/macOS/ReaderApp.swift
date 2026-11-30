@@ -100,7 +100,9 @@ struct MacReaderWindowRoot: View {
                         dismissWindow(id: MacSceneID.reader, value: bookId)
                     },
                     onLibraryRefreshNeeded: {
-                        NotificationCenter.default.post(name: .readerLibraryDidChange, object: nil)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            NotificationCenter.default.post(name: .readerLibraryDidChange, object: nil)
+                        }
                     }
                 )
             } else if didAttemptLoad {

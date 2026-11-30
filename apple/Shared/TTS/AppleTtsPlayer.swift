@@ -12,7 +12,7 @@ struct TtsPlaybackState: Equatable {
     var total: Int = 0
     var preparing: Bool = false
     var currentText: String = ""
-    var voiceId: String = "zh-CN-XiaoxiaoNeural"
+    var voiceId: String = "zh-CN-YunjianNeural"
     var rate: Double = 1.0
     var sleepMode: String = "off"
     var sleepRemainingSec: TimeInterval? = nil

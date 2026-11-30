@@ -29,13 +29,11 @@ struct ReaderView: View {
     @State private var showDelayedSpinner = false
     #if os(macOS)
     @State private var macWindowHolder = MacWindowHolder()
-    @State private var keyMonitor: Any? = nil
     @State private var hoverLeftEdge = false
     @State private var hoverRightEdge = false
     @State private var hoverTopBar = false
     @State private var isMacFullscreen = false
     @State private var macInitialTopBarVisible = true
-    @State private var macInitialTopBarWorkItem: DispatchWorkItem? = nil
     @State private var showMacToc = false
     @State private var showMacAnnotations = false
     @State private var showMacSearch = false
@@ -46,10 +44,6 @@ struct ReaderView: View {
 
     private var isMacControlsVisible: Bool {
         isMacFullscreen || vm.showHud || hoverTopBar || macInitialTopBarVisible || hasAnyMacPopover
-    }
-
-    private var isMacBottomBarVisible: Bool {
-        vm.showHud
     }
     #endif
 
@@ -155,11 +149,6 @@ struct ReaderView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let book = vm.book {
                     let isReaderChromeVisible = isPdf || webController.hasPaintedActiveSlot
-                    #if os(macOS)
-                    let hideFooterForMacChrome = isMacBottomBarVisible
-                    #else
-                    let hideFooterForMacChrome = false
-                    #endif
 
                     ZStack {
                         VStack(spacing: 0) {
@@ -446,9 +435,8 @@ struct ReaderView: View {
                             .padding(.bottom, 4)
                             .padding(.top, 2)
                             #endif
-                            .opacity((isReaderChromeVisible && !hideFooterForMacChrome) ? 1 : 0)
+                            .opacity(isReaderChromeVisible ? 1 : 0)
                             .animation(.easeOut(duration: 0.14), value: isReaderChromeVisible)
-                            .animation(.easeOut(duration: 0.14), value: hideFooterForMacChrome)
                         }
                     }
 
@@ -495,30 +483,16 @@ struct ReaderView: View {
                         )
                     }
 
-                    if isMacBottomBarVisible {
+                    if vm.showHud, let snap = vm.undoSnapshot {
                         VStack {
                             Spacer()
-                            MacReaderBottomScrubber(
-                                vm: vm,
-                                isPdf: isPdf,
+                            MacReaderUndoPill(
+                                label: snap.label,
                                 isDarkPalette: palette.isDark,
-                                onJumpFraction: { f in
-                                    pauseAutoFollowIfTtsActive()
-                                    vm.jumpToOverallFraction(f, webController: webController)
-                                },
-                                onPrevStep: {
-                                    pauseAutoFollowIfTtsActive()
-                                    if isPdf { vm.prevPdfPage(step: pdfTwoPage ? 2 : 1) }
-                                    else { vm.onChapterBoundary(-1) }
-                                },
-                                onNextStep: {
-                                    pauseAutoFollowIfTtsActive()
-                                    if isPdf { vm.nextPdfPage(step: pdfTwoPage ? 2 : 1) }
-                                    else { vm.onChapterBoundary(1) }
-                                }
+                                onUndo: { vm.undoLastJump() },
+                                onDismiss: { vm.dismissUndoJump() }
                             )
-                            .padding(.horizontal, 20)
-                            .padding(.bottom, 20)
+                            .padding(.bottom, 34)
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                         .zIndex(15)
@@ -526,7 +500,6 @@ struct ReaderView: View {
                     #endif
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(.easeInOut(duration: 0.18), value: hideFooterForMacChrome)
 
                     #if os(iOS)
                     // HUD Overlay (iOS / iPadOS)
@@ -535,28 +508,13 @@ struct ReaderView: View {
                             book: book,
                             vm: vm,
                             isPdf: isPdf,
-                            pdfTwoPage: pdfTwoPage,
                             isDarkPalette: palette.isDark,
                             isTtsActive: tts.state.active && tts.state.bookId == book.bookId,
                             pageBgColor: bgColor,
                             barBgColor: barBgColor,
                             barFgColor: fgColor,
                             onBack: requestExitReader,
-                            onOpenTts: { showTts = true },
-                            onJumpFraction: { f in
-                                pauseAutoFollowIfTtsActive()
-                                vm.jumpToOverallFraction(f, webController: webController)
-                            },
-                            onPrevStep: {
-                                pauseAutoFollowIfTtsActive()
-                                if isPdf { vm.prevPdfPage(step: pdfTwoPage ? 2 : 1) }
-                                else { vm.onChapterBoundary(-1) }
-                            },
-                            onNextStep: {
-                                pauseAutoFollowIfTtsActive()
-                                if isPdf { vm.nextPdfPage(step: pdfTwoPage ? 2 : 1) }
-                                else { vm.onChapterBoundary(1) }
-                            }
+                            onOpenTts: { showTts = true }
                         )
                         .transition(.opacity)
                     }
@@ -643,9 +601,6 @@ struct ReaderView: View {
                     if isMacFullscreen != fs {
                         isMacFullscreen = fs
                     }
-                },
-                onWindowWillClose: {
-                    teardownMacMonitors()
                 }
             )
         )
@@ -702,18 +657,19 @@ struct ReaderView: View {
             showMacAnnotations = false
             showMacSearch = false
             macInitialTopBarVisible = true
-            macInitialTopBarWorkItem?.cancel()
-            let hideWork = DispatchWorkItem {
+            macWindowHolder.initialTopBarWorkItem?.cancel()
+            let hideWork = DispatchWorkItem { [weak holder = macWindowHolder] in
+                guard holder?.window != nil else { return }
                 macInitialTopBarVisible = false
             }
-            macInitialTopBarWorkItem = hideWork
+            macWindowHolder.initialTopBarWorkItem = hideWork
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: hideWork)
             installKeyMonitorIfNeeded()
             #endif
         }
         .onDisappear {
             #if os(macOS)
-            teardownMacMonitors()
+            macWindowHolder.teardownMonitors()
             vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
             #else
             vm.flushProgress(onSaved: {}, onSynced: onLibraryRefreshNeeded)
@@ -1096,17 +1052,8 @@ struct ReaderView: View {
     }
 
     #if os(macOS)
-    private func teardownMacMonitors() {
-        macInitialTopBarWorkItem?.cancel()
-        macInitialTopBarWorkItem = nil
-        if let monitor = keyMonitor {
-            NSEvent.removeMonitor(monitor)
-            keyMonitor = nil
-        }
-    }
-
     private func installKeyMonitorIfNeeded() {
-        guard keyMonitor == nil else { return }
+        guard macWindowHolder.keyMonitor == nil else { return }
         let model = vm
         let controller = webController
         let initialIsPdf = initialBook.format.caseInsensitiveCompare("PDF") == .orderedSame
@@ -1117,8 +1064,8 @@ struct ReaderView: View {
         let initialTopBarBinding = $macInitialTopBarVisible
         let windowHolder = macWindowHolder
 
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard let hostWin = windowHolder.window, event.window === hostWin else {
+        macWindowHolder.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak windowHolder] event in
+            guard let hostWin = windowHolder?.window, hostWin.isVisible, event.window === hostWin else {
                 return event
             }
             if model.pendingNoteEdit != nil || model.fullscreenImageUrl != nil
@@ -1307,7 +1254,6 @@ private struct ReaderHudOverlayView: View {
     let book: BookSummaryDto
     @ObservedObject var vm: ReaderViewModel
     let isPdf: Bool
-    let pdfTwoPage: Bool
     let isDarkPalette: Bool
     let isTtsActive: Bool
     let pageBgColor: Color
@@ -1315,12 +1261,6 @@ private struct ReaderHudOverlayView: View {
     let barFgColor: Color
     var onBack: () -> Void
     var onOpenTts: () -> Void
-    var onJumpFraction: (Double) -> Void
-    var onPrevStep: () -> Void
-    var onNextStep: () -> Void
-
-    @State private var dragging = false
-    @State private var dragFraction: Double = 0.0
 
     private var isBookmarked: Bool {
         let sec = UInt32(max(0, isPdf ? vm.pdfPageIndex : vm.sectionIndex))
@@ -1450,96 +1390,35 @@ private struct ReaderHudOverlayView: View {
                 .padding(.bottom, 10)
             }
 
-            // Bottom floating reading dock
-            VStack(spacing: 12) {
-                HStack(spacing: 10) {
-                    Button(action: onPrevStep) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(barFgColor)
-                            .frame(width: 32, height: 32)
-                            .background(
-                                Circle()
-                                    .fill(barFgColor.opacity(isDarkPalette ? 0.11 : 0.07))
-                            )
-                    }
-                    .buttonStyle(ReaderHudPressStyle())
+            // Bottom floating icon-only reading dock
+            HStack(spacing: 10) {
+                dockActionButton(
+                    icon: "list.bullet",
+                    title: L10n.string("reader_hud_toc"),
+                    helpKey: "reader_hud_toc",
+                    action: { vm.showToc = true }
+                )
 
-                    Slider(
-                        value: $dragFraction,
-                        in: 0.0...1.0,
-                        onEditingChanged: { editing in
-                            dragging = editing
-                            if !editing {
-                                onJumpFraction(dragFraction)
-                            }
-                        }
-                    )
-                    .tint(barFgColor)
+                dockActionButton(
+                    icon: "highlighter",
+                    title: L10n.string("reader_hud_annotations"),
+                    helpKey: "reader_hud_notes",
+                    action: { vm.showNotes = true }
+                )
 
-                    Text(
-                        isPdf && vm.pdfPageCount > 0
-                            ? "\(Int((dragFraction * Double(vm.pdfPageCount - 1)).rounded()) + 1)/\(vm.pdfPageCount)"
-                            : "\(Int((dragFraction * 100).rounded()))%"
-                    )
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(barFgColor.opacity(0.88))
-                    .monospacedDigit()
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(barFgColor.opacity(isDarkPalette ? 0.10 : 0.07))
-                    )
-
-                    Button(action: onNextStep) {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(barFgColor)
-                            .frame(width: 32, height: 32)
-                            .background(
-                                Circle()
-                                    .fill(barFgColor.opacity(isDarkPalette ? 0.11 : 0.07))
-                            )
-                    }
-                    .buttonStyle(ReaderHudPressStyle())
-                }
-
-                HStack(spacing: 10) {
-                    dockActionButton(
-                        icon: "list.bullet",
-                        title: L10n.string("reader_hud_toc"),
-                        helpKey: "reader_hud_toc",
-                        action: { vm.showToc = true }
-                    )
-
-                    dockActionButton(
-                        icon: "highlighter",
-                        title: L10n.string("reader_hud_annotations"),
-                        helpKey: "reader_hud_notes",
-                        action: { vm.showNotes = true }
-                    )
-
-                    dockActionButton(
-                        icon: "textformat.size",
-                        title: L10n.string("reader_hud_settings_short"),
-                        helpKey: "reader_hud_settings",
-                        action: { vm.showSettings = true }
-                    )
-                }
+                dockActionButton(
+                    icon: "textformat.size",
+                    title: L10n.string("reader_hud_settings_short"),
+                    helpKey: "reader_hud_settings",
+                    action: { vm.showSettings = true }
+                )
             }
             .foregroundStyle(barFgColor)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .readerHudCardChrome(cornerRadius: 24, isDark: isDarkPalette, bgColor: barBgColor, fgColor: barFgColor)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .readerHudCardChrome(cornerRadius: 22, isDark: isDarkPalette, bgColor: barBgColor, fgColor: barFgColor)
             .padding(.horizontal, 14)
             .padding(.bottom, 8)
-        }
-        .onAppear {
-            dragFraction = vm.overallFraction
-        }
-        .onChange(of: vm.overallFraction) { newVal in
-            if !dragging { dragFraction = newVal }
         }
     }
 
@@ -1550,24 +1429,20 @@ private struct ReaderHudOverlayView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 18, weight: .semibold))
-                    .symbolRenderingMode(.hierarchical)
-                Text(title)
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(barFgColor)
-            .frame(maxWidth: .infinity)
-            .frame(height: 54)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(barFgColor.opacity(isDarkPalette ? 0.09 : 0.055))
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: .semibold))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(barFgColor)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(barFgColor.opacity(isDarkPalette ? 0.09 : 0.055))
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(ReaderHudPressStyle())
+        .accessibilityLabel(title)
         .help(L10n.string(helpKey))
     }
 }

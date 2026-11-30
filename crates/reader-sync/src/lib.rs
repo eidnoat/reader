@@ -33,10 +33,10 @@ pub fn build_sync_base_path(cfg: &WebDavConfig) -> String {
 
 pub fn default_voice_hint() -> TtsVoice {
     TtsVoice {
-        id: "zh-CN-XiaoxiaoNeural".to_string(),
-        name: "Xiaoxiao".to_string(),
+        id: "zh-CN-YunjianNeural".to_string(),
+        name: "Yunjian".to_string(),
         lang: "zh-CN".to_string(),
-        gender: "Female".to_string(),
+        gender: "Male".to_string(),
         locale_display: "Chinese (Simplified)".to_string(),
     }
 }

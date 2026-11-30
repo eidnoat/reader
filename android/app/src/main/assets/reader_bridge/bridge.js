@@ -1359,7 +1359,7 @@
           : "Georgia, 'Songti SC', 'Noto Serif CJK SC', serif";
     root.setProperty("--reader-font-family", primaryFamily + fallbackFamily);
 
-    const weightNum = Number(cfg.fontWeight) || 400;
+    const weightNum = Number(cfg.fontWeight) || 500;
     const isSingleWeightFont = !!cfg.customFontId || cfg.fontFamily === "lxgw-wenkai";
     root.setProperty("--reader-font-weight", String(weightNum));
     let strokeVal = "0px transparent";

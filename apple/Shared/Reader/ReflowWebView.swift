@@ -43,7 +43,6 @@ final class ReflowWebController: ObservableObject {
         self.webView = nil
         self.pager = nil
         self.bridgeReady = false
-        self.hasPaintedActiveSlot = false
     }
 
     func nextPage() {

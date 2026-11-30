@@ -74,7 +74,7 @@ func findStartingSentenceIndex(sentences: [String], visibleSnippet: String?) -> 
 }
 
 struct TtsUserSettings: Codable, Equatable {
-    var voiceId: String = "zh-CN-XiaoxiaoNeural"
+    var voiceId: String = "zh-CN-YunjianNeural"
     var lang: String = "zh-CN"
     var rate: Double = 1.0
 

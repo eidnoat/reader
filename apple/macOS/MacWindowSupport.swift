@@ -43,6 +43,32 @@ final class MacOpenBookCache {
 
 final class MacWindowHolder {
     weak var window: NSWindow?
+    var keyMonitor: Any?
+    var initialTopBarWorkItem: DispatchWorkItem?
+
+    func teardownMonitors() {
+        let work = initialTopBarWorkItem
+        initialTopBarWorkItem = nil
+        let monitor = keyMonitor
+        keyMonitor = nil
+        window = nil
+
+        let cleanup: () -> Void = {
+            work?.cancel()
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+        if Thread.isMainThread {
+            cleanup()
+        } else {
+            DispatchQueue.main.async(execute: cleanup)
+        }
+    }
+
+    deinit {
+        teardownMonitors()
+    }
 }
 
 struct MacSidebarVisualEffect: NSViewRepresentable {
@@ -66,7 +92,6 @@ struct MacWindowBridge: NSViewRepresentable {
     var windowHolder: MacWindowHolder? = nil
     var onTopHoverChanged: ((Bool) -> Void)? = nil
     var onFullscreenChanged: ((Bool) -> Void)? = nil
-    var onWindowWillClose: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -81,16 +106,18 @@ struct MacWindowBridge: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: BridgeView, context: Context) {
-        context.coordinator.parent = self
-        if let win = nsView.window {
-            context.coordinator.attach(to: win)
-            context.coordinator.applyToolbarStyling(to: win)
-            context.coordinator.updateTrafficLights(on: win, visible: trafficLightsVisible, animated: true)
+        let coord = context.coordinator
+        coord.parent = self
+        guard !coord.isClosing else { return }
+        if let win = nsView.window, win.isVisible {
+            coord.attach(to: win)
+            coord.updateTrafficLights(on: win, visible: trafficLightsVisible)
         }
     }
 
     static func dismantleNSView(_ nsView: BridgeView, coordinator: Coordinator) {
-        coordinator.teardown()
+        nsView.onWindowChange = nil
+        coordinator.markClosingAndTeardown()
     }
 
     final class BridgeView: NSView {
@@ -110,7 +137,7 @@ struct MacWindowBridge: NSViewRepresentable {
         private var hoverLeaveTimer: Timer?
         private var didRestoreFrame = false
         private var isTrackingUserChanges = false
-        private var isClosing = false
+        private(set) var isClosing = false
         private var lastTrafficLightsVisible: Bool?
         private var lastTopHover = false
 
@@ -122,12 +149,17 @@ struct MacWindowBridge: NSViewRepresentable {
             teardown()
         }
 
+        func markClosingAndTeardown() {
+            isClosing = true
+            parent.windowHolder?.teardownMonitors()
+            teardown()
+        }
+
         func attach(to window: NSWindow?) {
             guard let window, !isClosing else { return }
             parent.windowHolder?.window = window
 
             if attachedWindow === window {
-                applyToolbarStyling(to: window)
                 return
             }
 
@@ -155,7 +187,7 @@ struct MacWindowBridge: NSViewRepresentable {
                     }
                 }
                 self.isTrackingUserChanges = true
-                self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible, animated: false)
+                self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible)
                 self.parent.onFullscreenChanged?(window.styleMask.contains(.fullScreen))
             }
 
@@ -178,11 +210,7 @@ struct MacWindowBridge: NSViewRepresentable {
                     if let window {
                         self.persistFrameIfReady(window)
                     }
-                    self.isClosing = true
-                    self.parent.windowHolder?.window = nil
-                    let closeCb = self.parent.onWindowWillClose
-                    self.teardown()
-                    closeCb?()
+                    self.markClosingAndTeardown()
                 }
             )
             observers.append(
@@ -195,14 +223,14 @@ struct MacWindowBridge: NSViewRepresentable {
                 nc.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
                     guard let self, let window, !self.isClosing else { return }
                     self.parent.onFullscreenChanged?(true)
-                    self.updateTrafficLights(on: window, visible: true, animated: false)
+                    self.updateTrafficLights(on: window, visible: true)
                 }
             )
             observers.append(
                 nc.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
                     guard let self, let window, !self.isClosing else { return }
                     self.parent.onFullscreenChanged?(true)
-                    self.updateTrafficLights(on: window, visible: true, animated: false)
+                    self.updateTrafficLights(on: window, visible: true)
                 }
             )
             observers.append(
@@ -210,23 +238,26 @@ struct MacWindowBridge: NSViewRepresentable {
                     guard let self, let window, !self.isClosing else { return }
                     self.applyToolbarStyling(to: window)
                     self.parent.onFullscreenChanged?(false)
-                    self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible, animated: false)
+                    self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible)
                 }
             )
             observers.append(
                 nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    guard let self, !self.isClosing else { return }
-                    // Keep hover intact if a popover belonging to this window became key
-                    let hasChildPopover = (window?.childWindows ?? []).contains { $0.isVisible }
-                    if !hasChildPopover {
-                        self.setTopHover(false)
+                    // Defer one runloop tick so closing a window (which fires didResignKey right before willClose)
+                    // sets isClosing = true and never triggers a SwiftUI redraw on a dying window.
+                    DispatchQueue.main.async { [weak self, weak window] in
+                        guard let self, let window, !self.isClosing, window.isVisible else { return }
+                        let hasChildPopover = (window.childWindows ?? []).contains { $0.isVisible }
+                        if !hasChildPopover {
+                            self.setTopHover(false)
+                        }
                     }
                 }
             )
 
             if parent.onTopHoverChanged != nil {
                 mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self, weak window] event in
-                    guard let self, let window, !self.isClosing, event.window === window else { return event }
+                    guard let self, let window, !self.isClosing, window.isVisible, event.window === window else { return event }
                     self.evaluateTopHover(for: window)
                     return event
                 }
@@ -295,7 +326,7 @@ struct MacWindowBridge: NSViewRepresentable {
             window.toolbar?.showsBaselineSeparator = false
         }
 
-        func updateTrafficLights(on window: NSWindow, visible: Bool, animated: Bool) {
+        func updateTrafficLights(on window: NSWindow, visible: Bool) {
             guard !isClosing, window.isVisible else { return }
             let effectiveVisible = window.styleMask.contains(.fullScreen) ? true : visible
             if lastTrafficLightsVisible == effectiveVisible {
@@ -303,23 +334,8 @@ struct MacWindowBridge: NSViewRepresentable {
             }
             lastTrafficLightsVisible = effectiveVisible
             let alpha: CGFloat = effectiveVisible ? 1.0 : 0.0
-            let buttons: [NSButton] = [
-                window.standardWindowButton(.closeButton),
-                window.standardWindowButton(.miniaturizeButton),
-                window.standardWindowButton(.zoomButton),
-            ].compactMap { $0 }
-
-            if animated {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.18
-                    for btn in buttons {
-                        btn.animator().alphaValue = alpha
-                    }
-                }
-            } else {
-                for btn in buttons {
-                    btn.alphaValue = alpha
-                }
+            for btnType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(btnType)?.alphaValue = alpha
             }
         }
 

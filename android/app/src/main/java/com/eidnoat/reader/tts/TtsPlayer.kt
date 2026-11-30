@@ -52,7 +52,7 @@ data class TtsState(
     val total: Int = 0,
     val preparing: Boolean = false,
     val currentText: String = "",
-    val voiceId: String = "zh-CN-XiaoxiaoNeural",
+    val voiceId: String = "zh-CN-YunjianNeural",
     val rate: Double = 1.0,
     val sleepMode: String = "off",
     val sleepRemainingMs: Long? = null,
@@ -309,7 +309,7 @@ object TtsPlayer {
         val p = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val savedRate = clampTtsRate(p.getFloat("rate", 1.0f).toDouble())
         return TtsSettings(
-            voiceId = p.getString("voice", "zh-CN-XiaoxiaoNeural") ?: "zh-CN-XiaoxiaoNeural",
+            voiceId = p.getString("voice", "zh-CN-YunjianNeural") ?: "zh-CN-YunjianNeural",
             lang = p.getString("lang", "zh-CN") ?: "zh-CN",
             rate = savedRate,
         )

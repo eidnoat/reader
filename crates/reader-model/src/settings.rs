@@ -203,7 +203,7 @@ impl ViewSettings {
             cjk_font_family: "Noto Serif CJK".to_string(),
             custom_font_id: None,
             font_size_sp: 24.0,
-            font_weight: 400,
+            font_weight: 500,
             line_height: 1.55,
             paragraph_spacing_em: 0.6,
             text_indent_em: 2,
