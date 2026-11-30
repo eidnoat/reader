@@ -652,6 +652,9 @@ struct ReaderView: View {
                         hoverTopBar = hovering
                     }
                 },
+                onKeyDown: { event, hostWin in
+                    handleMacKeyDown(event: event, hostWin: hostWin)
+                },
                 onFullscreenChanged: { fs in
                     if isMacFullscreen != fs {
                         isMacFullscreen = fs
@@ -709,18 +712,19 @@ struct ReaderView: View {
             macInitialTopBarVisible = true
             macWindowHolder.initialTopBarWorkItem?.cancel()
             let hideWork = DispatchWorkItem { [weak holder = macWindowHolder] in
-                guard holder?.window != nil else { return }
+                guard let win = holder?.window, win.isVisible else { return }
                 macInitialTopBarVisible = false
             }
             macWindowHolder.initialTopBarWorkItem = hideWork
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: hideWork)
-            installKeyMonitorIfNeeded()
             #endif
         }
         .onDisappear {
             #if os(macOS)
-            macWindowHolder.teardownMonitors()
-            flushMacProgressOnCloseOnce()
+            if macWindowHolder.window == nil || macWindowHolder.window?.isVisible == false {
+                macWindowHolder.teardownMonitors()
+                flushMacProgressOnCloseOnce()
+            }
             #else
             vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
             UIApplication.shared.isIdleTimerDisabled = false
@@ -1000,6 +1004,11 @@ struct ReaderView: View {
     }
 
     private func pauseAutoFollowIfTtsActive() {
+        #if os(macOS)
+        if macInitialTopBarVisible {
+            macInitialTopBarVisible = false
+        }
+        #endif
         vm.markUserNavigated()
         let activeBookId = vm.book?.bookId ?? initialBook.bookId
         if tts.state.active && tts.state.bookId == activeBookId && tts.state.autoFollow {
@@ -1160,157 +1169,134 @@ struct ReaderView: View {
     }
 
     #if os(macOS)
-    private func installKeyMonitorIfNeeded() {
-        guard macWindowHolder.keyMonitor == nil else { return }
-        let model = vm
-        let controller = webController
-        let initialIsPdf = initialBook.format.caseInsensitiveCompare("PDF") == .orderedSame
-        let tocBinding = $showMacToc
-        let annotationsBinding = $showMacAnnotations
-        let searchBinding = $showMacSearch
-        let showTtsBinding = $showTts
-        let initialTopBarBinding = $macInitialTopBarVisible
-        let windowHolder = macWindowHolder
+    private func handleMacKeyDown(event: NSEvent, hostWin: NSWindow) -> NSEvent? {
+        if vm.pendingNoteEdit != nil || vm.fullscreenImageUrl != nil
+            || vm.pdfExtractedText != nil || vm.exportedMarkdown != nil
+        {
+            return event
+        }
 
-        macWindowHolder.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak windowHolder] event in
-            guard let hostWin = windowHolder?.window, hostWin.isVisible, event.window === hostWin else {
-                return event
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+
+        // macOS standard reader shortcuts with Command modifier
+        if mods == .command {
+            if chars == "w" {
+                macWindowHolder.requestClose(fallback: onBack)
+                return nil
             }
-            if model.pendingNoteEdit != nil || model.fullscreenImageUrl != nil
-                || model.pdfExtractedText != nil || model.exportedMarkdown != nil
-            {
-                return event
+            if chars == "m" {
+                hostWin.miniaturize(nil)
+                return nil
             }
+            if chars == "f" {
+                showMacToc = false
+                showMacAnnotations = false
+                showTts = false
+                vm.showSettings = false
+                showMacSearch = true
+                return nil
+            }
+            if chars == "d" {
+                vm.toggleBookmark()
+                return nil
+            }
+            if chars == "\\" {
+                let next = !showMacToc
+                showMacAnnotations = false
+                showMacSearch = false
+                showTts = false
+                vm.showSettings = false
+                showMacToc = next
+                return nil
+            }
+            return event
+        }
 
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if let textView = hostWin.firstResponder as? NSTextView, textView.isEditable {
+            if event.keyCode == 53 && showMacSearch {
+                showMacSearch = false
+                return nil
+            }
+            return event
+        }
 
-            // macOS standard reader shortcuts with Command modifier
-            if mods == .command {
-                if chars == "w" {
-                    windowHolder?.requestClose()
+        if mods.contains(.command) || mods.contains(.control) || mods.contains(.option) {
+            return event
+        }
+
+        let pdfStep = vm.isPdfTwoPageSpread ? 2 : 1
+        let turnNext = {
+            handleNextKey(pdfStep: pdfStep)
+        }
+        let turnPrev = {
+            handlePrevKey(pdfStep: pdfStep)
+        }
+
+        switch event.keyCode {
+        case 124, 125, 121: // Right, Down, PageDown
+            turnNext()
+            return nil
+        case 123, 126, 116: // Left, Up, PageUp
+            turnPrev()
+            return nil
+        case 49: // Space (Shift+Space -> previous page)
+            if mods.contains(.shift) {
+                turnPrev()
+            } else {
+                turnNext()
+            }
+            return nil
+        case 53: // Escape
+            if vm.hasTextSelection {
+                webController.clearSelection()
+                return nil
+            }
+            if vm.footnotePopup != nil {
+                vm.footnotePopup = nil
+                return nil
+            }
+            if vm.showSettings {
+                vm.showSettings = false
+                return nil
+            }
+            if showTts {
+                showTts = false
+                return nil
+            }
+            if showMacToc || showMacAnnotations || showMacSearch {
+                showMacToc = false
+                showMacAnnotations = false
+                showMacSearch = false
+                return nil
+            }
+            if vm.showHud {
+                vm.showHud = false
+                return nil
+            }
+            return event
+        default:
+            if let special = event.specialKey {
+                switch special {
+                case .rightArrow, .downArrow, .pageDown:
+                    turnNext()
                     return nil
-                }
-                if chars == "m" {
-                    hostWin.miniaturize(nil)
+                case .leftArrow, .upArrow, .pageUp:
+                    turnPrev()
                     return nil
+                default:
+                    break
                 }
-                if chars == "f" {
-                    tocBinding.wrappedValue = false
-                    annotationsBinding.wrappedValue = false
-                    showTtsBinding.wrappedValue = false
-                    model.showSettings = false
-                    searchBinding.wrappedValue = true
-                    return nil
-                }
-                if chars == "d" {
-                    model.toggleBookmark()
-                    return nil
-                }
-                if chars == "\\" {
-                    let next = !tocBinding.wrappedValue
-                    annotationsBinding.wrappedValue = false
-                    searchBinding.wrappedValue = false
-                    showTtsBinding.wrappedValue = false
-                    model.showSettings = false
-                    tocBinding.wrappedValue = next
-                    return nil
-                }
-                return event
             }
-
-            if event.window?.firstResponder is NSTextView {
-                if event.keyCode == 53 && searchBinding.wrappedValue {
-                    searchBinding.wrappedValue = false
-                    return nil
-                }
-                return event
-            }
-
-            if mods.contains(.command) || mods.contains(.control) || mods.contains(.option) {
-                return event
-            }
-
-            let isPdfBook = (model.book?.format.caseInsensitiveCompare("PDF") == .orderedSame) || initialIsPdf
-            let pdfStep = model.isPdfTwoPageSpread ? 2 : 1
-            let turnNext = {
-                if model.showHud { model.showHud = false }
-                if initialTopBarBinding.wrappedValue { initialTopBarBinding.wrappedValue = false }
-                if let activeId = model.book?.bookId,
-                   AppleTtsPlayer.shared.state.active,
-                   AppleTtsPlayer.shared.state.bookId == activeId,
-                   AppleTtsPlayer.shared.state.autoFollow
-                {
-                    AppleTtsPlayer.shared.setAutoFollow(false)
-                }
-                if isPdfBook { model.nextPdfPage(step: pdfStep) } else { controller.nextPage() }
-            }
-            let turnPrev = {
-                if model.showHud { model.showHud = false }
-                if initialTopBarBinding.wrappedValue { initialTopBarBinding.wrappedValue = false }
-                if let activeId = model.book?.bookId,
-                   AppleTtsPlayer.shared.state.active,
-                   AppleTtsPlayer.shared.state.bookId == activeId,
-                   AppleTtsPlayer.shared.state.autoFollow
-                {
-                    AppleTtsPlayer.shared.setAutoFollow(false)
-                }
-                if isPdfBook { model.prevPdfPage(step: pdfStep) } else { controller.prevPage() }
-            }
-
-            switch event.keyCode {
-            case 124, 125, 121: // Right, Down, PageDown
+            if chars == "j" {
                 turnNext()
                 return nil
-            case 123, 126, 116: // Left, Up, PageUp
+            }
+            if chars == "k" {
                 turnPrev()
                 return nil
-            case 49: // Space (Shift+Space -> previous page)
-                if mods.contains(.shift) {
-                    turnPrev()
-                } else {
-                    turnNext()
-                }
-                return nil
-            case 53: // Escape
-                if model.hasTextSelection {
-                    controller.clearSelection()
-                    return nil
-                }
-                if model.footnotePopup != nil {
-                    model.footnotePopup = nil
-                    return nil
-                }
-                if model.showSettings {
-                    model.showSettings = false
-                    return nil
-                }
-                if showTtsBinding.wrappedValue {
-                    showTtsBinding.wrappedValue = false
-                    return nil
-                }
-                if tocBinding.wrappedValue || annotationsBinding.wrappedValue || searchBinding.wrappedValue {
-                    tocBinding.wrappedValue = false
-                    annotationsBinding.wrappedValue = false
-                    searchBinding.wrappedValue = false
-                    return nil
-                }
-                if model.showHud {
-                    model.showHud = false
-                    return nil
-                }
-                return event
-            default:
-                if chars == "j" {
-                    turnNext()
-                    return nil
-                }
-                if chars == "k" {
-                    turnPrev()
-                    return nil
-                }
-                return event
             }
+            return event
         }
     }
     #endif

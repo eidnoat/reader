@@ -89,7 +89,6 @@ final class MacOpenBookCache {
 
 final class MacWindowHolder {
     weak var window: NSWindow?
-    var keyMonitor: Any?
     var initialTopBarWorkItem: DispatchWorkItem?
     var didFlushOnClose: Bool = false
 
@@ -106,15 +105,10 @@ final class MacWindowHolder {
     func teardownMonitors() {
         let work = initialTopBarWorkItem
         initialTopBarWorkItem = nil
-        let monitor = keyMonitor
-        keyMonitor = nil
         window = nil
 
         let cleanup: () -> Void = {
             work?.cancel()
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-            }
         }
         if Thread.isMainThread {
             cleanup()
@@ -172,6 +166,7 @@ struct MacWindowBridge: NSViewRepresentable {
     var windowAppearanceOverride: ColorScheme? = nil
     var windowHolder: MacWindowHolder? = nil
     var onTopHoverChanged: ((Bool) -> Void)? = nil
+    var onKeyDown: ((NSEvent, NSWindow) -> NSEvent?)? = nil
     var onFullscreenChanged: ((Bool) -> Void)? = nil
     var onKeyStateChanged: ((Bool) -> Void)? = nil
     var onWindowWillClose: (() -> Void)? = nil
@@ -205,19 +200,22 @@ struct MacWindowBridge: NSViewRepresentable {
     func updateNSView(_ nsView: BridgeView, context: Context) {
         let coord = context.coordinator
         coord.parent = self
-        guard !coord.isClosing else { return }
-        let wantsHover = onTopHoverChanged != nil
-        if wantsHover && nsView.onMouseActivity == nil {
-            nsView.onMouseActivity = { [weak coord, weak nsView] in
-                guard let win = nsView?.window else { return }
-                coord?.evaluateTopHover(for: win)
-            }
-            nsView.updateTrackingAreas()
-        } else if !wantsHover && nsView.onMouseActivity != nil {
-            nsView.onMouseActivity = nil
-            nsView.updateTrackingAreas()
-        }
         if let win = nsView.window, win.isVisible {
+            if coord.isClosing && !coord.isWindowMarkedClosed(win) {
+                coord.recoverForLiveWindow()
+            }
+            guard !coord.isClosing else { return }
+            let wantsHover = onTopHoverChanged != nil
+            if wantsHover && nsView.onMouseActivity == nil {
+                nsView.onMouseActivity = { [weak coord, weak nsView] in
+                    guard let win = nsView?.window else { return }
+                    coord?.evaluateTopHover(for: win)
+                }
+                nsView.updateTrackingAreas()
+            } else if !wantsHover && nsView.onMouseActivity != nil {
+                nsView.onMouseActivity = nil
+                nsView.updateTrackingAreas()
+            }
             coord.attach(to: win)
             coord.applyWindowAppearance(on: win, override: windowAppearanceOverride)
             coord.updateTrafficLights(on: win, visible: trafficLightsVisible, animated: true)
@@ -227,7 +225,14 @@ struct MacWindowBridge: NSViewRepresentable {
     static func dismantleNSView(_ nsView: BridgeView, coordinator: Coordinator) {
         nsView.onWindowChange = nil
         nsView.onMouseActivity = nil
-        coordinator.markClosingAndTeardown()
+        let isActuallyClosing = nsView.window == nil
+            || nsView.window?.isVisible == false
+            || (nsView.window.map { coordinator.isWindowMarkedClosed($0) } ?? true)
+        if isActuallyClosing {
+            coordinator.markClosingAndTeardown()
+        } else {
+            coordinator.teardown()
+        }
     }
 
     final class BridgeView: NSView {
@@ -277,15 +282,17 @@ struct MacWindowBridge: NSViewRepresentable {
     final class Coordinator {
         var parent: MacWindowBridge
         private weak var attachedWindow: NSWindow?
+        private weak var closedWindow: NSWindow?
         private var closeDelegateProxy: MacWindowCloseDelegateProxy?
         private var observers: [NSObjectProtocol] = []
         private var mouseMonitor: Any?
+        private var keyMonitor: Any?
         private var hoverLeaveTimer: Timer?
         private var didRestoreFrame = false
         private var isTrackingUserChanges = false
         private(set) var isClosing = false
         private var lastTrafficLightsVisible: Bool?
-        private var lastTopHover = false
+        private var lastTopHover: Bool? = nil
 
         init(parent: MacWindowBridge) {
             self.parent = parent
@@ -293,6 +300,15 @@ struct MacWindowBridge: NSViewRepresentable {
 
         deinit {
             teardown()
+        }
+
+        func isWindowMarkedClosed(_ window: NSWindow) -> Bool {
+            closedWindow === window
+        }
+
+        func recoverForLiveWindow() {
+            isClosing = false
+            closedWindow = nil
         }
 
         func markClosingAndTeardown() {
@@ -346,21 +362,28 @@ struct MacWindowBridge: NSViewRepresentable {
         }
 
         func attach(to window: NSWindow?) {
-            guard let window, !isClosing else { return }
+            guard let window else { return }
+            if isClosing {
+                guard window.isVisible && closedWindow !== window else { return }
+                isClosing = false
+                closedWindow = nil
+            }
             parent.windowHolder?.window = window
 
             if attachedWindow === window {
                 installCloseDelegateProxyIfNeeded(on: window)
+                installMonitorsIfNeeded(on: window)
                 return
             }
 
             teardown()
             attachedWindow = window
+            closedWindow = nil
             isClosing = false
             didRestoreFrame = false
             isTrackingUserChanges = false
             lastTrafficLightsVisible = nil
-            lastTopHover = false
+            lastTopHover = nil
 
             applyToolbarStyling(to: window)
             applyWindowAppearance(on: window, override: parent.windowAppearanceOverride)
@@ -384,6 +407,9 @@ struct MacWindowBridge: NSViewRepresentable {
                 self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible, animated: false)
                 self.parent.onFullscreenChanged?(window.styleMask.contains(.fullScreen))
                 self.parent.onKeyStateChanged?(window.isKeyWindow)
+                if self.parent.onTopHoverChanged != nil {
+                    self.evaluateTopHover(for: window)
+                }
             }
 
             let nc = NotificationCenter.default
@@ -404,6 +430,7 @@ struct MacWindowBridge: NSViewRepresentable {
                 nc.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self, weak window] _ in
                     guard let self else { return }
                     if let window {
+                        self.closedWindow = window
                         self.persistFrameIfReady(window)
                     }
                     self.parent.onWindowWillClose?()
@@ -444,7 +471,9 @@ struct MacWindowBridge: NSViewRepresentable {
             observers.append(
                 nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self, weak window] _ in
                     guard let self, let window, !self.isClosing, window.isVisible else { return }
+                    self.parent.windowHolder?.window = window
                     self.applySystemTrafficLightsHiddenIfNeeded(on: window)
+                    self.installMonitorsIfNeeded(on: window)
                     self.parent.onKeyStateChanged?(true)
                     if self.parent.onTopHoverChanged != nil {
                         self.evaluateTopHover(for: window)
@@ -454,6 +483,7 @@ struct MacWindowBridge: NSViewRepresentable {
             observers.append(
                 nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self, weak window] _ in
                     guard let self, let window, !self.isClosing, window.isVisible else { return }
+                    self.installMonitorsIfNeeded(on: window)
                     if self.parent.onTopHoverChanged != nil {
                         self.evaluateTopHover(for: window)
                     }
@@ -474,12 +504,27 @@ struct MacWindowBridge: NSViewRepresentable {
                 }
             )
 
+            installMonitorsIfNeeded(on: window)
+        }
+
+        private func installMonitorsIfNeeded(on window: NSWindow) {
+            guard !isClosing else { return }
             if parent.onTopHoverChanged != nil {
                 window.acceptsMouseMovedEvents = true
-                mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseEntered, .mouseExited]) { [weak self, weak window] event in
-                    guard let self, let window, !self.isClosing, window.isVisible, !window.isMiniaturized, window.isOnActiveSpace else { return event }
-                    self.evaluateTopHover(for: window)
-                    return event
+                if mouseMonitor == nil {
+                    mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseEntered, .mouseExited]) { [weak self, weak window] event in
+                        guard let self, let window, !self.isClosing, window.isVisible, !window.isMiniaturized, window.isOnActiveSpace else { return event }
+                        self.evaluateTopHover(for: window)
+                        return event
+                    }
+                }
+            }
+            if parent.onKeyDown != nil && keyMonitor == nil {
+                keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] event in
+                    guard let self, let window, !self.isClosing, window.isVisible else { return event }
+                    let targetWin = event.window ?? NSApp.keyWindow
+                    guard targetWin === window else { return event }
+                    return self.parent.onKeyDown?(event, window) ?? event
                 }
             }
         }
@@ -492,7 +537,7 @@ struct MacWindowBridge: NSViewRepresentable {
             let screenPt = NSEvent.mouseLocation
             let frame = window.frame
             let distFromTop = frame.maxY - screenPt.y
-            let threshold: CGFloat = lastTopHover ? 68 : 48
+            let threshold: CGFloat = (lastTopHover == true) ? 68 : 48
             let inRect = screenPt.x >= frame.minX
                 && screenPt.x <= frame.maxX
                 && distFromTop >= 0
@@ -534,13 +579,15 @@ struct MacWindowBridge: NSViewRepresentable {
 
         private func startHoverLeaveWatchdogIfNeeded() {
             guard !isClosing, hoverLeaveTimer == nil else { return }
-            hoverLeaveTimer = Timer.scheduledTimer(withTimeInterval: 0.16, repeats: true) { [weak self] _ in
+            let timer = Timer(timeInterval: 0.16, repeats: true) { [weak self] _ in
                 guard let self, !self.isClosing, let win = self.attachedWindow, win.isVisible else {
                     self?.stopHoverLeaveWatchdog()
                     return
                 }
                 self.evaluateTopHover(for: win)
             }
+            RunLoop.main.add(timer, forMode: .common)
+            hoverLeaveTimer = timer
         }
 
         private func stopHoverLeaveWatchdog() {
@@ -718,6 +765,8 @@ struct MacWindowBridge: NSViewRepresentable {
             hoverLeaveTimer = nil
             let monitor = mouseMonitor
             mouseMonitor = nil
+            let keyMon = keyMonitor
+            keyMonitor = nil
             let obsList = observers
             observers.removeAll()
             let windowRef = attachedWindow
@@ -736,6 +785,9 @@ struct MacWindowBridge: NSViewRepresentable {
                 }
                 if let monitor {
                     NSEvent.removeMonitor(monitor)
+                }
+                if let keyMon {
+                    NSEvent.removeMonitor(keyMon)
                 }
             }
             if Thread.isMainThread {
