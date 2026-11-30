@@ -66,6 +66,7 @@ struct MacWindowBridge: NSViewRepresentable {
     var windowHolder: MacWindowHolder? = nil
     var onTopHoverChanged: ((Bool) -> Void)? = nil
     var onFullscreenChanged: ((Bool) -> Void)? = nil
+    var onWindowWillClose: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -73,19 +74,14 @@ struct MacWindowBridge: NSViewRepresentable {
 
     func makeNSView(context: Context) -> BridgeView {
         let view = BridgeView()
-        view.trackMouseExit = onTopHoverChanged != nil
         view.onWindowChange = { [weak coord = context.coordinator] win in
             coord?.attach(to: win)
-        }
-        view.onMouseExitWindow = { [weak coord = context.coordinator] in
-            coord?.clearTopHover()
         }
         return view
     }
 
     func updateNSView(_ nsView: BridgeView, context: Context) {
         context.coordinator.parent = self
-        nsView.trackMouseExit = onTopHoverChanged != nil
         if let win = nsView.window {
             context.coordinator.attach(to: win)
             context.coordinator.applyToolbarStyling(to: win)
@@ -99,35 +95,10 @@ struct MacWindowBridge: NSViewRepresentable {
 
     final class BridgeView: NSView {
         var onWindowChange: ((NSWindow?) -> Void)?
-        var onMouseExitWindow: (() -> Void)?
-        var trackMouseExit: Bool = false
-        private var exitTrackingArea: NSTrackingArea?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             onWindowChange?(window)
-        }
-
-        override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            if let existing = exitTrackingArea {
-                removeTrackingArea(existing)
-                exitTrackingArea = nil
-            }
-            guard trackMouseExit else { return }
-            let area = NSTrackingArea(
-                rect: bounds,
-                options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                owner: self,
-                userInfo: nil
-            )
-            addTrackingArea(area)
-            exitTrackingArea = area
-        }
-
-        override func mouseExited(with event: NSEvent) {
-            super.mouseExited(with: event)
-            onMouseExitWindow?()
         }
     }
 
@@ -136,8 +107,10 @@ struct MacWindowBridge: NSViewRepresentable {
         private weak var attachedWindow: NSWindow?
         private var observers: [NSObjectProtocol] = []
         private var mouseMonitor: Any?
+        private var hoverLeaveTimer: Timer?
         private var didRestoreFrame = false
         private var isTrackingUserChanges = false
+        private var isClosing = false
         private var lastTrafficLightsVisible: Bool?
         private var lastTopHover = false
 
@@ -150,7 +123,7 @@ struct MacWindowBridge: NSViewRepresentable {
         }
 
         func attach(to window: NSWindow?) {
-            guard let window else { return }
+            guard let window, !isClosing else { return }
             parent.windowHolder?.window = window
 
             if attachedWindow === window {
@@ -160,6 +133,7 @@ struct MacWindowBridge: NSViewRepresentable {
 
             teardown()
             attachedWindow = window
+            isClosing = false
             didRestoreFrame = false
             isTrackingUserChanges = false
             lastTrafficLightsVisible = nil
@@ -172,7 +146,7 @@ struct MacWindowBridge: NSViewRepresentable {
             didRestoreFrame = true
 
             DispatchQueue.main.async { [weak self, weak window] in
-                guard let self, let window, self.attachedWindow === window else { return }
+                guard let self, let window, !self.isClosing, self.attachedWindow === window else { return }
                 self.applyToolbarStyling(to: window)
                 if let restoredFrame, !window.styleMask.contains(.fullScreen) {
                     let cur = window.frame
@@ -188,95 +162,131 @@ struct MacWindowBridge: NSViewRepresentable {
             let nc = NotificationCenter.default
             observers.append(
                 nc.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    guard let self, let window else { return }
+                    guard let self, let window, !self.isClosing else { return }
                     self.persistFrameIfReady(window)
                 }
             )
             observers.append(
                 nc.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    guard let self, let window else { return }
+                    guard let self, let window, !self.isClosing else { return }
                     self.persistFrameIfReady(window)
                 }
             )
             observers.append(
                 nc.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    guard let self, let window else { return }
-                    self.persistFrameIfReady(window)
+                    guard let self else { return }
+                    if let window {
+                        self.persistFrameIfReady(window)
+                    }
+                    self.isClosing = true
+                    self.parent.windowHolder?.window = nil
+                    let closeCb = self.parent.onWindowWillClose
+                    self.teardown()
+                    closeCb?()
                 }
             )
             observers.append(
                 nc.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self, weak window] _ in
-                    guard let self, let window else { return }
+                    guard let self, let window, !self.isClosing else { return }
                     self.persistFrameIfReady(window)
                 }
             )
             observers.append(
                 nc.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    guard let self, let window else { return }
+                    guard let self, let window, !self.isClosing else { return }
                     self.parent.onFullscreenChanged?(true)
                     self.updateTrafficLights(on: window, visible: true, animated: false)
                 }
             )
             observers.append(
                 nc.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    guard let self, let window else { return }
+                    guard let self, let window, !self.isClosing else { return }
                     self.parent.onFullscreenChanged?(true)
                     self.updateTrafficLights(on: window, visible: true, animated: false)
                 }
             )
             observers.append(
                 nc.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                    guard let self, let window else { return }
+                    guard let self, let window, !self.isClosing else { return }
                     self.applyToolbarStyling(to: window)
                     self.parent.onFullscreenChanged?(false)
                     self.updateTrafficLights(on: window, visible: self.parent.trafficLightsVisible, animated: false)
                 }
             )
             observers.append(
-                nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
-                    guard let self else { return }
-                    if self.lastTopHover {
-                        self.lastTopHover = false
-                        self.parent.onTopHoverChanged?(false)
+                nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                    guard let self, !self.isClosing else { return }
+                    // Keep hover intact if a popover belonging to this window became key
+                    let hasChildPopover = (window?.childWindows ?? []).contains { $0.isVisible }
+                    if !hasChildPopover {
+                        self.setTopHover(false)
                     }
                 }
             )
 
             if parent.onTopHoverChanged != nil {
-                mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseExited]) { [weak self, weak window] event in
-                    guard let self, let window, event.window === window else { return event }
-                    if window.styleMask.contains(.fullScreen) {
-                        if self.lastTopHover {
-                            self.lastTopHover = false
-                            self.parent.onTopHoverChanged?(false)
-                        }
-                        return event
-                    }
-                    let loc = event.locationInWindow
-                    let w = window.frame.width
-                    let h = window.frame.height
-                    let distFromTop = h - loc.y
-                    let threshold: CGFloat = self.lastTopHover ? 60 : 40
-                    let inBand = event.type != .mouseExited
-                        && loc.x >= 0 && loc.x <= w
-                        && distFromTop >= 0 && distFromTop <= threshold
-                    if inBand != self.lastTopHover {
-                        self.lastTopHover = inBand
-                        self.parent.onTopHoverChanged?(inBand)
-                    }
+                mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self, weak window] event in
+                    guard let self, let window, !self.isClosing, event.window === window else { return event }
+                    self.evaluateTopHover(for: window)
                     return event
                 }
             }
         }
 
-        func clearTopHover() {
-            if lastTopHover {
-                lastTopHover = false
-                parent.onTopHoverChanged?(false)
+        private func evaluateTopHover(for window: NSWindow) {
+            guard !isClosing, window.isVisible else {
+                stopHoverLeaveWatchdog()
+                return
+            }
+            if window.styleMask.contains(.fullScreen) {
+                setTopHover(false)
+                return
+            }
+            let screenPt = NSEvent.mouseLocation
+            let frame = window.frame
+            let distFromTop = frame.maxY - screenPt.y
+            let threshold: CGFloat = lastTopHover ? 68 : 48
+            let inBand = screenPt.x >= frame.minX
+                && screenPt.x <= frame.maxX
+                && distFromTop >= 0
+                && distFromTop <= threshold
+            setTopHover(inBand)
+        }
+
+        private func setTopHover(_ hovering: Bool) {
+            guard !isClosing else {
+                stopHoverLeaveWatchdog()
+                return
+            }
+            if hovering {
+                startHoverLeaveWatchdogIfNeeded()
+            } else {
+                stopHoverLeaveWatchdog()
+            }
+            if hovering != lastTopHover {
+                lastTopHover = hovering
+                parent.onTopHoverChanged?(hovering)
             }
         }
 
+        private func startHoverLeaveWatchdogIfNeeded() {
+            guard !isClosing, hoverLeaveTimer == nil else { return }
+            hoverLeaveTimer = Timer.scheduledTimer(withTimeInterval: 0.16, repeats: true) { [weak self] _ in
+                guard let self, !self.isClosing, let win = self.attachedWindow, win.isVisible else {
+                    self?.stopHoverLeaveWatchdog()
+                    return
+                }
+                self.evaluateTopHover(for: win)
+            }
+        }
+
+        private func stopHoverLeaveWatchdog() {
+            hoverLeaveTimer?.invalidate()
+            hoverLeaveTimer = nil
+        }
+
         func applyToolbarStyling(to window: NSWindow) {
+            guard !isClosing else { return }
             if !window.styleMask.contains(.fullSizeContentView) {
                 window.styleMask.insert(.fullSizeContentView)
             }
@@ -286,6 +296,7 @@ struct MacWindowBridge: NSViewRepresentable {
         }
 
         func updateTrafficLights(on window: NSWindow, visible: Bool, animated: Bool) {
+            guard !isClosing, window.isVisible else { return }
             let effectiveVisible = window.styleMask.contains(.fullScreen) ? true : visible
             if lastTrafficLightsVisible == effectiveVisible {
                 return
@@ -398,16 +409,29 @@ struct MacWindowBridge: NSViewRepresentable {
         }
 
         func teardown() {
-            let nc = NotificationCenter.default
-            for obs in observers {
-                nc.removeObserver(obs)
-            }
+            let timer = hoverLeaveTimer
+            hoverLeaveTimer = nil
+            let monitor = mouseMonitor
+            mouseMonitor = nil
+            let obsList = observers
             observers.removeAll()
-            if let monitor = mouseMonitor {
-                NSEvent.removeMonitor(monitor)
-                mouseMonitor = nil
-            }
             attachedWindow = nil
+
+            let cleanup: () -> Void = {
+                timer?.invalidate()
+                let nc = NotificationCenter.default
+                for obs in obsList {
+                    nc.removeObserver(obs)
+                }
+                if let monitor {
+                    NSEvent.removeMonitor(monitor)
+                }
+            }
+            if Thread.isMainThread {
+                cleanup()
+            } else {
+                DispatchQueue.main.async(execute: cleanup)
+            }
         }
     }
 }

@@ -1,22 +1,23 @@
 import AppKit
 import SwiftUI
 
-enum MacReaderSidebarTab: String, CaseIterable, Hashable {
-    case toc
-    case annotations
-    case search
-}
-
 struct MacReaderToolbarModifier: ViewModifier {
     let book: BookSummaryDto
     let currentSectionTitle: String
+    let currentTocIndex: Int
     @ObservedObject var vm: ReaderViewModel
     let isPdf: Bool
     let isTtsActive: Bool
-    let isVisible: Bool
-    @Binding var showSidebar: Bool
-    @Binding var sidebarTab: MacReaderSidebarTab
+    let isDarkPalette: Bool
+    let fgColor: Color
+    let showHeaderTitle: Bool
+    let controlsVisible: Bool
+    @Binding var showTocPopover: Bool
+    @Binding var showAnnotationsPopover: Bool
+    @Binding var showSearchPopover: Bool
     @Binding var showTts: Bool
+    var onEditNote: (BookNoteDto) -> Void
+    var onCopyExported: (String) -> Void
     var onStartTtsFromCurrentPage: (TtsUserSettings) -> Void
 
     private var isBookmarked: Bool {
@@ -24,87 +25,107 @@ struct MacReaderToolbarModifier: ViewModifier {
         return vm.notes.contains { $0.noteType == "bookmark" && $0.sectionIndex == sec && $0.locator == vm.currentLocator }
     }
 
+    private func closeOtherPopovers(keeping: String) {
+        if keeping != "toc" { showTocPopover = false }
+        if keeping != "annotations" { showAnnotationsPopover = false }
+        if keeping != "search" { showSearchPopover = false }
+        if keeping != "tts" { showTts = false }
+        if keeping != "settings" { vm.showSettings = false }
+    }
+
     func body(content: Content) -> some View {
         content
             .navigationTitle("")
             .toolbarBackground(.hidden, for: .windowToolbar)
             .toolbar {
+                // Leading buttons (right next to the 3 native traffic lights): Contents & Annotations
                 ToolbarItemGroup(placement: .navigation) {
                     Button {
-                        withAnimation(.timingCurve(0.25, 0.85, 0.25, 1.0, duration: 0.22)) {
-                            showSidebar.toggle()
-                        }
+                        let next = !showTocPopover
+                        closeOtherPopovers(keeping: "toc")
+                        showTocPopover = next
                     } label: {
-                        Image(systemName: "sidebar.left")
-                            .foregroundStyle(showSidebar ? Color.accentColor : Color.primary)
+                        Image(systemName: "list.bullet")
+                            .foregroundStyle(showTocPopover ? Color.accentColor : fgColor)
                     }
-                    .help(L10n.string("mac_reader_sidebar_toggle"))
-                    .opacity(isVisible ? 1 : 0)
-                    .allowsHitTesting(isVisible)
-                    .animation(.easeInOut(duration: 0.18), value: isVisible)
+                    .help(L10n.string("reader_hud_toc"))
+                    .opacity(controlsVisible ? 1 : 0)
+                    .allowsHitTesting(controlsVisible)
+                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
+                    .popover(isPresented: $showTocPopover, arrowEdge: .bottom) {
+                        MacReaderTocPopover(
+                            vm: vm,
+                            currentTocIndex: currentTocIndex,
+                            isPdf: isPdf,
+                            isDarkPalette: isDarkPalette,
+                            onDismiss: { showTocPopover = false }
+                        )
+                    }
+
+                    Button {
+                        let next = !showAnnotationsPopover
+                        closeOtherPopovers(keeping: "annotations")
+                        showAnnotationsPopover = next
+                    } label: {
+                        Image(systemName: "note.text")
+                            .foregroundStyle(showAnnotationsPopover ? Color.accentColor : fgColor)
+                    }
+                    .help(L10n.string("reader_hud_annotations"))
+                    .opacity(controlsVisible ? 1 : 0)
+                    .allowsHitTesting(controlsVisible)
+                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
+                    .popover(isPresented: $showAnnotationsPopover, arrowEdge: .bottom) {
+                        MacReaderAnnotationsPopover(
+                            vm: vm,
+                            isPdf: isPdf,
+                            isDarkPalette: isDarkPalette,
+                            onEditNote: { note in
+                                showAnnotationsPopover = false
+                                onEditNote(note)
+                            },
+                            onCopyExported: onCopyExported,
+                            onDismiss: { showAnnotationsPopover = false }
+                        )
+                    }
                 }
 
+                // Centered 2-line Book Title & Chapter Title directly on paper (always visible when header enabled)
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
                         Text(book.title)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.primary)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(fgColor.opacity(controlsVisible ? 0.88 : 0.62))
                             .lineLimit(1)
 
                         if !currentSectionTitle.isEmpty {
                             Text(currentSectionTitle)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 10.5, weight: .regular))
+                                .foregroundStyle(fgColor.opacity(controlsVisible ? 0.64 : 0.46))
                                 .lineLimit(1)
                         }
                     }
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
-                    .opacity(isVisible ? 1 : 0)
+                    .frame(maxWidth: 440)
+                    .opacity(showHeaderTitle ? 1 : 0)
                     .allowsHitTesting(false)
-                    .animation(.easeInOut(duration: 0.18), value: isVisible)
+                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
+                    .animation(.easeInOut(duration: 0.14), value: showHeaderTitle)
                 }
 
+                // Trailing buttons: TTS, AA Appearance, Search, Bookmark (+ PDF Extract)
                 ToolbarItemGroup(placement: .automatic) {
                     Button {
-                        vm.toggleBookmark()
-                    } label: {
-                        Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
-                            .foregroundStyle(isBookmarked ? Color.orange : Color.primary)
-                    }
-                    .help(L10n.string(isBookmarked ? "reader_hud_bookmark_remove" : "reader_hud_bookmark_add"))
-                    .opacity(isVisible ? 1 : 0)
-                    .allowsHitTesting(isVisible)
-                    .animation(.easeInOut(duration: 0.18), value: isVisible)
-
-                    Button {
-                        withAnimation(.timingCurve(0.25, 0.85, 0.25, 1.0, duration: 0.22)) {
-                            if showSidebar && sidebarTab == .search {
-                                showSidebar = false
-                            } else {
-                                sidebarTab = .search
-                                showSidebar = true
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle((showSidebar && sidebarTab == .search) ? Color.accentColor : Color.primary)
-                    }
-                    .help(L10n.string("reader_hud_search"))
-                    .opacity(isVisible ? 1 : 0)
-                    .allowsHitTesting(isVisible)
-                    .animation(.easeInOut(duration: 0.18), value: isVisible)
-
-                    Button {
-                        showTts.toggle()
+                        let next = !showTts
+                        closeOtherPopovers(keeping: "tts")
+                        showTts = next
                     } label: {
                         Image(systemName: isTtsActive ? "waveform" : "speaker.wave.2")
-                            .foregroundStyle((isTtsActive || showTts) ? Color.accentColor : Color.primary)
+                            .foregroundStyle((isTtsActive || showTts) ? Color.accentColor : fgColor)
                     }
                     .help(L10n.string("reader_hud_tts"))
-                    .opacity(isVisible ? 1 : 0)
-                    .allowsHitTesting(isVisible)
-                    .animation(.easeInOut(duration: 0.18), value: isVisible)
+                    .opacity(controlsVisible ? 1 : 0)
+                    .allowsHitTesting(controlsVisible)
+                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
                     .popover(isPresented: $showTts, arrowEdge: .bottom) {
                         TtsPanelView(
                             bookId: book.bookId,
@@ -117,15 +138,17 @@ struct MacReaderToolbarModifier: ViewModifier {
                     }
 
                     Button {
-                        vm.showSettings.toggle()
+                        let next = !vm.showSettings
+                        closeOtherPopovers(keeping: "settings")
+                        vm.showSettings = next
                     } label: {
                         Image(systemName: "textformat.size")
-                            .foregroundStyle(vm.showSettings ? Color.accentColor : Color.primary)
+                            .foregroundStyle(vm.showSettings ? Color.accentColor : fgColor)
                     }
                     .help(L10n.string("reader_hud_settings"))
-                    .opacity(isVisible ? 1 : 0)
-                    .allowsHitTesting(isVisible)
-                    .animation(.easeInOut(duration: 0.18), value: isVisible)
+                    .opacity(controlsVisible ? 1 : 0)
+                    .allowsHitTesting(controlsVisible)
+                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
                     .popover(isPresented: $vm.showSettings, arrowEdge: .bottom) {
                         ViewSettingsEditor(
                             settings: vm.settings,
@@ -156,35 +179,144 @@ struct MacReaderToolbarModifier: ViewModifier {
                         .tint(.accentColor)
                     }
 
+                    Button {
+                        let next = !showSearchPopover
+                        closeOtherPopovers(keeping: "search")
+                        showSearchPopover = next
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(showSearchPopover ? Color.accentColor : fgColor)
+                    }
+                    .help(L10n.string("reader_hud_search"))
+                    .opacity(controlsVisible ? 1 : 0)
+                    .allowsHitTesting(controlsVisible)
+                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
+                    .popover(isPresented: $showSearchPopover, arrowEdge: .bottom) {
+                        MacReaderSearchPopover(
+                            vm: vm,
+                            isPdf: isPdf,
+                            isDarkPalette: isDarkPalette,
+                            onDismiss: { showSearchPopover = false }
+                        )
+                    }
+
+                    Button {
+                        vm.toggleBookmark()
+                    } label: {
+                        Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                            .foregroundStyle(isBookmarked ? Color.orange : fgColor)
+                    }
+                    .help(L10n.string(isBookmarked ? "reader_hud_bookmark_remove" : "reader_hud_bookmark_add"))
+                    .opacity(controlsVisible ? 1 : 0)
+                    .allowsHitTesting(controlsVisible)
+                    .animation(.easeInOut(duration: 0.18), value: controlsVisible)
+
                     if isPdf {
                         Button {
                             vm.extractCurrentPdfPageText()
                         } label: {
                             Image(systemName: "doc.text.viewfinder")
+                                .foregroundStyle(fgColor)
                         }
                         .help(L10n.string("reader_hud_extract_text"))
-                        .opacity(isVisible ? 1 : 0)
-                        .allowsHitTesting(isVisible)
-                        .animation(.easeInOut(duration: 0.18), value: isVisible)
+                        .opacity(controlsVisible ? 1 : 0)
+                        .allowsHitTesting(controlsVisible)
+                        .animation(.easeInOut(duration: 0.18), value: controlsVisible)
                     }
                 }
             }
     }
 }
 
-struct MacReaderSidebar: View {
+private struct MacReaderTocPopover: View {
     @ObservedObject var vm: ReaderViewModel
     let currentTocIndex: Int
     let isPdf: Bool
     let isDarkPalette: Bool
-    let topInset: CGFloat
-    @Binding var selectedTab: MacReaderSidebarTab
+    var onDismiss: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(L10n.string("reader_hud_toc"))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+
+            Divider()
+
+            if vm.toc.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundStyle(.tertiary)
+                    Text(L10n.string("toc_empty"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(vm.toc.enumerated()), id: \.offset) { idx, item in
+                                let isCurrent = idx == currentTocIndex
+                                Button {
+                                    vm.jumpToTocItem(item)
+                                    onDismiss()
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Text(item.title)
+                                            .font(.system(size: 13, weight: isCurrent ? .semibold : .regular))
+                                            .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                            .padding(.leading, CGFloat(Int(item.level) * 12))
+                                        Spacer(minLength: 6)
+                                        if let p = item.page {
+                                            Text(isPdf ? "\(p + 1)" : "#\(p + 1)")
+                                                .font(.caption2)
+                                                .foregroundStyle(.tertiary)
+                                                .monospacedDigit()
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(isCurrent ? Color.primary.opacity(0.09) : Color.clear)
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .id(idx)
+                            }
+                        }
+                        .padding(8)
+                    }
+                    .onAppear {
+                        if currentTocIndex >= 0 && currentTocIndex < vm.toc.count {
+                            proxy.scrollTo(currentTocIndex, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: 300, height: 520)
+        .preferredColorScheme(isDarkPalette ? .dark : .light)
+    }
+}
+
+private struct MacReaderAnnotationsPopover: View {
+    @ObservedObject var vm: ReaderViewModel
+    let isPdf: Bool
+    let isDarkPalette: Bool
     var onEditNote: (BookNoteDto) -> Void
     var onCopyExported: (String) -> Void
+    var onDismiss: () -> Void
 
     @State private var annotationFilter: String = "all"
     @State private var localToast: String? = nil
-    @FocusState private var searchFieldFocused: Bool
 
     private var highlightCount: Int {
         vm.notes.filter { $0.noteType != "bookmark" }.count
@@ -212,147 +344,15 @@ struct MacReaderSidebar: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                Picker("", selection: $selectedTab) {
-                    Text(L10n.string("reader_hud_toc")).tag(MacReaderSidebarTab.toc)
-                    Text(L10n.string("reader_hud_annotations")).tag(MacReaderSidebarTab.annotations)
-                    Text(L10n.string("reader_hud_search")).tag(MacReaderSidebarTab.search)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .padding(.horizontal, 12)
-                .padding(.top, topInset + 8)
-                .padding(.bottom, 10)
-
-                switch selectedTab {
-                case .toc:
-                    tocTabView
-                case .annotations:
-                    annotationsTabView
-                case .search:
-                    searchTabView
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(MacSidebarVisualEffect())
+        VStack(spacing: 0) {
+            Text(L10n.string("reader_hud_annotations"))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
 
             Divider()
-        }
-        .frame(width: 280)
-        .preferredColorScheme(isDarkPalette ? .dark : .light)
-        .readerToast(message: $localToast, duration: 2.0, bottomPadding: 14)
-        .onChange(of: selectedTab) { newTab in
-            if newTab == .search {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    searchFieldFocused = true
-                }
-            }
-        }
-        .onAppear {
-            if selectedTab == .search {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    searchFieldFocused = true
-                }
-            }
-        }
-        .sheet(item: Binding(
-            get: { vm.exportedMarkdown.map { MacExportedMarkdownItem($0) } },
-            set: { if $0 == nil { vm.exportedMarkdown = nil } }
-        )) { wrap in
-            NavigationStack {
-                ScrollView {
-                    Text(wrap.value)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                }
-                .navigationTitle(L10n.string("notes_export_markdown"))
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(L10n.string("selection_copy")) {
-                            onCopyExported(wrap.value)
-                            vm.exportedMarkdown = nil
-                            localToast = L10n.string("notes_export_copied")
-                        }
-                    }
-                    ToolbarItemGroup(placement: .confirmationAction) {
-                        ShareLink(item: wrap.value) {
-                            Image(systemName: "square.and.arrow.up")
-                        }
-                        Button(L10n.string("action_close")) {
-                            vm.exportedMarkdown = nil
-                        }
-                    }
-                }
-            }
-            .frame(minWidth: 460, minHeight: 500)
-        }
-    }
 
-    private var tocTabView: some View {
-        Group {
-            if vm.toc.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "list.bullet")
-                        .font(.system(size: 28, weight: .light))
-                        .foregroundStyle(.tertiary)
-                    Text(L10n.string("toc_empty"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
-                            ForEach(Array(vm.toc.enumerated()), id: \.offset) { idx, item in
-                                let isCurrent = idx == currentTocIndex
-                                Button {
-                                    vm.jumpToTocItem(item)
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Text(item.title)
-                                            .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
-                                            .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
-                                            .lineLimit(2)
-                                            .multilineTextAlignment(.leading)
-                                            .padding(.leading, CGFloat(Int(item.level) * 12))
-                                        Spacer(minLength: 4)
-                                        if let p = item.page {
-                                            Text(isPdf ? "p.\(p + 1)" : "#\(p + 1)")
-                                                .font(.caption2)
-                                                .foregroundStyle(.tertiary)
-                                                .monospacedDigit()
-                                        }
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(isCurrent ? Color.accentColor.opacity(0.14) : Color.clear)
-                                    )
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .id(idx)
-                            }
-                        }
-                        .padding(8)
-                    }
-                    .onAppear {
-                        if currentTocIndex >= 0 && currentTocIndex < vm.toc.count {
-                            proxy.scrollTo(currentTocIndex, anchor: .center)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private var annotationsTabView: some View {
-        VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Picker("", selection: $annotationFilter) {
                     Text(L10n.format("notes_filter_all_fmt", vm.notes.count)).tag("all")
@@ -403,7 +403,10 @@ struct MacReaderSidebar: View {
                             MacAnnotationRow(
                                 note: note,
                                 sectionTitle: sectionTitle(for: note.sectionIndex),
-                                onJump: { vm.jumpToNote(note) },
+                                onJump: {
+                                    vm.jumpToNote(note)
+                                    onDismiss()
+                                },
                                 onEdit: { onEditNote(note) },
                                 onDelete: { vm.deleteNote(note) }
                             )
@@ -413,9 +416,62 @@ struct MacReaderSidebar: View {
                 }
             }
         }
+        .frame(width: 340, height: 520)
+        .preferredColorScheme(isDarkPalette ? .dark : .light)
+        .readerToast(message: $localToast, duration: 2.0, bottomPadding: 14)
+        .sheet(item: Binding(
+            get: { vm.exportedMarkdown.map { MacExportedMarkdownItem($0) } },
+            set: { if $0 == nil { vm.exportedMarkdown = nil } }
+        )) { wrap in
+            NavigationStack {
+                ScrollView {
+                    Text(wrap.value)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                }
+                .navigationTitle(L10n.string("notes_export_markdown"))
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.string("selection_copy")) {
+                            onCopyExported(wrap.value)
+                            vm.exportedMarkdown = nil
+                            localToast = L10n.string("notes_export_copied")
+                        }
+                    }
+                    ToolbarItemGroup(placement: .confirmationAction) {
+                        ShareLink(item: wrap.value) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        Button(L10n.string("action_close")) {
+                            vm.exportedMarkdown = nil
+                        }
+                    }
+                }
+            }
+            .frame(minWidth: 460, minHeight: 500)
+        }
     }
 
-    private var searchTabView: some View {
+    private func sectionTitle(for sectionIndex: UInt32) -> String {
+        if isPdf {
+            return L10n.format("search_page_label_fmt", Int(sectionIndex) + 1)
+        }
+        return vm.toc.first(where: { $0.index == sectionIndex })?.title
+            ?? L10n.format("search_section_label_fmt", Int(sectionIndex) + 1)
+    }
+}
+
+private struct MacReaderSearchPopover: View {
+    @ObservedObject var vm: ReaderViewModel
+    let isPdf: Bool
+    let isDarkPalette: Bool
+    var onDismiss: () -> Void
+
+    @FocusState private var searchFieldFocused: Bool
+
+    var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -431,7 +487,7 @@ struct MacReaderSidebar: View {
                 )
                 .labelsHidden()
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
+                .font(.system(size: 13))
                 .focused($searchFieldFocused)
 
                 if !vm.searchQuery.isEmpty {
@@ -445,17 +501,17 @@ struct MacReaderSidebar: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color.primary.opacity(0.06))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
                     )
             )
-            .padding(10)
+            .padding(12)
 
             Divider()
 
@@ -473,6 +529,7 @@ struct MacReaderSidebar: View {
                         ForEach(Array(vm.searchResults.enumerated()), id: \.offset) { _, hit in
                             Button {
                                 vm.jumpToSearchHit(hit)
+                                onDismiss()
                             } label: {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(sectionTitle(for: hit.sectionIndex))
@@ -498,6 +555,13 @@ struct MacReaderSidebar: View {
                     }
                     .padding(10)
                 }
+            }
+        }
+        .frame(width: 340, height: 500)
+        .preferredColorScheme(isDarkPalette ? .dark : .light)
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                searchFieldFocused = true
             }
         }
     }

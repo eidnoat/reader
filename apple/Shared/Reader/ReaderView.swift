@@ -35,11 +35,17 @@ struct ReaderView: View {
     @State private var hoverTopBar = false
     @State private var isMacFullscreen = false
     @State private var macInitialTopBarVisible = true
-    @State private var showMacSidebar = false
-    @State private var macSidebarTab: MacReaderSidebarTab = .toc
+    @State private var macInitialTopBarWorkItem: DispatchWorkItem? = nil
+    @State private var showMacToc = false
+    @State private var showMacAnnotations = false
+    @State private var showMacSearch = false
 
-    private var isMacTopBarVisible: Bool {
-        isMacFullscreen || vm.showHud || hoverTopBar || macInitialTopBarVisible || showMacSidebar || vm.showSettings || showTts
+    private var hasAnyMacPopover: Bool {
+        showMacToc || showMacAnnotations || showMacSearch || vm.showSettings || showTts
+    }
+
+    private var isMacControlsVisible: Bool {
+        isMacFullscreen || vm.showHud || hoverTopBar || macInitialTopBarVisible || hasAnyMacPopover
     }
 
     private var isMacBottomBarVisible: Bool {
@@ -150,38 +156,59 @@ struct ReaderView: View {
                 } else if let book = vm.book {
                     let isReaderChromeVisible = isPdf || webController.hasPaintedActiveSlot
                     #if os(macOS)
-                    let hideHeaderForMacChrome = isMacTopBarVisible
                     let hideFooterForMacChrome = isMacBottomBarVisible
                     #else
-                    let hideHeaderForMacChrome = false
                     let hideFooterForMacChrome = false
                     #endif
 
                     ZStack {
                         VStack(spacing: 0) {
+                            #if os(macOS)
+                            if isMacFullscreen {
                                 if vm.settings.showHeader {
-                                    HStack(spacing: 12) {
+                                    VStack(spacing: 1) {
                                         Text(book.title)
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundStyle(fgColor.opacity(0.62))
                                             .lineLimit(1)
-                                        Spacer()
-                                        Text(currentSectionTitle)
-                                            .lineLimit(1)
+                                        if !currentSectionTitle.isEmpty {
+                                            Text(currentSectionTitle)
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(fgColor.opacity(0.46))
+                                                .lineLimit(1)
+                                        }
                                     }
-                                    .font(.system(size: vm.settings.headerFooterFontSizeSp))
-                                    .foregroundColor(chromeColor)
-                                    #if os(macOS)
-                                    .padding(.horizontal, 36)
-                                    .padding(.top, 14)
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.horizontal, 48)
+                                    .padding(.top, 12)
                                     .padding(.bottom, 6)
-                                    #else
-                                    .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
-                                    .padding(.top, 4)
-                                    .padding(.bottom, 2)
-                                    #endif
-                                    .opacity((isReaderChromeVisible && !hideHeaderForMacChrome) ? 1 : 0)
+                                    .opacity(isReaderChromeVisible ? 1 : 0)
                                     .animation(.easeOut(duration: 0.14), value: isReaderChromeVisible)
-                                    .animation(.easeOut(duration: 0.14), value: hideHeaderForMacChrome)
                                 }
+                            } else if macTopInset > 0 {
+                                // Reserve the transparent titlebar strip where the centered 2-line title/chapter sits on paper
+                                Color.clear
+                                    .frame(height: macTopInset)
+                            }
+                            #else
+                            if vm.settings.showHeader {
+                                HStack(spacing: 12) {
+                                    Text(book.title)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(currentSectionTitle)
+                                        .lineLimit(1)
+                                }
+                                .font(.system(size: vm.settings.headerFooterFontSizeSp))
+                                .foregroundColor(chromeColor)
+                                .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
+                                .padding(.top, 4)
+                                .padding(.bottom, 2)
+                                .opacity(isReaderChromeVisible ? 1 : 0)
+                                .animation(.easeOut(duration: 0.14), value: isReaderChromeVisible)
+                            }
+                            #endif
 
                         ZStack {
                             if isPdf {
@@ -457,7 +484,7 @@ struct ReaderView: View {
                     }
 
                     #if os(macOS)
-                    if !showMacSidebar && !vm.showSettings && !showTts && !vm.hasTextSelection && vm.footnotePopup == nil {
+                    if !hasAnyMacPopover && !vm.hasTextSelection && vm.footnotePopup == nil {
                         MacEdgePageButtons(
                             fgColor: fgColor,
                             bgColor: barBgColor,
@@ -499,54 +526,9 @@ struct ReaderView: View {
                     #endif
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(.easeInOut(duration: 0.18), value: hideHeaderForMacChrome)
                     .animation(.easeInOut(duration: 0.18), value: hideFooterForMacChrome)
 
-                    #if os(macOS)
-                    // Translucent top bar backdrop ONLY over the reading canvas (sidebar sits above with seamless Finder material)
-                    if !isMacFullscreen && macTopInset > 0 {
-                        VStack(spacing: 0) {
-                            Rectangle()
-                                .fill(.regularMaterial)
-                                .frame(height: macTopInset)
-                            Divider()
-                            Spacer()
-                        }
-                        .frame(width: macFullWidth, height: macFullHeight)
-                        .opacity(isMacTopBarVisible ? 1 : 0)
-                        .animation(.easeInOut(duration: 0.18), value: isMacTopBarVisible)
-                        .allowsHitTesting(false)
-                        .zIndex(12)
-                    }
-
-                    // Full-height Finder-style Reader sidebar sliding smoothly on GPU (zero WKWebView reflow)
-                    MacReaderSidebar(
-                        vm: vm,
-                        currentTocIndex: currentTocIdx,
-                        isPdf: isPdf,
-                        isDarkPalette: palette.isDark,
-                        topInset: isMacFullscreen ? 0 : macTopInset,
-                        selectedTab: $macSidebarTab,
-                        onEditNote: { note in
-                            vm.onHighlightTap(note.noteId)
-                        },
-                        onCopyExported: { text in
-                            copyToPlatformClipboard(text)
-                        }
-                    )
-                    .frame(width: 280, height: macFullHeight)
-                    .shadow(
-                        color: Color.black.opacity(showMacSidebar ? (palette.isDark ? 0.34 : 0.14) : 0),
-                        radius: 14,
-                        x: 4,
-                        y: 0
-                    )
-                    .offset(x: showMacSidebar ? 0 : -284)
-                    .opacity(showMacSidebar ? 1 : 0)
-                    .allowsHitTesting(showMacSidebar)
-                    .animation(.timingCurve(0.25, 0.85, 0.25, 1.0, duration: 0.24), value: showMacSidebar)
-                    .zIndex(20)
-                    #else
+                    #if os(iOS)
                     // HUD Overlay (iOS / iPadOS)
                     if vm.showHud {
                         ReaderHudOverlayView(
@@ -650,7 +632,7 @@ struct ReaderView: View {
                 defaultSize: CGSize(width: 1040, height: 760),
                 minSize: CGSize(width: 680, height: 520),
                 cascadeMultipleWindows: true,
-                trafficLightsVisible: isMacTopBarVisible,
+                trafficLightsVisible: isMacControlsVisible,
                 windowHolder: macWindowHolder,
                 onTopHoverChanged: { hovering in
                     if hoverTopBar != hovering {
@@ -661,6 +643,9 @@ struct ReaderView: View {
                     if isMacFullscreen != fs {
                         isMacFullscreen = fs
                     }
+                },
+                onWindowWillClose: {
+                    teardownMacMonitors()
                 }
             )
         )
@@ -668,13 +653,24 @@ struct ReaderView: View {
             MacReaderToolbarModifier(
                 book: vm.book ?? initialBook,
                 currentSectionTitle: currentSectionTitle,
+                currentTocIndex: currentTocIdx,
                 vm: vm,
                 isPdf: isPdf,
                 isTtsActive: tts.state.active && tts.state.bookId == (vm.book?.bookId ?? initialBook.bookId),
-                isVisible: isMacTopBarVisible,
-                showSidebar: $showMacSidebar,
-                sidebarTab: $macSidebarTab,
+                isDarkPalette: palette.isDark,
+                fgColor: fgColor,
+                showHeaderTitle: vm.settings.showHeader && (isPdf || webController.hasPaintedActiveSlot),
+                controlsVisible: isMacControlsVisible,
+                showTocPopover: $showMacToc,
+                showAnnotationsPopover: $showMacAnnotations,
+                showSearchPopover: $showMacSearch,
                 showTts: $showTts,
+                onEditNote: { note in
+                    vm.onHighlightTap(note.noteId)
+                },
+                onCopyExported: { text in
+                    copyToPlatformClipboard(text)
+                },
                 onStartTtsFromCurrentPage: { ttsSettings in
                     startTtsFromCurrentPage(activeBook: vm.book ?? initialBook, ttsSettings: ttsSettings)
                 }
@@ -702,23 +698,26 @@ struct ReaderView: View {
             hoverLeftEdge = false
             hoverRightEdge = false
             hoverTopBar = false
-            showMacSidebar = false
+            showMacToc = false
+            showMacAnnotations = false
+            showMacSearch = false
             macInitialTopBarVisible = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            macInitialTopBarWorkItem?.cancel()
+            let hideWork = DispatchWorkItem {
                 macInitialTopBarVisible = false
             }
+            macInitialTopBarWorkItem = hideWork
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: hideWork)
             installKeyMonitorIfNeeded()
             #endif
         }
         .onDisappear {
+            #if os(macOS)
+            teardownMacMonitors()
+            vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
+            #else
             vm.flushProgress(onSaved: {}, onSynced: onLibraryRefreshNeeded)
-            #if os(iOS)
             UIApplication.shared.isIdleTimerDisabled = false
-            #elseif os(macOS)
-            if let monitor = keyMonitor {
-                NSEvent.removeMonitor(monitor)
-                keyMonitor = nil
-            }
             #endif
         }
         #if os(iOS)
@@ -1023,6 +1022,14 @@ struct ReaderView: View {
             showTts = false
             return
         }
+        #if os(macOS)
+        if showMacToc || showMacAnnotations || showMacSearch {
+            showMacToc = false
+            showMacAnnotations = false
+            showMacSearch = false
+            return
+        }
+        #endif
         if vm.showHud {
             vm.showHud = false
             #if os(macOS)
@@ -1089,13 +1096,23 @@ struct ReaderView: View {
     }
 
     #if os(macOS)
+    private func teardownMacMonitors() {
+        macInitialTopBarWorkItem?.cancel()
+        macInitialTopBarWorkItem = nil
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
+    }
+
     private func installKeyMonitorIfNeeded() {
         guard keyMonitor == nil else { return }
         let model = vm
         let controller = webController
         let initialIsPdf = initialBook.format.caseInsensitiveCompare("PDF") == .orderedSame
-        let sidebarBinding = $showMacSidebar
-        let sidebarTabBinding = $macSidebarTab
+        let tocBinding = $showMacToc
+        let annotationsBinding = $showMacAnnotations
+        let searchBinding = $showMacSearch
         let showTtsBinding = $showTts
         let initialTopBarBinding = $macInitialTopBarVisible
         let windowHolder = macWindowHolder
@@ -1116,8 +1133,11 @@ struct ReaderView: View {
             // macOS standard reader shortcuts with Command modifier
             if mods == .command {
                 if chars == "f" {
-                    sidebarTabBinding.wrappedValue = .search
-                    sidebarBinding.wrappedValue = true
+                    tocBinding.wrappedValue = false
+                    annotationsBinding.wrappedValue = false
+                    showTtsBinding.wrappedValue = false
+                    model.showSettings = false
+                    searchBinding.wrappedValue = true
                     return nil
                 }
                 if chars == "d" {
@@ -1125,15 +1145,20 @@ struct ReaderView: View {
                     return nil
                 }
                 if chars == "\\" {
-                    sidebarBinding.wrappedValue.toggle()
+                    let next = !tocBinding.wrappedValue
+                    annotationsBinding.wrappedValue = false
+                    searchBinding.wrappedValue = false
+                    showTtsBinding.wrappedValue = false
+                    model.showSettings = false
+                    tocBinding.wrappedValue = next
                     return nil
                 }
                 return event
             }
 
             if event.window?.firstResponder is NSTextView {
-                if event.keyCode == 53 && sidebarBinding.wrappedValue {
-                    sidebarBinding.wrappedValue = false
+                if event.keyCode == 53 && searchBinding.wrappedValue {
+                    searchBinding.wrappedValue = false
                     return nil
                 }
                 return event
@@ -1201,8 +1226,10 @@ struct ReaderView: View {
                     showTtsBinding.wrappedValue = false
                     return nil
                 }
-                if sidebarBinding.wrappedValue {
-                    sidebarBinding.wrappedValue = false
+                if tocBinding.wrappedValue || annotationsBinding.wrappedValue || searchBinding.wrappedValue {
+                    tocBinding.wrappedValue = false
+                    annotationsBinding.wrappedValue = false
+                    searchBinding.wrappedValue = false
                     return nil
                 }
                 if model.showHud {

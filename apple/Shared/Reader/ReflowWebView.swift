@@ -256,6 +256,14 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
 
     private let lock = NSLock()
     private var activeTasks = Set<ObjectIdentifier>()
+    private var isCancelled = false
+
+    func cancelAll() {
+        lock.lock()
+        isCancelled = true
+        activeTasks.removeAll()
+        lock.unlock()
+    }
 
     var bookId: String = ""
     var bookTitle: String = ""
@@ -266,6 +274,10 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         let taskId = ObjectIdentifier(urlSchemeTask)
         lock.lock()
+        if isCancelled {
+            lock.unlock()
+            return
+        }
         activeTasks.insert(taskId)
         lock.unlock()
 
@@ -324,12 +336,13 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
     private func isActive(_ taskId: ObjectIdentifier) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return activeTasks.contains(taskId)
+        return !isCancelled && activeTasks.contains(taskId)
     }
 
     private func consumeActive(_ taskId: ObjectIdentifier) -> Bool {
         lock.lock()
         defer { lock.unlock() }
+        guard !isCancelled else { return false }
         return activeTasks.remove(taskId) != nil
     }
 
@@ -2208,6 +2221,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     func destroyAll() {
         guard !destroyed else { return }
         destroyed = true
+        schemeHandler.cancelAll()
         pendingMeasureWorkItem?.cancel()
         pendingMeasureWorkItem = nil
         queuedMeasureJob = nil
@@ -2216,6 +2230,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         if let mwv = measurerWebView {
             mwv.stopLoading()
             mwv.navigationDelegate = nil
+            mwv.uiDelegate = nil
             mwv.configuration.userContentController.removeScriptMessageHandler(forName: "readerMeasurer")
             mwv.removeFromSuperview()
             measurerWebView = nil
@@ -2223,6 +2238,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         for slot in allSlots() {
             slot.webView.stopLoading()
             slot.webView.navigationDelegate = nil
+            slot.webView.uiDelegate = nil
             slot.webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerBridge")
             #if os(macOS)
             slot.webView.pagerCoordinator = nil
@@ -2483,6 +2499,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: ReflowPagerNSView, coordinator: ReflowWebPagerCoordinator) {
+        nsView.coordinator = nil
         coordinator.destroyAll()
     }
 }
