@@ -94,7 +94,7 @@ struct SettingsView: View {
                     DefaultReadingLayoutView()
                 } label: {
                     let ds = defaultSettings ?? ViewSettingsState()
-                    let flowLabel = L10n.string(ds.readingFlow == "scrolled" ? "settings_flow_scrolled" : "settings_flow_paginated")
+                    let flowLabel = L10n.string("settings_flow_paginated")
                     let themeLabel = themePresetLabel(ds.themePreset)
                     HStack(spacing: 12) {
                         SettingsRowIcon(systemName: "textformat.size", color: .orange)

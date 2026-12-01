@@ -271,111 +271,11 @@ fun PdfReaderView(
     ) {
         val density = LocalDensity.current
         val viewportWidthPx = with(density) { maxWidth.roundToPx() }.coerceAtLeast(360)
-        val perPageWidthPx = if (isTwoPageSpread && !isContinuousScroll) viewportWidthPx / 2 else viewportWidthPx
+        val perPageWidthPx = if (isTwoPageSpread) viewportWidthPx / 2 else viewportWidthPx
         val cropBoost = 1f / cropInsets.visibleWidthFraction.coerceAtLeast(0.35f)
         val renderBucketPx = snapRenderWidthBucket((perPageWidthPx * scale * cropBoost).roundToInt())
 
-        if (isContinuousScroll) {
-            val listState = rememberLazyListState(initialFirstVisibleItemIndex = currentPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
-
-            LaunchedEffect(currentPage) {
-                if (currentPage in 0 until pageCount && listState.firstVisibleItemIndex != currentPage) {
-                    listState.scrollToItem(currentPage)
-                }
-            }
-
-            LaunchedEffect(listState) {
-                snapshotFlow { listState.firstVisibleItemIndex }
-                    .distinctUntilChanged()
-                    .collect { visiblePage ->
-                        if (visiblePage in 0 until pageCount) {
-                            onPageSelected(visiblePage)
-                        }
-                    }
-            }
-
-            LazyColumn(
-                state = listState,
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(bookId) {
-                        // Two-finger pinch zoom only; leave 1-finger vertical scroll untouched for LazyColumn.
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            do {
-                                val event = awaitPointerEvent()
-                                val pressedCount = event.changes.count { it.pressed }
-                                if (pressedCount >= 2 || scale > 1.05f) {
-                                    val zoomChange = if (pressedCount >= 2) event.calculateZoom() else 1f
-                                    val panChange = event.calculatePan()
-                                    if (zoomChange != 1f || scale > 1.05f) {
-                                        val nextScale = (scale * zoomChange).coerceIn(0.45f, 3.5f)
-                                        scale = nextScale
-                                        if (nextScale <= 1.02f) {
-                                            offset = Offset.Zero
-                                        } else {
-                                            val maxX = size.width * (nextScale - 1f) / 2f
-                                            val maxY = size.height * (nextScale - 1f) / 2f
-                                            offset = Offset(
-                                                (offset.x + panChange.x).coerceIn(-maxX, maxX),
-                                                (offset.y + panChange.y).coerceIn(-maxY, maxY),
-                                            )
-                                        }
-                                        if (pressedCount >= 2 || nextScale > 1.05f) {
-                                            event.changes.forEach { it.consume() }
-                                        }
-                                    }
-                                }
-                            } while (event.changes.any { it.pressed })
-                        }
-                    }
-                    .pointerInput(bookId) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                scale = if (scale < 0.95f || scale > 1.2f) 1f else 2f
-                                offset = Offset.Zero
-                            },
-                            onTap = { pos ->
-                                onTap(
-                                    pos.x / size.width.coerceAtLeast(1).toFloat(),
-                                    pos.y / size.height.coerceAtLeast(1).toFloat(),
-                                )
-                            },
-                        )
-                    }
-                    .let { base ->
-                        if (scale > 1.01f) {
-                            base.graphicsLayer(
-                                scaleX = scale,
-                                scaleY = scale,
-                                translationX = offset.x,
-                                translationY = offset.y,
-                            )
-                        } else {
-                            base
-                        }
-                    },
-            ) {
-                val pageWidthFraction = if (scale < 1f) scale.coerceIn(0.45f, 1f) else 1f
-                items(pageCount.coerceAtLeast(0), key = { it }) { pageIdx ->
-                    PdfSinglePageCanvas(
-                        bookId = bookId,
-                        pageIndex = pageIdx,
-                        renderWidthPx = renderBucketPx,
-                        bitmapCache = bitmapCache,
-                        fitWidth = fitWidth,
-                        colorFilter = colorFilter,
-                        highlightQuery = highlightQuery,
-                        cropInsets = cropInsets,
-                        modifier = Modifier
-                            .fillMaxWidth(pageWidthFraction)
-                            .padding(horizontal = 4.dp),
-                    )
-                }
-            }
-        } else {
+        if (true) {
             val spreads = remember(pageCount, isTwoPageSpread, keepCoverSolo) {
                 buildPdfSpreads(pageCount, isTwoPageSpread, keepCoverSolo)
             }

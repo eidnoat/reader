@@ -184,9 +184,7 @@ fun SettingsScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 val ds = defaultSettings ?: ViewSettingsState()
-                val flowLabel = stringResource(
-                    if (ds.readingFlow == "scrolled") R.string.settings_flow_scrolled else R.string.settings_flow_paginated,
-                )
+                val flowLabel = stringResource(R.string.settings_flow_paginated)
                 val themeLabel = themePresetLabel(ds.themePreset)
                 Text(
                     text = stringResource(

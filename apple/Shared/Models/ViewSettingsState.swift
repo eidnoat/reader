@@ -117,7 +117,8 @@ struct ViewSettingsState: Codable, Equatable {
         marginBottomDp = try c.decodeIfPresent(Int.self, forKey: .marginBottomDp) ?? d.marginBottomDp
         marginLeftDp = try c.decodeIfPresent(Int.self, forKey: .marginLeftDp) ?? d.marginLeftDp
         marginRightDp = try c.decodeIfPresent(Int.self, forKey: .marginRightDp) ?? d.marginRightDp
-        readingFlow = try c.decodeIfPresent(String.self, forKey: .readingFlow) ?? d.readingFlow
+        _ = try c.decodeIfPresent(String.self, forKey: .readingFlow)
+        readingFlow = "paginated"
         pageTurnAnimation = (try c.decodeIfPresent(String.self, forKey: .pageTurnAnimation) == "none") ? "none" : "push"
         columnMode = try c.decodeIfPresent(String.self, forKey: .columnMode) ?? d.columnMode
         columnGapDp = try c.decodeIfPresent(Int.self, forKey: .columnGapDp) ?? d.columnGapDp

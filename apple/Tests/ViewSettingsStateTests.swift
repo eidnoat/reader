@@ -65,9 +65,6 @@ final class ViewSettingsStateTests: XCTestCase {
 
         s.columnMode = "double"
         XCTAssertEqual(resolveEffectiveColumnCount(s, isTabletOrDesktop: true, isWideViewport: false), 2)
-
-        s.readingFlow = "scrolled"
-        XCTAssertEqual(resolveEffectiveColumnCount(s, isTabletOrDesktop: true, isWideViewport: true), 1)
     }
 
     @MainActor

@@ -454,20 +454,8 @@ struct ViewSettingsEditor: View {
 
     @ViewBuilder
     private var layoutSections: some View {
-        Section(L10n.string("settings_reading_flow")) {
-            Picker(
-                L10n.string("settings_reading_flow"),
-                selection: Binding(
-                    get: { settings.readingFlow },
-                    set: { flow in onUpdateSettings { $0.readingFlow = flow } }
-                )
-            ) {
-                Text(L10n.string("settings_flow_paginated")).tag("paginated")
-                Text(L10n.string("settings_flow_scrolled")).tag("scrolled")
-            }
-            .pickerStyle(.segmented)
-
-            if !isGlobalDefaultMode && isPdf {
+        if !isGlobalDefaultMode && isPdf {
+            Section(L10n.string("settings_reading_flow")) {
                 Toggle(L10n.string("settings_pdf_fit_width"), isOn: Binding(get: { pdfFitWidth }, set: { _ in onTogglePdfFitWidth() }))
                 Toggle(L10n.string("settings_pdf_cover_solo"), isOn: Binding(get: { pdfKeepCoverSpread }, set: { _ in onTogglePdfKeepCover() }))
             }

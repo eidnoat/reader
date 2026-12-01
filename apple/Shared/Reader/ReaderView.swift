@@ -27,8 +27,6 @@ struct ReaderView: View {
     @State private var overlappingSelectionNotes: [BookNoteDto] = []
     @State private var didNotifyContentReady = false
     @State private var showDelayedSpinner = false
-    @State private var pdfSelectedText: String? = nil
-    @State private var pdfClearSelectionTrigger: Int = 0
     #if os(macOS)
     @StateObject private var macWindowHolder = MacWindowHolder()
     @State private var hoverLeftEdge = false
@@ -123,7 +121,7 @@ struct ReaderView: View {
             #else
             let dockSettings = ReaderEngineHolder.isTabletLike && wide
             #endif
-            let pdfTwoPage = isPdf && ReaderEngineHolder.isTabletLike && wide && vm.settings.readingFlow != "scrolled"
+            let pdfTwoPage = isPdf && ReaderEngineHolder.isTabletLike && wide
 
             ZStack(alignment: .topLeading) {
                 bgColor.ignoresSafeArea()
@@ -191,7 +189,6 @@ struct ReaderView: View {
                                     darkFgHex: palette.fgHex,
                                     highlightQuery: vm.pendingSearchQuery,
                                     cropInsets: vm.activePdfCrop,
-                                    clearSelectionTrigger: pdfClearSelectionTrigger,
                                     macZoomScale: {
                                         #if os(macOS)
                                         return $macPdfZoomScale
@@ -215,9 +212,6 @@ struct ReaderView: View {
                                     },
                                     onTap: { nx, ny in
                                         handleReaderTap(normX: nx, normY: ny, pdfTwoPage: pdfTwoPage)
-                                    },
-                                    onSelectionChanged: { text in
-                                        pdfSelectedText = text
                                     }
                                 )
                             } else {
@@ -591,8 +585,7 @@ struct ReaderView: View {
                             macPdfZoomScale = min(4.0, (macPdfZoomScale + 0.25))
                         },
                         onPdfZoomOut: {
-                            let minScale: CGFloat = vm.settings.readingFlow == "scrolled" ? 0.45 : 1.0
-                            macPdfZoomScale = max(minScale, (macPdfZoomScale - 0.25))
+                            macPdfZoomScale = max(1.0, (macPdfZoomScale - 0.25))
                         },
                         onCloseWindow: {
                             requestMacCloseReaderWindow()
@@ -1225,10 +1218,6 @@ struct ReaderView: View {
                 showMacSearch = true
                 return nil
             }
-            if chars == "c", isPdf, let selectedText = pdfSelectedText, !selectedText.isEmpty {
-                copyToPlatformClipboard(selectedText)
-                return nil
-            }
             if chars == "d" {
                 vm.toggleBookmark()
                 return nil
@@ -1301,11 +1290,6 @@ struct ReaderView: View {
             }
             return nil
         case 53: // Escape
-            if isPdf && pdfSelectedText != nil {
-                pdfClearSelectionTrigger &+= 1
-                pdfSelectedText = nil
-                return nil
-            }
             if vm.hasTextSelection {
                 webController.clearSelection()
                 return nil

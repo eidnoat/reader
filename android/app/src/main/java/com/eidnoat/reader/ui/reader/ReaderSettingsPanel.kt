@@ -686,25 +686,12 @@ private fun LayoutTab(
     onTogglePdfKeepCover: () -> Unit,
 ) {
     val s = settings
-    Text(
-        stringResource(R.string.settings_reading_flow),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
-            selected = s.readingFlow == "paginated",
-            onClick = { onUpdateSettings { it.copy(readingFlow = "paginated") } },
-            label = { Text(stringResource(R.string.settings_flow_paginated)) },
-        )
-        FilterChip(
-            selected = s.readingFlow == "scrolled",
-            onClick = { onUpdateSettings { it.copy(readingFlow = "scrolled") } },
-            label = { Text(stringResource(R.string.settings_flow_scrolled)) },
-        )
-    }
-
     if (!isGlobalDefaultMode && isPdf) {
+        Text(
+            stringResource(R.string.settings_reading_flow),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
         SwitchRow(stringResource(R.string.settings_pdf_fit_width), pdfFitWidth) { onTogglePdfFitWidth() }
         SwitchRow(stringResource(R.string.settings_pdf_cover_solo), pdfKeepCoverSpread) { onTogglePdfKeepCover() }
     } else {

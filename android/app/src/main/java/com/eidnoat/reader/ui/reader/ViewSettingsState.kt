@@ -195,7 +195,7 @@ data class ViewSettingsState(
                 marginBottomDp = map.int("marginBottomDp", 12),
                 marginLeftDp = map.int("marginLeftDp", 18),
                 marginRightDp = map.int("marginRightDp", 18),
-                readingFlow = map.str("readingFlow", "paginated"),
+                readingFlow = "paginated",
                 pageTurnAnimation = map.str("pageTurnAnimation", "push"),
                 columnMode = map.str("columnMode", "single"),
                 columnGapDp = map.int("columnGapDp", 24),

@@ -187,7 +187,7 @@ struct MacReaderTopBarOverlay: View {
                     }
 
                     if isPdf {
-                        let minPdfZoom: CGFloat = vm.settings.readingFlow == "scrolled" ? 0.45 : 1.0
+                        let minPdfZoom: CGFloat = 1.0
                         MacReaderTopBarButton(
                             systemName: "minus.magnifyingglass",
                             tint: fgColor,
