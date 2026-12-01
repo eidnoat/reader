@@ -48,6 +48,10 @@ struct PdfReaderView: View {
     @State private var macIsDragging: Bool = false
     @State private var macTransitionGen: Int = 0
     @State private var macMouseDragStartTime: TimeInterval = 0
+    @State private var macPanOffset: CGSize = .zero
+    @State private var macPanDragStart: CGSize? = nil
+    @State private var macPinchBaseZoom: CGFloat = 1.0
+    @State private var macIsPinching: Bool = false
 
     private var darkPaletteKey: String {
         isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
@@ -104,6 +108,9 @@ struct PdfReaderView: View {
                         }
                     }
                     .contentShape(Rectangle())
+                    .overlay(
+                        pdfViewportEdgeFadeOverlay(backdropColor: backdropColor, showHorizontal: false)
+                    )
                     .gesture(
                         SpatialTapGesture().onEnded { value in
                             let nx = Float(value.location.x / max(1, geo.size.width))
@@ -194,6 +201,7 @@ struct PdfReaderView: View {
                     }
                     #else
                     let containerW = max(1, geo.size.width)
+                    let containerH = max(1, geo.size.height)
                     let curIdx = min(max(0, displayedSpreadIdx), max(0, spreads.count - 1))
                     let activeSpread = spreads[curIdx]
                     let adjacentIdx: Int? = {
@@ -228,16 +236,34 @@ struct PdfReaderView: View {
 
                         pdfSpreadContent(spread: activeSpread, renderBucket: renderBucket)
                             .id(curIdx)
-                            .scaleEffect(zoomScale)
                             .padding(.horizontal, 6)
-                            .offset(x: macDragOffset)
+                            .scaleEffect(zoomScale)
+                            .offset(
+                                x: macDragOffset + (zoomScale > 1.05 ? macPanOffset.width : 0),
+                                y: zoomScale > 1.05 ? macPanOffset.height : 0
+                            )
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
+                    .overlay(
+                        pdfViewportEdgeFadeOverlay(backdropColor: backdropColor, showHorizontal: zoomScale > 1.05)
+                    )
                     .contentShape(Rectangle())
                     .background(
                         MacPdfScrollWheelMonitorView(
-                            isEnabled: zoomScale <= 1.05,
+                            isZoomed: zoomScale > 1.05,
+                            onZoomedPanDelta: { dx, dy in
+                                let next = CGSize(
+                                    width: macPanOffset.width + dx,
+                                    height: macPanOffset.height + dy
+                                )
+                                macPanOffset = clampedPanOffset(
+                                    next,
+                                    width: containerW,
+                                    height: containerH,
+                                    scale: zoomScale
+                                )
+                            },
                             onHorizontalDragChanged: { accumX, _ in
                                 handleMacHorizontalDragChanged(rawDx: accumX, width: containerW, spreadsCount: spreads.count, curIdx: curIdx)
                             },
@@ -266,6 +292,8 @@ struct PdfReaderView: View {
                         outgoingSpreadIdx = nil
                         macDragOffset = 0
                         macIsDragging = false
+                        macPanOffset = .zero
+                        macPanDragStart = nil
                     }
                     .onChange(of: spreadIdx) { target in
                         let clampedTarget = min(max(0, target), max(0, spreads.count - 1))
@@ -273,6 +301,8 @@ struct PdfReaderView: View {
                         let dir = clampedTarget > displayedSpreadIdx ? 1 : -1
                         let prevIdx = displayedSpreadIdx
                         macIsDragging = false
+                        macPanOffset = .zero
+                        macPanDragStart = nil
                         outgoingSpreadIdx = prevIdx
                         outgoingDirection = dir
                         displayedSpreadIdx = clampedTarget
@@ -291,13 +321,38 @@ struct PdfReaderView: View {
                     .gesture(
                         MagnificationGesture()
                             .onChanged { val in
-                                zoomScale = min(4.0, max(1.0, val))
+                                if !macIsPinching {
+                                    macIsPinching = true
+                                    macPinchBaseZoom = zoomScale
+                                }
+                                let nextScale = min(4.0, max(1.0, macPinchBaseZoom * val))
+                                zoomScale = nextScale
+                                macPanOffset = clampedPanOffset(
+                                    macPanOffset,
+                                    width: containerW,
+                                    height: containerH,
+                                    scale: nextScale
+                                )
+                            }
+                            .onEnded { _ in
+                                macIsPinching = false
+                                if zoomScale <= 1.05 {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        zoomScale = 1.0
+                                        macPanOffset = .zero
+                                    }
+                                }
                             }
                     )
                     .simultaneousGesture(
                         SpatialTapGesture(count: 2).onEnded { _ in
                             withAnimation(.easeInOut(duration: 0.18)) {
-                                zoomScale = zoomScale > 1.2 ? 1.0 : 2.0
+                                if zoomScale > 1.2 {
+                                    zoomScale = 1.0
+                                    macPanOffset = .zero
+                                } else {
+                                    zoomScale = 2.0
+                                }
                             }
                         }
                     )
@@ -309,9 +364,26 @@ struct PdfReaderView: View {
                         }
                     )
                     .simultaneousGesture(
-                        DragGesture(minimumDistance: 24)
+                        DragGesture(minimumDistance: 8)
                             .onChanged { val in
-                                guard zoomScale <= 1.05,
+                                if zoomScale > 1.05 {
+                                    let base = macPanDragStart ?? macPanOffset
+                                    if macPanDragStart == nil {
+                                        macPanDragStart = base
+                                    }
+                                    let next = CGSize(
+                                        width: base.width + val.translation.width,
+                                        height: base.height + val.translation.height
+                                    )
+                                    macPanOffset = clampedPanOffset(
+                                        next,
+                                        width: containerW,
+                                        height: containerH,
+                                        scale: zoomScale
+                                    )
+                                    return
+                                }
+                                guard abs(val.translation.width) >= 16,
                                       abs(val.translation.width) > abs(val.translation.height) * 1.1
                                 else { return }
                                 if macMouseDragStartTime == 0 {
@@ -325,6 +397,10 @@ struct PdfReaderView: View {
                                 )
                             }
                             .onEnded { val in
+                                if zoomScale > 1.05 {
+                                    macPanDragStart = nil
+                                    return
+                                }
                                 let durationMs = macMouseDragStartTime > 0
                                     ? max(1.0, (val.time.timeIntervalSinceReferenceDate - macMouseDragStartTime) * 1000.0)
                                     : 200.0
@@ -344,6 +420,8 @@ struct PdfReaderView: View {
                     )
                     .task(id: "\(curIdx)|\(darkPaletteKey)") {
                         zoomScale = 1.0
+                        macPanOffset = .zero
+                        macPanDragStart = nil
                         let next = (activeSpread.rightPage ?? activeSpread.leftPage) + 1
                         let prev = activeSpread.leftPage - 1
                         let dark = isDarkTheme
@@ -396,7 +474,60 @@ struct PdfReaderView: View {
         }
     }
 
+    @ViewBuilder
+    private func pdfViewportEdgeFadeOverlay(backdropColor: Color, showHorizontal: Bool) -> some View {
+        ZStack {
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [backdropColor, backdropColor.opacity(0)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 18)
+                Spacer(minLength: 0)
+                LinearGradient(
+                    colors: [backdropColor.opacity(0), backdropColor],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 18)
+            }
+            if showHorizontal {
+                HStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [backdropColor, backdropColor.opacity(0)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 14)
+                    Spacer(minLength: 0)
+                    LinearGradient(
+                        colors: [backdropColor.opacity(0), backdropColor],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 14)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
     #if os(macOS)
+    private func clampedPanOffset(
+        _ raw: CGSize,
+        width: CGFloat,
+        height: CGFloat,
+        scale: CGFloat
+    ) -> CGSize {
+        let maxX = max(0, width * (scale - 1.0) / 2.0)
+        let maxY = max(0, height * (scale - 1.0) / 2.0)
+        return CGSize(
+            width: min(maxX, max(-maxX, raw.width)),
+            height: min(maxY, max(-maxY, raw.height))
+        )
+    }
+
     private func handleMacHorizontalDragChanged(
         rawDx: CGFloat,
         width: CGFloat,
@@ -649,7 +780,8 @@ private func loadOrRenderPdfPage(
 
 #if os(macOS)
 private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
-    var isEnabled: Bool
+    var isZoomed: Bool
+    var onZoomedPanDelta: (_ dx: CGFloat, _ dy: CGFloat) -> Void
     var onHorizontalDragChanged: (_ accumX: CGFloat, _ velocityX: CGFloat) -> Void
     var onHorizontalDragEnded: (_ accumX: CGFloat, _ velocityX: CGFloat, _ durationMs: Double, _ cancelled: Bool) -> Void
     var onVerticalPageTurn: (_ dir: Int) -> Void
@@ -665,7 +797,8 @@ private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
     }
 
     private func updateCallbacks(on view: MacPdfScrollWheelNSView) {
-        view.isGestureEnabled = isEnabled
+        view.isZoomed = isZoomed
+        view.onZoomedPanDelta = onZoomedPanDelta
         view.onHorizontalDragChanged = onHorizontalDragChanged
         view.onHorizontalDragEnded = onHorizontalDragEnded
         view.onVerticalPageTurn = onVerticalPageTurn
@@ -679,7 +812,8 @@ private final class MacPdfScrollWheelNSView: NSView {
         case vertical
     }
 
-    var isGestureEnabled: Bool = true
+    var isZoomed: Bool = false
+    var onZoomedPanDelta: ((_ dx: CGFloat, _ dy: CGFloat) -> Void)?
     var onHorizontalDragChanged: ((_ accumX: CGFloat, _ velocityX: CGFloat) -> Void)?
     var onHorizontalDragEnded: ((_ accumX: CGFloat, _ velocityX: CGFloat, _ durationMs: Double, _ cancelled: Bool) -> Void)?
     var onVerticalPageTurn: ((_ dir: Int) -> Void)?
@@ -723,8 +857,7 @@ private final class MacPdfScrollWheelNSView: NSView {
     }
 
     private func handleScrollWheel(_ event: NSEvent) -> NSEvent? {
-        guard isGestureEnabled,
-              let window = self.window,
+        guard let window = self.window,
               event.window === window,
               window.attachedSheet == nil,
               !self.isHiddenOrHasHiddenAncestor
@@ -735,6 +868,16 @@ private final class MacPdfScrollWheelNSView: NSView {
         let localPt = convert(event.locationInWindow, from: nil)
         guard bounds.contains(localPt) else {
             return event
+        }
+
+        if isZoomed {
+            let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 10.0
+            let dx = event.scrollingDeltaX * scale
+            let dy = event.scrollingDeltaY * scale
+            if dx != 0 || dy != 0 {
+                onZoomedPanDelta?(dx, dy)
+            }
+            return nil
         }
 
         guard event.hasPreciseScrollingDeltas && (!event.phase.isEmpty || !event.momentumPhase.isEmpty) else {
