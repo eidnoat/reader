@@ -183,11 +183,6 @@ struct DeleteBookSheet: View {
 struct BookDetailView: View {
     @Environment(\.colorScheme) private var colorScheme
     let book: BookSummaryDto
-    let toc: [TocItemDto]
-    let snippet: String?
-    let pdfData: (width: Int, height: Int, rgba: Data)?
-    let isLoading: Bool
-    let errorMessage: String?
     var onOpen: () -> Void
     var onEdit: (() -> Void)? = nil
     var onExport: (() -> Void)? = nil
@@ -255,38 +250,14 @@ struct BookDetailView: View {
                     }
                 }
 
-                if let desc = book.description?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L10n.string("book_description_title"))
-                            .font(.subheadline.weight(.semibold))
-                        Text(desc)
-                            .font(.caption)
-                            .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                if isLoading {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, minHeight: 100)
-                } else if let errorMessage {
-                    Text(L10n.format("book_preview_unavailable_fmt", errorMessage))
+                let desc = book.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.string("book_description_title"))
+                        .font(.subheadline.weight(.semibold))
+                    Text(desc.isEmpty ? L10n.string("book_description_empty") : desc)
                         .font(.caption)
-                        .foregroundColor(.red)
-                } else {
-                    if let pdfData, let cg = makeCGImageFromRgba(width: pdfData.width, height: pdfData.height, rgba: pdfData.rgba) {
-                        Image(decorative: cg, scale: 1.0)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxHeight: 240)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    if let snippet, !snippet.isEmpty {
-                        Text(snippet)
-                            .font(.caption)
-                            .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
-                            .lineLimit(6)
-                    }
+                        .foregroundColor(desc.isEmpty ? AppTheme.onSurfaceVariant(colorScheme).opacity(0.7) : AppTheme.onSurfaceVariant(colorScheme))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(16)

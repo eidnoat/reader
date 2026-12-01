@@ -60,6 +60,7 @@
 "edit_book_description_label" = "Description (optional)";
 "edit_book_group_label" = "Bookshelf Group (optional)";
 "book_description_title" = "Description";
+"book_description_empty" = "No description";
 "library_action_export" = "Export Original File";
 "action_export" = "Export";
 "library_export_success_fmt" = "Exported \"%1$@\"";

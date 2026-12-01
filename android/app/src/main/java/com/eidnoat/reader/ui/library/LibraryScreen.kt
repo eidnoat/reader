@@ -322,11 +322,6 @@ fun LibraryScreen(
             if (splitPreviewBook != null) {
                 BookDetailSidePane(
                     book = splitPreviewBook,
-                    toc = state.previewToc,
-                    snippet = state.previewSnippet,
-                    pdfBitmap = state.previewPdfBitmap,
-                    isLoading = state.previewLoading,
-                    error = state.previewError,
                     onOpen = { onOpenBook(splitPreviewBook, null) },
                     onEdit = { viewModel.startEditBook(splitPreviewBook) },
                     onExport = { viewModel.requestExportBook(context, splitPreviewBook) },
@@ -372,11 +367,6 @@ fun LibraryScreen(
         state.previewBook?.let { book ->
             BookPreviewSheet(
                 book = book,
-                toc = state.previewToc,
-                snippet = state.previewSnippet,
-                pdfBitmap = state.previewPdfBitmap,
-                isLoading = state.previewLoading,
-                error = state.previewError,
                 onOpen = { onOpenBook(book, null) },
                 onEdit = { viewModel.startEditBook(book) },
                 onExport = { viewModel.requestExportBook(context, book) },

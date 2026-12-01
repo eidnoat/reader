@@ -33,11 +33,6 @@ final class LibraryViewModel: ObservableObject {
     @Published var editingBook: BookSummaryDto? = nil
     @Published var deletingBook: BookSummaryDto? = nil
     @Published var previewBook: BookSummaryDto? = nil
-    @Published var previewToc: [TocItemDto] = []
-    @Published var previewSnippet: String? = nil
-    @Published var previewPdfData: (width: Int, height: Int, rgba: Data)? = nil
-    @Published var previewLoading: Bool = false
-    @Published var previewError: String? = nil
     @Published var pendingExportFile: ExportedBookFile? = nil
 
     private let legacyGroupDefaultsKey = "reader.library.selected_group"
@@ -494,54 +489,6 @@ final class LibraryViewModel: ObservableObject {
 
     func openPreview(_ book: BookSummaryDto) {
         previewBook = book
-        previewToc = []
-        previewSnippet = nil
-        previewPdfData = nil
-        previewLoading = true
-        previewError = nil
-
-        Task {
-            if !book.hasLocalFile {
-                self.previewSnippet = L10n.string("library_cloud_download_hint")
-                self.previewLoading = false
-                return
-            }
-            do {
-                let engine = try ReaderEngineHolder.shared.engine()
-                let toc = (try? await engine.getBookToc(bookId: book.bookId)) ?? []
-                var snippet: String? = nil
-                var pdf: (Int, Int, Data)? = nil
-
-                switch book.format.uppercased() {
-                case "TXT":
-                    let xhtml = try await engine.getTxtChapterXhtml(bookId: book.bookId, chapterIndex: 0)
-                    snippet = stripHtmlForPreview(xhtml)
-                case "EPUB":
-                    let spine = try await engine.getEpubSpine(bookId: book.bookId)
-                    if let first = spine.first {
-                        let res = try await engine.readEpubResource(bookId: book.bookId, href: first)
-                        if let raw = String(data: res.bytes, encoding: .utf8) {
-                            snippet = stripHtmlForPreview(raw)
-                        }
-                    }
-                case "PDF":
-                    let page = try await engine.renderPdfPage(bookId: book.bookId, pageIndex: 0, targetWidthPx: 720)
-                    pdf = (Int(page.width), Int(page.height), page.rgbaBytes)
-                default:
-                    break
-                }
-
-                guard self.previewBook?.bookId == book.bookId else { return }
-                self.previewToc = toc
-                self.previewSnippet = snippet
-                self.previewPdfData = pdf
-                self.previewLoading = false
-            } catch {
-                guard self.previewBook?.bookId == book.bookId else { return }
-                self.previewLoading = false
-                self.previewError = error.localizedDescription
-            }
-        }
     }
 }
 

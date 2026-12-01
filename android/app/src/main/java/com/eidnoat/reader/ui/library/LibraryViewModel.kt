@@ -43,11 +43,6 @@ data class LibraryUiState(
     val editingBook: BookSummaryDto? = null,
     val deletingBook: BookSummaryDto? = null,
     val previewBook: BookSummaryDto? = null,
-    val previewToc: List<TocItemDto> = emptyList(),
-    val previewSnippet: String? = null,
-    val previewPdfBitmap: Bitmap? = null,
-    val previewLoading: Boolean = false,
-    val previewError: String? = null,
     val pendingExport: BookExportInfoDto? = null,
 )
 
@@ -274,11 +269,6 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.update {
             it.copy(
                 previewBook = null,
-                previewToc = emptyList(),
-                previewSnippet = null,
-                previewPdfBitmap = null,
-                previewLoading = false,
-                previewError = null,
             )
         }
     }
@@ -576,84 +566,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openPreview(book: BookSummaryDto) {
-        _uiState.update {
-            it.copy(
-                previewBook = book,
-                previewToc = emptyList(),
-                previewSnippet = null,
-                previewPdfBitmap = null,
-                previewLoading = true,
-                previewError = null,
-            )
-        }
-        viewModelScope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                runCatching {
-                    val engine = ReaderCoreHolder.engine()
-                    if (!book.hasLocalFile) {
-                        return@runCatching Triple(emptyList<TocItemDto>(), str(R.string.library_cloud_download_hint), null)
-                    }
-                    val toc = runCatching { engine.getBookToc(book.bookId) }.getOrDefault(emptyList())
-                    var snippet: String? = null
-                    var bitmap: Bitmap? = null
-
-                    when (book.format.uppercase()) {
-                        "TXT" -> {
-                            val xhtml = engine.getTxtChapterXhtml(book.bookId, 0u)
-                            snippet = stripHtmlTagsForPreview(xhtml)
-                        }
-                        "EPUB" -> {
-                            val spine = engine.getEpubSpine(book.bookId)
-                            if (spine.isNotEmpty()) {
-                                val res = engine.readEpubResource(book.bookId, spine.first())
-                                snippet = stripHtmlTagsForPreview(
-                                    res.bytes.toString(Charsets.UTF_8),
-                                )
-                            }
-                        }
-                        "PDF" -> {
-                            val page = engine.renderPdfPage(book.bookId, 0u, 720u)
-                            val w = page.width.toInt()
-                            val h = page.height.toInt()
-                            if (w > 0 && h > 0 && page.rgbaBytes.size >= w * h * 4) {
-                                bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
-                                    copyPixelsFromBuffer(ByteBuffer.wrap(page.rgbaBytes, 0, w * h * 4))
-                                }
-                            }
-                        }
-                    }
-                    Triple(toc, snippet, bitmap)
-                }
-            }
-
-            outcome
-                .onSuccess { (toc, snippet, bitmap) ->
-                    _uiState.update {
-                        if (it.previewBook?.bookId == book.bookId) {
-                            it.copy(
-                                previewToc = toc,
-                                previewSnippet = snippet,
-                                previewPdfBitmap = bitmap,
-                                previewLoading = false,
-                            )
-                        } else {
-                            it
-                        }
-                    }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        if (it.previewBook?.bookId == book.bookId) {
-                            it.copy(
-                                previewLoading = false,
-                                previewError = err.message ?: str(R.string.library_preview_failed),
-                            )
-                        } else {
-                            it
-                        }
-                    }
-                }
-        }
+        _uiState.update { it.copy(previewBook = book) }
     }
 
     private fun resolveDisplayName(context: Context, uri: Uri): String? {

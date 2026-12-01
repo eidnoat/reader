@@ -62,6 +62,7 @@
     <string name="edit_book_description_label">Description (optional)</string>
     <string name="edit_book_group_label">Bookshelf Group (optional)</string>
     <string name="book_description_title">Description</string>
+    <string name="book_description_empty">No description</string>
     <string name="library_action_export">Export Original File</string>
     <string name="action_export">Export</string>
     <string name="library_export_success_fmt">Exported \"%1$s\"</string>

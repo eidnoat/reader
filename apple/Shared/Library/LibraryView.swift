@@ -278,11 +278,6 @@ struct LibraryView: View {
                     NavigationStack {
                         BookDetailView(
                             book: splitBook,
-                            toc: vm.previewToc,
-                            snippet: vm.previewSnippet,
-                            pdfData: vm.previewPdfData,
-                            isLoading: vm.previewLoading,
-                            errorMessage: vm.previewError,
                             onOpen: { vm.openOrDownloadBook(splitBook, onReady: onOpenBook) },
                             onEdit: { vm.editingBook = splitBook },
                             onExport: { vm.exportBook(splitBook) },
@@ -459,11 +454,6 @@ struct LibraryView: View {
             NavigationStack {
                 BookDetailView(
                     book: wrap.book,
-                    toc: vm.previewToc,
-                    snippet: vm.previewSnippet,
-                    pdfData: vm.previewPdfData,
-                    isLoading: vm.previewLoading,
-                    errorMessage: vm.previewError,
                     onOpen: {
                         vm.previewBook = nil
                         vm.openOrDownloadBook(wrap.book, onReady: onOpenBook)

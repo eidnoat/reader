@@ -200,11 +200,6 @@ struct MacLibraryView: View {
             NavigationStack {
                 BookDetailView(
                     book: wrap.book,
-                    toc: vm.previewToc,
-                    snippet: vm.previewSnippet,
-                    pdfData: vm.previewPdfData,
-                    isLoading: vm.previewLoading,
-                    errorMessage: vm.previewError,
                     onOpen: {
                         vm.previewBook = nil
                         vm.openOrDownloadBook(wrap.book, onReady: onOpenBook)

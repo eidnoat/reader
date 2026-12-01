@@ -60,6 +60,7 @@
 "edit_book_description_label" = "简介（可选）";
 "edit_book_group_label" = "书架分组（可选）";
 "book_description_title" = "简介";
+"book_description_empty" = "暂无简介";
 "library_action_export" = "导出原文件";
 "action_export" = "导出";
 "library_export_success_fmt" = "已导出《%1$@》";

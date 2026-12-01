@@ -236,11 +236,6 @@ fun DeleteBookDialog(
 @Composable
 fun BookPreviewSheet(
     book: BookSummaryDto,
-    toc: List<TocItemDto>,
-    snippet: String?,
-    pdfBitmap: Bitmap?,
-    isLoading: Boolean,
-    error: String?,
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onExport: () -> Unit,
@@ -253,11 +248,6 @@ fun BookPreviewSheet(
     ) {
         BookDetailContent(
             book = book,
-            toc = toc,
-            snippet = snippet,
-            pdfBitmap = pdfBitmap,
-            isLoading = isLoading,
-            error = error,
             onOpen = {
                 onDismiss()
                 onOpen()
@@ -275,11 +265,6 @@ fun BookPreviewSheet(
 @Composable
 fun BookDetailSidePane(
     book: BookSummaryDto,
-    toc: List<TocItemDto>,
-    snippet: String?,
-    pdfBitmap: Bitmap?,
-    isLoading: Boolean,
-    error: String?,
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onExport: () -> Unit,
@@ -317,11 +302,6 @@ fun BookDetailSidePane(
             }
             BookDetailContent(
                 book = book,
-                toc = toc,
-                snippet = snippet,
-                pdfBitmap = pdfBitmap,
-                isLoading = isLoading,
-                error = error,
                 onOpen = onOpen,
                 onEdit = onEdit,
                 onExport = onExport,
@@ -335,11 +315,6 @@ fun BookDetailSidePane(
 @Composable
 private fun BookDetailContent(
     book: BookSummaryDto,
-    toc: List<TocItemDto>,
-    snippet: String?,
-    pdfBitmap: Bitmap?,
-    isLoading: Boolean,
-    error: String?,
     onOpen: () -> Unit,
     onEdit: (() -> Unit)? = null,
     onExport: (() -> Unit)? = null,
@@ -430,57 +405,22 @@ private fun BookDetailContent(
             }
         }
 
-        book.description?.trim()?.takeIf { it.isNotEmpty() }?.let { desc ->
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(R.string.book_description_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = desc,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        if (isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(120.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator()
-            }
-        } else if (error != null) {
+        val desc = book.description?.trim().orEmpty()
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = stringResource(R.string.book_preview_unavailable_fmt, error),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
+                text = stringResource(R.string.book_description_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
             )
-        } else {
-            pdfBitmap?.let { bmp ->
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = stringResource(R.string.book_first_page_preview_fmt, book.title),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 260.dp)
-                        .clip(RoundedCornerShape(8.dp)),
-                    contentScale = ContentScale.Fit,
-                )
-            }
-            snippet?.takeIf { it.isNotBlank() }?.let { textPreview ->
-                Text(
-                    text = textPreview,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                text = desc.ifEmpty { stringResource(R.string.book_description_empty) },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (desc.isEmpty()) {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
         }
     }
 }
