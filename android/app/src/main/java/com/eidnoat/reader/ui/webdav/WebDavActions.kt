@@ -72,6 +72,19 @@ object WebDavActions {
         }
     }
 
+    /** Fire-and-forget lightweight single-book state sync on backgroundScope (survives reader exit). */
+    fun triggerBookStateSync(ctx: Context, bookId: String, onSynced: (() -> Unit)? = null) {
+        val appCtx = ctx.applicationContext
+        backgroundScope.launch {
+            syncBookStateIfEnabled(appCtx, bookId)
+            if (onSynced != null) {
+                withContext(Dispatchers.Main.immediate) {
+                    onSynced()
+                }
+            }
+        }
+    }
+
     /** Cooldown-throttled full sync for cold launch & foreground resume (only called outside reading). */
     fun triggerForegroundSyncIfNeeded(
         ctx: Context,

@@ -3,6 +3,7 @@ package com.eidnoat.reader.ui.reader
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
@@ -117,6 +118,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     private var openSessionToken: Int = 0
     private var isInitialBookSyncInFlight: Boolean = false
     private var userNavigatedSinceOpen: Boolean = false
+    private var lastBookStateSyncElapsedMs: Long = -1L
     private var searchJob: Job? = null
     private var undoExpiryJob: Job? = null
     private var undoAwaitingLanding: Boolean = false
@@ -1539,6 +1541,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         bookStateSyncJob?.cancel()
         isInitialBookSyncInFlight = true
+        lastBookStateSyncElapsedMs = SystemClock.elapsedRealtime()
         bookStateSyncJob = viewModelScope.launch {
             try {
                 val outcome = WebDavActions.syncBookStateIfEnabled(getApplication(), bookId)
@@ -1640,23 +1643,47 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun resumeBookStateSync() {
+        val state = _uiState.value
+        val book = state.book ?: return
+        if (state.isLoading || isInitialBookSyncInFlight || userNavigatedSinceOpen || bookStateSyncJob?.isActive == true) {
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (lastBookStateSyncElapsedMs >= 0L && now - lastBookStateSyncElapsedMs < 3_000L) {
+            return
+        }
+        startOpenBookStateSync(
+            bookId = book.bookId,
+            isPdf = book.format.equals("PDF", ignoreCase = true),
+            initialSection = state.sectionIndex,
+            initialLocator = state.currentLocator,
+            initialPdfPage = state.pdfPageIndex,
+            sessionToken = openSessionToken,
+        )
+    }
+
     fun flushProgress() {
         saveProgressJob?.cancel()
         bookStateSyncJob?.cancel()
         bookStateSyncJob = null
         isInitialBookSyncInFlight = false
+        if (!userNavigatedSinceOpen) return
         val state = _uiState.value
         val book = state.book ?: return
+        userNavigatedSinceOpen = false
         val isPdf = book.format.equals("PDF", ignoreCase = true)
         val secIdx = if (isPdf) 0u else state.sectionIndex.toUInt()
         val loc = state.currentLocator
         val frac = state.overallFraction
         val cur = state.pageCurrent.toUInt()
         val tot = state.pageTotal.toUInt()
+        val appCtx = getApplication<Application>()
         flushScope.launch {
             runCatching {
                 ReaderCoreHolder.engine().saveProgress(book.bookId, secIdx, loc, frac, cur, tot)
             }
+            WebDavActions.triggerBookStateSync(appCtx, book.bookId)
         }
     }
 

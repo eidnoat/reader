@@ -100,6 +100,7 @@ final class ReaderViewModel: ObservableObject {
     private var openSessionToken: Int = 0
     private var isInitialBookSyncInFlight: Bool = false
     private var userNavigatedSinceOpen: Bool = false
+    private var lastBookStateSyncUptime: TimeInterval? = nil
     private var searchTask: Task<Void, Never>? = nil
     private var undoExpiryTask: Task<Void, Never>? = nil
     private var undoAwaitingLanding: Bool = false
@@ -1136,6 +1137,7 @@ final class ReaderViewModel: ObservableObject {
     ) {
         bookStateSyncTask?.cancel()
         isInitialBookSyncInFlight = true
+        lastBookStateSyncUptime = ProcessInfo.processInfo.systemUptime
         bookStateSyncTask = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -1215,17 +1217,38 @@ final class ReaderViewModel: ObservableObject {
         }
     }
 
+    func resumeBookStateSync() {
+        guard let book else { return }
+        if isLoading || isInitialBookSyncInFlight || userNavigatedSinceOpen {
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastBookStateSyncUptime, now - last < 3.0 {
+            return
+        }
+        let isPdf = book.format.caseInsensitiveCompare("PDF") == .orderedSame
+        startOpenBookStateSync(
+            bookId: book.bookId,
+            isPdf: isPdf,
+            initialSection: sectionIndex,
+            initialLocator: currentLocator,
+            initialPdfPage: pdfPageIndex,
+            sessionToken: openSessionToken
+        )
+    }
+
     func flushProgress(onSaved: (@MainActor @Sendable () -> Void)? = nil, onSynced: (@MainActor @Sendable () -> Void)? = nil) {
         saveProgressTask?.cancel()
         bookStateSyncTask?.cancel()
         bookStateSyncTask = nil
         isInitialBookSyncInFlight = false
-        guard let book else {
+        guard userNavigatedSinceOpen, let book else {
             if let onSaved {
                 Task { @MainActor in onSaved() }
             }
             return
         }
+        userNavigatedSinceOpen = false
         let isPdf = book.format.caseInsensitiveCompare("PDF") == .orderedSame
         let secIdx = UInt32(max(0, isPdf ? 0 : sectionIndex))
         let loc = currentLocator
@@ -1244,7 +1267,7 @@ final class ReaderViewModel: ObservableObject {
             if let onSaved {
                 await MainActor.run { onSaved() }
             }
-            WebDavActions.triggerBackgroundSync(onSynced: onSynced)
+            WebDavActions.triggerBookStateSync(bookId: book.bookId, onSynced: onSynced)
         }
     }
 

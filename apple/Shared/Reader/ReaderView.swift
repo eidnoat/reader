@@ -703,7 +703,10 @@ struct ReaderView: View {
         }
         #endif
         .onChange(of: scenePhase) { phase in
-            if phase == .active {
+            if phase == .background {
+                vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
+            } else if phase == .active {
+                vm.resumeBookStateSync()
                 syncWebTtsHighlight(tts.state)
             }
         }

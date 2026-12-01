@@ -41,6 +41,7 @@ struct PdfReaderView: View {
 
     @State private var zoomScale: CGFloat = 1.0
     @State private var lastScrollReportedPage: Int = -1
+    @State private var hasCompletedInitialScroll: Bool = false
     @State private var selectedSpreadIdx: Int = 0
     @State private var displayedSpreadIdx: Int = 0
     @State private var outgoingSpreadIdx: Int? = nil
@@ -98,6 +99,7 @@ struct PdfReaderView: View {
                                     .frame(width: shrunkWidth)
                                     .id(idx)
                                     .onAppear {
+                                        guard hasCompletedInitialScroll else { return }
                                         lastScrollReportedPage = idx
                                         onPageSelected(idx)
                                     }
@@ -114,8 +116,12 @@ struct PdfReaderView: View {
                             }
                         }
                         .onAppear {
+                            hasCompletedInitialScroll = false
                             lastScrollReportedPage = currentPage
                             proxy.scrollTo(currentPage, anchor: .top)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                hasCompletedInitialScroll = true
+                            }
                         }
                     }
                     .scaleEffect(visualScale)

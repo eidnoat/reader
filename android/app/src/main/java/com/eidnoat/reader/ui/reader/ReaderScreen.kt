@@ -310,7 +310,10 @@ fun ReaderScreen(
     val latestSectionIdx by rememberUpdatedState(if (isPdf) state.pdfPageIndex else state.sectionIndex)
     DisposableEffect(lifecycleOwner, book.bookId, book.createdAt, isPdf) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && !latestIsLoading) {
+            if (event == Lifecycle.Event.ON_STOP) {
+                viewModel.flushProgress()
+            } else if (event == Lifecycle.Event.ON_RESUME && !latestIsLoading) {
+                viewModel.resumeBookStateSync()
                 if (!isPdf && webController.bridgeReady) {
                     webController.recoverFromScreenshot(forcePauseResume = false)
                 }

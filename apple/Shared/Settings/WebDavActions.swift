@@ -124,6 +124,18 @@ enum WebDavActions {
         return try? await ReaderEngineHolder.shared.engine().syncWebdavBookState(cfg: cfg, bookId: bookId)
     }
 
+    /// Fire-and-forget lightweight single-book state sync for reader exit/backgrounding.
+    static func triggerBookStateSync(bookId: String, onSynced: (@MainActor @Sendable () -> Void)? = nil) {
+        Task.detached(priority: .utility) {
+            _ = await syncBookStateIfEnabled(bookId: bookId)
+            if let onSynced {
+                await MainActor.run {
+                    onSynced()
+                }
+            }
+        }
+    }
+
     /// Cooldown-throttled full sync for cold launch & foreground resume (only called outside reading).
     static func triggerForegroundSyncIfNeeded(
         cooldown: TimeInterval = foregroundSyncCooldown,
