@@ -77,7 +77,6 @@ final class ReaderViewModel: ObservableObject {
     @Published var pendingNoteEdit: NoteEditorContext? = nil
     @Published var footnotePopup: FootnotePopupState? = nil
     @Published var fullscreenImageUrl: String? = nil
-    @Published var pdfExtractedText: String? = nil
 
     @Published var searchQuery: String = ""
     @Published var searchResults: [SearchHitDto] = []
@@ -1082,21 +1081,6 @@ final class ReaderViewModel: ObservableObject {
             } else {
                 self.customTextures = updated
                 if self.settings.backgroundTextureId == asset.assetId { self.updateSettings { $0.backgroundTextureId = "none" } }
-            }
-        }
-    }
-
-    func extractCurrentPdfPageText() {
-        guard let bookId = book?.bookId else { return }
-        let pageIdx = UInt32(max(0, pdfPageIndex))
-        Task {
-            do {
-                let text = try await ReaderEngineHolder.shared.engine().extractPdfPageText(bookId: bookId, pageIndex: pageIdx).fullText
-                self.pdfExtractedText = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? L10n.string("reader_pdf_page_empty")
-                    : text
-            } catch {
-                self.snackbarMessage = L10n.format("reader_pdf_extract_failed_fmt", error.localizedDescription)
             }
         }
     }

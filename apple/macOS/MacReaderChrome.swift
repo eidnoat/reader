@@ -252,18 +252,6 @@ struct MacReaderTopBarOverlay: View {
                         vm.toggleBookmark()
                     }
                     .help(L10n.string(isBookmarked ? "reader_hud_bookmark_remove" : "reader_hud_bookmark_add"))
-
-                    if isPdf {
-                        MacReaderTopBarButton(
-                            systemName: "doc.text.viewfinder",
-                            tint: fgColor,
-                            isActive: false,
-                            controlsVisible: controlsVisible
-                        ) {
-                            vm.extractCurrentPdfPageText()
-                        }
-                        .help(L10n.string("reader_hud_extract_text"))
-                    }
                 }
                 .padding(.trailing, 14)
             }

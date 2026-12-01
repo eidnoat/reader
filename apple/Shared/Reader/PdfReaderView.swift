@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 final class PdfBitmapCache {
     static let shared = PdfBitmapCache()
@@ -38,7 +41,13 @@ struct PdfReaderView: View {
     @State private var zoomScale: CGFloat = 1.0
     @State private var lastScrollReportedPage: Int = -1
     @State private var selectedSpreadIdx: Int = 0
+    @State private var displayedSpreadIdx: Int = 0
+    @State private var outgoingSpreadIdx: Int? = nil
+    @State private var outgoingDirection: Int = 1
     @State private var macDragOffset: CGFloat = 0
+    @State private var macIsDragging: Bool = false
+    @State private var macTransitionGen: Int = 0
+    @State private var macMouseDragStartTime: TimeInterval = 0
 
     private var darkPaletteKey: String {
         isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
@@ -184,21 +193,101 @@ struct PdfReaderView: View {
                         }
                     }
                     #else
-                    let activeSpread = spreadIdx < spreads.count ? spreads[spreadIdx] : spreads[0]
+                    let containerW = max(1, geo.size.width)
+                    let curIdx = min(max(0, displayedSpreadIdx), max(0, spreads.count - 1))
+                    let activeSpread = spreads[curIdx]
+                    let adjacentIdx: Int? = {
+                        guard macIsDragging, macDragOffset != 0 else { return nil }
+                        if macDragOffset < 0, curIdx + 1 < spreads.count {
+                            return curIdx + 1
+                        }
+                        if macDragOffset > 0, curIdx - 1 >= 0 {
+                            return curIdx - 1
+                        }
+                        return nil
+                    }()
+
                     ZStack {
+                        if let outIdx = outgoingSpreadIdx,
+                           outIdx >= 0,
+                           outIdx < spreads.count,
+                           outIdx != curIdx {
+                            pdfSpreadContent(spread: spreads[outIdx], renderBucket: renderBucket)
+                                .id(outIdx)
+                                .padding(.horizontal, 6)
+                                .offset(x: macDragOffset - CGFloat(outgoingDirection) * containerW)
+                        }
+
+                        if let adjIdx = adjacentIdx, adjIdx != outgoingSpreadIdx {
+                            let adjBaseX: CGFloat = macDragOffset < 0 ? containerW : -containerW
+                            pdfSpreadContent(spread: spreads[adjIdx], renderBucket: renderBucket)
+                                .id(adjIdx)
+                                .padding(.horizontal, 6)
+                                .offset(x: macDragOffset + adjBaseX)
+                        }
+
                         pdfSpreadContent(spread: activeSpread, renderBucket: renderBucket)
-                            .id(spreadIdx)
+                            .id(curIdx)
                             .scaleEffect(zoomScale)
-                            .offset(x: macDragOffset)
                             .padding(.horizontal, 6)
-                            .transition(.asymmetric(
-                                insertion: .move(edge: .trailing),
-                                removal: .move(edge: .leading)
-                            ))
+                            .offset(x: macDragOffset)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
                     .contentShape(Rectangle())
-                    .animation(.easeInOut(duration: 0.22), value: spreadIdx)
+                    .background(
+                        MacPdfScrollWheelMonitorView(
+                            isEnabled: zoomScale <= 1.05,
+                            onHorizontalDragChanged: { accumX, _ in
+                                handleMacHorizontalDragChanged(rawDx: accumX, width: containerW, spreadsCount: spreads.count, curIdx: curIdx)
+                            },
+                            onHorizontalDragEnded: { accumX, velocityX, durationMs, cancelled in
+                                handleMacHorizontalDragEnded(
+                                    rawDx: accumX,
+                                    velocityPtPerMs: velocityX,
+                                    durationMs: durationMs,
+                                    cancelled: cancelled,
+                                    width: containerW,
+                                    spreads: spreads,
+                                    curIdx: curIdx
+                                )
+                            },
+                            onVerticalPageTurn: { dir in
+                                if dir > 0 {
+                                    onNextPage()
+                                } else {
+                                    onPrevPage()
+                                }
+                            }
+                        )
+                    )
+                    .onAppear {
+                        displayedSpreadIdx = spreadIdx
+                        outgoingSpreadIdx = nil
+                        macDragOffset = 0
+                        macIsDragging = false
+                    }
+                    .onChange(of: spreadIdx) { target in
+                        let clampedTarget = min(max(0, target), max(0, spreads.count - 1))
+                        guard clampedTarget != displayedSpreadIdx else { return }
+                        let dir = clampedTarget > displayedSpreadIdx ? 1 : -1
+                        let prevIdx = displayedSpreadIdx
+                        macIsDragging = false
+                        outgoingSpreadIdx = prevIdx
+                        outgoingDirection = dir
+                        displayedSpreadIdx = clampedTarget
+                        macDragOffset = CGFloat(dir) * containerW
+                        macTransitionGen += 1
+                        let gen = macTransitionGen
+                        let dur = computePageTurnDurationSec(widthPt: Double(containerW), remainingFraction: 1.0, isTap: true)
+                        withAnimation(.easeInOut(duration: dur)) {
+                            macDragOffset = 0
+                        } completion: {
+                            if macTransitionGen == gen {
+                                outgoingSpreadIdx = nil
+                            }
+                        }
+                    }
                     .gesture(
                         MagnificationGesture()
                             .onChanged { val in
@@ -225,26 +314,35 @@ struct PdfReaderView: View {
                                 guard zoomScale <= 1.05,
                                       abs(val.translation.width) > abs(val.translation.height) * 1.1
                                 else { return }
-                                macDragOffset = val.translation.width
+                                if macMouseDragStartTime == 0 {
+                                    macMouseDragStartTime = val.time.timeIntervalSinceReferenceDate
+                                }
+                                handleMacHorizontalDragChanged(
+                                    rawDx: val.translation.width,
+                                    width: containerW,
+                                    spreadsCount: spreads.count,
+                                    curIdx: curIdx
+                                )
                             }
                             .onEnded { val in
-                                defer {
-                                    withAnimation(.easeOut(duration: 0.18)) {
-                                        macDragOffset = 0
-                                    }
-                                }
-                                guard zoomScale <= 1.05,
-                                      abs(val.translation.width) > abs(val.translation.height) * 1.2,
-                                      abs(val.translation.width) > 48
-                                else { return }
-                                if val.translation.width < 0 {
-                                    onNextPage()
-                                } else {
-                                    onPrevPage()
-                                }
+                                let durationMs = macMouseDragStartTime > 0
+                                    ? max(1.0, (val.time.timeIntervalSinceReferenceDate - macMouseDragStartTime) * 1000.0)
+                                    : 200.0
+                                macMouseDragStartTime = 0
+                                guard macIsDragging else { return }
+                                let velocityPtPerMs = (val.predictedEndTranslation.width - val.translation.width) / 150.0
+                                handleMacHorizontalDragEnded(
+                                    rawDx: val.translation.width,
+                                    velocityPtPerMs: velocityPtPerMs,
+                                    durationMs: durationMs,
+                                    cancelled: false,
+                                    width: containerW,
+                                    spreads: spreads,
+                                    curIdx: curIdx
+                                )
                             }
                     )
-                    .task(id: "\(spreadIdx)|\(darkPaletteKey)") {
+                    .task(id: "\(curIdx)|\(darkPaletteKey)") {
                         zoomScale = 1.0
                         let next = (activeSpread.rightPage ?? activeSpread.leftPage) + 1
                         let prev = activeSpread.leftPage - 1
@@ -297,6 +395,88 @@ struct PdfReaderView: View {
             }
         }
     }
+
+    #if os(macOS)
+    private func handleMacHorizontalDragChanged(
+        rawDx: CGFloat,
+        width: CGFloat,
+        spreadsCount: Int,
+        curIdx: Int
+    ) {
+        guard zoomScale <= 1.05 else { return }
+        if !macIsDragging {
+            outgoingSpreadIdx = nil
+            macTransitionGen += 1
+            macIsDragging = true
+        }
+        if rawDx < 0 {
+            let canNext = curIdx + 1 < spreadsCount
+            macDragOffset = canNext
+                ? max(-width, min(0, rawDx))
+                : CGFloat(tanh(Double(rawDx) / 140.0) * 64.0)
+        } else if rawDx > 0 {
+            let canPrev = curIdx - 1 >= 0
+            macDragOffset = canPrev
+                ? max(0, min(width, rawDx))
+                : CGFloat(tanh(Double(rawDx) / 140.0) * 64.0)
+        } else {
+            macDragOffset = 0
+        }
+    }
+
+    private func handleMacHorizontalDragEnded(
+        rawDx: CGFloat,
+        velocityPtPerMs: CGFloat,
+        durationMs: Double,
+        cancelled: Bool,
+        width: CGFloat,
+        spreads: [PdfSpread],
+        curIdx: Int
+    ) {
+        guard macIsDragging else { return }
+        macIsDragging = false
+        let currentOffset = macDragOffset
+        let dir = rawDx < 0 ? 1 : (rawDx > 0 ? -1 : 0)
+        let hasAdjacent = (dir > 0 && curIdx + 1 < spreads.count) || (dir < 0 && curIdx - 1 >= 0)
+        let validDirection = (dir > 0 && currentOffset < 0) || (dir < 0 && currentOffset > 0)
+        let committed = !cancelled
+            && hasAdjacent
+            && validDirection
+            && shouldCommitHorizontalPageTurn(
+                dir: dir,
+                totalDxPt: Double(rawDx),
+                velocityPtPerMs: Double(velocityPtPerMs),
+                widthPt: Double(width),
+                durationMs: durationMs
+            )
+
+        if committed {
+            let targetIdx = curIdx + dir
+            let remainingFrac = max(0.0, min(1.0, 1.0 - Double(abs(currentOffset)) / Double(max(1.0, width))))
+            let dur = computePageTurnDurationSec(widthPt: Double(width), remainingFraction: remainingFrac, isTap: false)
+            outgoingSpreadIdx = curIdx
+            outgoingDirection = dir
+            displayedSpreadIdx = targetIdx
+            macDragOffset = currentOffset + CGFloat(dir) * width
+            macTransitionGen += 1
+            let gen = macTransitionGen
+            withAnimation(.easeOut(duration: dur)) {
+                macDragOffset = 0
+            } completion: {
+                if macTransitionGen == gen {
+                    outgoingSpreadIdx = nil
+                }
+            }
+            onPageSelected(spreads[targetIdx].leftPage)
+        } else {
+            let frac = min(1.0, Double(abs(currentOffset)) / Double(max(1.0, width)))
+            let dur = computePageTurnDurationSec(widthPt: Double(width), remainingFraction: frac, isTap: false)
+            withAnimation(.easeOut(duration: dur)) {
+                macDragOffset = 0
+            }
+        }
+    }
+    #endif
 }
 
 private struct PdfSinglePageView: View {
@@ -466,3 +646,168 @@ private func loadOrRenderPdfPage(
     PdfBitmapCache.shared.put(key: cacheKey, image: img)
     return img
 }
+
+#if os(macOS)
+private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
+    var isEnabled: Bool
+    var onHorizontalDragChanged: (_ accumX: CGFloat, _ velocityX: CGFloat) -> Void
+    var onHorizontalDragEnded: (_ accumX: CGFloat, _ velocityX: CGFloat, _ durationMs: Double, _ cancelled: Bool) -> Void
+    var onVerticalPageTurn: (_ dir: Int) -> Void
+
+    func makeNSView(context: Context) -> MacPdfScrollWheelNSView {
+        let view = MacPdfScrollWheelNSView()
+        updateCallbacks(on: view)
+        return view
+    }
+
+    func updateNSView(_ nsView: MacPdfScrollWheelNSView, context: Context) {
+        updateCallbacks(on: nsView)
+    }
+
+    private func updateCallbacks(on view: MacPdfScrollWheelNSView) {
+        view.isGestureEnabled = isEnabled
+        view.onHorizontalDragChanged = onHorizontalDragChanged
+        view.onHorizontalDragEnded = onHorizontalDragEnded
+        view.onVerticalPageTurn = onVerticalPageTurn
+    }
+}
+
+private final class MacPdfScrollWheelNSView: NSView {
+    private enum GestureAxis {
+        case undecided
+        case horizontal
+        case vertical
+    }
+
+    var isGestureEnabled: Bool = true
+    var onHorizontalDragChanged: ((_ accumX: CGFloat, _ velocityX: CGFloat) -> Void)?
+    var onHorizontalDragEnded: ((_ accumX: CGFloat, _ velocityX: CGFloat, _ durationMs: Double, _ cancelled: Bool) -> Void)?
+    var onVerticalPageTurn: ((_ dir: Int) -> Void)?
+
+    private var monitor: Any?
+    private var gestureAxis: GestureAxis = .undecided
+    private var accumX: CGFloat = 0
+    private var accumY: CGFloat = 0
+    private var velocityX: CGFloat = 0
+    private var lastDeltaTime: TimeInterval = 0
+    private var dragStartTime: TimeInterval = 0
+    private var verticalCommitted = false
+    private var hasActiveGesture = false
+
+    deinit {
+        removeMonitor()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            installMonitorIfNeeded()
+        } else {
+            removeMonitor()
+        }
+    }
+
+    private func installMonitorIfNeeded() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self else { return event }
+            return self.handleScrollWheel(event)
+        }
+    }
+
+    private func removeMonitor() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    private func handleScrollWheel(_ event: NSEvent) -> NSEvent? {
+        guard isGestureEnabled,
+              let window = self.window,
+              event.window === window,
+              window.attachedSheet == nil,
+              !self.isHiddenOrHasHiddenAncestor
+        else {
+            return event
+        }
+
+        let localPt = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(localPt) else {
+            return event
+        }
+
+        guard event.hasPreciseScrollingDeltas && (!event.phase.isEmpty || !event.momentumPhase.isEmpty) else {
+            return event
+        }
+
+        // Ignore OS momentum tail so a single swipe turns at most one page.
+        if !event.momentumPhase.isEmpty {
+            return nil
+        }
+
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+            gestureAxis = .undecided
+            accumX = 0
+            accumY = 0
+            velocityX = 0
+            verticalCommitted = false
+            hasActiveGesture = true
+            lastDeltaTime = event.timestamp
+            dragStartTime = event.timestamp
+        }
+
+        let isEnded = event.phase.contains(.ended) || event.phase.contains(.cancelled)
+        if !isEnded && (event.phase.contains(.changed) || event.phase.contains(.began)) {
+            if !hasActiveGesture {
+                hasActiveGesture = true
+                lastDeltaTime = event.timestamp
+                dragStartTime = event.timestamp
+            }
+            let dx = event.scrollingDeltaX
+            let dy = event.scrollingDeltaY
+            if dx != 0 || dy != 0 {
+                accumX += dx
+                accumY += dy
+                let dt = event.timestamp - lastDeltaTime
+                if dt > 0.002 && dt < 0.12 {
+                    velocityX = dx / CGFloat(dt * 1000.0)
+                }
+                lastDeltaTime = event.timestamp
+
+                if gestureAxis == .undecided && (abs(accumX) >= 6 || abs(accumY) >= 6) {
+                    gestureAxis = abs(accumX) >= abs(accumY) * 0.9 ? .horizontal : .vertical
+                }
+
+                if gestureAxis == .horizontal {
+                    onHorizontalDragChanged?(accumX, velocityX)
+                    return nil
+                } else if gestureAxis == .vertical && !verticalCommitted && abs(accumY) >= 48 {
+                    verticalCommitted = true
+                    onVerticalPageTurn?(accumY < 0 ? 1 : -1)
+                    return nil
+                }
+            }
+        }
+
+        if isEnded {
+            let wasHorizontal = gestureAxis == .horizontal
+            if wasHorizontal {
+                let durationMs = max(1.0, (event.timestamp - dragStartTime) * 1000.0)
+                onHorizontalDragEnded?(accumX, velocityX, durationMs, event.phase.contains(.cancelled))
+            }
+            gestureAxis = .undecided
+            accumX = 0
+            accumY = 0
+            velocityX = 0
+            verticalCommitted = false
+            hasActiveGesture = false
+            if wasHorizontal {
+                return nil
+            }
+        }
+
+        return event
+    }
+}
+#endif

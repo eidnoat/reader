@@ -118,8 +118,6 @@
 "reader_regex_invalid_fmt" = "正则无效: %1$@";
 "reader_font_imported_fmt" = "已导入字体「%1$@」";
 "reader_texture_imported_fmt" = "已导入纹理「%1$@」";
-"reader_pdf_page_empty" = "当前页无可提取文本";
-"reader_pdf_extract_failed_fmt" = "文本提取失败: %1$@";
 "reader_pdf_rendering_page_fmt" = "第 %1$ld 页渲染中…";
 "reader_pdf_no_pages" = "无可渲染 PDF 页面";
 "reader_notes_export_subject_fmt" = "%1$@ - 阅读笔记";
@@ -134,7 +132,6 @@
 "reader_hud_prev_chapter" = "上一章";
 "reader_hud_next_chapter" = "下一章";
 "reader_hud_toc" = "目录";
-"reader_hud_extract_text" = "提取本页文字";
 "reader_hud_notes_tab" = "笔记";
 "reader_hud_annotations" = "批注";
 "reader_hud_settings" = "排版与主题";
@@ -174,7 +171,6 @@
 "note_editor_style_highlight" = "背景高亮";
 "note_editor_style_underline" = "下划线";
 "footnote_default_title" = "脚注";
-"pdf_extracted_text_title" = "本页提取文字";
 "action_copy_all" = "全部复制";
 "image_lightbox_close" = "关闭大图";
 

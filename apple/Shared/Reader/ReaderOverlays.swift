@@ -688,36 +688,3 @@ struct EpubImageLightboxSheet: View {
         }
     }
 }
-
-struct PdfExtractedTextSheet: View {
-    let text: String
-    var onCopyAll: () -> Void
-    var onDismiss: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                Text(text)
-                    .font(.body)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-            }
-            .navigationTitle(L10n.string("pdf_extracted_text_title"))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L10n.string("action_copy_all"), action: onCopyAll)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L10n.string("action_close"), action: onDismiss)
-                }
-            }
-        }
-        #if os(macOS)
-        .frame(minWidth: 440, minHeight: 400)
-        #endif
-    }
-}

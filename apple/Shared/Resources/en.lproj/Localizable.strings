@@ -118,8 +118,6 @@
 "reader_regex_invalid_fmt" = "Invalid regex: %1$@";
 "reader_font_imported_fmt" = "Imported font \"%1$@\"";
 "reader_texture_imported_fmt" = "Imported texture \"%1$@\"";
-"reader_pdf_page_empty" = "No extractable text on this page";
-"reader_pdf_extract_failed_fmt" = "Text extraction failed: %1$@";
 "reader_pdf_rendering_page_fmt" = "Rendering page %1$ld…";
 "reader_pdf_no_pages" = "No renderable PDF pages";
 "reader_notes_export_subject_fmt" = "%1$@ - Reading Notes";
@@ -134,7 +132,6 @@
 "reader_hud_prev_chapter" = "Previous chapter";
 "reader_hud_next_chapter" = "Next chapter";
 "reader_hud_toc" = "Contents";
-"reader_hud_extract_text" = "Extract page text";
 "reader_hud_notes_tab" = "Notes";
 "reader_hud_annotations" = "Annotations";
 "reader_hud_settings" = "Layout & Theme";
@@ -174,7 +171,6 @@
 "note_editor_style_highlight" = "Highlight";
 "note_editor_style_underline" = "Underline";
 "footnote_default_title" = "Footnote";
-"pdf_extracted_text_title" = "Extracted Page Text";
 "action_copy_all" = "Copy All";
 "image_lightbox_close" = "Close preview";
 

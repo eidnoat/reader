@@ -890,19 +890,6 @@ struct ReaderView: View {
                 onDismiss: { vm.fullscreenImageUrl = nil }
             )
         }
-        .sheet(item: Binding(
-            get: { vm.pdfExtractedText.map { IdentifiableString($0) } },
-            set: { if $0 == nil { vm.pdfExtractedText = nil } }
-        )) { wrap in
-            PdfExtractedTextSheet(
-                text: wrap.value,
-                onCopyAll: {
-                    copyToPlatformClipboard(wrap.value)
-                    vm.pdfExtractedText = nil
-                },
-                onDismiss: { vm.pdfExtractedText = nil }
-            )
-        }
         .alert(L10n.string("tts_exit_confirm_title"), isPresented: $showTtsExitConfirm) {
             Button(L10n.string("tts_exit_confirm_action"), role: .destructive) {
                 tts.stop()
@@ -1160,7 +1147,7 @@ struct ReaderView: View {
     private func handleMacKeyDown(event: NSEvent, hostWin: NSWindow, targetWin: NSWindow) -> NSEvent? {
         if hostWin.attachedSheet != nil
             || vm.pendingNoteEdit != nil || vm.fullscreenImageUrl != nil
-            || vm.pdfExtractedText != nil || vm.exportedMarkdown != nil
+            || vm.exportedMarkdown != nil
         {
             return event
         }
@@ -1433,18 +1420,6 @@ private struct ReaderHudOverlayView: View {
                     }
                     .buttonStyle(ReaderHudPressStyle())
                     .help(L10n.string("reader_hud_tts"))
-
-                    if isPdf {
-                        Button { vm.extractCurrentPdfPageText() } label: {
-                            Image(systemName: "doc.text.viewfinder")
-                                .font(.system(size: 15.5, weight: .medium))
-                                .foregroundStyle(barFgColor)
-                                .frame(width: 38, height: 38)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(ReaderHudPressStyle())
-                        .help(L10n.string("reader_hud_extract_text"))
-                    }
                 }
                 .padding(.horizontal, 4)
                 .frame(height: 40)
