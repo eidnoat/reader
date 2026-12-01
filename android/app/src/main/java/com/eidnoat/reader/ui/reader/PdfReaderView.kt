@@ -603,7 +603,7 @@ private fun PdfSinglePageCanvas(
 
     val aspect = displayBitmap?.let { if (it.height > 0) it.width.toFloat() / it.height.toFloat() else 0.7f } ?: 0.7f
     Box(
-        modifier = modifier.aspectRatio(aspect),
+        modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
         val bmp = displayBitmap
@@ -616,33 +616,35 @@ private fun PdfSinglePageCanvas(
                 )
             }
         } else {
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = stringResource(R.string.reader_pdf_page_cd_fmt, pageIndex + 1),
-                contentScale = ContentScale.Fit,
-                colorFilter = colorFilter,
-                modifier = Modifier.fillMaxSize(),
-            )
-            if (searchSegments.isNotEmpty()) {
-                val c = cropInsets.clamped()
-                val visW = c.visibleWidthFraction.coerceAtLeast(0.15f)
-                val visH = c.visibleHeightFraction.coerceAtLeast(0.15f)
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    searchSegments.forEach { seg ->
-                        val nl = ((seg.left - c.left) / visW).coerceIn(0f, 1f)
-                        val nt = ((seg.top - c.top) / visH).coerceIn(0f, 1f)
-                        val nr = ((seg.right - c.left) / visW).coerceIn(0f, 1f)
-                        val nb = ((seg.bottom - c.top) / visH).coerceIn(0f, 1f)
-                        val left = nl * size.width
-                        val top = nt * size.height
-                        val right = nr * size.width
-                        val bottom = nb * size.height
-                        if (right > left && bottom > top) {
-                            drawRect(
-                                color = if (colorFilter != null) Color(0x4DFFFFFF) else Color(0x331F1F1F),
-                                topLeft = Offset(left, top),
-                                size = Size(right - left, bottom - top),
-                            )
+            Box(modifier = Modifier.aspectRatio(aspect)) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = stringResource(R.string.reader_pdf_page_cd_fmt, pageIndex + 1),
+                    contentScale = ContentScale.Fit,
+                    colorFilter = colorFilter,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (searchSegments.isNotEmpty()) {
+                    val c = cropInsets.clamped()
+                    val visW = c.visibleWidthFraction.coerceAtLeast(0.15f)
+                    val visH = c.visibleHeightFraction.coerceAtLeast(0.15f)
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        searchSegments.forEach { seg ->
+                            val nl = ((seg.left - c.left) / visW).coerceIn(0f, 1f)
+                            val nt = ((seg.top - c.top) / visH).coerceIn(0f, 1f)
+                            val nr = ((seg.right - c.left) / visW).coerceIn(0f, 1f)
+                            val nb = ((seg.bottom - c.top) / visH).coerceIn(0f, 1f)
+                            val left = nl * size.width
+                            val top = nt * size.height
+                            val right = nr * size.width
+                            val bottom = nb * size.height
+                            if (right > left && bottom > top) {
+                                drawRect(
+                                    color = if (colorFilter != null) Color(0x4DFFFFFF) else Color(0x331F1F1F),
+                                    topLeft = Offset(left, top),
+                                    size = Size(right - left, bottom - top),
+                                )
+                            }
                         }
                     }
                 }
