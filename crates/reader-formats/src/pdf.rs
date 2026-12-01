@@ -513,7 +513,8 @@ fn run_worker_loop(pdfium: &'static Pdfium, rx: mpsc::Receiver<PdfCommand>) {
                     if char_idx >= total_usize {
                         return Ok(None);
                     }
-                    let (word_start, word_end) = compute_word_bounds_in_page(&chars, total_usize, char_idx);
+                    let (word_start, word_end) =
+                        compute_word_bounds_in_page(&chars, total_usize, char_idx);
                     Ok(Some(PdfTextHit {
                         char_index: char_idx as u32,
                         word_start: word_start as u32,
@@ -750,12 +751,10 @@ fn compute_word_bounds_in_page(
         let Some(prev) = char_at(start - 1) else {
             break;
         };
-        if is_word_char(prev) {
-            start -= 1;
-        } else if is_internal_word_connector(prev)
+        let keep_connector = is_internal_word_connector(prev)
             && start >= 2
-            && char_at(start - 2).is_some_and(is_word_char)
-        {
+            && char_at(start - 2).is_some_and(is_word_char);
+        if is_word_char(prev) || keep_connector {
             start -= 1;
         } else {
             break;
@@ -767,12 +766,10 @@ fn compute_word_bounds_in_page(
         let Some(next) = char_at(end + 1) else {
             break;
         };
-        if is_word_char(next) {
-            end += 1;
-        } else if is_internal_word_connector(next)
+        let keep_connector = is_internal_word_connector(next)
             && end + 2 < total_chars
-            && char_at(end + 2).is_some_and(is_word_char)
-        {
+            && char_at(end + 2).is_some_and(is_word_char);
+        if is_word_char(next) || keep_connector {
             end += 1;
         } else {
             break;
@@ -873,7 +870,9 @@ mod tests {
 
     #[test]
     fn stitches_hyphenated_line_breaks_and_crlf() {
-        let chars: Vec<char> = "an algo-\r\nrithm and well-\r\nKnown\r\n中文".chars().collect();
+        let chars: Vec<char> = "an algo-\r\nrithm and well-\r\nKnown\r\n中文"
+            .chars()
+            .collect();
         let stitched = stitch_selected_chars(&chars);
         assert_eq!(stitched, "an algorithm and well-\nKnown\n中文");
     }
