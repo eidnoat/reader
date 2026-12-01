@@ -187,6 +187,7 @@ struct ReaderView: View {
                                     darkBgHex: palette.bgHex,
                                     darkFgHex: palette.fgHex,
                                     highlightQuery: vm.pendingSearchQuery,
+                                    cropInsets: vm.activePdfCrop,
                                     onPageSelected: { page in
                                         if tts.state.active && tts.state.bookId == book.bookId && page != tts.state.section {
                                             pauseAutoFollowIfTtsActive()
@@ -879,6 +880,26 @@ struct ReaderView: View {
                 },
                 onDismiss: { vm.pendingNoteEdit = nil }
             )
+        }
+        .sheet(isPresented: $vm.showPdfCropEditor) {
+            if let book = vm.book, isPdf {
+                PdfCropEditorSheet(
+                    bookId: book.bookId,
+                    pageIndex: vm.pdfPageIndex,
+                    isScrolled: vm.settings.readingFlow == "scrolled",
+                    isDarkTheme: palette.isDark,
+                    darkBgHex: palette.bgHex,
+                    darkFgHex: palette.fgHex,
+                    initialCrop: vm.activePdfCrop,
+                    onApply: { nextCrop in
+                        vm.setActivePdfCrop(nextCrop)
+                        vm.showPdfCropEditor = false
+                    },
+                    onDismiss: {
+                        vm.showPdfCropEditor = false
+                    }
+                )
+            }
         }
         .sheet(item: Binding(
             get: { vm.fullscreenImageUrl.map { IdentifiableString($0) } },

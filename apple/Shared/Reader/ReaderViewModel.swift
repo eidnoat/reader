@@ -59,7 +59,14 @@ final class ReaderViewModel: ObservableObject {
     @Published var pdfPageCount: Int = 1
     @Published var pdfFitWidth: Bool = true
     @Published var pdfKeepCoverSpread: Bool = true
+    @Published var pdfCropPaginated: PdfCropInsets = .zero
+    @Published var pdfCropScrolled: PdfCropInsets = .zero
+    @Published var showPdfCropEditor: Bool = false
     @Published var contentRevision: Int = 0
+
+    var activePdfCrop: PdfCropInsets {
+        settings.readingFlow == "scrolled" ? pdfCropScrolled : pdfCropPaginated
+    }
 
     @Published var isLoading: Bool = true
     @Published var errorMessage: String? = nil
@@ -261,6 +268,8 @@ final class ReaderViewModel: ObservableObject {
                 self.sectionIndex = clampedSec
                 self.pdfPageIndex = pdfPage
                 self.pdfPageCount = pdfTotal
+                self.pdfCropPaginated = isPdf ? PdfCropStore.load(bookId: freshBook.bookId, isScrolled: false) : .zero
+                self.pdfCropScrolled = isPdf ? PdfCropStore.load(bookId: freshBook.bookId, isScrolled: true) : .zero
                 self.pageCurrent = initialPageCur
                 self.pageTotal = initialPageTot
                 self.overallFraction = min(1.0, max(0.0, initialFraction))
@@ -343,6 +352,18 @@ final class ReaderViewModel: ObservableObject {
               let json = String(data: data, encoding: .utf8)
         else { return "{}" }
         return json
+    }
+
+    func setActivePdfCrop(_ crop: PdfCropInsets) {
+        guard let bookId = book?.bookId else { return }
+        let isScrolled = settings.readingFlow == "scrolled"
+        let normalized = crop.clamped()
+        if isScrolled {
+            pdfCropScrolled = normalized
+        } else {
+            pdfCropPaginated = normalized
+        }
+        PdfCropStore.save(normalized, bookId: bookId, isScrolled: isScrolled)
     }
 
     func updateSettings(_ transform: (inout ViewSettingsState) -> Void) {

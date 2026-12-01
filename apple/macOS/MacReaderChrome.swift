@@ -181,6 +181,20 @@ struct MacReaderTopBarOverlay: View {
                         .frame(width: 440, height: 520)
                     }
 
+                    if isPdf {
+                        let hasCrop = !vm.activePdfCrop.isEmpty
+                        MacReaderTopBarButton(
+                            systemName: "crop",
+                            tint: (hasCrop || vm.showPdfCropEditor) ? Color.accentColor : fgColor,
+                            isActive: hasCrop || vm.showPdfCropEditor,
+                            controlsVisible: controlsVisible
+                        ) {
+                            closeOtherPopovers(keeping: nil)
+                            vm.showPdfCropEditor = true
+                        }
+                        .help(L10n.string("reader_pdf_crop_title"))
+                    }
+
                     MacReaderTopBarButton(
                         systemName: "textformat.size",
                         tint: vm.showSettings ? Color.accentColor : fgColor,

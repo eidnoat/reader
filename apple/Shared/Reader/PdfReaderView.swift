@@ -32,6 +32,7 @@ struct PdfReaderView: View {
     let darkBgHex: String
     let darkFgHex: String
     let highlightQuery: String?
+    var cropInsets: PdfCropInsets = .zero
 
     var onPageSelected: (Int) -> Void
     var onNextPage: () -> Void
@@ -50,6 +51,8 @@ struct PdfReaderView: View {
     @State private var macMouseDragStartTime: TimeInterval = 0
     @State private var macPanOffset: CGSize = .zero
     @State private var macPanDragStart: CGSize? = nil
+    @State private var macZoomedOverscrollX: CGFloat = 0
+    @State private var macZoomedTurnActive: Bool = false
     @State private var macPinchBaseZoom: CGFloat = 1.0
     @State private var macIsPinching: Bool = false
 
@@ -63,7 +66,8 @@ struct PdfReaderView: View {
         GeometryReader { geo in
             let safeW = max(320, Int(geo.size.width.rounded()))
             let perPageW = (twoPageSpread && !isScrolled) ? max(320, safeW / 2) : safeW
-            let renderBucket = min(2200, max(720, perPageW))
+            let cropBoost = 1.0 / max(0.35, cropInsets.visibleWidthFraction)
+            let renderBucket = min(2800, max(720, Int((Double(perPageW) * cropBoost).rounded())))
 
             ZStack {
                 backdropColor.ignoresSafeArea()
@@ -84,7 +88,8 @@ struct PdfReaderView: View {
                                         isDarkTheme: isDarkTheme,
                                         darkBgHex: darkBgHex,
                                         darkFgHex: darkFgHex,
-                                        highlightQuery: highlightQuery
+                                        highlightQuery: highlightQuery,
+                                        cropInsets: cropInsets
                                     )
                                     .id(idx)
                                     .onAppear {
@@ -252,20 +257,25 @@ struct PdfReaderView: View {
                     .background(
                         MacPdfScrollWheelMonitorView(
                             isZoomed: zoomScale > 1.05,
-                            onZoomedPanDelta: { dx, dy in
-                                let next = CGSize(
-                                    width: macPanOffset.width + dx,
-                                    height: macPanOffset.height + dy
-                                )
-                                macPanOffset = clampedPanOffset(
-                                    next,
+                            onZoomedPanStep: { dx, dy in
+                                let res = computeZoomedPanAndOverscroll(
+                                    currentOffset: macPanOffset,
+                                    delta: CGSize(width: dx, height: dy),
                                     width: containerW,
                                     height: containerH,
                                     scale: zoomScale
                                 )
+                                macPanOffset = res.offset
+                                return res.overflowX
                             },
                             onHorizontalDragChanged: { accumX, _ in
-                                handleMacHorizontalDragChanged(rawDx: accumX, width: containerW, spreadsCount: spreads.count, curIdx: curIdx)
+                                handleMacHorizontalDragChanged(
+                                    rawDx: accumX,
+                                    width: containerW,
+                                    spreadsCount: spreads.count,
+                                    curIdx: curIdx,
+                                    allowWhileZoomed: zoomScale > 1.05
+                                )
                             },
                             onHorizontalDragEnded: { accumX, velocityX, durationMs, cancelled in
                                 handleMacHorizontalDragEnded(
@@ -370,17 +380,34 @@ struct PdfReaderView: View {
                                     let base = macPanDragStart ?? macPanOffset
                                     if macPanDragStart == nil {
                                         macPanDragStart = base
+                                        macZoomedOverscrollX = 0
+                                        macZoomedTurnActive = false
+                                        macMouseDragStartTime = val.time.timeIntervalSinceReferenceDate
                                     }
-                                    let next = CGSize(
-                                        width: base.width + val.translation.width,
-                                        height: base.height + val.translation.height
-                                    )
-                                    macPanOffset = clampedPanOffset(
-                                        next,
+                                    let res = computeZoomedPanAndOverscroll(
+                                        currentOffset: base,
+                                        delta: val.translation,
                                         width: containerW,
                                         height: containerH,
                                         scale: zoomScale
                                     )
+                                    if !macZoomedTurnActive {
+                                        macPanOffset = res.offset
+                                        let isMostlyHorizontal = abs(val.translation.width) > abs(val.translation.height) * 1.1
+                                        if abs(res.overflowX) >= 16 && isMostlyHorizontal {
+                                            macZoomedTurnActive = true
+                                        }
+                                    }
+                                    if macZoomedTurnActive {
+                                        macZoomedOverscrollX = res.overflowX
+                                        handleMacHorizontalDragChanged(
+                                            rawDx: res.overflowX,
+                                            width: containerW,
+                                            spreadsCount: spreads.count,
+                                            curIdx: curIdx,
+                                            allowWhileZoomed: true
+                                        )
+                                    }
                                     return
                                 }
                                 guard abs(val.translation.width) >= 16,
@@ -399,6 +426,26 @@ struct PdfReaderView: View {
                             .onEnded { val in
                                 if zoomScale > 1.05 {
                                     macPanDragStart = nil
+                                    let durationMs = macMouseDragStartTime > 0
+                                        ? max(1.0, (val.time.timeIntervalSinceReferenceDate - macMouseDragStartTime) * 1000.0)
+                                        : 200.0
+                                    macMouseDragStartTime = 0
+                                    let wasTurnActive = macZoomedTurnActive
+                                    let overscroll = macZoomedOverscrollX
+                                    macZoomedTurnActive = false
+                                    macZoomedOverscrollX = 0
+                                    if wasTurnActive && macIsDragging {
+                                        let velocityPtPerMs = (val.predictedEndTranslation.width - val.translation.width) / 150.0
+                                        handleMacHorizontalDragEnded(
+                                            rawDx: overscroll,
+                                            velocityPtPerMs: velocityPtPerMs,
+                                            durationMs: durationMs,
+                                            cancelled: false,
+                                            width: containerW,
+                                            spreads: spreads,
+                                            curIdx: curIdx
+                                        )
+                                    }
                                     return
                                 }
                                 let durationMs = macMouseDragStartTime > 0
@@ -457,7 +504,8 @@ struct PdfReaderView: View {
                 isDarkTheme: isDarkTheme,
                 darkBgHex: darkBgHex,
                 darkFgHex: darkFgHex,
-                highlightQuery: highlightQuery
+                highlightQuery: highlightQuery,
+                cropInsets: cropInsets
             )
             if let right = spread.rightPage {
                 PdfSinglePageView(
@@ -468,7 +516,8 @@ struct PdfReaderView: View {
                     isDarkTheme: isDarkTheme,
                     darkBgHex: darkBgHex,
                     darkFgHex: darkFgHex,
-                    highlightQuery: highlightQuery
+                    highlightQuery: highlightQuery,
+                    cropInsets: cropInsets
                 )
             }
         }
@@ -532,9 +581,10 @@ struct PdfReaderView: View {
         rawDx: CGFloat,
         width: CGFloat,
         spreadsCount: Int,
-        curIdx: Int
+        curIdx: Int,
+        allowWhileZoomed: Bool = false
     ) {
-        guard zoomScale <= 1.05 else { return }
+        guard zoomScale <= 1.05 || allowWhileZoomed else { return }
         if !macIsDragging {
             outgoingSpreadIdx = nil
             macTransitionGen += 1
@@ -619,6 +669,7 @@ private struct PdfSinglePageView: View {
     let darkBgHex: String
     let darkFgHex: String
     let highlightQuery: String?
+    var cropInsets: PdfCropInsets = .zero
 
     @State private var image: CGImage?
     @State private var showLoadingIndicator = false
@@ -632,7 +683,8 @@ private struct PdfSinglePageView: View {
         isDarkTheme: Bool,
         darkBgHex: String,
         darkFgHex: String,
-        highlightQuery: String?
+        highlightQuery: String?,
+        cropInsets: PdfCropInsets = .zero
     ) {
         self.bookId = bookId
         self.pageIndex = pageIndex
@@ -642,36 +694,59 @@ private struct PdfSinglePageView: View {
         self.darkBgHex = darkBgHex
         self.darkFgHex = darkFgHex
         self.highlightQuery = highlightQuery
+        self.cropInsets = cropInsets
         let key = "\(bookId):\(pageIndex)@\(renderWidthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
         self._image = State(initialValue: PdfBitmapCache.shared.get(key: key))
     }
 
+    private func croppedImage(from source: CGImage, crop: PdfCropInsets) -> CGImage {
+        let c = crop.clamped()
+        guard !c.isEmpty, source.width > 16, source.height > 16 else { return source }
+        let w = Double(source.width)
+        let h = Double(source.height)
+        let x = max(0, min(source.width - 1, Int((c.left * w).rounded())))
+        let y = max(0, min(source.height - 1, Int((c.top * h).rounded())))
+        let cw = max(1, min(source.width - x, Int((c.visibleWidthFraction * w).rounded())))
+        let ch = max(1, min(source.height - y, Int((c.visibleHeightFraction * h).rounded())))
+        return source.cropping(to: CGRect(x: x, y: y, width: cw, height: ch)) ?? source
+    }
+
     var body: some View {
+        let displayImage = image.map { croppedImage(from: $0, crop: cropInsets) }
         let aspect: CGFloat = {
-            if let image, image.height > 0 {
-                return CGFloat(image.width) / CGFloat(image.height)
+            if let displayImage, displayImage.height > 0 {
+                return CGFloat(displayImage.width) / CGFloat(displayImage.height)
             }
             return 0.7
         }()
         let renderKey = "\(bookId):\(pageIndex)@\(renderWidthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
 
         ZStack {
-            if let image {
-                Image(decorative: image, scale: 1.0)
+            if let displayImage {
+                Image(decorative: displayImage, scale: 1.0)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
 
                 if !searchSegments.isEmpty {
+                    let c = cropInsets.clamped()
+                    let visW = max(0.15, c.visibleWidthFraction)
+                    let visH = max(0.15, c.visibleHeightFraction)
                     GeometryReader { geo in
                         ForEach(Array(searchSegments.enumerated()), id: \.offset) { _, seg in
-                            let x = CGFloat(min(1, max(0, seg.left))) * geo.size.width
-                            let y = CGFloat(min(1, max(0, seg.top))) * geo.size.height
-                            let w = max(0, CGFloat(min(1, max(0, seg.right))) * geo.size.width - x)
-                            let h = max(0, CGFloat(min(1, max(0, seg.bottom))) * geo.size.height - y)
-                            Rectangle()
-                                .fill((isDarkTheme ? Color.white : Color.black).opacity(0.22))
-                                .frame(width: w, height: h)
-                                .position(x: x + w / 2, y: y + h / 2)
+                            let nl = min(1.0, max(0.0, (Double(seg.left) - c.left) / visW))
+                            let nt = min(1.0, max(0.0, (Double(seg.top) - c.top) / visH))
+                            let nr = min(1.0, max(0.0, (Double(seg.right) - c.left) / visW))
+                            let nb = min(1.0, max(0.0, (Double(seg.bottom) - c.top) / visH))
+                            if nr > nl && nb > nt {
+                                let x = CGFloat(nl) * geo.size.width
+                                let y = CGFloat(nt) * geo.size.height
+                                let w = max(0, CGFloat(nr) * geo.size.width - x)
+                                let h = max(0, CGFloat(nb) * geo.size.height - y)
+                                Rectangle()
+                                    .fill((isDarkTheme ? Color.white : Color.black).opacity(0.22))
+                                    .frame(width: w, height: h)
+                                    .position(x: x + w / 2, y: y + h / 2)
+                            }
                         }
                     }
                 }
@@ -781,7 +856,7 @@ private func loadOrRenderPdfPage(
 #if os(macOS)
 private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
     var isZoomed: Bool
-    var onZoomedPanDelta: (_ dx: CGFloat, _ dy: CGFloat) -> Void
+    var onZoomedPanStep: (_ dx: CGFloat, _ dy: CGFloat) -> CGFloat
     var onHorizontalDragChanged: (_ accumX: CGFloat, _ velocityX: CGFloat) -> Void
     var onHorizontalDragEnded: (_ accumX: CGFloat, _ velocityX: CGFloat, _ durationMs: Double, _ cancelled: Bool) -> Void
     var onVerticalPageTurn: (_ dir: Int) -> Void
@@ -798,7 +873,7 @@ private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
 
     private func updateCallbacks(on view: MacPdfScrollWheelNSView) {
         view.isZoomed = isZoomed
-        view.onZoomedPanDelta = onZoomedPanDelta
+        view.onZoomedPanStep = onZoomedPanStep
         view.onHorizontalDragChanged = onHorizontalDragChanged
         view.onHorizontalDragEnded = onHorizontalDragEnded
         view.onVerticalPageTurn = onVerticalPageTurn
@@ -813,7 +888,7 @@ private final class MacPdfScrollWheelNSView: NSView {
     }
 
     var isZoomed: Bool = false
-    var onZoomedPanDelta: ((_ dx: CGFloat, _ dy: CGFloat) -> Void)?
+    var onZoomedPanStep: ((_ dx: CGFloat, _ dy: CGFloat) -> CGFloat)?
     var onHorizontalDragChanged: ((_ accumX: CGFloat, _ velocityX: CGFloat) -> Void)?
     var onHorizontalDragEnded: ((_ accumX: CGFloat, _ velocityX: CGFloat, _ durationMs: Double, _ cancelled: Bool) -> Void)?
     var onVerticalPageTurn: ((_ dir: Int) -> Void)?
@@ -827,6 +902,9 @@ private final class MacPdfScrollWheelNSView: NSView {
     private var dragStartTime: TimeInterval = 0
     private var verticalCommitted = false
     private var hasActiveGesture = false
+    private var zoomedOverscrollX: CGFloat = 0
+    private var zoomedTurnActive = false
+    private var zoomedTurnSuppressMomentum = false
 
     deinit {
         removeMonitor()
@@ -871,12 +949,95 @@ private final class MacPdfScrollWheelNSView: NSView {
         }
 
         if isZoomed {
-            let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 10.0
-            let dx = event.scrollingDeltaX * scale
-            let dy = event.scrollingDeltaY * scale
-            if dx != 0 || dy != 0 {
-                onZoomedPanDelta?(dx, dy)
+            guard event.hasPreciseScrollingDeltas && (!event.phase.isEmpty || !event.momentumPhase.isEmpty) else {
+                let dx = event.scrollingDeltaX * 10.0
+                let dy = event.scrollingDeltaY * 10.0
+                if dx != 0 || dy != 0 {
+                    _ = onZoomedPanStep?(dx, dy)
+                }
+                return nil
             }
+
+            if !event.momentumPhase.isEmpty {
+                if !zoomedTurnSuppressMomentum {
+                    let dx = event.scrollingDeltaX
+                    let dy = event.scrollingDeltaY
+                    if dx != 0 || dy != 0 {
+                        _ = onZoomedPanStep?(dx, dy)
+                    }
+                }
+                if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
+                    zoomedTurnSuppressMomentum = false
+                }
+                return nil
+            }
+
+            if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+                accumX = 0
+                accumY = 0
+                velocityX = 0
+                zoomedOverscrollX = 0
+                zoomedTurnActive = false
+                zoomedTurnSuppressMomentum = false
+                hasActiveGesture = true
+                lastDeltaTime = event.timestamp
+                dragStartTime = event.timestamp
+            }
+
+            let isEnded = event.phase.contains(.ended) || event.phase.contains(.cancelled)
+            if !isEnded && (event.phase.contains(.changed) || event.phase.contains(.began)) {
+                if !hasActiveGesture {
+                    hasActiveGesture = true
+                    lastDeltaTime = event.timestamp
+                    dragStartTime = event.timestamp
+                }
+                let dx = event.scrollingDeltaX
+                let dy = event.scrollingDeltaY
+                if dx != 0 || dy != 0 {
+                    accumX += dx
+                    accumY += dy
+                    let dt = event.timestamp - lastDeltaTime
+                    if dt > 0.002 && dt < 0.12 {
+                        velocityX = dx / CGFloat(dt * 1000.0)
+                    }
+                    lastDeltaTime = event.timestamp
+
+                    if !zoomedTurnActive {
+                        let overflowX = onZoomedPanStep?(dx, dy) ?? 0
+                        if overflowX != 0 {
+                            zoomedOverscrollX += overflowX
+                            if abs(zoomedOverscrollX) >= 8 && abs(accumX) >= abs(accumY) * 0.9 {
+                                zoomedTurnActive = true
+                                zoomedTurnSuppressMomentum = true
+                            }
+                        } else {
+                            zoomedOverscrollX = 0
+                        }
+                    } else {
+                        zoomedOverscrollX += dx
+                    }
+
+                    if zoomedTurnActive {
+                        onHorizontalDragChanged?(zoomedOverscrollX, velocityX)
+                    }
+                }
+                return nil
+            }
+
+            if isEnded {
+                if zoomedTurnActive {
+                    let durationMs = max(1.0, (event.timestamp - dragStartTime) * 1000.0)
+                    onHorizontalDragEnded?(zoomedOverscrollX, velocityX, durationMs, event.phase.contains(.cancelled))
+                }
+                accumX = 0
+                accumY = 0
+                velocityX = 0
+                zoomedOverscrollX = 0
+                zoomedTurnActive = false
+                hasActiveGesture = false
+                return nil
+            }
+
             return nil
         }
 
@@ -954,3 +1115,281 @@ private final class MacPdfScrollWheelNSView: NSView {
     }
 }
 #endif
+
+struct PdfCropEditorSheet: View {
+    let bookId: String
+    let pageIndex: Int
+    let isScrolled: Bool
+    let isDarkTheme: Bool
+    let darkBgHex: String
+    let darkFgHex: String
+    let initialCrop: PdfCropInsets
+    var onApply: (PdfCropInsets) -> Void
+    var onDismiss: () -> Void
+
+    private enum CropHandle {
+        case top, bottom, left, right
+        case topLeft, topRight, bottomLeft, bottomRight
+    }
+
+    @State private var draftCrop: PdfCropInsets
+    @State private var dragStartCrop: PdfCropInsets? = nil
+    @State private var previewImage: CGImage? = nil
+
+    init(
+        bookId: String,
+        pageIndex: Int,
+        isScrolled: Bool,
+        isDarkTheme: Bool,
+        darkBgHex: String,
+        darkFgHex: String,
+        initialCrop: PdfCropInsets,
+        onApply: @escaping (PdfCropInsets) -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.bookId = bookId
+        self.pageIndex = pageIndex
+        self.isScrolled = isScrolled
+        self.isDarkTheme = isDarkTheme
+        self.darkBgHex = darkBgHex
+        self.darkFgHex = darkFgHex
+        self.initialCrop = initialCrop
+        self.onApply = onApply
+        self.onDismiss = onDismiss
+        self._draftCrop = State(initialValue: initialCrop.clamped())
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.string("reader_pdf_crop_title"))
+                        .font(.headline)
+                    Text(L10n.string(isScrolled ? "reader_pdf_crop_mode_scrolled" : "reader_pdf_crop_mode_paginated"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(L10n.string("reader_pdf_crop_reset")) {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        draftCrop = .zero
+                    }
+                }
+                .disabled(draftCrop.isEmpty)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+
+            Divider()
+
+            GeometryReader { outer in
+                let maxW = max(120, outer.size.width - 40)
+                let maxH = max(120, outer.size.height - 32)
+                let imgAspect: CGFloat = {
+                    if let previewImage, previewImage.height > 0 {
+                        return CGFloat(previewImage.width) / CGFloat(previewImage.height)
+                    }
+                    return 0.72
+                }()
+                let fitW = min(maxW, maxH * imgAspect)
+                let fitH = fitW / max(0.1, imgAspect)
+
+                ZStack {
+                    Color(hex: darkBgHex).opacity(0.35)
+
+                    ZStack {
+                        if let previewImage {
+                            Image(decorative: previewImage, scale: 1.0)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                        } else {
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(Color.secondary.opacity(0.12))
+                                .overlay(ProgressView())
+                        }
+
+                        cropOverlay(width: fitW, height: fitH)
+                    }
+                    .frame(width: fitW, height: fitH)
+                    .shadow(color: Color.black.opacity(0.22), radius: 8, y: 2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            Divider()
+
+            HStack(spacing: 12) {
+                Text(
+                    L10n.format(
+                        "reader_pdf_crop_summary_fmt",
+                        Int((draftCrop.top * 100).rounded()),
+                        Int((draftCrop.bottom * 100).rounded()),
+                        Int((draftCrop.left * 100).rounded()),
+                        Int((draftCrop.right * 100).rounded())
+                    )
+                )
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Button(L10n.string("action_cancel")) {
+                    onDismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button(L10n.string("reader_pdf_crop_apply")) {
+                    onApply(draftCrop.clamped())
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+        }
+        #if os(macOS)
+        .frame(width: 620, height: 680)
+        #endif
+        .task(id: "\(bookId):\(pageIndex):\(isDarkTheme):\(darkBgHex):\(darkFgHex)") {
+            previewImage = await loadOrRenderPdfPage(
+                bookId: bookId,
+                pageIndex: pageIndex,
+                widthPx: 1200,
+                isDarkTheme: isDarkTheme,
+                darkBgHex: darkBgHex,
+                darkFgHex: darkFgHex
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func cropOverlay(width: CGFloat, height: CGFloat) -> some View {
+        let leftX = CGFloat(draftCrop.left) * width
+        let rightX = CGFloat(1.0 - draftCrop.right) * width
+        let topY = CGFloat(draftCrop.top) * height
+        let bottomY = CGFloat(1.0 - draftCrop.bottom) * height
+        let cropW = max(1, rightX - leftX)
+        let cropH = max(1, bottomY - topY)
+
+        ZStack(alignment: .topLeading) {
+            // Dimmed bands outside the crop rectangle
+            Rectangle()
+                .fill(Color.black.opacity(0.48))
+                .frame(width: width, height: max(0, topY))
+            Rectangle()
+                .fill(Color.black.opacity(0.48))
+                .frame(width: width, height: max(0, height - bottomY))
+                .offset(y: bottomY)
+            Rectangle()
+                .fill(Color.black.opacity(0.48))
+                .frame(width: max(0, leftX), height: cropH)
+                .offset(y: topY)
+            Rectangle()
+                .fill(Color.black.opacity(0.48))
+                .frame(width: max(0, width - rightX), height: cropH)
+                .offset(x: rightX, y: topY)
+
+            // Active crop border
+            Rectangle()
+                .stroke(Color.accentColor, lineWidth: 2)
+                .frame(width: cropW, height: cropH)
+                .offset(x: leftX, y: topY)
+                .allowsHitTesting(false)
+
+            // Edge midpoint handles
+            edgeHandle(width: 34, height: 6)
+                .position(x: leftX + cropW / 2, y: topY)
+                .gesture(handleDrag(.top, width: width, height: height))
+
+            edgeHandle(width: 34, height: 6)
+                .position(x: leftX + cropW / 2, y: bottomY)
+                .gesture(handleDrag(.bottom, width: width, height: height))
+
+            edgeHandle(width: 6, height: 34)
+                .position(x: leftX, y: topY + cropH / 2)
+                .gesture(handleDrag(.left, width: width, height: height))
+
+            edgeHandle(width: 6, height: 34)
+                .position(x: rightX, y: topY + cropH / 2)
+                .gesture(handleDrag(.right, width: width, height: height))
+
+            // Corner handles
+            cornerHandle()
+                .position(x: leftX, y: topY)
+                .gesture(handleDrag(.topLeft, width: width, height: height))
+
+            cornerHandle()
+                .position(x: rightX, y: topY)
+                .gesture(handleDrag(.topRight, width: width, height: height))
+
+            cornerHandle()
+                .position(x: leftX, y: bottomY)
+                .gesture(handleDrag(.bottomLeft, width: width, height: height))
+
+            cornerHandle()
+                .position(x: rightX, y: bottomY)
+                .gesture(handleDrag(.bottomRight, width: width, height: height))
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private func edgeHandle(width: CGFloat, height: CGFloat) -> some View {
+        Capsule()
+            .fill(Color.white)
+            .overlay(Capsule().stroke(Color.accentColor, lineWidth: 1.5))
+            .frame(width: width, height: height)
+            .padding(10)
+            .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func cornerHandle() -> some View {
+        Circle()
+            .fill(Color.white)
+            .overlay(Circle().stroke(Color.accentColor, lineWidth: 2))
+            .frame(width: 14, height: 14)
+            .padding(8)
+            .contentShape(Rectangle())
+    }
+
+    private func handleDrag(_ handle: CropHandle, width: CGFloat, height: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { val in
+                if dragStartCrop == nil {
+                    dragStartCrop = draftCrop
+                }
+                let start = dragStartCrop ?? draftCrop
+                let dx = Double(val.translation.width / max(1, width))
+                let dy = Double(val.translation.height / max(1, height))
+                let minVis = PdfCropInsets.minVisibleFraction
+                var next = start
+                switch handle {
+                case .top:
+                    next.top = min(1.0 - minVis - start.bottom, max(0.0, start.top + dy))
+                case .bottom:
+                    next.bottom = min(1.0 - minVis - start.top, max(0.0, start.bottom - dy))
+                case .left:
+                    next.left = min(1.0 - minVis - start.right, max(0.0, start.left + dx))
+                case .right:
+                    next.right = min(1.0 - minVis - start.left, max(0.0, start.right - dx))
+                case .topLeft:
+                    next.top = min(1.0 - minVis - start.bottom, max(0.0, start.top + dy))
+                    next.left = min(1.0 - minVis - start.right, max(0.0, start.left + dx))
+                case .topRight:
+                    next.top = min(1.0 - minVis - start.bottom, max(0.0, start.top + dy))
+                    next.right = min(1.0 - minVis - start.left, max(0.0, start.right - dx))
+                case .bottomLeft:
+                    next.bottom = min(1.0 - minVis - start.top, max(0.0, start.bottom - dy))
+                    next.left = min(1.0 - minVis - start.right, max(0.0, start.left + dx))
+                case .bottomRight:
+                    next.bottom = min(1.0 - minVis - start.top, max(0.0, start.bottom - dy))
+                    next.right = min(1.0 - minVis - start.left, max(0.0, start.right - dx))
+                }
+                draftCrop = next.clamped()
+            }
+            .onEnded { _ in
+                dragStartCrop = nil
+            }
+    }
+}

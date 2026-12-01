@@ -209,4 +209,67 @@ final class PaginationHelpersTests: XCTestCase {
         XCTAssertEqual(xf.scaleG * 0.0 + xf.biasG, fg.g, accuracy: 0.002)
         XCTAssertEqual(xf.scaleB * 0.0 + xf.biasB, fg.b, accuracy: 0.002)
     }
+
+    func testPdfCropStoreSeparatesPaginatedAndScrolledPerBook() {
+        let suiteName = "PdfCropStoreTests_\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let paginated = PdfCropInsets(top: 0.08, bottom: 0.10, left: 0.12, right: 0.14)
+        let scrolled = PdfCropInsets(top: 0.04, bottom: 0.05, left: 0.20, right: 0.20)
+
+        PdfCropStore.save(paginated, bookId: "book-1", isScrolled: false, defaults: defaults)
+        PdfCropStore.save(scrolled, bookId: "book-1", isScrolled: true, defaults: defaults)
+
+        XCTAssertEqual(PdfCropStore.load(bookId: "book-1", isScrolled: false, defaults: defaults), paginated)
+        XCTAssertEqual(PdfCropStore.load(bookId: "book-1", isScrolled: true, defaults: defaults), scrolled)
+        XCTAssertEqual(PdfCropStore.load(bookId: "book-2", isScrolled: false, defaults: defaults), .zero)
+
+        // Clearing one mode leaves the other intact
+        PdfCropStore.save(.zero, bookId: "book-1", isScrolled: false, defaults: defaults)
+        XCTAssertEqual(PdfCropStore.load(bookId: "book-1", isScrolled: false, defaults: defaults), .zero)
+        XCTAssertEqual(PdfCropStore.load(bookId: "book-1", isScrolled: true, defaults: defaults), scrolled)
+    }
+
+    func testPdfCropInsetsClampingPreservesMinimumVisibleArea() {
+        let extreme = PdfCropInsets(top: 0.70, bottom: 0.70, left: 0.60, right: 0.60).clamped()
+        XCTAssertGreaterThanOrEqual(extreme.visibleHeightFraction, PdfCropInsets.minVisibleFraction - 0.0001)
+        XCTAssertGreaterThanOrEqual(extreme.visibleWidthFraction, PdfCropInsets.minVisibleFraction - 0.0001)
+    }
+
+    func testZoomedPanAndOverscrollComputesHorizontalOverflowAtBounds() {
+        // Width 800, scale 2.0 => maxX = 400
+        let inside = computeZoomedPanAndOverscroll(
+            currentOffset: .zero,
+            delta: CGSize(width: -250, height: 100),
+            width: 800,
+            height: 600,
+            scale: 2.0
+        )
+        XCTAssertEqual(inside.offset.width, -250, accuracy: 0.01)
+        XCTAssertEqual(inside.offset.height, 100, accuracy: 0.01)
+        XCTAssertEqual(inside.overflowX, 0, accuracy: 0.01)
+
+        // Push past right edge (-400) by another -90 -> overflowX = -90
+        let overscrollLeft = computeZoomedPanAndOverscroll(
+            currentOffset: CGSize(width: -400, height: 0),
+            delta: CGSize(width: -90, height: 0),
+            width: 800,
+            height: 600,
+            scale: 2.0
+        )
+        XCTAssertEqual(overscrollLeft.offset.width, -400, accuracy: 0.01)
+        XCTAssertEqual(overscrollLeft.overflowX, -90, accuracy: 0.01)
+
+        // Push past left edge (+400) by +75 -> overflowX = +75
+        let overscrollRight = computeZoomedPanAndOverscroll(
+            currentOffset: CGSize(width: 360, height: 0),
+            delta: CGSize(width: 115, height: 0),
+            width: 800,
+            height: 600,
+            scale: 2.0
+        )
+        XCTAssertEqual(overscrollRight.offset.width, 400, accuracy: 0.01)
+        XCTAssertEqual(overscrollRight.overflowX, 75, accuracy: 0.01)
+    }
 }

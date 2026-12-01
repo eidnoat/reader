@@ -526,3 +526,96 @@ func buildPdfNightInvertTransform(
         biasB: fb
     )
 }
+
+struct PdfCropInsets: Codable, Equatable, Hashable {
+    var top: Double
+    var bottom: Double
+    var left: Double
+    var right: Double
+
+    static let zero = PdfCropInsets(top: 0, bottom: 0, left: 0, right: 0)
+    static let minVisibleFraction: Double = 0.15
+
+    var isEmpty: Bool {
+        top <= 0.001 && bottom <= 0.001 && left <= 0.001 && right <= 0.001
+    }
+
+    var visibleWidthFraction: Double {
+        max(Self.minVisibleFraction, 1.0 - left - right)
+    }
+
+    var visibleHeightFraction: Double {
+        max(Self.minVisibleFraction, 1.0 - top - bottom)
+    }
+
+    func clamped() -> PdfCropInsets {
+        let t = min(0.85, max(0.0, top))
+        let b = min(max(0.0, 1.0 - Self.minVisibleFraction - t), max(0.0, bottom))
+        let l = min(0.85, max(0.0, left))
+        let r = min(max(0.0, 1.0 - Self.minVisibleFraction - l), max(0.0, right))
+        return PdfCropInsets(top: t, bottom: b, left: l, right: r)
+    }
+}
+
+enum PdfCropStore {
+    private static func key(bookId: String, isScrolled: Bool) -> String {
+        "pdf_crop_v1_\(isScrolled ? "scrolled" : "paginated")_\(bookId)"
+    }
+
+    /// Local-only per-book PDF crop persistence (intentionally excluded from cloud sync),
+    /// stored separately for paginated (horizontal) vs scrolled (vertical) reading flows.
+    static func load(bookId: String, isScrolled: Bool, defaults: UserDefaults = .standard) -> PdfCropInsets {
+        guard !bookId.isEmpty,
+              let data = defaults.data(forKey: key(bookId: bookId, isScrolled: isScrolled)),
+              let decoded = try? JSONDecoder().decode(PdfCropInsets.self, from: data)
+        else {
+            return .zero
+        }
+        return decoded.clamped()
+    }
+
+    static func save(_ crop: PdfCropInsets, bookId: String, isScrolled: Bool, defaults: UserDefaults = .standard) {
+        guard !bookId.isEmpty else { return }
+        let storageKey = key(bookId: bookId, isScrolled: isScrolled)
+        let normalized = crop.clamped()
+        if normalized.isEmpty {
+            defaults.removeObject(forKey: storageKey)
+            return
+        }
+        if let data = try? JSONEncoder().encode(normalized) {
+            defaults.set(data, forKey: storageKey)
+        }
+    }
+}
+
+struct ZoomedPanResult: Equatable {
+    var offset: CGSize
+    var overflowX: CGFloat
+}
+
+func computeZoomedPanAndOverscroll(
+    currentOffset: CGSize,
+    delta: CGSize,
+    width: CGFloat,
+    height: CGFloat,
+    scale: CGFloat
+) -> ZoomedPanResult {
+    let maxX = max(0, width * (scale - 1.0) / 2.0)
+    let maxY = max(0, height * (scale - 1.0) / 2.0)
+    let rawX = currentOffset.width + delta.width
+    let rawY = currentOffset.height + delta.height
+    let clampedX = min(maxX, max(-maxX, rawX))
+    let clampedY = min(maxY, max(-maxY, rawY))
+    let overflowX: CGFloat
+    if rawX > maxX {
+        overflowX = rawX - maxX
+    } else if rawX < -maxX {
+        overflowX = rawX + maxX
+    } else {
+        overflowX = 0
+    }
+    return ZoomedPanResult(
+        offset: CGSize(width: clampedX, height: clampedY),
+        overflowX: overflowX
+    )
+}
