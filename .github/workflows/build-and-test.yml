@@ -447,6 +447,14 @@ jobs:
 
           ./scripts/package-macos-dmg.sh "$MAC_APP" "$APP_VERSION" "dist"
 
+      - name: Upload macOS .dmg artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reader-macos-dmg
+          path: dist/Reader-*-macos-universal.dmg
+          retention-days: 14
+          if-no-files-found: error
+
       - name: Run iOS Simulator unit tests
         run: |
           set -euo pipefail
@@ -513,14 +521,6 @@ jobs:
           ditto "$IOS_APP" "$STAGE/Payload/Reader.app"
           (cd "$STAGE" && zip -qry "${OLDPWD}/dist/Reader-${APP_VERSION}-ios-unsigned.ipa" Payload)
           ls -lh dist/
-
-      - name: Upload macOS .dmg artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: reader-macos-dmg
-          path: dist/Reader-*-macos-universal.dmg
-          retention-days: 14
-          if-no-files-found: error
 
       - name: Upload iOS unsigned .ipa artifact
         uses: actions/upload-artifact@v4

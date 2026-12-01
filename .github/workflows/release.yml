@@ -370,6 +370,14 @@ jobs:
 
           ./scripts/package-macos-dmg.sh "$MAC_APP" "$APP_VERSION" "release_dist"
 
+      - name: Upload macOS release .dmg artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apple-macos
+          path: release_dist/Reader-*-macos-universal.dmg
+          retention-days: 14
+          if-no-files-found: error
+
       - name: Run iOS Simulator unit tests
         run: |
           set -euo pipefail
@@ -438,13 +446,11 @@ jobs:
           (cd "$STAGE" && zip -qry "${OLDPWD}/release_dist/Reader-${APP_VERSION}-ios-unsigned.ipa" Payload)
           ls -lh release_dist/
 
-      - name: Upload Apple release packages artifact
+      - name: Upload iOS release .ipa artifact
         uses: actions/upload-artifact@v4
         with:
-          name: release-apple-packages
-          path: |
-            release_dist/Reader-*-macos-universal.dmg
-            release_dist/Reader-*-ios-unsigned.ipa
+          name: release-apple-ios
+          path: release_dist/Reader-*-ios-unsigned.ipa
           retention-days: 14
           if-no-files-found: error
 
