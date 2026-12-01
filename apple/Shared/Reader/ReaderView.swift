@@ -1431,16 +1431,18 @@ private struct ReaderHudOverlayView: View {
                     .buttonStyle(ReaderHudPressStyle())
                     .help(L10n.string("reader_hud_search"))
 
-                    Button(action: onOpenTts) {
-                        Image(systemName: isTtsActive ? "waveform" : "speaker.wave.2")
-                            .font(.system(size: 15.5, weight: .medium))
-                            .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(isTtsActive ? Color.accentColor : barFgColor)
-                            .frame(width: 38, height: 38)
-                            .contentShape(Circle())
+                    if !isPdf {
+                        Button(action: onOpenTts) {
+                            Image(systemName: isTtsActive ? "waveform" : "speaker.wave.2")
+                                .font(.system(size: 15.5, weight: .medium))
+                                .symbolRenderingMode(.hierarchical)
+                                .foregroundStyle(isTtsActive ? Color.accentColor : barFgColor)
+                                .frame(width: 38, height: 38)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(ReaderHudPressStyle())
+                        .help(L10n.string("reader_hud_tts"))
                     }
-                    .buttonStyle(ReaderHudPressStyle())
-                    .help(L10n.string("reader_hud_tts"))
 
                     if isPdf {
                         let hasCrop = !vm.activePdfCrop.isEmpty

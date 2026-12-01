@@ -155,30 +155,32 @@ struct MacReaderTopBarOverlay: View {
                 }
 
                 HStack(spacing: 6) {
-                    MacReaderTopBarButton(
-                        systemName: isTtsActive ? "waveform" : "speaker.wave.2",
-                        tint: (isTtsActive || showTts) ? Color.accentColor : fgColor,
-                        isActive: isTtsActive || showTts,
-                        controlsVisible: controlsVisible
-                    ) {
-                        let next = !showTts
-                        closeOtherPopovers(keeping: "tts")
-                        showTts = next
-                    }
-                    .help(L10n.string("reader_hud_tts"))
-                    .popover(isPresented: $showTts, arrowEdge: .bottom) {
-                        TtsPanelView(
-                            bookId: book.bookId,
-                            bookTitle: book.title,
-                            section: isPdf ? vm.pdfPageIndex : vm.sectionIndex,
-                            onStartFromCurrentPage: onStartTtsFromCurrentPage,
-                            onLocateReadingPosition: {
-                                showTts = false
-                                onLocateTtsReading()
-                            },
-                            onDismiss: { showTts = false }
-                        )
-                        .frame(width: 440, height: 520)
+                    if !isPdf {
+                        MacReaderTopBarButton(
+                            systemName: isTtsActive ? "waveform" : "speaker.wave.2",
+                            tint: (isTtsActive || showTts) ? Color.accentColor : fgColor,
+                            isActive: isTtsActive || showTts,
+                            controlsVisible: controlsVisible
+                        ) {
+                            let next = !showTts
+                            closeOtherPopovers(keeping: "tts")
+                            showTts = next
+                        }
+                        .help(L10n.string("reader_hud_tts"))
+                        .popover(isPresented: $showTts, arrowEdge: .bottom) {
+                            TtsPanelView(
+                                bookId: book.bookId,
+                                bookTitle: book.title,
+                                section: vm.sectionIndex,
+                                onStartFromCurrentPage: onStartTtsFromCurrentPage,
+                                onLocateReadingPosition: {
+                                    showTts = false
+                                    onLocateTtsReading()
+                                },
+                                onDismiss: { showTts = false }
+                            )
+                            .frame(width: 440, height: 520)
+                        }
                     }
 
                     if isPdf {

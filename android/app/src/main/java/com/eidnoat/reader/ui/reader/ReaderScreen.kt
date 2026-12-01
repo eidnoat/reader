@@ -1431,20 +1431,22 @@ private fun ReaderHudOverlay(
                         IconButton(onClick = onOpenSearch) {
                             Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.reader_hud_search))
                         }
-                        IconButton(onClick = onOpenTts) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .background(
-                                        color = if (isTtsActive) barFgColor.copy(alpha = 0.14f) else Color.Transparent,
-                                        shape = CircleShape,
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = if (isTtsActive) Icons.Outlined.GraphicEq else Icons.AutoMirrored.Outlined.VolumeUp,
-                                    contentDescription = stringResource(R.string.reader_hud_tts),
-                                )
+                        if (!isPdf) {
+                            IconButton(onClick = onOpenTts) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .background(
+                                            color = if (isTtsActive) barFgColor.copy(alpha = 0.14f) else Color.Transparent,
+                                            shape = CircleShape,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (isTtsActive) Icons.Outlined.GraphicEq else Icons.AutoMirrored.Outlined.VolumeUp,
+                                        contentDescription = stringResource(R.string.reader_hud_tts),
+                                    )
+                                }
                             }
                         }
                         if (isPdf) {
