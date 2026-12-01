@@ -194,16 +194,49 @@ struct MacLibraryView: View {
             }
         }
         .sheet(item: Binding(
-            get: { vm.editingBook.map { MacIdentifiableBook($0) } },
-            set: { if $0 == nil { vm.editingBook = nil } }
+            get: { vm.previewBook.map { MacIdentifiableBook($0) } },
+            set: { if $0 == nil { vm.previewBook = nil } }
         )) { wrap in
-            EditBookMetaSheet(
-                book: wrap.book,
-                existingGroups: vm.groups,
-                onPickCover: { url in vm.updateCover(bookId: wrap.book.bookId, imageUrl: url) },
-                onSave: { t, a, d, g in vm.saveBookMetadata(bookId: wrap.book.bookId, title: t, author: a, description: d, groupName: g) },
-                onDismiss: { vm.editingBook = nil }
-            )
+            NavigationStack {
+                BookDetailView(
+                    book: wrap.book,
+                    toc: vm.previewToc,
+                    snippet: vm.previewSnippet,
+                    pdfData: vm.previewPdfData,
+                    isLoading: vm.previewLoading,
+                    errorMessage: vm.previewError,
+                    onOpen: {
+                        vm.previewBook = nil
+                        vm.openOrDownloadBook(wrap.book, onReady: onOpenBook)
+                    },
+                    onEdit: { vm.editingBook = wrap.book },
+                    onExport: {
+                        vm.previewBook = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            vm.exportBook(wrap.book)
+                        }
+                    },
+                    onDelete: {
+                        vm.previewBook = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            vm.startDeleteBook(wrap.book)
+                        }
+                    },
+                    onDismiss: { vm.previewBook = nil }
+                )
+            }
+            .sheet(item: Binding(
+                get: { vm.editingBook.map { MacIdentifiableBook($0) } },
+                set: { if $0 == nil { vm.editingBook = nil } }
+            )) { editWrap in
+                EditBookMetaSheet(
+                    book: editWrap.book,
+                    existingGroups: vm.groups,
+                    onPickCover: { url in vm.updateCover(bookId: editWrap.book.bookId, imageUrl: url) },
+                    onSave: { t, a, d, g in vm.saveBookMetadata(bookId: editWrap.book.bookId, title: t, author: a, description: d, groupName: g) },
+                    onDismiss: { vm.editingBook = nil }
+                )
+            }
         }
         .sheet(item: Binding(
             get: { vm.deletingBook.map { MacIdentifiableBook($0) } },
@@ -326,45 +359,6 @@ struct MacLibraryView: View {
                 gridBooksView(availableWidth: availableWidth)
             }
 
-            // Smooth GPU-composited trailing Book Details panel (zero LazyVGrid reflow stutter)
-            if let splitBook = vm.previewBook {
-                HStack(spacing: 0) {
-                    Color.black.opacity(0.001)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            withAnimation(.easeOut(duration: 0.20)) {
-                                vm.previewBook = nil
-                            }
-                        }
-
-                    HStack(spacing: 0) {
-                        Divider()
-                        BookDetailView(
-                            book: splitBook,
-                            toc: vm.previewToc,
-                            snippet: vm.previewSnippet,
-                            pdfData: vm.previewPdfData,
-                            isLoading: vm.previewLoading,
-                            errorMessage: vm.previewError,
-                            onOpen: { vm.openOrDownloadBook(splitBook, onReady: onOpenBook) },
-                            onEdit: { vm.editingBook = splitBook },
-                            onExport: { vm.exportBook(splitBook) },
-                            onDelete: { vm.startDeleteBook(splitBook) },
-                            onDismiss: {
-                                withAnimation(.easeOut(duration: 0.20)) {
-                                    vm.previewBook = nil
-                                }
-                            }
-                        )
-                    }
-                    .frame(width: 316)
-                    .background(.regularMaterial)
-                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.14), radius: 14, x: -4, y: 0)
-                }
-                .transition(.move(edge: .trailing))
-                .zIndex(25)
-            }
-
             if isDropTargeted {
                 dropOverlayView
                     .zIndex(30)
@@ -377,7 +371,6 @@ struct MacLibraryView: View {
                     .zIndex(35)
             }
         }
-        .animation(.easeOut(duration: 0.22), value: vm.previewBook?.bookId)
         .readerToast(message: $vm.snackbarMessage, duration: 2.6, bottomPadding: 18)
     }
 
@@ -389,12 +382,7 @@ struct MacLibraryView: View {
                         book: book,
                         isInspected: vm.previewBook?.bookId == book.bookId,
                         onOpen: { vm.openOrDownloadBook(book, onReady: onOpenBook) },
-                        onDetails: {
-                            withAnimation(.easeOut(duration: 0.22)) {
-                                vm.openPreview(book)
-                            }
-                        },
-                        onEdit: { vm.editingBook = book },
+                        onDetails: { vm.openPreview(book) },
                         onExport: { vm.exportBook(book) },
                         onDelete: { vm.startDeleteBook(book) }
                     )
@@ -624,7 +612,6 @@ private struct MacBookGridCard: View {
     let isInspected: Bool
     var onOpen: () -> Void
     var onDetails: () -> Void
-    var onEdit: () -> Void
     var onExport: () -> Void
     var onDelete: () -> Void
 
@@ -746,11 +733,6 @@ private struct MacBookGridCard: View {
             onDetails()
         } label: {
             Label(L10n.string("library_action_details"), systemImage: "info.circle")
-        }
-        Button {
-            onEdit()
-        } label: {
-            Label(L10n.string("library_action_edit"), systemImage: "pencil")
         }
         Button {
             onExport()

@@ -309,7 +309,6 @@ fun LibraryScreen(
                                     book = book,
                                     onOpen = { bounds -> onOpenBook(book, bounds) },
                                     onDetails = { viewModel.openPreview(book) },
-                                    onEdit = { viewModel.startEditBook(book) },
                                     onExport = { viewModel.requestExportBook(context, book) },
                                     onDelete = { viewModel.startDeleteBook(book) },
                                     modifier = Modifier.animateItem(placementSpec = itemPlacementSpec),
@@ -692,7 +691,6 @@ private fun BookGridItem(
     book: BookSummaryDto,
     onOpen: (Rect?) -> Unit,
     onDetails: () -> Unit,
-    onEdit: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -768,7 +766,6 @@ private fun BookGridItem(
                         expanded = menuExpanded,
                         onExpandedChange = { menuExpanded = it },
                         onDetails = onDetails,
-                        onEdit = onEdit,
                         onExport = onExport,
                         onDelete = onDelete,
                     )
@@ -790,7 +787,6 @@ private fun BookActionsMenu(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onDetails: () -> Unit,
-    onEdit: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -815,14 +811,6 @@ private fun BookActionsMenu(
                 onClick = {
                     onExpandedChange(false)
                     onDetails()
-                },
-            )
-            DropdownMenuItem(
-                leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-                text = { Text(stringResource(R.string.library_action_edit)) },
-                onClick = {
-                    onExpandedChange(false)
-                    onEdit()
                 },
             )
             DropdownMenuItem(

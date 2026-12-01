@@ -482,45 +482,5 @@ private fun BookDetailContent(
                 )
             }
         }
-
-        if (toc.isNotEmpty()) {
-            HorizontalDivider()
-            Text(
-                text = stringResource(R.string.toc_title_count_fmt, toc.size),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 220.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(toc.take(200), key = { "${it.index}:${it.href}" }) { item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = (item.level.toInt() * 14).dp, top = 2.dp, bottom = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        item.page?.let { p ->
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (book.format == "PDF") "p.${p + 1u}" else "#${p + 1u}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }

@@ -30,8 +30,7 @@
     <string name="library_empty_desc">Supports local TXT, EPUB, and PDF ebooks</string>
     <string name="library_empty_import_btn">Import Local Books</string>
     <string name="library_more_actions">More actions</string>
-    <string name="library_action_details">Details &amp; Table of Contents</string>
-    <string name="library_action_edit">Edit Info &amp; Cover</string>
+    <string name="library_action_details">Book Details</string>
     <string name="library_action_delete">Remove Book</string>
     <string name="library_cloud_only">Cloud only</string>
     <string name="library_load_failed_fmt">Failed to load library: %1$s</string>

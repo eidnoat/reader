@@ -28,8 +28,7 @@
 "library_empty_desc" = "Supports local TXT, EPUB, and PDF ebooks";
 "library_empty_import_btn" = "Import Local Books";
 "library_more_actions" = "More actions";
-"library_action_details" = "Details & Table of Contents";
-"library_action_edit" = "Edit Info & Cover";
+"library_action_details" = "Book Details";
 "library_action_delete" = "Remove Book";
 "library_cloud_only" = "Cloud only";
 "library_load_failed_fmt" = "Failed to load library: %1$@";

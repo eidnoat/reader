@@ -189,7 +189,7 @@ struct MacReaderTopBarOverlay: View {
                             isActive: hasCrop || vm.showPdfCropEditor,
                             controlsVisible: controlsVisible
                         ) {
-                            closeOtherPopovers(keeping: nil)
+                            closeOtherPopovers(keeping: "crop")
                             vm.showPdfCropEditor = true
                         }
                         .help(L10n.string("reader_pdf_crop_title"))

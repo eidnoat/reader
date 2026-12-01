@@ -288,21 +288,6 @@ struct BookDetailView: View {
                             .lineLimit(6)
                     }
                 }
-
-                if !toc.isEmpty {
-                    Divider()
-                    Text(L10n.format("toc_title_count_fmt", toc.count))
-                        .font(.subheadline.weight(.semibold))
-
-                    LazyVStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(toc.prefix(60).enumerated()), id: \.offset) { _, item in
-                            Text(item.title)
-                                .font(.caption)
-                                .lineLimit(1)
-                                .padding(.leading, CGFloat(Int(item.level) * 10))
-                        }
-                    }
-                }
             }
             .padding(16)
         }
@@ -315,18 +300,13 @@ struct BookDetailView: View {
             }
         }
         #else
-        .overlay(alignment: .topTrailing) {
-            Button(action: onDismiss) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.secondary)
-                    .contentShape(Circle())
+        .navigationTitle(L10n.string("book_details_title"))
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(L10n.string("action_close"), action: onDismiss)
             }
-            .buttonStyle(.plain)
-            .help(L10n.string("book_details_close"))
-            .padding(.top, 12)
-            .padding(.trailing, 12)
         }
+        .frame(minWidth: 440, idealWidth: 480, minHeight: 380, idealHeight: 500)
         #endif
     }
 }

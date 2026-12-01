@@ -256,7 +256,6 @@ struct LibraryView: View {
                                             vm.openOrDownloadBook(book, onReady: onOpenBook)
                                         },
                                         onDetails: { vm.openPreview(book) },
-                                        onEdit: { vm.editingBook = book },
                                         onExport: { vm.exportBook(book) },
                                         onDelete: { vm.startDeleteBook(book) }
                                     )
@@ -480,6 +479,18 @@ struct LibraryView: View {
                     onDismiss: { vm.previewBook = nil }
                 )
             }
+            .sheet(item: Binding(
+                get: { vm.editingBook.map { IdentifiableBook($0) } },
+                set: { if $0 == nil { vm.editingBook = nil } }
+            )) { editWrap in
+                EditBookMetaSheet(
+                    book: editWrap.book,
+                    existingGroups: vm.groups,
+                    onPickCover: { url in vm.updateCover(bookId: editWrap.book.bookId, imageUrl: url) },
+                    onSave: { t, a, d, g in vm.saveBookMetadata(bookId: editWrap.book.bookId, title: t, author: a, description: d, groupName: g) },
+                    onDismiss: { vm.editingBook = nil }
+                )
+            }
         }
         #if os(iOS)
         .sheet(item: $vm.pendingExportFile) { exported in
@@ -688,7 +699,6 @@ private struct BookGridCell: View {
     var bookZoomNamespace: Namespace.ID
     var onOpen: () -> Void
     var onDetails: () -> Void
-    var onEdit: () -> Void
     var onExport: () -> Void
     var onDelete: () -> Void
 
@@ -780,7 +790,6 @@ private struct BookGridCell: View {
     @ViewBuilder
     private var menuItems: some View {
         Button(L10n.string("library_action_details"), action: onDetails)
-        Button(L10n.string("library_action_edit"), action: onEdit)
         Button(L10n.string("library_action_export"), action: onExport)
         Divider()
         Button(L10n.string("library_action_delete"), role: .destructive, action: onDelete)
