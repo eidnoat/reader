@@ -78,6 +78,8 @@ struct PdfReaderView: View {
                 } else if isScrolled {
                     let containerW = max(1, geo.size.width)
                     let containerH = max(1, geo.size.height)
+                    let shrunkWidth: CGFloat? = zoomScale < 1.0 ? max(160, (containerW - 16) * zoomScale) : nil
+                    let visualScale: CGFloat = zoomScale < 1.0 ? 1.0 : zoomScale
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(spacing: 10) {
@@ -93,6 +95,7 @@ struct PdfReaderView: View {
                                         highlightQuery: highlightQuery,
                                         cropInsets: cropInsets
                                     )
+                                    .frame(width: shrunkWidth)
                                     .id(idx)
                                     .onAppear {
                                         lastScrollReportedPage = idx
@@ -100,6 +103,7 @@ struct PdfReaderView: View {
                                     }
                                 }
                             }
+                            .frame(maxWidth: .infinity)
                             .padding(.horizontal, 8)
                         }
                         .onChange(of: currentPage) { target in
@@ -114,7 +118,7 @@ struct PdfReaderView: View {
                             proxy.scrollTo(currentPage, anchor: .top)
                         }
                     }
-                    .scaleEffect(zoomScale)
+                    .scaleEffect(visualScale)
                     .offset(x: zoomScale > 1.05 ? macPanOffset.width : 0, y: 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
@@ -151,20 +155,24 @@ struct PdfReaderView: View {
                                     macIsPinching = true
                                     macPinchBaseZoom = zoomScale
                                 }
-                                let nextScale = min(4.0, max(1.0, macPinchBaseZoom * val))
+                                let nextScale = min(4.0, max(0.45, macPinchBaseZoom * val))
                                 zoomScale = nextScale
-                                let clamped = computeZoomedPanAndOverscroll(
-                                    currentOffset: macPanOffset,
-                                    delta: .zero,
-                                    width: containerW,
-                                    height: containerH,
-                                    scale: nextScale
-                                ).offset
-                                macPanOffset = CGSize(width: clamped.width, height: 0)
+                                if nextScale <= 1.05 {
+                                    macPanOffset = .zero
+                                } else {
+                                    let clamped = computeZoomedPanAndOverscroll(
+                                        currentOffset: macPanOffset,
+                                        delta: .zero,
+                                        width: containerW,
+                                        height: containerH,
+                                        scale: nextScale
+                                    ).offset
+                                    macPanOffset = CGSize(width: clamped.width, height: 0)
+                                }
                             }
                             .onEnded { _ in
                                 macIsPinching = false
-                                if zoomScale <= 1.05 {
+                                if zoomScale >= 0.95 && zoomScale <= 1.05 {
                                     withAnimation(.easeOut(duration: 0.16)) {
                                         zoomScale = 1.0
                                         macPanOffset = .zero
@@ -175,7 +183,7 @@ struct PdfReaderView: View {
                     .simultaneousGesture(
                         SpatialTapGesture(count: 2).onEnded { _ in
                             withAnimation(.easeInOut(duration: 0.18)) {
-                                if zoomScale > 1.2 {
+                                if zoomScale < 0.95 || zoomScale > 1.2 {
                                     zoomScale = 1.0
                                     macPanOffset = .zero
                                 } else {
