@@ -81,6 +81,9 @@ data class ReaderUiState(
     val pdfPageCount: Int = 1,
     val pdfFitWidth: Boolean = true,
     val pdfKeepCoverSpread: Boolean = true,
+    val pdfCropPaginated: PdfCropInsets = PdfCropInsets.Zero,
+    val pdfCropScrolled: PdfCropInsets = PdfCropInsets.Zero,
+    val showPdfCropEditor: Boolean = false,
     val contentRevision: Int = 0,
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
@@ -134,6 +137,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 showToc = false,
                 showSearch = false,
                 showNotes = false,
+                showPdfCropEditor = false,
                 hasTextSelection = false,
                 pendingNoteEdit = null,
                 footnotePopup = null,
@@ -308,6 +312,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             loaded
                 .onSuccess { p ->
                     val isPdf = p.book.format.equals("PDF", ignoreCase = true)
+                    val cropPaginated = if (isPdf) PdfCropStore.load(getApplication(), p.book.bookId, isScrolled = false) else PdfCropInsets.Zero
+                    val cropScrolled = if (isPdf) PdfCropStore.load(getApplication(), p.book.bookId, isScrolled = true) else PdfCropInsets.Zero
                     val totalSections = sectionCountFor(p.book, p.epubSpine, p.toc)
                     val latestTts = TtsPlayer.state.value
                     val liveTtsSec = activeTtsSection
@@ -361,6 +367,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             sectionIndex = clampedSec,
                             pdfPageIndex = pdfPage,
                             pdfPageCount = pdfTotal,
+                            pdfCropPaginated = cropPaginated,
+                            pdfCropScrolled = cropScrolled,
                             pageCurrent = initialPageCur,
                             pageTotal = initialPageTot,
                             overallFraction = initialFraction,
@@ -764,6 +772,25 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePdfKeepCoverSpread() {
         _uiState.update { it.copy(pdfKeepCoverSpread = !it.pdfKeepCoverSpread) }
+    }
+
+    fun setShowPdfCropEditor(show: Boolean) {
+        _uiState.update { it.copy(showPdfCropEditor = show) }
+    }
+
+    fun setActivePdfCrop(crop: PdfCropInsets) {
+        val state = _uiState.value
+        val bookId = state.book?.bookId ?: return
+        val isScrolled = state.settings.readingFlow == "scrolled"
+        val normalized = crop.clamped()
+        PdfCropStore.save(getApplication(), bookId, isScrolled, normalized)
+        _uiState.update {
+            if (isScrolled) {
+                it.copy(pdfCropScrolled = normalized)
+            } else {
+                it.copy(pdfCropPaginated = normalized)
+            }
+        }
     }
 
     private fun pushUndoSnapshot(label: String) {

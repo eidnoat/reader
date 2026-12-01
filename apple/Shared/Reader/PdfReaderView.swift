@@ -76,6 +76,8 @@ struct PdfReaderView: View {
                     Text(L10n.string("reader_pdf_no_pages"))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if isScrolled {
+                    let containerW = max(1, geo.size.width)
+                    let containerH = max(1, geo.size.height)
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(spacing: 10) {
@@ -112,16 +114,103 @@ struct PdfReaderView: View {
                             proxy.scrollTo(currentPage, anchor: .top)
                         }
                     }
+                    .scaleEffect(zoomScale)
+                    .offset(x: zoomScale > 1.05 ? macPanOffset.width : 0, y: 0)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
                     .contentShape(Rectangle())
                     .overlay(
-                        pdfViewportEdgeFadeOverlay(backdropColor: backdropColor, showHorizontal: false)
+                        pdfViewportEdgeFadeOverlay(backdropColor: backdropColor, showHorizontal: zoomScale > 1.05)
                     )
+                    #if os(macOS)
+                    .background(
+                        MacPdfScrollWheelMonitorView(
+                            isZoomed: zoomScale > 1.05,
+                            isContinuousScroll: true,
+                            onZoomedPanStep: { dx, _ in
+                                let res = computeZoomedPanAndOverscroll(
+                                    currentOffset: macPanOffset,
+                                    delta: CGSize(width: dx, height: 0),
+                                    width: containerW,
+                                    height: containerH,
+                                    scale: zoomScale
+                                )
+                                macPanOffset = CGSize(width: res.offset.width, height: 0)
+                                return res.overflowX
+                            },
+                            onHorizontalDragChanged: { _, _ in },
+                            onHorizontalDragEnded: { _, _, _, _ in },
+                            onVerticalPageTurn: { _ in }
+                        )
+                    )
+                    #endif
                     .gesture(
-                        SpatialTapGesture().onEnded { value in
+                        MagnificationGesture()
+                            .onChanged { val in
+                                if !macIsPinching {
+                                    macIsPinching = true
+                                    macPinchBaseZoom = zoomScale
+                                }
+                                let nextScale = min(4.0, max(1.0, macPinchBaseZoom * val))
+                                zoomScale = nextScale
+                                let clamped = computeZoomedPanAndOverscroll(
+                                    currentOffset: macPanOffset,
+                                    delta: .zero,
+                                    width: containerW,
+                                    height: containerH,
+                                    scale: nextScale
+                                ).offset
+                                macPanOffset = CGSize(width: clamped.width, height: 0)
+                            }
+                            .onEnded { _ in
+                                macIsPinching = false
+                                if zoomScale <= 1.05 {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        zoomScale = 1.0
+                                        macPanOffset = .zero
+                                    }
+                                }
+                            }
+                    )
+                    .simultaneousGesture(
+                        SpatialTapGesture(count: 2).onEnded { _ in
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                if zoomScale > 1.2 {
+                                    zoomScale = 1.0
+                                    macPanOffset = .zero
+                                } else {
+                                    zoomScale = 2.0
+                                }
+                            }
+                        }
+                    )
+                    .simultaneousGesture(
+                        SpatialTapGesture(count: 1).onEnded { value in
                             let nx = Float(value.location.x / max(1, geo.size.width))
                             let ny = Float(value.location.y / max(1, geo.size.height))
-                            onTap(nx, ny)
+                            onTap(zoomScale <= 1.05 ? nx : 0.5, ny)
                         }
+                    )
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 8)
+                            .onChanged { val in
+                                guard zoomScale > 1.05 else { return }
+                                let base = macPanDragStart ?? macPanOffset
+                                if macPanDragStart == nil {
+                                    macPanDragStart = base
+                                }
+                                let res = computeZoomedPanAndOverscroll(
+                                    currentOffset: base,
+                                    delta: CGSize(width: val.translation.width, height: 0),
+                                    width: containerW,
+                                    height: containerH,
+                                    scale: zoomScale
+                                )
+                                macPanOffset = CGSize(width: res.offset.width, height: 0)
+                            }
+                            .onEnded { _ in
+                                macPanDragStart = nil
+                            }
                     )
                 } else {
                     let spreads = buildPdfSpreads(pageCount: pageCount, twoPage: twoPageSpread, keepCoverSingle: keepCoverSingle)
@@ -856,6 +945,7 @@ private func loadOrRenderPdfPage(
 #if os(macOS)
 private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
     var isZoomed: Bool
+    var isContinuousScroll: Bool = false
     var onZoomedPanStep: (_ dx: CGFloat, _ dy: CGFloat) -> CGFloat
     var onHorizontalDragChanged: (_ accumX: CGFloat, _ velocityX: CGFloat) -> Void
     var onHorizontalDragEnded: (_ accumX: CGFloat, _ velocityX: CGFloat, _ durationMs: Double, _ cancelled: Bool) -> Void
@@ -873,6 +963,7 @@ private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
 
     private func updateCallbacks(on view: MacPdfScrollWheelNSView) {
         view.isZoomed = isZoomed
+        view.isContinuousScroll = isContinuousScroll
         view.onZoomedPanStep = onZoomedPanStep
         view.onHorizontalDragChanged = onHorizontalDragChanged
         view.onHorizontalDragEnded = onHorizontalDragEnded
@@ -888,6 +979,7 @@ private final class MacPdfScrollWheelNSView: NSView {
     }
 
     var isZoomed: Bool = false
+    var isContinuousScroll: Bool = false
     var onZoomedPanStep: ((_ dx: CGFloat, _ dy: CGFloat) -> CGFloat)?
     var onHorizontalDragChanged: ((_ accumX: CGFloat, _ velocityX: CGFloat) -> Void)?
     var onHorizontalDragEnded: ((_ accumX: CGFloat, _ velocityX: CGFloat, _ durationMs: Double, _ cancelled: Bool) -> Void)?
@@ -945,6 +1037,18 @@ private final class MacPdfScrollWheelNSView: NSView {
 
         let localPt = convert(event.locationInWindow, from: nil)
         guard bounds.contains(localPt) else {
+            return event
+        }
+
+        if isContinuousScroll {
+            guard isZoomed else { return event }
+            let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 10.0
+            let dx = event.scrollingDeltaX * scale
+            let dy = event.scrollingDeltaY * scale
+            if abs(dx) > abs(dy) * 1.1, dx != 0 {
+                _ = onZoomedPanStep?(dx, 0)
+                return nil
+            }
             return event
         }
 

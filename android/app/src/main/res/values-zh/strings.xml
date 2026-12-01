@@ -124,6 +124,12 @@
     <string name="reader_pdf_page_empty">当前页无可提取文本</string>
     <string name="reader_pdf_extract_failed_fmt">文本提取失败: %1$s</string>
     <string name="reader_pdf_rendering_page_fmt">第 %1$d 页渲染中…</string>
+    <string name="reader_pdf_crop_title">页面裁剪</string>
+    <string name="reader_pdf_crop_mode_paginated">当前配置仅作用于当前书籍的水平翻页模式（本地保存）</string>
+    <string name="reader_pdf_crop_mode_scrolled">当前配置仅作用于当前书籍的垂直滚动模式（本地保存）</string>
+    <string name="reader_pdf_crop_reset">重置</string>
+    <string name="reader_pdf_crop_apply">应用</string>
+    <string name="reader_pdf_crop_summary_fmt">上 %1$d%% · 下 %2$d%% · 左 %3$d%% · 右 %4$d%%</string>
     <string name="reader_pdf_no_pages">无可渲染 PDF 页面</string>
     <string name="reader_pdf_page_cd_fmt">PDF 第 %1$d 页</string>
     <string name="reader_notes_export_subject_fmt">%1$s - 阅读笔记</string>

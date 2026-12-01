@@ -1441,6 +1441,19 @@ private struct ReaderHudOverlayView: View {
                     }
                     .buttonStyle(ReaderHudPressStyle())
                     .help(L10n.string("reader_hud_tts"))
+
+                    if isPdf {
+                        let hasCrop = !vm.activePdfCrop.isEmpty
+                        Button { vm.showPdfCropEditor = true } label: {
+                            Image(systemName: "crop")
+                                .font(.system(size: 15.5, weight: .medium))
+                                .foregroundStyle(hasCrop ? Color.accentColor : barFgColor)
+                                .frame(width: 38, height: 38)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(ReaderHudPressStyle())
+                        .help(L10n.string("reader_pdf_crop_title"))
+                    }
                 }
                 .padding(.horizontal, 4)
                 .frame(height: 40)

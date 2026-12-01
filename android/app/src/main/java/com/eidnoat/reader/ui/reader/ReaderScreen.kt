@@ -54,6 +54,7 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.MyLocation
@@ -602,6 +603,7 @@ fun ReaderScreen(
                             .onSizeChanged { viewportSize = it },
                     ) {
                         if (isPdf) {
+                            val activePdfCrop = if (state.settings.readingFlow == "scrolled") state.pdfCropScrolled else state.pdfCropPaginated
                             PdfReaderView(
                                 modifier = Modifier.fillMaxSize(),
                                 bookId = book.bookId,
@@ -616,6 +618,7 @@ fun ReaderScreen(
                                 darkBgColor = bgColor,
                                 darkFgColor = fgColor,
                                 highlightQuery = state.pendingSearchQuery,
+                                cropInsets = activePdfCrop,
                                 onPageSelected = { page ->
                                     val liveTts = TtsPlayer.state.value
                                     if (liveTts.active && liveTts.bookId == book.bookId && page != liveTts.section) {
@@ -928,6 +931,7 @@ fun ReaderScreen(
                         },
                         onDismissUndo = viewModel::dismissUndoJump,
                         onExtractPdfText = viewModel::extractCurrentPdfPageText,
+                        onOpenPdfCrop = { viewModel.setShowPdfCropEditor(true) },
                     )
                 }
 
@@ -1131,6 +1135,25 @@ fun ReaderScreen(
                 imageUrl = url,
                 bookId = book.bookId,
                 onDismiss = viewModel::dismissFullscreenImage,
+            )
+        }
+
+        if (state.showPdfCropEditor && isPdf) {
+            val isScrolled = state.settings.readingFlow == "scrolled"
+            val activePdfCrop = if (isScrolled) state.pdfCropScrolled else state.pdfCropPaginated
+            PdfCropEditorDialog(
+                bookId = book.bookId,
+                pageIndex = state.pdfPageIndex,
+                isScrolled = isScrolled,
+                isDarkInvert = palette.isDark,
+                darkBgColor = bgColor,
+                darkFgColor = fgColor,
+                initialCrop = activePdfCrop,
+                onApply = { nextCrop ->
+                    viewModel.setActivePdfCrop(nextCrop)
+                    viewModel.setShowPdfCropEditor(false)
+                },
+                onDismiss = { viewModel.setShowPdfCropEditor(false) },
             )
         }
 
@@ -1371,6 +1394,7 @@ private fun ReaderHudOverlay(
     onUndoJump: () -> Unit,
     onDismissUndo: () -> Unit,
     onExtractPdfText: () -> Unit,
+    onOpenPdfCrop: () -> Unit,
 ) {
     val isBookmarked = state.notes.any {
         val sec = if (isPdf) state.pdfPageIndex.toUInt() else state.sectionIndex.toUInt()
@@ -1438,6 +1462,14 @@ private fun ReaderHudOverlay(
                             }
                         }
                         if (isPdf) {
+                            val activePdfCrop = if (state.settings.readingFlow == "scrolled") state.pdfCropScrolled else state.pdfCropPaginated
+                            IconButton(onClick = onOpenPdfCrop) {
+                                Icon(
+                                    Icons.Outlined.Crop,
+                                    contentDescription = stringResource(R.string.reader_pdf_crop_title),
+                                    tint = if (!activePdfCrop.isEmpty) MaterialTheme.colorScheme.primary else barFgColor,
+                                )
+                            }
                             IconButton(onClick = onExtractPdfText) {
                                 Icon(
                                     Icons.AutoMirrored.Outlined.TextSnippet,
