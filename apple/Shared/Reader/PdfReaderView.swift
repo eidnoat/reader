@@ -20,6 +20,38 @@ final class PdfBitmapCache {
     }
 }
 
+private final class PdfCachedPageTextBox: NSObject {
+    let data: PdfPageTextDto
+    init(_ data: PdfPageTextDto) {
+        self.data = data
+    }
+}
+
+final class PdfPageTextCache {
+    static let shared = PdfPageTextCache()
+    private let cache = NSCache<NSString, PdfCachedPageTextBox>()
+
+    private init() {
+        cache.countLimit = 24
+    }
+
+    func get(bookId: String, pageIndex: Int) -> PdfPageTextDto? {
+        cache.object(forKey: "\(bookId):\(pageIndex)" as NSString)?.data
+    }
+
+    func put(bookId: String, pageIndex: Int, data: PdfPageTextDto) {
+        cache.setObject(PdfCachedPageTextBox(data), forKey: "\(bookId):\(pageIndex)" as NSString)
+    }
+}
+
+struct PdfActiveSelection {
+    let pageIndex: Int
+    let startChar: UInt32
+    let endChar: UInt32
+    let text: String
+    let rects: [PdfNormalizedRectDto]
+}
+
 struct PdfReaderView: View {
     let bookId: String
     let pageCount: Int
@@ -33,11 +65,13 @@ struct PdfReaderView: View {
     let darkFgHex: String
     let highlightQuery: String?
     var cropInsets: PdfCropInsets = .zero
+    var clearSelectionTrigger: Int = 0
 
     var onPageSelected: (Int) -> Void
     var onNextPage: () -> Void
     var onPrevPage: () -> Void
     var onTap: (_ normX: Float, _ normY: Float) -> Void
+    var onSelectionChanged: ((String?) -> Void)? = nil
 
     @State private var zoomScale: CGFloat = 1.0
     @State private var lastScrollReportedPage: Int = -1
@@ -56,9 +90,23 @@ struct PdfReaderView: View {
     @State private var macZoomedTurnActive: Bool = false
     @State private var macPinchBaseZoom: CGFloat = 1.0
     @State private var macIsPinching: Bool = false
+    @State private var activeSelection: PdfActiveSelection? = nil
+    @State private var macIsTextSelecting: Bool = false
+    @State private var macSuppressNextTap: Bool = false
 
     private var darkPaletteKey: String {
         isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
+    }
+
+    private func setActiveSelection(_ next: PdfActiveSelection?) {
+        activeSelection = next
+        let trimmed = next?.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        onSelectionChanged?(trimmed?.isEmpty == false ? next?.text : nil)
+    }
+
+    private func clearActiveSelection() {
+        guard activeSelection != nil else { return }
+        setActiveSelection(nil)
     }
 
     var body: some View {
@@ -94,7 +142,12 @@ struct PdfReaderView: View {
                                         darkBgHex: darkBgHex,
                                         darkFgHex: darkFgHex,
                                         highlightQuery: highlightQuery,
-                                        cropInsets: cropInsets
+                                        cropInsets: cropInsets,
+                                        activeSelection: activeSelection?.pageIndex == idx ? activeSelection : nil,
+                                        hasAnyActiveSelection: activeSelection != nil,
+                                        onMacSelectionUpdated: { sel in setActiveSelection(sel) },
+                                        onMacSelectingStateChanged: { active in macIsTextSelecting = active },
+                                        onMacSuppressNextTap: { macSuppressNextTap = true }
                                     )
                                     .frame(width: shrunkWidth)
                                     .id(idx)
@@ -200,6 +253,14 @@ struct PdfReaderView: View {
                     )
                     .simultaneousGesture(
                         SpatialTapGesture(count: 1).onEnded { value in
+                            if macSuppressNextTap {
+                                macSuppressNextTap = false
+                                return
+                            }
+                            if activeSelection != nil {
+                                clearActiveSelection()
+                                return
+                            }
                             let nx = Float(value.location.x / max(1, geo.size.width))
                             let ny = Float(value.location.y / max(1, geo.size.height))
                             onTap(zoomScale <= 1.05 ? nx : 0.5, ny)
@@ -208,7 +269,7 @@ struct PdfReaderView: View {
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 8)
                             .onChanged { val in
-                                guard zoomScale > 1.05 else { return }
+                                guard !macIsTextSelecting, zoomScale > 1.05 else { return }
                                 let base = macPanDragStart ?? macPanOffset
                                 if macPanDragStart == nil {
                                     macPanDragStart = base
@@ -471,6 +532,14 @@ struct PdfReaderView: View {
                     )
                     .simultaneousGesture(
                         SpatialTapGesture(count: 1).onEnded { value in
+                            if macSuppressNextTap {
+                                macSuppressNextTap = false
+                                return
+                            }
+                            if activeSelection != nil {
+                                clearActiveSelection()
+                                return
+                            }
                             let nx = Float(value.location.x / max(1, geo.size.width))
                             let ny = Float(value.location.y / max(1, geo.size.height))
                             onTap(zoomScale <= 1.05 ? nx : 0.5, ny)
@@ -479,6 +548,7 @@ struct PdfReaderView: View {
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 8)
                             .onChanged { val in
+                                guard !macIsTextSelecting else { return }
                                 if zoomScale > 1.05 {
                                     let base = macPanDragStart ?? macPanOffset
                                     if macPanDragStart == nil {
@@ -527,6 +597,11 @@ struct PdfReaderView: View {
                                 )
                             }
                             .onEnded { val in
+                                if macIsTextSelecting {
+                                    macPanDragStart = nil
+                                    macMouseDragStartTime = 0
+                                    return
+                                }
                                 if zoomScale > 1.05 {
                                     macPanDragStart = nil
                                     let durationMs = macMouseDragStartTime > 0
@@ -594,6 +669,23 @@ struct PdfReaderView: View {
                 }
             }
         }
+        .onChange(of: clearSelectionTrigger) { _ in
+            clearActiveSelection()
+        }
+        .onChange(of: currentPage) { _ in
+            if !isScrolled {
+                clearActiveSelection()
+            }
+        }
+        .onChange(of: isScrolled) { _ in
+            clearActiveSelection()
+        }
+        .onChange(of: cropInsets) { _ in
+            clearActiveSelection()
+        }
+        .onChange(of: bookId) { _ in
+            clearActiveSelection()
+        }
     }
 
     @ViewBuilder
@@ -608,7 +700,12 @@ struct PdfReaderView: View {
                 darkBgHex: darkBgHex,
                 darkFgHex: darkFgHex,
                 highlightQuery: highlightQuery,
-                cropInsets: cropInsets
+                cropInsets: cropInsets,
+                activeSelection: activeSelection?.pageIndex == spread.leftPage ? activeSelection : nil,
+                hasAnyActiveSelection: activeSelection != nil,
+                onMacSelectionUpdated: { sel in setActiveSelection(sel) },
+                onMacSelectingStateChanged: { active in macIsTextSelecting = active },
+                onMacSuppressNextTap: { macSuppressNextTap = true }
             )
             if let right = spread.rightPage {
                 PdfSinglePageView(
@@ -620,7 +717,12 @@ struct PdfReaderView: View {
                     darkBgHex: darkBgHex,
                     darkFgHex: darkFgHex,
                     highlightQuery: highlightQuery,
-                    cropInsets: cropInsets
+                    cropInsets: cropInsets,
+                    activeSelection: activeSelection?.pageIndex == right ? activeSelection : nil,
+                    hasAnyActiveSelection: activeSelection != nil,
+                    onMacSelectionUpdated: { sel in setActiveSelection(sel) },
+                    onMacSelectingStateChanged: { active in macIsTextSelecting = active },
+                    onMacSuppressNextTap: { macSuppressNextTap = true }
                 )
             }
         }
@@ -773,10 +875,16 @@ private struct PdfSinglePageView: View {
     let darkFgHex: String
     let highlightQuery: String?
     var cropInsets: PdfCropInsets = .zero
+    var activeSelection: PdfActiveSelection? = nil
+    var hasAnyActiveSelection: Bool = false
+    var onMacSelectionUpdated: ((PdfActiveSelection?) -> Void)? = nil
+    var onMacSelectingStateChanged: ((Bool) -> Void)? = nil
+    var onMacSuppressNextTap: (() -> Void)? = nil
 
     @State private var image: CGImage?
     @State private var showLoadingIndicator = false
     @State private var searchSegments: [PdfTextSegmentDto] = []
+    @State private var cachedPageSegments: [PdfTextSegmentDto] = []
 
     init(
         bookId: String,
@@ -787,7 +895,12 @@ private struct PdfSinglePageView: View {
         darkBgHex: String,
         darkFgHex: String,
         highlightQuery: String?,
-        cropInsets: PdfCropInsets = .zero
+        cropInsets: PdfCropInsets = .zero,
+        activeSelection: PdfActiveSelection? = nil,
+        hasAnyActiveSelection: Bool = false,
+        onMacSelectionUpdated: ((PdfActiveSelection?) -> Void)? = nil,
+        onMacSelectingStateChanged: ((Bool) -> Void)? = nil,
+        onMacSuppressNextTap: (() -> Void)? = nil
     ) {
         self.bookId = bookId
         self.pageIndex = pageIndex
@@ -798,8 +911,14 @@ private struct PdfSinglePageView: View {
         self.darkFgHex = darkFgHex
         self.highlightQuery = highlightQuery
         self.cropInsets = cropInsets
+        self.activeSelection = activeSelection
+        self.hasAnyActiveSelection = hasAnyActiveSelection
+        self.onMacSelectionUpdated = onMacSelectionUpdated
+        self.onMacSelectingStateChanged = onMacSelectingStateChanged
+        self.onMacSuppressNextTap = onMacSuppressNextTap
         let key = "\(bookId):\(pageIndex)@\(renderWidthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
         self._image = State(initialValue: PdfBitmapCache.shared.get(key: key))
+        self._cachedPageSegments = State(initialValue: PdfPageTextCache.shared.get(bookId: bookId, pageIndex: pageIndex)?.segments ?? [])
     }
 
     private func croppedImage(from source: CGImage, crop: PdfCropInsets) -> CGImage {
@@ -812,6 +931,35 @@ private struct PdfSinglePageView: View {
         let cw = max(1, min(source.width - x, Int((c.visibleWidthFraction * w).rounded())))
         let ch = max(1, min(source.height - y, Int((c.visibleHeightFraction * h).rounded())))
         return source.cropping(to: CGRect(x: x, y: y, width: cw, height: ch)) ?? source
+    }
+
+    @ViewBuilder
+    private func normalizedRectOverlay(
+        rects: [(left: Float, top: Float, right: Float, bottom: Float)],
+        fill: Color
+    ) -> some View {
+        let c = cropInsets.clamped()
+        let visW = max(0.15, c.visibleWidthFraction)
+        let visH = max(0.15, c.visibleHeightFraction)
+        GeometryReader { geo in
+            ForEach(Array(rects.enumerated()), id: \.offset) { _, seg in
+                let nl = min(1.0, max(0.0, (Double(seg.left) - c.left) / visW))
+                let nt = min(1.0, max(0.0, (Double(seg.top) - c.top) / visH))
+                let nr = min(1.0, max(0.0, (Double(seg.right) - c.left) / visW))
+                let nb = min(1.0, max(0.0, (Double(seg.bottom) - c.top) / visH))
+                if nr > nl && nb > nt {
+                    let x = CGFloat(nl) * geo.size.width
+                    let y = CGFloat(nt) * geo.size.height
+                    let w = max(0, CGFloat(nr) * geo.size.width - x)
+                    let h = max(0, CGFloat(nb) * geo.size.height - y)
+                    Rectangle()
+                        .fill(fill)
+                        .frame(width: w, height: h)
+                        .position(x: x + w / 2, y: y + h / 2)
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 
     var body: some View {
@@ -831,28 +979,32 @@ private struct PdfSinglePageView: View {
                     .aspectRatio(contentMode: .fit)
 
                 if !searchSegments.isEmpty {
-                    let c = cropInsets.clamped()
-                    let visW = max(0.15, c.visibleWidthFraction)
-                    let visH = max(0.15, c.visibleHeightFraction)
-                    GeometryReader { geo in
-                        ForEach(Array(searchSegments.enumerated()), id: \.offset) { _, seg in
-                            let nl = min(1.0, max(0.0, (Double(seg.left) - c.left) / visW))
-                            let nt = min(1.0, max(0.0, (Double(seg.top) - c.top) / visH))
-                            let nr = min(1.0, max(0.0, (Double(seg.right) - c.left) / visW))
-                            let nb = min(1.0, max(0.0, (Double(seg.bottom) - c.top) / visH))
-                            if nr > nl && nb > nt {
-                                let x = CGFloat(nl) * geo.size.width
-                                let y = CGFloat(nt) * geo.size.height
-                                let w = max(0, CGFloat(nr) * geo.size.width - x)
-                                let h = max(0, CGFloat(nb) * geo.size.height - y)
-                                Rectangle()
-                                    .fill((isDarkTheme ? Color.white : Color.black).opacity(0.22))
-                                    .frame(width: w, height: h)
-                                    .position(x: x + w / 2, y: y + h / 2)
-                            }
-                        }
-                    }
+                    normalizedRectOverlay(
+                        rects: searchSegments.map { ($0.left, $0.top, $0.right, $0.bottom) },
+                        fill: (isDarkTheme ? Color.white : Color.black).opacity(0.22)
+                    )
                 }
+
+                if let activeSelection, !activeSelection.rects.isEmpty {
+                    normalizedRectOverlay(
+                        rects: activeSelection.rects.map { ($0.left, $0.top, $0.right, $0.bottom) },
+                        fill: Color.accentColor.opacity(isDarkTheme ? 0.36 : 0.26)
+                    )
+                }
+
+                #if os(macOS)
+                MacPdfMouseSelectionView(
+                    bookId: bookId,
+                    pageIndex: pageIndex,
+                    cropInsets: cropInsets,
+                    segments: cachedPageSegments,
+                    activeSelectionText: activeSelection?.text,
+                    hasAnyActiveSelection: hasAnyActiveSelection,
+                    onSelectionUpdated: onMacSelectionUpdated,
+                    onSelectingStateChanged: onMacSelectingStateChanged,
+                    onSuppressNextTap: onMacSuppressNextTap
+                )
+                #endif
             } else if showLoadingIndicator {
                 VStack(spacing: 8) {
                     ProgressView()
@@ -891,16 +1043,421 @@ private struct PdfSinglePageView: View {
         }
         .task(id: "\(bookId):\(pageIndex):\(highlightQuery ?? "")") {
             let q = highlightQuery?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !q.isEmpty else {
+            if let cached = PdfPageTextCache.shared.get(bookId: bookId, pageIndex: pageIndex) {
+                cachedPageSegments = cached.segments
+                searchSegments = q.isEmpty ? [] : cached.segments.filter { $0.text.localizedCaseInsensitiveContains(q) }
+                return
+            }
+            #if os(macOS)
+            let shouldFetch = true
+            #else
+            let shouldFetch = !q.isEmpty
+            #endif
+            guard shouldFetch else {
                 searchSegments = []
                 return
             }
             if let pageText = try? await ReaderEngineHolder.shared.engine().extractPdfPageText(bookId: bookId, pageIndex: UInt32(pageIndex)) {
-                searchSegments = pageText.segments.filter { $0.text.localizedCaseInsensitiveContains(q) }
+                PdfPageTextCache.shared.put(bookId: bookId, pageIndex: pageIndex, data: pageText)
+                cachedPageSegments = pageText.segments
+                searchSegments = q.isEmpty ? [] : pageText.segments.filter { $0.text.localizedCaseInsensitiveContains(q) }
             }
         }
     }
 }
+
+#if os(macOS)
+private struct MacPdfMouseSelectionView: NSViewRepresentable {
+    let bookId: String
+    let pageIndex: Int
+    let cropInsets: PdfCropInsets
+    let segments: [PdfTextSegmentDto]
+    let activeSelectionText: String?
+    let hasAnyActiveSelection: Bool
+    var onSelectionUpdated: ((PdfActiveSelection?) -> Void)?
+    var onSelectingStateChanged: ((Bool) -> Void)?
+    var onSuppressNextTap: (() -> Void)?
+
+    func makeNSView(context: Context) -> MacPdfMouseSelectionNSView {
+        let view = MacPdfMouseSelectionNSView()
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: MacPdfMouseSelectionNSView, context: Context) {
+        update(nsView)
+    }
+
+    private func update(_ view: MacPdfMouseSelectionNSView) {
+        view.bookId = bookId
+        view.pageIndex = pageIndex
+        view.cropInsets = cropInsets
+        view.segments = segments
+        view.activeSelectionText = activeSelectionText
+        view.hasAnyActiveSelection = hasAnyActiveSelection
+        view.onSelectionUpdated = onSelectionUpdated
+        view.onSelectingStateChanged = onSelectingStateChanged
+        view.onSuppressNextTap = onSuppressNextTap
+    }
+}
+
+private final class MacPdfMouseSelectionNSView: NSView {
+    var bookId: String = ""
+    var pageIndex: Int = 0
+    var cropInsets: PdfCropInsets = .zero
+    var segments: [PdfTextSegmentDto] = []
+    var activeSelectionText: String? = nil
+    var hasAnyActiveSelection: Bool = false
+    var onSelectionUpdated: ((PdfActiveSelection?) -> Void)?
+    var onSelectingStateChanged: ((Bool) -> Void)?
+    var onSuppressNextTap: (() -> Void)?
+
+    private var trackingArea: NSTrackingArea?
+    private var isDraggingSelection: Bool = false
+    private var dragDidMove: Bool = false
+    private var dragStartLocalPt: NSPoint = .zero
+    private var hadSelectionAtMouseDown: Bool = false
+    private var anchorChar: UInt32? = nil
+    private var anchorWordRange: (start: UInt32, end: UInt32)? = nil
+    private var inFlightTask: Task<Void, Never>? = nil
+    private var pendingDragNormPt: (x: Float, y: Float)? = nil
+
+    override var isFlipped: Bool { true }
+
+    deinit {
+        inFlightTask?.cancel()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            inFlightTask?.cancel()
+            inFlightTask = nil
+            isDraggingSelection = false
+            NSCursor.arrow.set()
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    private func normalizedPoint(from localPt: NSPoint) -> (x: Float, y: Float) {
+        let w = max(1.0, bounds.width)
+        let h = max(1.0, bounds.height)
+        let visX = min(1.0, max(0.0, Double(localPt.x / w)))
+        let visY = min(1.0, max(0.0, Double(localPt.y / h)))
+        let c = cropInsets.clamped()
+        let visW = max(0.15, c.visibleWidthFraction)
+        let visH = max(0.15, c.visibleHeightFraction)
+        let nx = Float(min(1.0, max(0.0, c.left + visX * visW)))
+        let ny = Float(min(1.0, max(0.0, c.top + visY * visH)))
+        return (nx, ny)
+    }
+
+    private func isPointNearText(_ localPt: NSPoint) -> Bool {
+        guard !segments.isEmpty, bounds.contains(localPt) else { return false }
+        let (nx, ny) = normalizedPoint(from: localPt)
+        let pad: Float = 0.008
+        for seg in segments {
+            if nx >= seg.left - pad && nx <= seg.right + pad && ny >= seg.top - pad && ny <= seg.bottom + pad {
+                return true
+            }
+        }
+        return false
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let localPt = convert(point, from: superview)
+        guard bounds.contains(localPt) else { return nil }
+        if isDraggingSelection || hasAnyActiveSelection || isPointNearText(localPt) {
+            return self
+        }
+        return nil
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let localPt = convert(event.locationInWindow, from: nil)
+        if isDraggingSelection || isPointNearText(localPt) {
+            NSCursor.iBeam.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if !isDraggingSelection {
+            NSCursor.arrow.set()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let localPt = convert(event.locationInWindow, from: nil)
+        let norm = normalizedPoint(from: localPt)
+        let nearText = isPointNearText(localPt)
+
+        if event.clickCount >= 2 && nearText {
+            onSuppressNextTap?()
+            isDraggingSelection = true
+            dragDidMove = true
+            dragStartLocalPt = localPt
+            anchorChar = nil
+            anchorWordRange = nil
+            pendingDragNormPt = nil
+            onSelectingStateChanged?(true)
+            NSCursor.iBeam.set()
+
+            inFlightTask?.cancel()
+            let curBookId = bookId
+            let curPage = pageIndex
+            inFlightTask = Task { [weak self] in
+                guard let self else { return }
+                let hit = try? await ReaderEngineHolder.shared.engine().hitTestPdfText(
+                    bookId: curBookId,
+                    pageIndex: UInt32(curPage),
+                    normX: norm.x,
+                    normY: norm.y,
+                    snapToNearest: false
+                )
+                guard !Task.isCancelled, let hit else {
+                    await MainActor.run {
+                        self.inFlightTask = nil
+                    }
+                    return
+                }
+                let sel = try? await ReaderEngineHolder.shared.engine().selectPdfTextRange(
+                    bookId: curBookId,
+                    pageIndex: UInt32(curPage),
+                    startChar: hit.wordStart,
+                    endChar: hit.wordEnd
+                )
+                await MainActor.run {
+                    self.anchorChar = hit.charIndex
+                    self.anchorWordRange = (hit.wordStart, hit.wordEnd)
+                    if let sel, !sel.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.onSelectionUpdated?(PdfActiveSelection(
+                            pageIndex: curPage,
+                            startChar: sel.startChar,
+                            endChar: sel.endChar,
+                            text: sel.text,
+                            rects: sel.rects
+                        ))
+                    }
+                    self.inFlightTask = nil
+                    if let pending = self.pendingDragNormPt {
+                        self.pendingDragNormPt = nil
+                        self.scheduleDragUpdate(norm: pending)
+                    }
+                }
+            }
+            return
+        }
+
+        if nearText {
+            hadSelectionAtMouseDown = hasAnyActiveSelection
+            isDraggingSelection = true
+            dragDidMove = false
+            dragStartLocalPt = localPt
+            anchorChar = nil
+            anchorWordRange = nil
+            pendingDragNormPt = nil
+            onSelectingStateChanged?(true)
+            NSCursor.iBeam.set()
+
+            inFlightTask?.cancel()
+            let curBookId = bookId
+            let curPage = pageIndex
+            inFlightTask = Task { [weak self] in
+                guard let self else { return }
+                let hit = try? await ReaderEngineHolder.shared.engine().hitTestPdfText(
+                    bookId: curBookId,
+                    pageIndex: UInt32(curPage),
+                    normX: norm.x,
+                    normY: norm.y,
+                    snapToNearest: false
+                )
+                await MainActor.run {
+                    self.anchorChar = hit?.charIndex
+                    self.inFlightTask = nil
+                    if let pending = self.pendingDragNormPt {
+                        self.pendingDragNormPt = nil
+                        self.scheduleDragUpdate(norm: pending)
+                    }
+                }
+            }
+        } else {
+            isDraggingSelection = false
+            dragDidMove = false
+            if hasAnyActiveSelection {
+                onSuppressNextTap?()
+                onSelectionUpdated?(nil)
+            }
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isDraggingSelection else { return }
+        let localPt = convert(event.locationInWindow, from: nil)
+        if !dragDidMove {
+            let dx = localPt.x - dragStartLocalPt.x
+            let dy = localPt.y - dragStartLocalPt.y
+            if hypot(dx, dy) >= 3.5 {
+                dragDidMove = true
+                onSuppressNextTap?()
+            }
+        }
+        guard dragDidMove else { return }
+        NSCursor.iBeam.set()
+        let norm = normalizedPoint(from: localPt)
+        scheduleDragUpdate(norm: norm)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isDraggingSelection else { return }
+        let didDrag = dragDidMove
+        let wasDoubleClick = anchorWordRange != nil
+        let hadSel = hadSelectionAtMouseDown
+        let localPt = convert(event.locationInWindow, from: nil)
+
+        isDraggingSelection = false
+        onSelectingStateChanged?(false)
+        if !isPointNearText(localPt) {
+            NSCursor.arrow.set()
+        }
+
+        if !didDrag && !wasDoubleClick {
+            inFlightTask?.cancel()
+            inFlightTask = nil
+            pendingDragNormPt = nil
+            if hadSel {
+                onSuppressNextTap?()
+                onSelectionUpdated?(nil)
+            } else {
+                onSelectionUpdated?(nil)
+            }
+            return
+        }
+
+        onSuppressNextTap?()
+        if didDrag {
+            scheduleDragUpdate(norm: normalizedPoint(from: localPt))
+        }
+    }
+
+    private func scheduleDragUpdate(norm: (x: Float, y: Float)) {
+        if inFlightTask != nil {
+            pendingDragNormPt = norm
+            return
+        }
+        let curBookId = bookId
+        let curPage = pageIndex
+        let fixedAnchor = anchorChar
+        let wordRange = anchorWordRange
+
+        inFlightTask = Task { [weak self] in
+            guard let self else { return }
+            let engine = ReaderEngineHolder.shared.engine()
+            let hit = try? await engine.hitTestPdfText(
+                bookId: curBookId,
+                pageIndex: UInt32(curPage),
+                normX: norm.x,
+                normY: norm.y,
+                snapToNearest: true
+            )
+            let startIdx: UInt32
+            let endIdx: UInt32
+            if let hit {
+                if let wordRange {
+                    if hit.charIndex < wordRange.start {
+                        startIdx = hit.charIndex
+                        endIdx = wordRange.end
+                    } else if hit.charIndex > wordRange.end {
+                        startIdx = wordRange.start
+                        endIdx = hit.charIndex
+                    } else {
+                        startIdx = wordRange.start
+                        endIdx = wordRange.end
+                    }
+                } else if let fixedAnchor {
+                    startIdx = fixedAnchor
+                    endIdx = hit.charIndex
+                } else {
+                    startIdx = hit.charIndex
+                    endIdx = hit.charIndex
+                }
+
+                let sel = try? await engine.selectPdfTextRange(
+                    bookId: curBookId,
+                    pageIndex: UInt32(curPage),
+                    startChar: startIdx,
+                    endChar: endIdx
+                )
+                await MainActor.run {
+                    if self.anchorChar == nil {
+                        self.anchorChar = startIdx
+                    }
+                    if let sel, !sel.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.onSelectionUpdated?(PdfActiveSelection(
+                            pageIndex: curPage,
+                            startChar: sel.startChar,
+                            endChar: sel.endChar,
+                            text: sel.text,
+                            rects: sel.rects
+                        ))
+                    }
+                    self.inFlightTask = nil
+                    if let pending = self.pendingDragNormPt {
+                        self.pendingDragNormPt = nil
+                        self.scheduleDragUpdate(norm: pending)
+                    }
+                }
+            } else {
+                await MainActor.run {
+                    self.inFlightTask = nil
+                    if let pending = self.pendingDragNormPt {
+                        self.pendingDragNormPt = nil
+                        self.scheduleDragUpdate(norm: pending)
+                    }
+                }
+            }
+        }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let text = activeSelectionText,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        let menu = NSMenu()
+        let copyItem = NSMenuItem(
+            title: L10n.string("selection_copy"),
+            action: #selector(copySelectionMenuItem(_:)),
+            keyEquivalent: "c"
+        )
+        copyItem.target = self
+        menu.addItem(copyItem)
+        return menu
+    }
+
+    @objc private func copySelectionMenuItem(_ sender: Any?) {
+        guard let text = activeSelectionText, !text.isEmpty else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+    }
+}
+#endif
 
 private func applyPdfNightInvertRgba(_ rgba: Data, bgHex: String, fgHex: String) -> Data {
     let bg = parseRgbHex(bgHex) ?? (Float(0x1D) / 255.0, Float(0x1F) / 255.0, Float(0x21) / 255.0)

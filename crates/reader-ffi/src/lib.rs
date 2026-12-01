@@ -152,6 +152,29 @@ pub struct PdfPageTextDto {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfNormalizedRectDto {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfTextHitDto {
+    pub char_index: u32,
+    pub word_start: u32,
+    pub word_end: u32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfTextSelectionDto {
+    pub start_char: u32,
+    pub end_char: u32,
+    pub text: String,
+    pub rects: Vec<PdfNormalizedRectDto>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct BookProgressDto {
     pub book_id: String,
     pub section_index: u32,
@@ -556,6 +579,55 @@ impl ReaderEngine {
                     top: s.top,
                     right: s.right,
                     bottom: s.bottom,
+                })
+                .collect(),
+        })
+    }
+
+    pub async fn hit_test_pdf_text(
+        &self,
+        book_id: String,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+        snap_to_nearest: bool,
+    ) -> Result<Option<PdfTextHitDto>, FfiError> {
+        let hit = self
+            .blocking(move |core| {
+                core.hit_test_pdf_text(&book_id, page_index, norm_x, norm_y, snap_to_nearest)
+            })
+            .await?;
+        Ok(hit.map(|h| PdfTextHitDto {
+            char_index: h.char_index,
+            word_start: h.word_start,
+            word_end: h.word_end,
+        }))
+    }
+
+    pub async fn select_pdf_text_range(
+        &self,
+        book_id: String,
+        page_index: u32,
+        start_char: u32,
+        end_char: u32,
+    ) -> Result<PdfTextSelectionDto, FfiError> {
+        let sel = self
+            .blocking(move |core| {
+                core.select_pdf_text_range(&book_id, page_index, start_char, end_char)
+            })
+            .await?;
+        Ok(PdfTextSelectionDto {
+            start_char: sel.start_char,
+            end_char: sel.end_char,
+            text: sel.text,
+            rects: sel
+                .rects
+                .into_iter()
+                .map(|r| PdfNormalizedRectDto {
+                    left: r.left,
+                    top: r.top,
+                    right: r.right,
+                    bottom: r.bottom,
                 })
                 .collect(),
         })

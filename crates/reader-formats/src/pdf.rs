@@ -48,6 +48,32 @@ pub struct PdfPageTextData {
     pub segments: Vec<PdfTextSegment>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfNormalizedRect {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfTextHit {
+    pub char_index: u32,
+    pub word_start: u32,
+    pub word_end: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfTextSelection {
+    pub start_char: u32,
+    pub end_char: u32,
+    pub text: String,
+    pub rects: Vec<PdfNormalizedRect>,
+}
+
 enum PdfCommand {
     Inspect {
         path: PathBuf,
@@ -64,6 +90,21 @@ enum PdfCommand {
         path: PathBuf,
         page_index: u32,
         reply: mpsc::SyncSender<ReaderResult<PdfPageTextData>>,
+    },
+    HitTestText {
+        path: PathBuf,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+        snap_to_nearest: bool,
+        reply: mpsc::SyncSender<ReaderResult<Option<PdfTextHit>>>,
+    },
+    SelectTextRange {
+        path: PathBuf,
+        page_index: u32,
+        start_char: u32,
+        end_char: u32,
+        reply: mpsc::SyncSender<ReaderResult<PdfTextSelection>>,
     },
     PageSize {
         path: PathBuf,
@@ -379,6 +420,191 @@ fn run_worker_loop(pdfium: &'static Pdfium, rx: mpsc::Receiver<PdfCommand>) {
                 })();
                 let _ = reply.send(res);
             }
+            PdfCommand::HitTestText {
+                path,
+                page_index,
+                norm_x,
+                norm_y,
+                snap_to_nearest,
+                reply,
+            } => {
+                let res = (|| {
+                    let doc = open_cached_doc(pdfium, &mut cache, &path)?;
+                    let total = u32::try_from(doc.pages().len()).unwrap_or(0);
+                    if page_index >= total {
+                        return Err(ReaderError::NotFound(format!(
+                            "PDF page {page_index} out of bounds"
+                        )));
+                    }
+                    let idx = PdfPageIndex::try_from(page_index)
+                        .map_err(|_| ReaderError::NotFound("PDF page overflow".to_string()))?;
+                    let page = doc
+                        .pages()
+                        .get(idx)
+                        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
+                    let w = page.width().value.max(1.0);
+                    let h = page.height().value.max(1.0);
+                    let text_obj = page
+                        .text()
+                        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
+                    let total_chars = text_obj.len();
+                    if total_chars <= 0 {
+                        return Ok(None);
+                    }
+                    let chars = text_obj.chars();
+                    let pdf_x = norm_x.clamp(0.0, 1.0) * w;
+                    let pdf_y = (1.0 - norm_y.clamp(0.0, 1.0)) * h;
+
+                    let mut hit_idx = chars
+                        .get_char_near_point(
+                            PdfPoints::new(pdf_x),
+                            PdfPoints::new(6.0),
+                            PdfPoints::new(pdf_y),
+                            PdfPoints::new(6.0),
+                        )
+                        .map(|c| c.index());
+
+                    if hit_idx.is_none() && snap_to_nearest {
+                        let mut best_idx: Option<usize> = None;
+                        let mut best_score = f32::INFINITY;
+                        for ch in chars.iter() {
+                            let Some(uc) = ch.unicode_char() else {
+                                continue;
+                            };
+                            if uc.is_control() || uc.is_whitespace() {
+                                continue;
+                            }
+                            let Ok(b) = ch.loose_bounds().or_else(|_| ch.tight_bounds()) else {
+                                continue;
+                            };
+                            let left = b.left().value;
+                            let right = b.right().value;
+                            let bottom = b.bottom().value;
+                            let top = b.top().value;
+                            let dx = if pdf_x < left {
+                                left - pdf_x
+                            } else if pdf_x > right {
+                                pdf_x - right
+                            } else {
+                                0.0
+                            };
+                            let dy = if pdf_y < bottom {
+                                bottom - pdf_y
+                            } else if pdf_y > top {
+                                pdf_y - top
+                            } else {
+                                0.0
+                            };
+                            // Weight vertical distance higher so dragging into side margins
+                            // snaps cleanly to the start/end of the current line.
+                            let score = dx + dy * 4.0;
+                            if score < best_score {
+                                best_score = score;
+                                best_idx = Some(ch.index());
+                            }
+                        }
+                        hit_idx = best_idx;
+                    }
+
+                    let Some(char_idx) = hit_idx else {
+                        return Ok(None);
+                    };
+                    let total_usize = total_chars as usize;
+                    if char_idx >= total_usize {
+                        return Ok(None);
+                    }
+                    let (word_start, word_end) = compute_word_bounds_in_page(&chars, total_usize, char_idx);
+                    Ok(Some(PdfTextHit {
+                        char_index: char_idx as u32,
+                        word_start: word_start as u32,
+                        word_end: word_end as u32,
+                    }))
+                })();
+                let _ = reply.send(res);
+            }
+            PdfCommand::SelectTextRange {
+                path,
+                page_index,
+                start_char,
+                end_char,
+                reply,
+            } => {
+                let res = (|| {
+                    let doc = open_cached_doc(pdfium, &mut cache, &path)?;
+                    let total = u32::try_from(doc.pages().len()).unwrap_or(0);
+                    if page_index >= total {
+                        return Err(ReaderError::NotFound(format!(
+                            "PDF page {page_index} out of bounds"
+                        )));
+                    }
+                    let idx = PdfPageIndex::try_from(page_index)
+                        .map_err(|_| ReaderError::NotFound("PDF page overflow".to_string()))?;
+                    let page = doc
+                        .pages()
+                        .get(idx)
+                        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
+                    let w = page.width().value.max(1.0);
+                    let h = page.height().value.max(1.0);
+                    let text_obj = page
+                        .text()
+                        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
+                    let total_chars = text_obj.len();
+                    if total_chars <= 0 {
+                        return Ok(PdfTextSelection {
+                            start_char: 0,
+                            end_char: 0,
+                            text: String::new(),
+                            rects: Vec::new(),
+                        });
+                    }
+                    let max_idx = (total_chars as u32).saturating_sub(1);
+                    let lo = start_char.min(end_char).min(max_idx);
+                    let hi = start_char.max(end_char).min(max_idx);
+                    let count = hi - lo + 1;
+
+                    let raw_rects: Vec<PdfNormalizedRect> = text_obj
+                        .segments_subset(lo as usize, count as usize)
+                        .iter()
+                        .filter_map(|seg| {
+                            let b = seg.bounds();
+                            let left = (b.left().value / w).clamp(0.0, 1.0);
+                            let top = (1.0 - (b.top().value / h)).clamp(0.0, 1.0);
+                            let right = (b.right().value / w).clamp(0.0, 1.0);
+                            let bottom = (1.0 - (b.bottom().value / h)).clamp(0.0, 1.0);
+                            if right > left && bottom > top {
+                                Some(PdfNormalizedRect {
+                                    left,
+                                    top,
+                                    right,
+                                    bottom,
+                                })
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    let rects = merge_line_rects(raw_rects);
+
+                    let chars = text_obj.chars();
+                    let mut raw_chars = Vec::with_capacity(count as usize);
+                    for i in (lo as usize)..=(hi as usize) {
+                        if let Ok(ch) = chars.get(i) {
+                            if let Some(uc) = ch.unicode_char() {
+                                raw_chars.push(uc);
+                            }
+                        }
+                    }
+                    let text = stitch_selected_chars(&raw_chars);
+
+                    Ok(PdfTextSelection {
+                        start_char: lo,
+                        end_char: hi,
+                        text,
+                        rects,
+                    })
+                })();
+                let _ = reply.send(res);
+            }
         }
     }
 }
@@ -446,6 +672,190 @@ pub fn pdf_page_size(path: &Path, page_index: u32) -> ReaderResult<(f32, f32)> {
     })
 }
 
+pub fn hit_test_pdf_text(
+    path: &Path,
+    page_index: u32,
+    norm_x: f32,
+    norm_y: f32,
+    snap_to_nearest: bool,
+) -> ReaderResult<Option<PdfTextHit>> {
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::HitTestText {
+        path: p,
+        page_index,
+        norm_x,
+        norm_y,
+        snap_to_nearest,
+        reply,
+    })
+}
+
+pub fn select_pdf_text_range(
+    path: &Path,
+    page_index: u32,
+    start_char: u32,
+    end_char: u32,
+) -> ReaderResult<PdfTextSelection> {
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::SelectTextRange {
+        path: p,
+        page_index,
+        start_char,
+        end_char,
+        reply,
+    })
+}
+
+fn is_cjk_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0x20000..=0x2A6DF
+            | 0x3040..=0x309F
+            | 0x30A0..=0x30FF
+            | 0xAC00..=0xD7AF
+    )
+}
+
+fn is_word_char(c: char) -> bool {
+    !is_cjk_char(c) && (c.is_alphanumeric() || c == '_')
+}
+
+fn is_internal_word_connector(c: char) -> bool {
+    matches!(c, '\'' | '’' | '-')
+}
+
+fn compute_word_bounds_in_page(
+    chars: &PdfPageTextChars<'_>,
+    total_chars: usize,
+    idx: usize,
+) -> (usize, usize) {
+    let char_at = |i: usize| -> Option<char> {
+        if i >= total_chars {
+            return None;
+        }
+        chars.get(i).ok().and_then(|c| c.unicode_char())
+    };
+    let Some(center) = char_at(idx) else {
+        return (idx, idx);
+    };
+    if !is_word_char(center) {
+        return (idx, idx);
+    }
+
+    let mut start = idx;
+    while start > 0 {
+        let Some(prev) = char_at(start - 1) else {
+            break;
+        };
+        if is_word_char(prev) {
+            start -= 1;
+        } else if is_internal_word_connector(prev)
+            && start >= 2
+            && char_at(start - 2).is_some_and(is_word_char)
+        {
+            start -= 1;
+        } else {
+            break;
+        }
+    }
+
+    let mut end = idx;
+    while end + 1 < total_chars {
+        let Some(next) = char_at(end + 1) else {
+            break;
+        };
+        if is_word_char(next) {
+            end += 1;
+        } else if is_internal_word_connector(next)
+            && end + 2 < total_chars
+            && char_at(end + 2).is_some_and(is_word_char)
+        {
+            end += 1;
+        } else {
+            break;
+        }
+    }
+
+    (start, end)
+}
+
+fn merge_line_rects(rects: Vec<PdfNormalizedRect>) -> Vec<PdfNormalizedRect> {
+    let mut out: Vec<PdfNormalizedRect> = Vec::with_capacity(rects.len());
+    for r in rects {
+        if let Some(prev) = out.last_mut() {
+            let min_h = (prev.bottom - prev.top).min(r.bottom - r.top).max(1e-5);
+            let overlap_y = (prev.bottom.min(r.bottom) - prev.top.max(r.top)).max(0.0);
+            let same_line = overlap_y / min_h >= 0.65
+                || ((prev.top - r.top).abs() <= 0.004 && (prev.bottom - r.bottom).abs() <= 0.004);
+            let close_x = r.left <= prev.right + 0.006 && r.right >= prev.left - 0.006;
+            if same_line && close_x {
+                prev.left = prev.left.min(r.left);
+                prev.top = prev.top.min(r.top);
+                prev.right = prev.right.max(r.right);
+                prev.bottom = prev.bottom.max(r.bottom);
+                continue;
+            }
+        }
+        out.push(r);
+    }
+    out
+}
+
+fn stitch_selected_chars(raw_chars: &[char]) -> String {
+    let mut normalized: Vec<char> = Vec::with_capacity(raw_chars.len());
+    let mut i = 0;
+    while i < raw_chars.len() {
+        let c = raw_chars[i];
+        if c == '\0' {
+            i += 1;
+            continue;
+        }
+        if c == '\r' {
+            normalized.push('\n');
+            if i + 1 < raw_chars.len() && raw_chars[i + 1] == '\n' {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        normalized.push(c);
+        i += 1;
+    }
+
+    let mut out = String::with_capacity(normalized.len());
+    let mut idx = 0;
+    while idx < normalized.len() {
+        let c = normalized[idx];
+        // Drop soft hyphen unconditionally.
+        if c == '\u{00AD}' {
+            if idx + 1 < normalized.len() && normalized[idx + 1] == '\n' {
+                idx += 2;
+            } else {
+                idx += 1;
+            }
+            continue;
+        }
+        // Join line-break hyphenation when an ASCII word breaks across a line: "algo-\nrithm".
+        if c == '-'
+            && idx > 0
+            && idx + 2 < normalized.len()
+            && normalized[idx + 1] == '\n'
+            && normalized[idx - 1].is_ascii_alphabetic()
+            && normalized[idx + 2].is_ascii_lowercase()
+        {
+            idx += 2;
+            continue;
+        }
+        out.push(c);
+        idx += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,5 +869,40 @@ mod tests {
         std::fs::write(&path, b"NOT A PDF").unwrap();
         assert!(!is_valid_pdf_header(&path).unwrap());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn stitches_hyphenated_line_breaks_and_crlf() {
+        let chars: Vec<char> = "an algo-\r\nrithm and well-\r\nKnown\r\n中文".chars().collect();
+        let stitched = stitch_selected_chars(&chars);
+        assert_eq!(stitched, "an algorithm and well-\nKnown\n中文");
+    }
+
+    #[test]
+    fn merges_adjacent_same_line_rects() {
+        let merged = merge_line_rects(vec![
+            PdfNormalizedRect {
+                left: 0.1,
+                top: 0.2,
+                right: 0.3,
+                bottom: 0.22,
+            },
+            PdfNormalizedRect {
+                left: 0.302,
+                top: 0.201,
+                right: 0.5,
+                bottom: 0.221,
+            },
+            PdfNormalizedRect {
+                left: 0.1,
+                top: 0.24,
+                right: 0.4,
+                bottom: 0.26,
+            },
+        ]);
+        assert_eq!(merged.len(), 2);
+        assert!((merged[0].left - 0.1).abs() < 1e-6);
+        assert!((merged[0].right - 0.5).abs() < 1e-6);
+        assert!((merged[1].top - 0.24).abs() < 1e-6);
     }
 }

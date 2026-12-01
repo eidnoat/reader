@@ -5,8 +5,9 @@ use reader_formats::epub::{
     inspect_epub, read_epub_resource, read_epub_spine, read_epub_toc, visit_epub_spine_texts,
 };
 use reader_formats::pdf::{
-    extract_pdf_page_text, inspect_pdf, inspect_pdf_without_cover, is_valid_pdf_header,
-    render_pdf_page, set_pdfium_search_dir, PdfPageTextData, PdfRenderedPage,
+    extract_pdf_page_text, hit_test_pdf_text, inspect_pdf, inspect_pdf_without_cover,
+    is_valid_pdf_header, render_pdf_page, select_pdf_text_range, set_pdfium_search_dir,
+    PdfPageTextData, PdfRenderedPage, PdfTextHit, PdfTextSelection,
 };
 use reader_formats::txt::{
     decode_txt_slice, index_txt_file, index_txt_file_with_encoding, is_valid_encoding_label,
@@ -848,6 +849,39 @@ impl AppCore {
             ));
         }
         extract_pdf_page_text(&path, page_index)
+    }
+
+    pub fn hit_test_pdf_text(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+        snap_to_nearest: bool,
+    ) -> ReaderResult<Option<PdfTextHit>> {
+        let (book, path) = self.require_local_book(book_id)?;
+        if book.format != BookFormat::Pdf {
+            return Err(ReaderError::InvalidFormat(
+                "book is not PDF format".to_string(),
+            ));
+        }
+        hit_test_pdf_text(&path, page_index, norm_x, norm_y, snap_to_nearest)
+    }
+
+    pub fn select_pdf_text_range(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        start_char: u32,
+        end_char: u32,
+    ) -> ReaderResult<PdfTextSelection> {
+        let (book, path) = self.require_local_book(book_id)?;
+        if book.format != BookFormat::Pdf {
+            return Err(ReaderError::InvalidFormat(
+                "book is not PDF format".to_string(),
+            ));
+        }
+        select_pdf_text_range(&path, page_index, start_char, end_char)
     }
 
     pub fn search_book(&self, book_id: &str, query: &str) -> ReaderResult<Vec<SearchHit>> {

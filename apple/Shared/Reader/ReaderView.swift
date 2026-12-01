@@ -27,6 +27,8 @@ struct ReaderView: View {
     @State private var overlappingSelectionNotes: [BookNoteDto] = []
     @State private var didNotifyContentReady = false
     @State private var showDelayedSpinner = false
+    @State private var pdfSelectedText: String? = nil
+    @State private var pdfClearSelectionTrigger: Int = 0
     #if os(macOS)
     @StateObject private var macWindowHolder = MacWindowHolder()
     @State private var hoverLeftEdge = false
@@ -188,6 +190,7 @@ struct ReaderView: View {
                                     darkFgHex: palette.fgHex,
                                     highlightQuery: vm.pendingSearchQuery,
                                     cropInsets: vm.activePdfCrop,
+                                    clearSelectionTrigger: pdfClearSelectionTrigger,
                                     onPageSelected: { page in
                                         if tts.state.active && tts.state.bookId == book.bookId && page != tts.state.section {
                                             pauseAutoFollowIfTtsActive()
@@ -204,6 +207,9 @@ struct ReaderView: View {
                                     },
                                     onTap: { nx, ny in
                                         handleReaderTap(normX: nx, normY: ny, pdfTwoPage: pdfTwoPage)
+                                    },
+                                    onSelectionChanged: { text in
+                                        pdfSelectedText = text
                                     }
                                 )
                             } else {
@@ -292,6 +298,48 @@ struct ReaderView: View {
                                     }
                                 )
                             }
+
+                            #if os(macOS)
+                            if isPdf, let selectedText = pdfSelectedText, !selectedText.isEmpty {
+                                VStack {
+                                    Spacer()
+                                    HStack(spacing: 10) {
+                                        Button {
+                                            copyToPlatformClipboard(selectedText)
+                                            pdfClearSelectionTrigger &+= 1
+                                            pdfSelectedText = nil
+                                        } label: {
+                                            Label(L10n.string("selection_copy"), systemImage: "doc.on.doc")
+                                                .font(.subheadline.weight(.medium))
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        Divider()
+                                            .frame(height: 16)
+
+                                        Button {
+                                            pdfClearSelectionTrigger &+= 1
+                                            pdfSelectedText = nil
+                                        } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.caption.weight(.semibold))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help(L10n.string("common_close"))
+                                    }
+                                    .foregroundColor(fgColor)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        Capsule()
+                                            .fill(surfaceHighColor)
+                                            .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
+                                    )
+                                    .padding(.bottom, 16)
+                                }
+                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                            }
+                            #endif
 
                             if vm.hasTextSelection && !isPdf {
                                 let selectionPill = SelectionActionPillView(
@@ -1197,6 +1245,10 @@ struct ReaderView: View {
                 showMacSearch = true
                 return nil
             }
+            if chars == "c", isPdf, let selectedText = pdfSelectedText, !selectedText.isEmpty {
+                copyToPlatformClipboard(selectedText)
+                return nil
+            }
             if chars == "d" {
                 vm.toggleBookmark()
                 return nil
@@ -1269,6 +1321,11 @@ struct ReaderView: View {
             }
             return nil
         case 53: // Escape
+            if isPdf && pdfSelectedText != nil {
+                pdfClearSelectionTrigger &+= 1
+                pdfSelectedText = nil
+                return nil
+            }
             if vm.hasTextSelection {
                 webController.clearSelection()
                 return nil
