@@ -66,6 +66,7 @@ struct PdfReaderView: View {
     let highlightQuery: String?
     var cropInsets: PdfCropInsets = .zero
     var clearSelectionTrigger: Int = 0
+    var macZoomScale: Binding<CGFloat>? = nil
 
     var onPageSelected: (Int) -> Void
     var onNextPage: () -> Void
@@ -685,7 +686,31 @@ struct PdfReaderView: View {
         }
         .onChange(of: bookId) { _ in
             clearActiveSelection()
+            #if os(macOS)
+            zoomScale = 1.0
+            macPanOffset = .zero
+            macZoomScale?.wrappedValue = 1.0
+            #endif
         }
+        #if os(macOS)
+        .onChange(of: zoomScale) { next in
+            if abs((macZoomScale?.wrappedValue ?? next) - next) > 0.001 {
+                macZoomScale?.wrappedValue = next
+            }
+        }
+        .onChange(of: macZoomScale?.wrappedValue ?? zoomScale) { next in
+            let minScale: CGFloat = isScrolled ? 0.45 : 1.0
+            let clamped = min(4.0, max(minScale, next))
+            if abs(zoomScale - clamped) > 0.001 {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    zoomScale = clamped
+                    if clamped <= 1.05 {
+                        macPanOffset = .zero
+                    }
+                }
+            }
+        }
+        #endif
     }
 
     @ViewBuilder

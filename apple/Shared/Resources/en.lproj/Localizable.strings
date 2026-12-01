@@ -396,3 +396,5 @@
 "mac_settings_tab_storage" = "Storage";
 "mac_book_open" = "Open Book";
 "mac_show_library" = "Show Library";
+"reader_pdf_zoom_in" = "Zoom In";
+"reader_pdf_zoom_out" = "Zoom Out";

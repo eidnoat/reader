@@ -36,6 +36,7 @@ struct ReaderView: View {
     @State private var showMacToc = false
     @State private var showMacAnnotations = false
     @State private var showMacSearch = false
+    @State private var macPdfZoomScale: CGFloat = 1.0
 
     private var hasAnyMacPopover: Bool {
         showMacToc || showMacAnnotations || showMacSearch || vm.showSettings || showTts
@@ -191,6 +192,13 @@ struct ReaderView: View {
                                     highlightQuery: vm.pendingSearchQuery,
                                     cropInsets: vm.activePdfCrop,
                                     clearSelectionTrigger: pdfClearSelectionTrigger,
+                                    macZoomScale: {
+                                        #if os(macOS)
+                                        return $macPdfZoomScale
+                                        #else
+                                        return nil
+                                        #endif
+                                    }(),
                                     onPageSelected: { page in
                                         if tts.state.active && tts.state.bookId == book.bookId && page != tts.state.section {
                                             pauseAutoFollowIfTtsActive()
@@ -298,48 +306,6 @@ struct ReaderView: View {
                                     }
                                 )
                             }
-
-                            #if os(macOS)
-                            if isPdf, let selectedText = pdfSelectedText, !selectedText.isEmpty {
-                                VStack {
-                                    Spacer()
-                                    HStack(spacing: 10) {
-                                        Button {
-                                            copyToPlatformClipboard(selectedText)
-                                            pdfClearSelectionTrigger &+= 1
-                                            pdfSelectedText = nil
-                                        } label: {
-                                            Label(L10n.string("selection_copy"), systemImage: "doc.on.doc")
-                                                .font(.subheadline.weight(.medium))
-                                        }
-                                        .buttonStyle(.plain)
-
-                                        Divider()
-                                            .frame(height: 16)
-
-                                        Button {
-                                            pdfClearSelectionTrigger &+= 1
-                                            pdfSelectedText = nil
-                                        } label: {
-                                            Image(systemName: "xmark")
-                                                .font(.caption.weight(.semibold))
-                                        }
-                                        .buttonStyle(.plain)
-                                        .help(L10n.string("common_close"))
-                                    }
-                                    .foregroundColor(fgColor)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        Capsule()
-                                            .fill(surfaceHighColor)
-                                            .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
-                                    )
-                                    .padding(.bottom, 16)
-                                }
-                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                            }
-                            #endif
 
                             if vm.hasTextSelection && !isPdf {
                                 let selectionPill = SelectionActionPillView(
@@ -620,6 +586,14 @@ struct ReaderView: View {
                         showAnnotationsPopover: $showMacAnnotations,
                         showSearchPopover: $showMacSearch,
                         showTts: $showTts,
+                        pdfZoomScale: macPdfZoomScale,
+                        onPdfZoomIn: {
+                            macPdfZoomScale = min(4.0, (macPdfZoomScale + 0.25))
+                        },
+                        onPdfZoomOut: {
+                            let minScale: CGFloat = vm.settings.readingFlow == "scrolled" ? 0.45 : 1.0
+                            macPdfZoomScale = max(minScale, (macPdfZoomScale - 0.25))
+                        },
                         onCloseWindow: {
                             requestMacCloseReaderWindow()
                         },
@@ -659,13 +633,6 @@ struct ReaderView: View {
             .frame(width: macFullWidth, height: macFullHeight, alignment: .topLeading)
             .offset(y: -macTopInset)
             #endif
-            .readerToast(
-                message: $vm.snackbarMessage,
-                duration: 2.4,
-                bottomPadding: 20,
-                foreground: bgColor,
-                background: fgColor
-            )
             .onAppear {
                 isWideViewport = wide
                 #if os(macOS)
@@ -679,6 +646,19 @@ struct ReaderView: View {
             .onChange(of: pdfTwoPage) { val in vm.isPdfTwoPageSpread = val }
             #endif
         }
+        .readerToast(
+            message: $vm.snackbarMessage,
+            duration: 2.4,
+            bottomPadding: {
+                #if os(macOS)
+                44
+                #else
+                20
+                #endif
+            }(),
+            foreground: bgColor,
+            background: fgColor
+        )
         .ignoresSafeArea(.keyboard)
         #if os(macOS)
         .background(

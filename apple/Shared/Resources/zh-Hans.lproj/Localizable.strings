@@ -396,3 +396,5 @@
 "mac_settings_tab_storage" = "存储与资源";
 "mac_book_open" = "打开阅读";
 "mac_show_library" = "显示书架";
+"reader_pdf_zoom_in" = "放大页面";
+"reader_pdf_zoom_out" = "缩小页面";

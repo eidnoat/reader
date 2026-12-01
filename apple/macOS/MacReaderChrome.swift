@@ -18,6 +18,9 @@ struct MacReaderTopBarOverlay: View {
     @Binding var showAnnotationsPopover: Bool
     @Binding var showSearchPopover: Bool
     @Binding var showTts: Bool
+    var pdfZoomScale: CGFloat = 1.0
+    var onPdfZoomIn: () -> Void = {}
+    var onPdfZoomOut: () -> Void = {}
     var onCloseWindow: () -> Void
     var onMiniaturizeWindow: () -> Void
     var onZoomWindow: () -> Void
@@ -184,6 +187,31 @@ struct MacReaderTopBarOverlay: View {
                     }
 
                     if isPdf {
+                        let minPdfZoom: CGFloat = vm.settings.readingFlow == "scrolled" ? 0.45 : 1.0
+                        MacReaderTopBarButton(
+                            systemName: "minus.magnifyingglass",
+                            tint: fgColor,
+                            isActive: false,
+                            controlsVisible: controlsVisible
+                        ) {
+                            onPdfZoomOut()
+                        }
+                        .disabled(pdfZoomScale <= minPdfZoom + 0.01)
+                        .opacity(pdfZoomScale <= minPdfZoom + 0.01 ? 0.45 : 1.0)
+                        .help(L10n.string("reader_pdf_zoom_out"))
+
+                        MacReaderTopBarButton(
+                            systemName: "plus.magnifyingglass",
+                            tint: fgColor,
+                            isActive: false,
+                            controlsVisible: controlsVisible
+                        ) {
+                            onPdfZoomIn()
+                        }
+                        .disabled(pdfZoomScale >= 3.99)
+                        .opacity(pdfZoomScale >= 3.99 ? 0.45 : 1.0)
+                        .help(L10n.string("reader_pdf_zoom_in"))
+
                         let hasCrop = !vm.activePdfCrop.isEmpty
                         MacReaderTopBarButton(
                             systemName: "crop",
