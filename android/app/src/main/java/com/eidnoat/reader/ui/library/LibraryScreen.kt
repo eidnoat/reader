@@ -4,9 +4,11 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
@@ -30,13 +32,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -47,8 +50,10 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Search
@@ -57,20 +62,25 @@ import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -78,10 +88,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -89,6 +102,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.res.stringResource
@@ -101,6 +115,7 @@ import com.eidnoat.reader.R
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.adaptive.libraryGridMinCellDp
+import kotlinx.coroutines.launch
 import uniffi.reader_ffi.BookExportInfoDto
 import uniffi.reader_ffi.BookSummaryDto
 
@@ -190,76 +205,68 @@ fun LibraryScreen(
     val splitPreviewBook = if (layoutClass == DeviceLayoutClass.TabletExpanded) state.previewBook else null
     val horizontalPad = if (layoutClass.isTabletLike()) 24.dp else 14.dp
     val topPad = if (layoutClass.isTabletLike()) 12.dp else 8.dp
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val coroutineScope = rememberCoroutineScope()
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .imePadding(),
+    BackHandler(enabled = drawerState.isOpen) {
+        coroutineScope.launch { drawerState.close() }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            LibraryNavigationDrawerSheet(
+                sortMode = state.sortMode,
+                groups = state.groups,
+                selectedGroup = state.groupFilter,
+                onGroupSelected = { grp ->
+                    viewModel.onGroupFilterSelected(grp)
+                    coroutineScope.launch { drawerState.close() }
+                },
+                onSortSelected = { mode ->
+                    viewModel.onSortModeChanged(mode)
+                    coroutineScope.launch { drawerState.close() }
+                },
+                onAddBooks = {
+                    coroutineScope.launch { drawerState.close() }
+                    importLauncher.launch(IMPORT_MIME_TYPES)
+                },
+                onOpenSettings = {
+                    coroutineScope.launch { drawerState.close() }
+                    onOpenSettings()
+                },
+            )
+        },
     ) {
-        Row(
-            modifier = Modifier
+        Box(
+            modifier = modifier
                 .fillMaxSize()
-                .padding(horizontal = horizontalPad)
-                .padding(top = topPad),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                .imePadding(),
         ) {
-            Column(
+            Row(
                 modifier = Modifier
-                    .weight(if (splitPreviewBook != null) 0.65f else 1f)
-                    .fillMaxSize(),
+                    .fillMaxSize()
+                    .padding(horizontal = horizontalPad)
+                    .padding(top = topPad),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                if (state.isImporting || (state.isSyncing && !state.isRefreshing)) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(6.dp))
-                }
+                Column(
+                    modifier = Modifier
+                        .weight(if (splitPreviewBook != null) 0.65f else 1f)
+                        .fillMaxSize(),
+                ) {
+                    if (state.isImporting || (state.isSyncing && !state.isRefreshing)) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(6.dp))
+                    }
 
-                val renderToolbar: @Composable () -> Unit = {
-                    LibraryToolbarActions(
-                        sortMode = state.sortMode,
-                        groups = state.groups,
-                        selectedGroup = state.groupFilter,
-                        onGroupSelected = viewModel::onGroupFilterSelected,
-                        onSortSelected = viewModel::onSortModeChanged,
-                        onAddBooks = { importLauncher.launch(IMPORT_MIME_TYPES) },
-                        onOpenSettings = onOpenSettings,
+                    LibrarySearchField(
+                        query = state.searchQuery,
+                        onQueryChange = viewModel::onSearchQueryChanged,
+                        onMenuClick = { coroutineScope.launch { drawerState.open() } },
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                }
-
-                if (layoutClass.isTabletLike()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        LibrarySearchField(
-                            query = state.searchQuery,
-                            onQueryChange = viewModel::onSearchQueryChanged,
-                            modifier = Modifier.weight(1f),
-                        )
-                        renderToolbar()
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        LibrarySearchField(
-                            query = state.searchQuery,
-                            onQueryChange = viewModel::onSearchQueryChanged,
-                            modifier = Modifier.weight(1f),
-                        )
-                        LibraryCompactOverflowMenu(
-                            sortMode = state.sortMode,
-                            groups = state.groups,
-                            selectedGroup = state.groupFilter,
-                            onGroupSelected = viewModel::onGroupFilterSelected,
-                            onSortSelected = viewModel::onSortModeChanged,
-                            onAddBooks = { importLauncher.launch(IMPORT_MIME_TYPES) },
-                            onOpenSettings = onOpenSettings,
-                        )
-                    }
-                }
+                    Spacer(Modifier.height(6.dp))
 
                 PullToRefreshBox(
                     isRefreshing = state.isRefreshing,
@@ -338,6 +345,7 @@ fun LibraryScreen(
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         )
+        }
     }
 
     state.editingBook?.let { book ->
@@ -380,8 +388,11 @@ fun LibraryScreen(
 private fun LibrarySearchField(
     query: String,
     onQueryChange: (String) -> Unit,
+    onMenuClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
@@ -393,21 +404,43 @@ private fun LibrarySearchField(
             )
         },
         singleLine = true,
-        shape = RoundedCornerShape(24.dp),
-        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+        shape = RoundedCornerShape(28.dp),
+        leadingIcon = {
+            IconButton(onClick = onMenuClick) {
+                Icon(
+                    imageVector = Icons.Outlined.Menu,
+                    contentDescription = stringResource(R.string.library_open_menu),
+                )
+            }
+        },
         trailingIcon = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.library_clear_search))
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = stringResource(R.string.library_clear_search),
+                    )
+                }
+            } else {
+                IconButton(
+                    onClick = {
+                        focusRequester.requestFocus()
+                        keyboardController?.show()
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = stringResource(R.string.library_search_action),
+                    )
                 }
             }
         },
-        modifier = modifier,
+        modifier = modifier.focusRequester(focusRequester),
     )
 }
 
 @Composable
-private fun LibraryToolbarActions(
+private fun LibraryNavigationDrawerSheet(
     sortMode: String,
     groups: List<String>,
     selectedGroup: String?,
@@ -416,261 +449,201 @@ private fun LibraryToolbarActions(
     onAddBooks: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    var groupMenuExpanded by remember { mutableStateOf(false) }
-    var sortMenuExpanded by remember { mutableStateOf(false) }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Box {
-            val hasGroupFilter = selectedGroup != null
-            IconButton(
-                onClick = { groupMenuExpanded = true },
-                modifier = if (hasGroupFilter) {
-                    Modifier.background(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = CircleShape,
-                    )
-                } else {
-                    Modifier
-                },
-            ) {
-                Icon(
-                    imageVector = if (hasGroupFilter) Icons.Filled.Folder else Icons.Outlined.FolderOpen,
-                    contentDescription = stringResource(R.string.library_shelf_filter_desc),
-                    tint = if (hasGroupFilter) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
-            DropdownMenu(
-                expanded = groupMenuExpanded,
-                onDismissRequest = { groupMenuExpanded = false },
-            ) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = stringResource(R.string.filter_all),
-                            fontWeight = if (selectedGroup == null) FontWeight.Bold else FontWeight.Normal,
-                        )
-                    },
-                    trailingIcon = if (selectedGroup == null) {
-                        { Icon(Icons.Outlined.Check, contentDescription = null) }
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        groupMenuExpanded = false
-                        onGroupSelected(null)
-                    },
-                )
-                if (groups.isNotEmpty()) {
-                    groups.forEach { grp ->
-                        val isSelected = selectedGroup == grp
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = grp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            trailingIcon = if (isSelected) {
-                                { Icon(Icons.Outlined.Check, contentDescription = null) }
-                            } else {
-                                null
-                            },
-                            onClick = {
-                                groupMenuExpanded = false
-                                onGroupSelected(grp)
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        Box {
-            IconButton(onClick = { sortMenuExpanded = true }) {
-                Icon(Icons.Outlined.SwapVert, contentDescription = stringResource(R.string.library_sort))
-            }
-            DropdownMenu(
-                expanded = sortMenuExpanded,
-                onDismissRequest = { sortMenuExpanded = false },
-            ) {
-                SORT_OPTIONS.forEach { (key, labelRes) ->
-                    val label = stringResource(labelRes)
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = if (sortMode == key) "✓ $label" else label,
-                            )
-                        },
-                        onClick = {
-                            sortMenuExpanded = false
-                            onSortSelected(key)
-                        },
-                    )
-                }
-            }
-        }
-
-        IconButton(onClick = onAddBooks) {
-            Icon(
-                imageVector = Icons.Outlined.Add,
-                contentDescription = stringResource(R.string.library_add_books),
-            )
-        }
-
-        IconButton(onClick = onOpenSettings) {
-            Icon(
-                imageVector = Icons.Outlined.Settings,
-                contentDescription = stringResource(R.string.nav_settings),
-            )
-        }
-    }
-}
-
-@Composable
-private fun LibraryCompactOverflowMenu(
-    sortMode: String,
-    groups: List<String>,
-    selectedGroup: String?,
-    onGroupSelected: (String?) -> Unit,
-    onSortSelected: (String) -> Unit,
-    onAddBooks: () -> Unit,
-    onOpenSettings: () -> Unit,
-) {
-    var rootExpanded by remember { mutableStateOf(false) }
     var groupExpanded by remember { mutableStateOf(false) }
     var sortExpanded by remember { mutableStateOf(false) }
+    val currentSortLabel = SORT_OPTIONS.firstOrNull { it.first == sortMode }?.second
+        ?.let { stringResource(it) } ?: ""
 
-    Box {
-        FilledTonalIconButton(
-            onClick = { rootExpanded = true },
-            shape = CircleShape,
+    ModalDrawerSheet(
+        modifier = Modifier.widthIn(max = 320.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 12.dp),
         ) {
-            Icon(
-                imageVector = Icons.Outlined.MoreHoriz,
-                contentDescription = stringResource(R.string.library_more_actions),
-            )
-        }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp),
+                )
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
 
-        DropdownMenu(
-            expanded = rootExpanded,
-            onDismissRequest = { rootExpanded = false },
-        ) {
-            DropdownMenuItem(
-                leadingIcon = {
+            HorizontalDivider(modifier = Modifier.padding(bottom = 12.dp))
+
+            NavigationDrawerItem(
+                icon = {
                     Icon(
                         imageVector = if (selectedGroup != null) Icons.Filled.Folder else Icons.Outlined.FolderOpen,
                         contentDescription = null,
                     )
                 },
-                text = {
-                    Text(
-                        text = selectedGroup?.let { "${stringResource(R.string.library_shelf_filter_desc)}: $it" }
-                            ?: stringResource(R.string.library_shelf_filter_desc),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                label = {
+                    Column {
+                        Text(
+                            text = stringResource(R.string.library_shelf_filter_desc),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = selectedGroup ?: stringResource(R.string.filter_all),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                badge = {
+                    Icon(
+                        imageVector = if (groupExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = null,
                     )
                 },
-                onClick = {
-                    rootExpanded = false
-                    groupExpanded = true
-                },
+                selected = false,
+                onClick = { groupExpanded = !groupExpanded },
+                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
             )
-            DropdownMenuItem(
-                leadingIcon = { Icon(Icons.Outlined.SwapVert, contentDescription = null) },
-                text = { Text(stringResource(R.string.library_sort)) },
-                onClick = {
-                    rootExpanded = false
-                    sortExpanded = true
-                },
-            )
-            HorizontalDivider()
-            DropdownMenuItem(
-                leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                text = { Text(stringResource(R.string.library_add_books)) },
-                onClick = {
-                    rootExpanded = false
-                    onAddBooks()
-                },
-            )
-            DropdownMenuItem(
-                leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                text = { Text(stringResource(R.string.nav_settings)) },
-                onClick = {
-                    rootExpanded = false
-                    onOpenSettings()
-                },
-            )
-        }
 
-        DropdownMenu(
-            expanded = groupExpanded,
-            onDismissRequest = { groupExpanded = false },
-        ) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = stringResource(R.string.filter_all),
-                        fontWeight = if (selectedGroup == null) FontWeight.Bold else FontWeight.Normal,
-                    )
-                },
-                trailingIcon = if (selectedGroup == null) {
-                    { Icon(Icons.Outlined.Check, contentDescription = null) }
-                } else {
-                    null
-                },
-                onClick = {
-                    groupExpanded = false
-                    onGroupSelected(null)
-                },
-            )
-            if (groups.isNotEmpty()) {
-                groups.forEach { grp ->
-                    val isSelected = selectedGroup == grp
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = grp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        trailingIcon = if (isSelected) {
+            AnimatedVisibility(visible = groupExpanded) {
+                Column(modifier = Modifier.padding(start = 16.dp)) {
+                    NavigationDrawerItem(
+                        icon = if (selectedGroup == null) {
                             { Icon(Icons.Outlined.Check, contentDescription = null) }
                         } else {
                             null
                         },
-                        onClick = {
-                            groupExpanded = false
-                            onGroupSelected(grp)
+                        label = {
+                            Text(
+                                text = stringResource(R.string.filter_all),
+                                fontWeight = if (selectedGroup == null) FontWeight.SemiBold else FontWeight.Normal,
+                            )
                         },
+                        selected = selectedGroup == null,
+                        onClick = { onGroupSelected(null) },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                     )
+                    groups.forEach { grp ->
+                        val isSelected = selectedGroup == grp
+                        NavigationDrawerItem(
+                            icon = if (isSelected) {
+                                { Icon(Icons.Outlined.Check, contentDescription = null) }
+                            } else {
+                                null
+                            },
+                            label = {
+                                Text(
+                                    text = grp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            selected = isSelected,
+                            onClick = { onGroupSelected(grp) },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                        )
+                    }
                 }
             }
-        }
 
-        DropdownMenu(
-            expanded = sortExpanded,
-            onDismissRequest = { sortExpanded = false },
-        ) {
-            SORT_OPTIONS.forEach { (key, labelRes) ->
-                val label = stringResource(labelRes)
-                DropdownMenuItem(
-                    text = { Text(text = if (sortMode == key) "✓ $label" else label) },
-                    onClick = {
-                        sortExpanded = false
-                        onSortSelected(key)
-                    },
-                )
+            NavigationDrawerItem(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Outlined.SwapVert,
+                        contentDescription = null,
+                    )
+                },
+                label = {
+                    Column {
+                        Text(
+                            text = stringResource(R.string.library_sort),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = currentSortLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                badge = {
+                    Icon(
+                        imageVector = if (sortExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = null,
+                    )
+                },
+                selected = false,
+                onClick = { sortExpanded = !sortExpanded },
+                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+            )
+
+            AnimatedVisibility(visible = sortExpanded) {
+                Column(modifier = Modifier.padding(start = 16.dp)) {
+                    SORT_OPTIONS.forEach { (key, labelRes) ->
+                        val isSelected = sortMode == key
+                        NavigationDrawerItem(
+                            icon = if (isSelected) {
+                                { Icon(Icons.Outlined.Check, contentDescription = null) }
+                            } else {
+                                null
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(labelRes),
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                            selected = isSelected,
+                            onClick = { onSortSelected(key) },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                        )
+                    }
+                }
             }
+
+            NavigationDrawerItem(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = null,
+                    )
+                },
+                label = { Text(stringResource(R.string.library_add_books)) },
+                selected = false,
+                onClick = onAddBooks,
+                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+            )
+
+            NavigationDrawerItem(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = null,
+                    )
+                },
+                label = { Text(stringResource(R.string.nav_settings)) },
+                selected = false,
+                onClick = onOpenSettings,
+                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+            )
         }
     }
 }

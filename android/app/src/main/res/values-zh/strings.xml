@@ -14,6 +14,8 @@
     <string name="library_add_books">添加书籍</string>
     <string name="library_search_placeholder">搜索书名或作者</string>
     <string name="library_clear_search">清空搜索</string>
+    <string name="library_open_menu">打开菜单</string>
+    <string name="library_search_action">搜索</string>
     <string name="library_quick_sync">快速云同步</string>
     <string name="library_sort">排序方式</string>
     <string name="library_view_list">切换到列表视图</string>
