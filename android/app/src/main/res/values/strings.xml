@@ -121,8 +121,6 @@
     <string name="reader_regex_invalid_fmt">Invalid regex: %1$s</string>
     <string name="reader_font_imported_fmt">Imported font \"%1$s\"</string>
     <string name="reader_texture_imported_fmt">Imported texture \"%1$s\"</string>
-    <string name="reader_pdf_page_empty">No extractable text on this page</string>
-    <string name="reader_pdf_extract_failed_fmt">Text extraction failed: %1$s</string>
     <string name="reader_pdf_rendering_page_fmt">Rendering page %1$d…</string>
     <string name="reader_pdf_crop_title">Page Crop</string>
     <string name="reader_pdf_crop_mode_paginated">Applies to all pages of this book in horizontal page mode (saved locally)</string>
@@ -145,7 +143,6 @@
     <string name="reader_hud_prev_chapter">Previous chapter</string>
     <string name="reader_hud_next_chapter">Next chapter</string>
     <string name="reader_hud_toc">Contents</string>
-    <string name="reader_hud_extract_text">Extract page text</string>
     <string name="reader_hud_notes_tab">Notes</string>
     <string name="reader_hud_annotations">Annotations</string>
     <string name="reader_hud_settings">Layout &amp; Theme</string>
@@ -183,7 +180,6 @@
     <string name="note_editor_style_highlight">Highlight</string>
     <string name="note_editor_style_underline">Underline</string>
     <string name="footnote_default_title">Footnote</string>
-    <string name="pdf_extracted_text_title">Extracted Page Text</string>
     <string name="action_copy_all">Copy All</string>
     <string name="image_lightbox_desc">Full-screen image preview</string>
     <string name="image_lightbox_close">Close preview</string>

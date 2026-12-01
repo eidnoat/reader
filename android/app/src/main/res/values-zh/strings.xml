@@ -121,8 +121,6 @@
     <string name="reader_regex_invalid_fmt">正则无效: %1$s</string>
     <string name="reader_font_imported_fmt">已导入字体「%1$s」</string>
     <string name="reader_texture_imported_fmt">已导入纹理「%1$s」</string>
-    <string name="reader_pdf_page_empty">当前页无可提取文本</string>
-    <string name="reader_pdf_extract_failed_fmt">文本提取失败: %1$s</string>
     <string name="reader_pdf_rendering_page_fmt">第 %1$d 页渲染中…</string>
     <string name="reader_pdf_crop_title">页面裁剪</string>
     <string name="reader_pdf_crop_mode_paginated">当前配置仅作用于当前书籍的水平翻页模式（本地保存）</string>
@@ -145,7 +143,6 @@
     <string name="reader_hud_prev_chapter">上一章</string>
     <string name="reader_hud_next_chapter">下一章</string>
     <string name="reader_hud_toc">目录</string>
-    <string name="reader_hud_extract_text">提取本页文字</string>
     <string name="reader_hud_notes_tab">笔记</string>
     <string name="reader_hud_annotations">批注</string>
     <string name="reader_hud_settings">排版与主题</string>
@@ -183,7 +180,6 @@
     <string name="note_editor_style_highlight">背景高亮</string>
     <string name="note_editor_style_underline">下划线</string>
     <string name="footnote_default_title">脚注</string>
-    <string name="pdf_extracted_text_title">本页提取文字</string>
     <string name="action_copy_all">全部复制</string>
     <string name="image_lightbox_desc">图片大图预览</string>
     <string name="image_lightbox_close">关闭大图</string>

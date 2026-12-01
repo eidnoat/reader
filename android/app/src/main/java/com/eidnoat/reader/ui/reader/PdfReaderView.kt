@@ -296,6 +296,7 @@ fun PdfReaderView(
 
             LazyColumn(
                 state = listState,
+                horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxSize()
@@ -310,7 +311,7 @@ fun PdfReaderView(
                                     val zoomChange = if (pressedCount >= 2) event.calculateZoom() else 1f
                                     val panChange = event.calculatePan()
                                     if (zoomChange != 1f || scale > 1.05f) {
-                                        val nextScale = (scale * zoomChange).coerceIn(1f, 3.5f)
+                                        val nextScale = (scale * zoomChange).coerceIn(0.45f, 3.5f)
                                         scale = nextScale
                                         if (nextScale <= 1.02f) {
                                             offset = Offset.Zero
@@ -333,7 +334,7 @@ fun PdfReaderView(
                     .pointerInput(bookId) {
                         detectTapGestures(
                             onDoubleTap = {
-                                scale = if (scale > 1.2f) 1f else 2f
+                                scale = if (scale < 0.95f || scale > 1.2f) 1f else 2f
                                 offset = Offset.Zero
                             },
                             onTap = { pos ->
@@ -357,6 +358,7 @@ fun PdfReaderView(
                         }
                     },
             ) {
+                val pageWidthFraction = if (scale < 1f) scale.coerceIn(0.45f, 1f) else 1f
                 items(pageCount.coerceAtLeast(0), key = { it }) { pageIdx ->
                     PdfSinglePageCanvas(
                         bookId = bookId,
@@ -368,7 +370,7 @@ fun PdfReaderView(
                         highlightQuery = highlightQuery,
                         cropInsets = cropInsets,
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .fillMaxWidth(pageWidthFraction)
                             .padding(horizontal = 4.dp),
                     )
                 }
@@ -448,20 +450,24 @@ fun PdfReaderView(
                                         val nextScale = (scale * event.calculateZoom()).coerceIn(1f, 4f)
                                         val pan = event.calculatePan()
                                         scale = nextScale
-                                        offset = if (nextScale <= 1.05f) {
-                                            Offset.Zero
+                                        if (nextScale <= 1.05f) {
+                                            offset = Offset.Zero
                                         } else {
-                                            Offset(
-                                                (offset.x + pan.x).coerceIn(-size.width * 1.2f, size.width * 1.2f),
-                                                (offset.y + pan.y).coerceIn(-size.height * 1.2f, size.height * 1.2f),
+                                            val maxX = size.width * (nextScale - 1f) / 2f
+                                            val maxY = size.height * (nextScale - 1f) / 2f
+                                            offset = Offset(
+                                                (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                                (offset.y + pan.y).coerceIn(-maxY, maxY),
                                             )
                                         }
                                         event.changes.forEach { it.consume() }
                                     } else if (scale > 1.05f) {
                                         val pan = event.calculatePan()
+                                        val maxX = size.width * (scale - 1f) / 2f
+                                        val maxY = size.height * (scale - 1f) / 2f
                                         offset = Offset(
-                                            (offset.x + pan.x).coerceIn(-size.width * 1.2f, size.width * 1.2f),
-                                            (offset.y + pan.y).coerceIn(-size.height * 1.2f, size.height * 1.2f),
+                                            (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                            (offset.y + pan.y).coerceIn(-maxY, maxY),
                                         )
                                         event.changes.forEach { it.consume() }
                                     } else if (!animatePageTurn && pressedCount == 1) {
@@ -497,11 +503,12 @@ fun PdfReaderView(
                                 },
                             )
                         }
+                        .clipToBounds()
                         .graphicsLayer(
-                            scaleX = scale,
-                            scaleY = scale,
-                            translationX = offset.x,
-                            translationY = offset.y,
+                            scaleX = if (pageIdx == pagerState.currentPage) scale else 1f,
+                            scaleY = if (pageIdx == pagerState.currentPage) scale else 1f,
+                            translationX = if (pageIdx == pagerState.currentPage) offset.x else 0f,
+                            translationY = if (pageIdx == pagerState.currentPage) offset.y else 0f,
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -612,7 +619,7 @@ private fun PdfSinglePageCanvas(
             Image(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = stringResource(R.string.reader_pdf_page_cd_fmt, pageIndex + 1),
-                contentScale = if (fitWidth) ContentScale.FillWidth else ContentScale.Fit,
+                contentScale = ContentScale.Fit,
                 colorFilter = colorFilter,
                 modifier = Modifier.fillMaxSize(),
             )

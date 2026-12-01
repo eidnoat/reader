@@ -100,7 +100,6 @@ data class ReaderUiState(
     val pendingNoteEdit: Triple<SelectionPayload?, BookNoteDto?, Boolean>? = null,
     val footnotePopup: FootnotePopupState? = null,
     val fullscreenImageUrl: String? = null,
-    val pdfExtractedText: String? = null,
     val searchQuery: String = "",
     val searchResults: List<SearchHitDto> = emptyList(),
     val isSearching: Boolean = false,
@@ -1412,29 +1411,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 updateSettings { it.copy(backgroundTextureId = "none") }
             }
         }
-    }
-
-    fun extractCurrentPdfPageText() {
-        val state = _uiState.value
-        val bookId = state.book?.bookId ?: return
-        viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                runCatching {
-                    ReaderCoreHolder.engine().extractPdfPageText(bookId, state.pdfPageIndex.toUInt()).fullText
-                }
-            }
-            res.onSuccess { text ->
-                _uiState.update { it.copy(pdfExtractedText = text.ifBlank { str(R.string.reader_pdf_page_empty) }) }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(snackbarMessage = str(R.string.reader_pdf_extract_failed_fmt, err.message.orEmpty()))
-                }
-            }
-        }
-    }
-
-    fun dismissPdfExtractedText() {
-        _uiState.update { it.copy(pdfExtractedText = null) }
     }
 
     fun toggleHud() {

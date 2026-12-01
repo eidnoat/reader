@@ -49,7 +49,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
-import androidx.compose.material.icons.automirrored.outlined.TextSnippet
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Bookmark
@@ -930,7 +929,6 @@ fun ReaderScreen(
                             viewModel.undoLastJump()
                         },
                         onDismissUndo = viewModel::dismissUndoJump,
-                        onExtractPdfText = viewModel::extractCurrentPdfPageText,
                         onOpenPdfCrop = { viewModel.setShowPdfCropEditor(true) },
                     )
                 }
@@ -1154,17 +1152,6 @@ fun ReaderScreen(
                     viewModel.setShowPdfCropEditor(false)
                 },
                 onDismiss = { viewModel.setShowPdfCropEditor(false) },
-            )
-        }
-
-        state.pdfExtractedText?.let { text ->
-            PdfPageTextDialog(
-                text = text,
-                onCopy = {
-                    copyToClipboard(context, text)
-                    viewModel.dismissPdfExtractedText()
-                },
-                onDismiss = viewModel::dismissPdfExtractedText,
             )
         }
 
@@ -1393,7 +1380,6 @@ private fun ReaderHudOverlay(
     onOpenTts: () -> Unit,
     onUndoJump: () -> Unit,
     onDismissUndo: () -> Unit,
-    onExtractPdfText: () -> Unit,
     onOpenPdfCrop: () -> Unit,
 ) {
     val isBookmarked = state.notes.any {
@@ -1468,12 +1454,6 @@ private fun ReaderHudOverlay(
                                     Icons.Outlined.Crop,
                                     contentDescription = stringResource(R.string.reader_pdf_crop_title),
                                     tint = if (!activePdfCrop.isEmpty) MaterialTheme.colorScheme.primary else barFgColor,
-                                )
-                            }
-                            IconButton(onClick = onExtractPdfText) {
-                                Icon(
-                                    Icons.AutoMirrored.Outlined.TextSnippet,
-                                    contentDescription = stringResource(R.string.reader_hud_extract_text),
                                 )
                             }
                         }

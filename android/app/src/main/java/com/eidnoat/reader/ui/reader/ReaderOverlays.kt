@@ -768,31 +768,6 @@ fun InlineFootnotePopover(
 }
 
 @Composable
-fun PdfPageTextDialog(
-    text: String,
-    onCopy: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.pdf_extracted_text_title)) },
-        text = {
-            SelectionContainer {
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState()),
-                )
-            }
-        },
-        confirmButton = { Button(onClick = onCopy) { Text(stringResource(R.string.action_copy_all)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
-    )
-}
-
-@Composable
 fun EpubImageLightboxDialog(
     imageUrl: String,
     bookId: String,
