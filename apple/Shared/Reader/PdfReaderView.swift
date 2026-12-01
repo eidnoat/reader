@@ -1367,7 +1367,13 @@ private final class MacPdfMouseSelectionNSView: NSView {
 
         inFlightTask = Task { [weak self] in
             guard let self else { return }
-            let engine = ReaderEngineHolder.shared.engine()
+            guard let engine = try? ReaderEngineHolder.shared.engine() else {
+                await MainActor.run {
+                    self.inFlightTask = nil
+                    self.pendingDragNormPt = nil
+                }
+                return
+            }
             let hit = try? await engine.hitTestPdfText(
                 bookId: curBookId,
                 pageIndex: UInt32(curPage),
