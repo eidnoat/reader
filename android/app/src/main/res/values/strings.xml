@@ -178,9 +178,14 @@
     <string name="selection_clear">Clear selection</string>
     <string name="note_editor_new">New Note</string>
     <string name="note_editor_edit">Edit Note</string>
+    <string name="note_editor_title_label">Title</string>
+    <string name="note_editor_title_hint">Title (optional, defaults to page)</string>
     <string name="note_editor_hint">Note text (optional)</string>
+    <string name="note_editor_page_note_hint">Note text</string>
     <string name="note_editor_style_highlight">Highlight</string>
     <string name="note_editor_style_underline">Underline</string>
+    <string name="note_type_label">Note</string>
+    <string name="reader_add_page_note">Add Page Note</string>
     <string name="footnote_default_title">Footnote</string>
     <string name="action_copy_all">Copy All</string>
     <string name="image_lightbox_desc">Full-screen image preview</string>

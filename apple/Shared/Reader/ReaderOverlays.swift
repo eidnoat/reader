@@ -189,6 +189,7 @@ struct ReaderNotesSheet: View {
     var onJump: (BookNoteDto) -> Void
     var onEdit: (BookNoteDto) -> Void = { _ in }
     var onDelete: (BookNoteDto) -> Void
+    var onAddPageNote: (() -> Void)? = nil
     var onExportMarkdown: () -> Void
     var onCopyExported: (String) -> Void = { _ in }
     var onDismiss: () -> Void
@@ -234,12 +235,25 @@ struct ReaderNotesSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
 
+                if isPdf, let onAddPageNote {
+                    Button(action: onAddPageNote) {
+                        Label(L10n.string("reader_add_page_note"), systemImage: "square.and.pencil")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                }
+
                 if filteredNotes.isEmpty {
-                    Text(L10n.string("notes_empty_hint"))
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .padding(24)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    VStack(spacing: 12) {
+                        Text(L10n.string("notes_empty_hint"))
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
                         ForEach(filteredNotes, id: \.noteId) { note in
@@ -274,6 +288,9 @@ struct ReaderNotesSheet: View {
                                             let headerText: String = {
                                                 if note.noteType == "bookmark" {
                                                     return L10n.format("notes_bookmark_prefix_fmt", secTitle)
+                                                }
+                                                if note.locator.hasPrefix("page:") {
+                                                    return "\(L10n.string("note_type_label")) · \(secTitle)"
                                                 }
                                                 let kind = L10n.string(
                                                     note.style == "underline" ? "note_editor_style_underline" : "note_editor_style_highlight"
@@ -488,10 +505,13 @@ struct SelectionActionPillView: View {
 struct NoteEditorSheet: View {
     let quote: String?
     let existingNote: BookNoteDto?
-    var onSave: (_ color: String, _ style: String, _ noteText: String?) -> Void
+    var isPageNote: Bool = false
+    var defaultTitle: String? = nil
+    var onSave: (_ title: String?, _ color: String, _ style: String, _ noteText: String?) -> Void
     var onDeleteExisting: (() -> Void)? = nil
     var onDismiss: () -> Void
 
+    @State private var titleText: String = ""
     @State private var noteText: String = ""
     @State private var color: String = "yellow"
     @State private var style: String = "highlight"
@@ -499,7 +519,16 @@ struct NoteEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let q = existingNote?.quoteText ?? quote, !q.isEmpty {
+                if isPageNote {
+                    Section(L10n.string("note_editor_title_label")) {
+                        #if os(macOS)
+                        TextField("", text: $titleText, prompt: Text(defaultTitle ?? L10n.string("note_editor_title_hint")))
+                            .labelsHidden()
+                        #else
+                        TextField(defaultTitle ?? L10n.string("note_editor_title_hint"), text: $titleText)
+                        #endif
+                    }
+                } else if let q = existingNote?.quoteText ?? quote, !q.isEmpty {
                     Section {
                         Text(q)
                             .font(.caption)
@@ -509,12 +538,13 @@ struct NoteEditorSheet: View {
                 }
 
                 Section {
+                    let hint = L10n.string(isPageNote ? "note_editor_page_note_hint" : "note_editor_hint")
                     #if os(macOS)
-                    TextField("", text: $noteText, prompt: Text(L10n.string("note_editor_hint")), axis: .vertical)
+                    TextField("", text: $noteText, prompt: Text(hint), axis: .vertical)
                         .labelsHidden()
                         .lineLimit(3...6)
                     #else
-                    TextField(L10n.string("note_editor_hint"), text: $noteText, axis: .vertical)
+                    TextField(hint, text: $noteText, axis: .vertical)
                         .lineLimit(2...5)
                     #endif
 
@@ -534,11 +564,13 @@ struct NoteEditorSheet: View {
                         }
                     }
 
-                    Picker("", selection: $style) {
-                        Text(L10n.string("note_editor_style_highlight")).tag("highlight")
-                        Text(L10n.string("note_editor_style_underline")).tag("underline")
+                    if !isPageNote {
+                        Picker("", selection: $style) {
+                            Text(L10n.string("note_editor_style_highlight")).tag("highlight")
+                            Text(L10n.string("note_editor_style_underline")).tag("underline")
+                        }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
                 }
 
                 if let onDeleteExisting {
@@ -560,11 +592,14 @@ struct NoteEditorSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L10n.string("action_save")) {
-                        onSave(color, style, noteText)
+                        onSave(isPageNote ? titleText : nil, color, style, noteText)
                     }
                 }
             }
             .onAppear {
+                if isPageNote {
+                    titleText = existingNote?.quoteText ?? ""
+                }
                 noteText = existingNote?.noteText ?? ""
                 color = existingNote?.color ?? "yellow"
                 style = existingNote?.style ?? "highlight"

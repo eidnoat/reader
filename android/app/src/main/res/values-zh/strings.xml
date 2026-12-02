@@ -178,9 +178,14 @@
     <string name="selection_clear">取消选择</string>
     <string name="note_editor_new">新建批注</string>
     <string name="note_editor_edit">编辑批注</string>
+    <string name="note_editor_title_label">标题</string>
+    <string name="note_editor_title_hint">标题（可选，默认使用页码）</string>
     <string name="note_editor_hint">笔记内容（可选）</string>
+    <string name="note_editor_page_note_hint">笔记内容</string>
     <string name="note_editor_style_highlight">背景高亮</string>
     <string name="note_editor_style_underline">下划线</string>
+    <string name="note_type_label">笔记</string>
+    <string name="reader_add_page_note">添加当前页笔记</string>
     <string name="footnote_default_title">脚注</string>
     <string name="action_copy_all">全部复制</string>
     <string name="image_lightbox_desc">图片大图预览</string>

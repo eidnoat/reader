@@ -320,6 +320,7 @@ fun ReaderNotesSheet(
     onJump: (BookNoteDto) -> Unit,
     onEdit: (BookNoteDto) -> Unit = {},
     onDelete: (BookNoteDto) -> Unit,
+    onAddPageNote: (() -> Unit)? = null,
     onExportMarkdown: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -395,6 +396,14 @@ fun ReaderNotesSheet(
                     label = { Text(stringResource(R.string.notes_filter_bookmarks_fmt, bookmarkCount)) },
                 )
             }
+            if (isPdf && onAddPageNote != null) {
+                Button(
+                    onClick = onAddPageNote,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.reader_add_page_note))
+                }
+            }
             if (filteredNotes.isEmpty()) {
                 Text(stringResource(R.string.notes_empty_hint), style = MaterialTheme.typography.bodySmall)
             } else {
@@ -449,6 +458,8 @@ fun ReaderNotesSheet(
                                     }
                                     val styleTag = if (note.noteType == "bookmark") {
                                         stringResource(R.string.notes_bookmark_prefix_fmt, secTitle)
+                                    } else if (note.locator.startsWith("page:")) {
+                                        "${stringResource(R.string.note_type_label)} · $secTitle"
                                     } else {
                                         val kindLabel = stringResource(
                                             if (note.style == "underline") {
@@ -584,10 +595,15 @@ fun SelectionActionPill(
 fun NoteEditorDialog(
     quote: String?,
     existingNote: BookNoteDto?,
+    isPageNote: Boolean = false,
+    defaultTitle: String? = null,
     onDismiss: () -> Unit,
-    onSave: (color: String, style: String, noteText: String?) -> Unit,
+    onSave: (title: String?, color: String, style: String, noteText: String?) -> Unit,
     onDeleteExisting: (() -> Unit)?,
 ) {
+    var titleText by remember(existingNote?.noteId, isPageNote) {
+        mutableStateOf(if (isPageNote) existingNote?.quoteText.orEmpty() else "")
+    }
     var noteText by remember(existingNote?.noteId) { mutableStateOf(existingNote?.noteText.orEmpty()) }
     var color by remember(existingNote?.noteId) { mutableStateOf(existingNote?.color ?: "yellow") }
     var style by remember(existingNote?.noteId) { mutableStateOf(existingNote?.style ?: "highlight") }
@@ -602,20 +618,39 @@ fun NoteEditorDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                val qText = existingNote?.quoteText ?: quote
-                if (!qText.isNullOrBlank()) {
-                    Text(
-                        text = qText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
+                if (isPageNote) {
+                    OutlinedTextField(
+                        value = titleText,
+                        onValueChange = { titleText = it },
+                        label = { Text(stringResource(R.string.note_editor_title_label)) },
+                        placeholder = {
+                            Text(defaultTitle ?: stringResource(R.string.note_editor_title_hint))
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
                     )
+                } else {
+                    val qText = existingNote?.quoteText ?: quote
+                    if (!qText.isNullOrBlank()) {
+                        Text(
+                            text = qText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 OutlinedTextField(
                     value = noteText,
                     onValueChange = { noteText = it },
-                    label = { Text(stringResource(R.string.note_editor_hint)) },
+                    label = {
+                        Text(
+                            stringResource(
+                                if (isPageNote) R.string.note_editor_page_note_hint else R.string.note_editor_hint,
+                            ),
+                        )
+                    },
                     minLines = 2,
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth(),
@@ -631,22 +666,24 @@ fun NoteEditorDialog(
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = style == "highlight",
-                        onClick = { style = "highlight" },
-                        label = { Text(stringResource(R.string.note_editor_style_highlight)) },
-                    )
-                    FilterChip(
-                        selected = style == "underline",
-                        onClick = { style = "underline" },
-                        label = { Text(stringResource(R.string.note_editor_style_underline)) },
-                    )
+                if (!isPageNote) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = style == "highlight",
+                            onClick = { style = "highlight" },
+                            label = { Text(stringResource(R.string.note_editor_style_highlight)) },
+                        )
+                        FilterChip(
+                            selected = style == "underline",
+                            onClick = { style = "underline" },
+                            label = { Text(stringResource(R.string.note_editor_style_underline)) },
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(color, style, noteText) }) {
+            Button(onClick = { onSave(if (isPageNote) titleText else null, color, style, noteText) }) {
                 Text(stringResource(R.string.action_save))
             }
         },
