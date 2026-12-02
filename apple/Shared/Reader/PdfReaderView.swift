@@ -33,6 +33,7 @@ struct PdfReaderView: View {
     let darkFgHex: String
     let highlightQuery: String?
     var cropInsets: PdfCropInsets = .zero
+    var macZoomScale: Binding<CGFloat>? = nil
 
     var onPageSelected: (Int) -> Void
     var onNextPage: () -> Void
@@ -66,7 +67,7 @@ struct PdfReaderView: View {
 
         GeometryReader { geo in
             let safeW = max(320, Int(geo.size.width.rounded()))
-            let perPageW = (twoPageSpread && !isScrolled) ? max(320, safeW / 2) : safeW
+            let perPageW = twoPageSpread ? max(320, safeW / 2) : safeW
             let cropBoost = 1.0 / max(0.35, cropInsets.visibleWidthFraction)
             let renderBucket = min(2800, max(720, Int((Double(perPageW) * cropBoost).rounded())))
 
@@ -76,156 +77,6 @@ struct PdfReaderView: View {
                 if pageCount <= 0 {
                     Text(L10n.string("reader_pdf_no_pages"))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if isScrolled {
-                    let containerW = max(1, geo.size.width)
-                    let containerH = max(1, geo.size.height)
-                    let shrunkWidth: CGFloat? = zoomScale < 1.0 ? max(160, (containerW - 16) * zoomScale) : nil
-                    let visualScale: CGFloat = zoomScale < 1.0 ? 1.0 : zoomScale
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(spacing: 10) {
-                                ForEach(0..<pageCount, id: \.self) { idx in
-                                    PdfSinglePageView(
-                                        bookId: bookId,
-                                        pageIndex: idx,
-                                        renderWidthPx: renderBucket,
-                                        fitWidth: fitWidth,
-                                        isDarkTheme: isDarkTheme,
-                                        darkBgHex: darkBgHex,
-                                        darkFgHex: darkFgHex,
-                                        highlightQuery: highlightQuery,
-                                        cropInsets: cropInsets
-                                    )
-                                    .frame(width: shrunkWidth)
-                                    .id(idx)
-                                    .onAppear {
-                                        guard hasCompletedInitialScroll else { return }
-                                        lastScrollReportedPage = idx
-                                        onPageSelected(idx)
-                                    }
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, 8)
-                        }
-                        .onChange(of: currentPage) { target in
-                            guard target != lastScrollReportedPage else { return }
-                            lastScrollReportedPage = target
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                proxy.scrollTo(target, anchor: .top)
-                            }
-                        }
-                        .onAppear {
-                            hasCompletedInitialScroll = false
-                            lastScrollReportedPage = currentPage
-                            proxy.scrollTo(currentPage, anchor: .top)
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                                hasCompletedInitialScroll = true
-                            }
-                        }
-                    }
-                    .scaleEffect(visualScale)
-                    .offset(x: zoomScale > 1.05 ? macPanOffset.width : 0, y: 0)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                    .contentShape(Rectangle())
-                    .overlay(
-                        pdfViewportEdgeFadeOverlay(backdropColor: backdropColor, showHorizontal: zoomScale > 1.05)
-                    )
-                    #if os(macOS)
-                    .background(
-                        MacPdfScrollWheelMonitorView(
-                            isZoomed: zoomScale > 1.05,
-                            isContinuousScroll: true,
-                            onZoomedPanStep: { dx, _ in
-                                let res = computeZoomedPanAndOverscroll(
-                                    currentOffset: macPanOffset,
-                                    delta: CGSize(width: dx, height: 0),
-                                    width: containerW,
-                                    height: containerH,
-                                    scale: zoomScale
-                                )
-                                macPanOffset = CGSize(width: res.offset.width, height: 0)
-                                return res.overflowX
-                            },
-                            onHorizontalDragChanged: { _, _ in },
-                            onHorizontalDragEnded: { _, _, _, _ in },
-                            onVerticalPageTurn: { _ in }
-                        )
-                    )
-                    #endif
-                    .gesture(
-                        MagnificationGesture()
-                            .onChanged { val in
-                                if !macIsPinching {
-                                    macIsPinching = true
-                                    macPinchBaseZoom = zoomScale
-                                }
-                                let nextScale = min(4.0, max(0.45, macPinchBaseZoom * val))
-                                zoomScale = nextScale
-                                if nextScale <= 1.05 {
-                                    macPanOffset = .zero
-                                } else {
-                                    let clamped = computeZoomedPanAndOverscroll(
-                                        currentOffset: macPanOffset,
-                                        delta: .zero,
-                                        width: containerW,
-                                        height: containerH,
-                                        scale: nextScale
-                                    ).offset
-                                    macPanOffset = CGSize(width: clamped.width, height: 0)
-                                }
-                            }
-                            .onEnded { _ in
-                                macIsPinching = false
-                                if zoomScale >= 0.95 && zoomScale <= 1.05 {
-                                    withAnimation(.easeOut(duration: 0.16)) {
-                                        zoomScale = 1.0
-                                        macPanOffset = .zero
-                                    }
-                                }
-                            }
-                    )
-                    .simultaneousGesture(
-                        SpatialTapGesture(count: 2).onEnded { _ in
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                if zoomScale < 0.95 || zoomScale > 1.2 {
-                                    zoomScale = 1.0
-                                    macPanOffset = .zero
-                                } else {
-                                    zoomScale = 2.0
-                                }
-                            }
-                        }
-                    )
-                    .simultaneousGesture(
-                        SpatialTapGesture(count: 1).onEnded { value in
-                            let nx = Float(value.location.x / max(1, geo.size.width))
-                            let ny = Float(value.location.y / max(1, geo.size.height))
-                            onTap(zoomScale <= 1.05 ? nx : 0.5, ny)
-                        }
-                    )
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 8)
-                            .onChanged { val in
-                                guard zoomScale > 1.05 else { return }
-                                let base = macPanDragStart ?? macPanOffset
-                                if macPanDragStart == nil {
-                                    macPanDragStart = base
-                                }
-                                let res = computeZoomedPanAndOverscroll(
-                                    currentOffset: base,
-                                    delta: CGSize(width: val.translation.width, height: 0),
-                                    width: containerW,
-                                    height: containerH,
-                                    scale: zoomScale
-                                )
-                                macPanOffset = CGSize(width: res.offset.width, height: 0)
-                            }
-                            .onEnded { _ in
-                                macPanDragStart = nil
-                            }
-                    )
                 } else {
                     let spreads = buildPdfSpreads(pageCount: pageCount, twoPage: twoPageSpread, keepCoverSingle: keepCoverSingle)
                     let spreadIdx = spreads.firstIndex { $0.leftPage == currentPage || $0.rightPage == currentPage } ?? 0
@@ -390,13 +241,6 @@ struct PdfReaderView: View {
                                     spreads: spreads,
                                     curIdx: curIdx
                                 )
-                            },
-                            onVerticalPageTurn: { dir in
-                                if dir > 0 {
-                                    onNextPage()
-                                } else {
-                                    onPrevPage()
-                                }
                             }
                         )
                     )
@@ -594,6 +438,31 @@ struct PdfReaderView: View {
                 }
             }
         }
+        .onChange(of: bookId) { _ in
+            #if os(macOS)
+            zoomScale = 1.0
+            macPanOffset = .zero
+            macZoomScale?.wrappedValue = 1.0
+            #endif
+        }
+        #if os(macOS)
+        .onChange(of: zoomScale) { next in
+            if abs((macZoomScale?.wrappedValue ?? next) - next) > 0.001 {
+                macZoomScale?.wrappedValue = next
+            }
+        }
+        .onChange(of: macZoomScale?.wrappedValue ?? zoomScale) { next in
+            let clamped = min(4.0, max(1.0, next))
+            if abs(zoomScale - clamped) > 0.001 {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    zoomScale = clamped
+                    if clamped <= 1.05 {
+                        macPanOffset = .zero
+                    }
+                }
+            }
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -814,6 +683,35 @@ private struct PdfSinglePageView: View {
         return source.cropping(to: CGRect(x: x, y: y, width: cw, height: ch)) ?? source
     }
 
+    @ViewBuilder
+    private func normalizedRectOverlay(
+        rects: [(left: Float, top: Float, right: Float, bottom: Float)],
+        fill: Color
+    ) -> some View {
+        let c = cropInsets.clamped()
+        let visW = max(0.15, c.visibleWidthFraction)
+        let visH = max(0.15, c.visibleHeightFraction)
+        GeometryReader { geo in
+            ForEach(Array(rects.enumerated()), id: \.offset) { _, seg in
+                let nl = min(1.0, max(0.0, (Double(seg.left) - c.left) / visW))
+                let nt = min(1.0, max(0.0, (Double(seg.top) - c.top) / visH))
+                let nr = min(1.0, max(0.0, (Double(seg.right) - c.left) / visW))
+                let nb = min(1.0, max(0.0, (Double(seg.bottom) - c.top) / visH))
+                if nr > nl && nb > nt {
+                    let x = CGFloat(nl) * geo.size.width
+                    let y = CGFloat(nt) * geo.size.height
+                    let w = max(0, CGFloat(nr) * geo.size.width - x)
+                    let h = max(0, CGFloat(nb) * geo.size.height - y)
+                    Rectangle()
+                        .fill(fill)
+                        .frame(width: w, height: h)
+                        .position(x: x + w / 2, y: y + h / 2)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
     var body: some View {
         let displayImage = image.map { croppedImage(from: $0, crop: cropInsets) }
         let aspect: CGFloat = {
@@ -831,27 +729,10 @@ private struct PdfSinglePageView: View {
                     .aspectRatio(contentMode: .fit)
 
                 if !searchSegments.isEmpty {
-                    let c = cropInsets.clamped()
-                    let visW = max(0.15, c.visibleWidthFraction)
-                    let visH = max(0.15, c.visibleHeightFraction)
-                    GeometryReader { geo in
-                        ForEach(Array(searchSegments.enumerated()), id: \.offset) { _, seg in
-                            let nl = min(1.0, max(0.0, (Double(seg.left) - c.left) / visW))
-                            let nt = min(1.0, max(0.0, (Double(seg.top) - c.top) / visH))
-                            let nr = min(1.0, max(0.0, (Double(seg.right) - c.left) / visW))
-                            let nb = min(1.0, max(0.0, (Double(seg.bottom) - c.top) / visH))
-                            if nr > nl && nb > nt {
-                                let x = CGFloat(nl) * geo.size.width
-                                let y = CGFloat(nt) * geo.size.height
-                                let w = max(0, CGFloat(nr) * geo.size.width - x)
-                                let h = max(0, CGFloat(nb) * geo.size.height - y)
-                                Rectangle()
-                                    .fill((isDarkTheme ? Color.white : Color.black).opacity(0.22))
-                                    .frame(width: w, height: h)
-                                    .position(x: x + w / 2, y: y + h / 2)
-                            }
-                        }
-                    }
+                    normalizedRectOverlay(
+                        rects: searchSegments.map { ($0.left, $0.top, $0.right, $0.bottom) },
+                        fill: (isDarkTheme ? Color.white : Color.black).opacity(0.22)
+                    )
                 }
             } else if showLoadingIndicator {
                 VStack(spacing: 8) {
@@ -963,7 +844,6 @@ private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
     var onZoomedPanStep: (_ dx: CGFloat, _ dy: CGFloat) -> CGFloat
     var onHorizontalDragChanged: (_ accumX: CGFloat, _ velocityX: CGFloat) -> Void
     var onHorizontalDragEnded: (_ accumX: CGFloat, _ velocityX: CGFloat, _ durationMs: Double, _ cancelled: Bool) -> Void
-    var onVerticalPageTurn: (_ dir: Int) -> Void
 
     func makeNSView(context: Context) -> MacPdfScrollWheelNSView {
         let view = MacPdfScrollWheelNSView()
@@ -981,7 +861,6 @@ private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
         view.onZoomedPanStep = onZoomedPanStep
         view.onHorizontalDragChanged = onHorizontalDragChanged
         view.onHorizontalDragEnded = onHorizontalDragEnded
-        view.onVerticalPageTurn = onVerticalPageTurn
     }
 }
 
@@ -997,7 +876,6 @@ private final class MacPdfScrollWheelNSView: NSView {
     var onZoomedPanStep: ((_ dx: CGFloat, _ dy: CGFloat) -> CGFloat)?
     var onHorizontalDragChanged: ((_ accumX: CGFloat, _ velocityX: CGFloat) -> Void)?
     var onHorizontalDragEnded: ((_ accumX: CGFloat, _ velocityX: CGFloat, _ durationMs: Double, _ cancelled: Bool) -> Void)?
-    var onVerticalPageTurn: ((_ dir: Int) -> Void)?
 
     private var monitor: Any?
     private var gestureAxis: GestureAxis = .undecided
@@ -1203,10 +1081,6 @@ private final class MacPdfScrollWheelNSView: NSView {
 
                 if gestureAxis == .horizontal {
                     onHorizontalDragChanged?(accumX, velocityX)
-                    return nil
-                } else if gestureAxis == .vertical && !verticalCommitted && abs(accumY) >= 48 {
-                    verticalCommitted = true
-                    onVerticalPageTurn?(accumY < 0 ? 1 : -1)
                     return nil
                 }
             }

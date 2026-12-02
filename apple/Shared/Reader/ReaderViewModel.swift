@@ -581,6 +581,7 @@ final class ReaderViewModel: ObservableObject {
         let clamped = min(max(0, pageIdx), max(0, pdfPageCount - 1))
         if clamped != pdfPageIndex {
             userNavigatedSinceOpen = true
+            pendingSearchQuery = nil
         }
         let frac = pdfPageCount <= 1 ? 1.0 : Double(clamped) / Double(pdfPageCount - 1)
         pdfPageIndex = clamped
@@ -998,6 +999,7 @@ final class ReaderViewModel: ObservableObject {
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             searchResults = []
             isSearching = false
+            pendingSearchQuery = nil
             return
         }
         isSearching = true

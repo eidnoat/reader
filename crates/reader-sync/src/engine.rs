@@ -11,7 +11,7 @@ use reader_storage::{LibraryQuery, Storage};
 use serde::{Deserialize, Serialize};
 
 use crate::build_sync_base_path;
-use crate::client::WebDavClient;
+use crate::RemoteClient;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -264,11 +264,11 @@ fn merge_notes(local: &[BookNote], remote: &[BookNote]) -> (Vec<BookNote>, bool,
 }
 
 pub fn test_connection(cfg: &WebDavConfig) -> ReaderResult<()> {
-    WebDavClient::new(cfg)?.test_connection(&cfg.root_path)
+    RemoteClient::new(cfg)?.test_connection(&cfg.root_path)
 }
 
 fn delete_remote_book_files(
-    client: &WebDavClient,
+    client: &RemoteClient,
     base: &str,
     book_id: &str,
     known_format: Option<BookFormat>,
@@ -319,7 +319,7 @@ pub fn delete_remote_book(
     cfg: &WebDavConfig,
     book_id: &str,
 ) -> ReaderResult<()> {
-    let client = WebDavClient::new(cfg)?;
+    let client = RemoteClient::new(cfg)?;
     let base = build_sync_base_path(cfg);
     let index_path = format!("{base}/index.json");
     let mut index = match client.get_opt(&index_path)? {
@@ -357,11 +357,11 @@ pub fn delete_remote_book(
 }
 
 pub fn browse(cfg: &WebDavConfig, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
-    WebDavClient::new(cfg)?.list(path)
+    RemoteClient::new(cfg)?.list(path)
 }
 
 pub fn download_to(cfg: &WebDavConfig, remote_path: &str, dest: &Path) -> ReaderResult<u64> {
-    let bytes = WebDavClient::new(cfg)?.get(remote_path)?;
+    let bytes = RemoteClient::new(cfg)?.get(remote_path)?;
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -398,7 +398,7 @@ pub fn download_book_with_progress<F>(
 where
     F: FnMut(u64, Option<u64>),
 {
-    let client = WebDavClient::new(cfg)?;
+    let client = RemoteClient::new(cfg)?;
     let mut book = storage
         .get_book(book_id)?
         .ok_or_else(|| ReaderError::NotFound(book_id.to_string()))?;
@@ -433,7 +433,7 @@ pub fn resolve_conflict(
     book_id: &str,
     use_remote: bool,
 ) -> ReaderResult<()> {
-    let client = WebDavClient::new(cfg)?;
+    let client = RemoteClient::new(cfg)?;
     let base = build_sync_base_path(cfg);
     let path = format!("{}/state.json", book_dir(&base, book_id));
     let mut state: RemoteState = match client.get_opt(&path)? {
@@ -457,7 +457,7 @@ pub fn sync_all(
     cfg: &WebDavConfig,
     data_dir: &Path,
 ) -> ReaderResult<SyncOutcome> {
-    let client = WebDavClient::new(cfg)?;
+    let client = RemoteClient::new(cfg)?;
     let base = build_sync_base_path(cfg);
     client.mkcol_all(&format!("{base}/books"))?;
 
@@ -855,7 +855,7 @@ pub fn sync_book_state(
         return Ok(out);
     }
 
-    let client = WebDavClient::new(cfg)?;
+    let client = RemoteClient::new(cfg)?;
     let base = build_sync_base_path(cfg);
     out.result.total_books = 1;
 
@@ -896,7 +896,7 @@ pub fn sync_book_state(
 fn sync_state(
     storage: &Storage,
     cfg: &WebDavConfig,
-    client: &WebDavClient,
+    client: &RemoteClient,
     base: &str,
     book: &Book,
     reset_remote_state: bool,
@@ -1078,7 +1078,7 @@ fn sync_note_partition(
 fn finish_notes(
     storage: &Storage,
     cfg: &WebDavConfig,
-    client: &WebDavClient,
+    client: &RemoteClient,
     path: &str,
     book: &Book,
     remote: RemoteState,

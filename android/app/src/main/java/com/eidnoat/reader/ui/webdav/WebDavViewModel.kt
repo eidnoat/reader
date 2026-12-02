@@ -18,10 +18,17 @@ import uniffi.reader_ffi.WebDavConfigDto
 data class WebDavUiState(
     val config: WebDavConfigDto = WebDavConfigDto(
         enabled = false,
+        backend = "webdav",
         serverUrl = "",
         username = "",
         password = "",
         rootPath = "/",
+        s3Endpoint = "",
+        s3Region = "auto",
+        s3Bucket = "",
+        s3AccessKey = "",
+        s3SecretKey = "",
+        s3PathStyle = true,
         syncProgress = true,
         syncBookmarks = true,
         syncNotes = true,

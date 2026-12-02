@@ -166,7 +166,7 @@ final class LibraryViewModel: ObservableObject {
         defer { self.isRefreshing = false }
         do {
             let cfg = try await WebDavActions.loadConfig()
-            if cfg.enabled && !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if cfg.enabled && WebDavActions.isSyncConfigured(cfg) {
                 isSyncing = true
                 defer { self.isSyncing = false }
                 let res = try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
@@ -200,7 +200,7 @@ final class LibraryViewModel: ObservableObject {
             defer { self.isSyncing = false }
             do {
                 let cfg = try await WebDavActions.loadConfig()
-                if !cfg.enabled || cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !cfg.enabled || !WebDavActions.isSyncConfigured(cfg) {
                     self.snackbarMessage = L10n.string("library_sync_not_configured")
                     return
                 }

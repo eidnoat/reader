@@ -21,92 +21,142 @@ struct WebDavSyncView: View {
                 Toggle(isOn: binding(\.enabled)) {
                     HStack(spacing: 12) {
                         SettingsRowIcon(systemName: "icloud.fill", color: .cyan)
-                        Text(L10n.string("sync_enable_webdav"))
+                        Text(L10n.string("sync_enable_cloud"))
                     }
                 }
             }
 
-            Section(L10n.string("sync_provider_webdav")) {
-                #if os(macOS)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L10n.string("sync_server_url_label"))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    TextField("", text: $vm.config.serverUrl, prompt: Text("https://host/dav"))
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
+            Section(L10n.string("sync_content_title")) {
+                Toggle(isOn: binding(\.syncProgress)) {
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "book.fill", color: .blue)
+                        Text(L10n.string("sync_item_progress"))
+                    }
                 }
-                .padding(.vertical, 3)
+                Toggle(isOn: binding(\.syncBookmarks)) {
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "bookmark.fill", color: .orange)
+                        Text(L10n.string("sync_item_bookmarks"))
+                    }
+                }
+                Toggle(isOn: binding(\.syncNotes)) {
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "highlighter", color: .yellow)
+                        Text(L10n.string("sync_item_notes"))
+                    }
+                }
+                Toggle(isOn: binding(\.syncShelf)) {
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "books.vertical.fill", color: .indigo)
+                        Text(L10n.string("sync_item_shelf"))
+                    }
+                }
+                Toggle(isOn: binding(\.syncBooks)) {
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "doc.fill", color: .green)
+                        Text(L10n.string("sync_item_books"))
+                    }
+                }
+            }
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L10n.string("sync_username_label"))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    TextField("", text: $vm.config.username, prompt: Text(L10n.string("sync_username_label")))
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
+            Section(L10n.string("sync_conflict_policy_title")) {
+                Picker(
+                    L10n.string("sync_conflict_policy_title"),
+                    selection: Binding(
+                        get: { vm.config.conflictPolicy },
+                        set: { newVal in
+                            vm.updateAndPersistConfig { $0.conflictPolicy = newVal }
+                        }
+                    )
+                ) {
+                    ForEach(conflictPolicyOptions, id: \.key) { item in
+                        Text(L10n.string(item.l10nKey)).tag(item.key)
+                    }
                 }
-                .padding(.vertical, 3)
+            }
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L10n.string("sync_password_label"))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    SecureField("", text: $vm.config.password, prompt: Text(L10n.string("sync_password_label")))
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
+            Section(L10n.string("sync_backend_title")) {
+                Picker(
+                    L10n.string("sync_backend_title"),
+                    selection: Binding(
+                        get: { vm.config.backend == "s3" ? "s3" : "webdav" },
+                        set: { newVal in
+                            vm.updateAndPersistConfig { $0.backend = newVal }
+                        }
+                    )
+                ) {
+                    Text(L10n.string("sync_provider_webdav")).tag("webdav")
+                    Text(L10n.string("sync_provider_s3")).tag("s3")
                 }
-                .padding(.vertical, 3)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L10n.string("sync_root_path_label"))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    TextField("", text: $vm.config.rootPath, prompt: Text("/Reader"))
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
-                }
-                .padding(.vertical, 3)
-                #else
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.string("sync_server_url_label"))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    TextField("https://host/dav", text: $vm.config.serverUrl)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
+                .pickerStyle(.segmented)
                 .padding(.vertical, 2)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.string("sync_username_label"))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    TextField(L10n.string("sync_username_label"), text: $vm.config.username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                if vm.config.backend == "s3" {
+                    syncField(
+                        title: L10n.string("sync_s3_endpoint_label"),
+                        placeholder: "https://<account>.r2.cloudflarestorage.com",
+                        text: $vm.config.s3Endpoint,
+                        isUrl: true
+                    )
+                    syncField(
+                        title: L10n.string("sync_s3_region_label"),
+                        placeholder: "auto",
+                        text: $vm.config.s3Region
+                    )
+                    syncField(
+                        title: L10n.string("sync_s3_bucket_label"),
+                        placeholder: "reader",
+                        text: $vm.config.s3Bucket
+                    )
+                    syncField(
+                        title: L10n.string("sync_s3_access_key_label"),
+                        placeholder: L10n.string("sync_s3_access_key_label"),
+                        text: $vm.config.s3AccessKey
+                    )
+                    syncField(
+                        title: L10n.string("sync_s3_secret_key_label"),
+                        placeholder: L10n.string("sync_s3_secret_key_label"),
+                        text: $vm.config.s3SecretKey,
+                        isSecure: true
+                    )
+                    syncField(
+                        title: L10n.string("sync_root_path_label"),
+                        placeholder: "/Reader",
+                        text: $vm.config.rootPath
+                    )
+                    Toggle(
+                        L10n.string("sync_s3_path_style_label"),
+                        isOn: Binding(
+                            get: { vm.config.s3PathStyle },
+                            set: { newVal in
+                                vm.updateAndPersistConfig { $0.s3PathStyle = newVal }
+                            }
+                        )
+                    )
+                } else {
+                    syncField(
+                        title: L10n.string("sync_server_url_label"),
+                        placeholder: "https://host/dav",
+                        text: $vm.config.serverUrl,
+                        isUrl: true
+                    )
+                    syncField(
+                        title: L10n.string("sync_username_label"),
+                        placeholder: L10n.string("sync_username_label"),
+                        text: $vm.config.username
+                    )
+                    syncField(
+                        title: L10n.string("sync_password_label"),
+                        placeholder: L10n.string("sync_password_label"),
+                        text: $vm.config.password,
+                        isSecure: true
+                    )
+                    syncField(
+                        title: L10n.string("sync_root_path_label"),
+                        placeholder: "/Reader",
+                        text: $vm.config.rootPath
+                    )
                 }
-                .padding(.vertical, 2)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.string("sync_password_label"))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    SecureField(L10n.string("sync_password_label"), text: $vm.config.password)
-                }
-                .padding(.vertical, 2)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.string("sync_root_path_label"))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    TextField("/Reader", text: $vm.config.rootPath)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                .padding(.vertical, 2)
-                #endif
             }
             .disabled(!vm.config.enabled)
 
@@ -191,55 +241,6 @@ struct WebDavSyncView: View {
                 .listRowBackground(Color.clear)
                 #endif
             }
-
-            Section(L10n.string("sync_content_title")) {
-                Toggle(isOn: binding(\.syncProgress)) {
-                    HStack(spacing: 12) {
-                        SettingsRowIcon(systemName: "book.fill", color: .blue)
-                        Text(L10n.string("sync_item_progress"))
-                    }
-                }
-                Toggle(isOn: binding(\.syncBookmarks)) {
-                    HStack(spacing: 12) {
-                        SettingsRowIcon(systemName: "bookmark.fill", color: .orange)
-                        Text(L10n.string("sync_item_bookmarks"))
-                    }
-                }
-                Toggle(isOn: binding(\.syncNotes)) {
-                    HStack(spacing: 12) {
-                        SettingsRowIcon(systemName: "highlighter", color: .yellow)
-                        Text(L10n.string("sync_item_notes"))
-                    }
-                }
-                Toggle(isOn: binding(\.syncShelf)) {
-                    HStack(spacing: 12) {
-                        SettingsRowIcon(systemName: "books.vertical.fill", color: .indigo)
-                        Text(L10n.string("sync_item_shelf"))
-                    }
-                }
-                Toggle(isOn: binding(\.syncBooks)) {
-                    HStack(spacing: 12) {
-                        SettingsRowIcon(systemName: "doc.fill", color: .green)
-                        Text(L10n.string("sync_item_books"))
-                    }
-                }
-            }
-
-            Section(L10n.string("sync_conflict_policy_title")) {
-                Picker(
-                    L10n.string("sync_conflict_policy_title"),
-                    selection: Binding(
-                        get: { vm.config.conflictPolicy },
-                        set: { newVal in
-                            vm.updateAndPersistConfig { $0.conflictPolicy = newVal }
-                        }
-                    )
-                ) {
-                    ForEach(conflictPolicyOptions, id: \.key) { item in
-                        Text(L10n.string(item.l10nKey)).tag(item.key)
-                    }
-                }
-            }
         }
         #if os(macOS)
         .formStyle(.grouped)
@@ -297,6 +298,52 @@ struct WebDavSyncView: View {
         Color(uiColor: .secondarySystemGroupedBackground)
         #else
         Color.primary.opacity(0.08)
+        #endif
+    }
+
+    @ViewBuilder
+    private func syncField(
+        title: String,
+        placeholder: String,
+        text: Binding<String>,
+        isSecure: Bool = false,
+        isUrl: Bool = false
+    ) -> some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            if isSecure {
+                SecureField("", text: text, prompt: Text(placeholder))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+            } else {
+                TextField("", text: text, prompt: Text(placeholder))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+            }
+        }
+        .padding(.vertical, 3)
+        #else
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundColor(.secondary)
+            if isSecure {
+                SecureField(placeholder, text: text)
+            } else if isUrl {
+                TextField(placeholder, text: text)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } else {
+                TextField(placeholder, text: text)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+        }
+        .padding(.vertical, 2)
         #endif
     }
 

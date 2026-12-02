@@ -193,7 +193,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             _uiState.update { it.copy(isRefreshing = true) }
             try {
                 val cfg = WebDavActions.loadConfig(appContext)
-                if (cfg.enabled && cfg.serverUrl.isNotBlank()) {
+                if (cfg.enabled && WebDavActions.isSyncConfigured(cfg)) {
                     _uiState.update { it.copy(isSyncing = true) }
                     val outcome = runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }
                     outcome
@@ -280,7 +280,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             _uiState.update { it.copy(isSyncing = true) }
             val outcome = runCatching {
                 val cfg = WebDavActions.loadConfig(appContext)
-                if (!cfg.enabled || cfg.serverUrl.isBlank()) {
+                if (!cfg.enabled || !WebDavActions.isSyncConfigured(cfg)) {
                     return@runCatching null
                 }
                 ReaderCoreHolder.engine().syncWebdav(cfg).also {

@@ -1,5 +1,6 @@
 pub mod client;
 pub mod engine;
+pub mod s3;
 
 pub use engine::{
     add_pending_cloud_delete, add_pending_cloud_state_reset, append_log, browse,
@@ -9,7 +10,89 @@ pub use engine::{
     sync_book_state, test_connection, ProgressConflict, SyncOutcome,
 };
 
-use reader_model::{TtsVoice, WebDavConfig};
+use client::WebDavClient;
+use reader_model::{ReaderResult, TtsVoice, WebDavConfig, WebDavEntry};
+use s3::S3Client;
+
+pub enum RemoteClient {
+    WebDav(WebDavClient),
+    S3(S3Client),
+}
+
+impl RemoteClient {
+    pub fn new(cfg: &WebDavConfig) -> ReaderResult<Self> {
+        if cfg.backend.trim().eq_ignore_ascii_case("s3") {
+            Ok(Self::S3(S3Client::new(cfg)?))
+        } else {
+            Ok(Self::WebDav(WebDavClient::new(cfg)?))
+        }
+    }
+
+    pub fn test_connection(&self, root_path: &str) -> ReaderResult<()> {
+        match self {
+            Self::WebDav(c) => c.test_connection(root_path),
+            Self::S3(c) => c.test_connection(root_path),
+        }
+    }
+
+    pub fn get_opt(&self, path: &str) -> ReaderResult<Option<Vec<u8>>> {
+        match self {
+            Self::WebDav(c) => c.get_opt(path),
+            Self::S3(c) => c.get_opt(path),
+        }
+    }
+
+    pub fn get(&self, path: &str) -> ReaderResult<Vec<u8>> {
+        match self {
+            Self::WebDav(c) => c.get(path),
+            Self::S3(c) => c.get(path),
+        }
+    }
+
+    pub fn get_with_progress<F>(&self, path: &str, on_progress: F) -> ReaderResult<Vec<u8>>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
+        match self {
+            Self::WebDav(c) => c.get_with_progress(path, on_progress),
+            Self::S3(c) => c.get_with_progress(path, on_progress),
+        }
+    }
+
+    pub fn put(&self, path: &str, body: Vec<u8>) -> ReaderResult<()> {
+        match self {
+            Self::WebDav(c) => c.put(path, body),
+            Self::S3(c) => c.put(path, body),
+        }
+    }
+
+    pub fn delete(&self, path: &str) -> ReaderResult<()> {
+        match self {
+            Self::WebDav(c) => c.delete(path),
+            Self::S3(c) => c.delete(path),
+        }
+    }
+
+    pub fn delete_dir_best_effort(&self, dir_path: &str) {
+        if let Self::WebDav(c) = self {
+            c.delete_dir_best_effort(dir_path);
+        }
+    }
+
+    pub fn mkcol_all(&self, path: &str) -> ReaderResult<()> {
+        match self {
+            Self::WebDav(c) => c.mkcol_all(path),
+            Self::S3(_) => Ok(()),
+        }
+    }
+
+    pub fn list(&self, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
+        match self {
+            Self::WebDav(c) => c.list(path),
+            Self::S3(c) => c.list(path),
+        }
+    }
+}
 
 pub const WEBDAV_ROOT_FOLDER: &str = "Reader";
 
@@ -61,6 +144,7 @@ mod tests {
             sync_books: true,
             conflict_policy: ConflictPolicy::Silent,
             device_id: "d1".into(),
+            ..WebDavConfig::default()
         };
         assert_eq!(build_sync_base_path(&cfg), "/books/Reader");
     }

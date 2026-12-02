@@ -225,10 +225,12 @@
     <string name="settings_txt_regex_label">Custom chapter regex (empty = built-in)</string>
     <string name="settings_txt_reindex_btn">Apply &amp; Re-split Chapters</string>
     <string name="settings_color_mode">Color Mode</string>
+    <string name="settings_color_mode_themes">Color Mode &amp; Themes</string>
+    <string name="settings_light_theme">Light Theme</string>
+    <string name="settings_dark_theme">Dark Theme</string>
     <string name="settings_color_system">System</string>
     <string name="settings_color_light">Light</string>
     <string name="settings_color_dark">Dark</string>
-    <string name="settings_color_oled">OLED Black</string>
     <string name="settings_theme_presets">Themes &amp; Custom Themes</string>
     <string name="theme_white">White</string>
     <string name="theme_sepia">Sepia</string>
@@ -316,10 +318,19 @@
     <string name="settings_asset_deleted_fmt">Deleted asset: %1$s</string>
 
     <string name="sync_provider_webdav">WebDAV</string>
+    <string name="sync_provider_s3">Object Storage (S3)</string>
+    <string name="sync_backend_title">Sync Backend</string>
+    <string name="sync_enable_cloud">Enable Cloud Sync</string>
     <string name="sync_enable_webdav">Enable Cloud Sync (WebDAV)</string>
     <string name="sync_server_url_label">Server URL (https://host/dav)</string>
     <string name="sync_username_label">Username</string>
     <string name="sync_password_label">Password (Keystore encrypted)</string>
+    <string name="sync_s3_endpoint_label">Endpoint URL</string>
+    <string name="sync_s3_region_label">Region (auto for R2)</string>
+    <string name="sync_s3_bucket_label">Bucket</string>
+    <string name="sync_s3_access_key_label">Access Key ID</string>
+    <string name="sync_s3_secret_key_label">Secret Access Key (Keystore encrypted)</string>
+    <string name="sync_s3_path_style_label">Path-style URL (R2 / MinIO)</string>
     <string name="sync_root_path_label">Sync root folder (&lt;root&gt;/Reader)</string>
     <string name="sync_content_title">Sync Items</string>
     <string name="sync_item_progress">Reading Progress</string>

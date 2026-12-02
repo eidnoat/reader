@@ -124,10 +124,10 @@ fun WebDavScreen(
             }
         }
 
-        // Enable WebDAV card with disabled fields & buttons when switched off
+        // Enable Cloud Sync card with backend selector + disabled fields & buttons when switched off
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SwitchRow(stringResource(R.string.sync_enable_webdav), cfg.enabled) { v ->
+                SwitchRow(stringResource(R.string.sync_enable_cloud), cfg.enabled) { v ->
                     vm.updateAndPersistConfig { it.copy(enabled = v) }
                 }
                 Column(
@@ -136,41 +136,125 @@ fun WebDavScreen(
                         .alpha(if (cfg.enabled) 1f else 0.45f),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
-                        value = cfg.serverUrl,
-                        onValueChange = { v -> vm.updateConfig { it.copy(serverUrl = v) } },
-                        enabled = cfg.enabled,
-                        label = { Text(stringResource(R.string.sync_server_url_label)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        modifier = Modifier.fillMaxWidth(),
+                    Text(
+                        stringResource(R.string.sync_backend_title),
+                        style = MaterialTheme.typography.titleSmall,
                     )
-                    OutlinedTextField(
-                        value = cfg.username,
-                        onValueChange = { v -> vm.updateConfig { it.copy(username = v) } },
-                        enabled = cfg.enabled,
-                        label = { Text(stringResource(R.string.sync_username_label)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = cfg.password,
-                        onValueChange = { v -> vm.updateConfig { it.copy(password = v) } },
-                        enabled = cfg.enabled,
-                        label = { Text(stringResource(R.string.sync_password_label)) },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = cfg.rootPath,
-                        onValueChange = { v -> vm.updateConfig { it.copy(rootPath = v) } },
-                        enabled = cfg.enabled,
-                        label = { Text(stringResource(R.string.sync_root_path_label)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "webdav" to R.string.sync_provider_webdav,
+                            "s3" to R.string.sync_provider_s3,
+                        ).forEach { (key, labelRes) ->
+                            val selected = (cfg.backend == "s3") == (key == "s3")
+                            FilterChip(
+                                selected = selected,
+                                enabled = cfg.enabled,
+                                onClick = { vm.updateAndPersistConfig { it.copy(backend = key) } },
+                                label = {
+                                    Text(
+                                        text = stringResource(labelRes),
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                },
+                            )
+                        }
+                    }
+
+                    if (cfg.backend == "s3") {
+                        OutlinedTextField(
+                            value = cfg.s3Endpoint,
+                            onValueChange = { v -> vm.updateConfig { it.copy(s3Endpoint = v) } },
+                            enabled = cfg.enabled,
+                            label = { Text(stringResource(R.string.sync_s3_endpoint_label)) },
+                            placeholder = { Text("https://<account>.r2.cloudflarestorage.com") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = cfg.s3Region,
+                            onValueChange = { v -> vm.updateConfig { it.copy(s3Region = v) } },
+                            enabled = cfg.enabled,
+                            label = { Text(stringResource(R.string.sync_s3_region_label)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = cfg.s3Bucket,
+                            onValueChange = { v -> vm.updateConfig { it.copy(s3Bucket = v) } },
+                            enabled = cfg.enabled,
+                            label = { Text(stringResource(R.string.sync_s3_bucket_label)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = cfg.s3AccessKey,
+                            onValueChange = { v -> vm.updateConfig { it.copy(s3AccessKey = v) } },
+                            enabled = cfg.enabled,
+                            label = { Text(stringResource(R.string.sync_s3_access_key_label)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = cfg.s3SecretKey,
+                            onValueChange = { v -> vm.updateConfig { it.copy(s3SecretKey = v) } },
+                            enabled = cfg.enabled,
+                            label = { Text(stringResource(R.string.sync_s3_secret_key_label)) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = cfg.rootPath,
+                            onValueChange = { v -> vm.updateConfig { it.copy(rootPath = v) } },
+                            enabled = cfg.enabled,
+                            label = { Text(stringResource(R.string.sync_root_path_label)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        SwitchRow(stringResource(R.string.sync_s3_path_style_label), cfg.s3PathStyle) { v ->
+                            if (cfg.enabled) {
+                                vm.updateAndPersistConfig { it.copy(s3PathStyle = v) }
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = cfg.serverUrl,
+                            onValueChange = { v -> vm.updateConfig { it.copy(serverUrl = v) } },
+                            enabled = cfg.enabled,
+                            label = { Text(stringResource(R.string.sync_server_url_label)) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = cfg.username,
+                            onValueChange = { v -> vm.updateConfig { it.copy(username = v) } },
+                            enabled = cfg.enabled,
+                            label = { Text(stringResource(R.string.sync_username_label)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = cfg.password,
+                            onValueChange = { v -> vm.updateConfig { it.copy(password = v) } },
+                            enabled = cfg.enabled,
+                            label = { Text(stringResource(R.string.sync_password_label)) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = cfg.rootPath,
+                            onValueChange = { v -> vm.updateConfig { it.copy(rootPath = v) } },
+                            enabled = cfg.enabled,
+                            label = { Text(stringResource(R.string.sync_root_path_label)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier

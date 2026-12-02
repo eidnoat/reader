@@ -11,10 +11,17 @@ enum WebDavAction: Equatable {
 final class WebDavViewModel: ObservableObject {
     @Published var config = WebDavConfigDto(
         enabled: false,
+        backend: "webdav",
         serverUrl: "",
         username: "",
         password: "",
         rootPath: "/",
+        s3Endpoint: "",
+        s3Region: "auto",
+        s3Bucket: "",
+        s3AccessKey: "",
+        s3SecretKey: "",
+        s3PathStyle: true,
         syncProgress: true,
         syncBookmarks: true,
         syncNotes: true,

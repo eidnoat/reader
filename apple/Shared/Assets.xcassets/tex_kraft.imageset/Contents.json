@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "tex_kraft.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

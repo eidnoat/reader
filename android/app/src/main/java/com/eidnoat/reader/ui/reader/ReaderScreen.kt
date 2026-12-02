@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
@@ -21,6 +22,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -95,6 +97,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -522,20 +530,24 @@ fun ReaderScreen(
                 pauseAutoFollowIfTtsActive()
                 if (isPdf) viewModel.prevPdfPage(step) else webController.prevPage()
             }
+            val toggleHudAndClearSearch = {
+                viewModel.toggleHud()
+                if (!isPdf) webController.clearSearchHighlight()
+            }
             when (state.settings.tapZoneMode) {
                 "fullscreennext" -> {
-                    if (nx in 0.35f..0.65f && ny in 0.35f..0.65f) viewModel.toggleHud()
+                    if (nx in 0.35f..0.65f && ny in 0.35f..0.65f) toggleHudAndClearSearch()
                     else goNext()
                 }
                 "swapped" -> when {
                     nx < 0.33f -> goNext()
                     nx > 0.67f -> goPrev()
-                    else -> viewModel.toggleHud()
+                    else -> toggleHudAndClearSearch()
                 }
                 else -> when {
                     nx < 0.33f -> goPrev()
                     nx > 0.67f -> goNext()
-                    else -> viewModel.toggleHud()
+                    else -> toggleHudAndClearSearch()
                 }
             }
         }
@@ -547,6 +559,10 @@ fun ReaderScreen(
                 .fillMaxSize()
                 .background(bgColor),
         ) {
+            PaperTextureBackground(
+                textureId = state.settings.backgroundTextureId,
+                opacity = state.settings.backgroundTextureOpacity,
+            )
             if (state.isLoading) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             } else if (state.errorMessage != null) {
@@ -1551,4 +1567,56 @@ private fun currentSectionTitle(state: ReaderUiState, currentTocIdx: Int): Strin
 private fun copyToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cm.setPrimaryClip(ClipData.newPlainText("Reader", text))
+}
+
+private val customTextureCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
+
+@Composable
+private fun PaperTextureBackground(
+    textureId: String,
+    opacity: Float,
+) {
+    if (textureId == "none") return
+    val context = LocalContext.current
+    val builtinResId = when (textureId) {
+        "paper-warm" -> R.drawable.tex_paper_warm
+        "linen" -> R.drawable.tex_linen
+        "kraft" -> R.drawable.tex_kraft
+        else -> 0
+    }
+    var bitmap by remember(textureId) {
+        mutableStateOf<ImageBitmap?>(
+            if (builtinResId != 0) {
+                BitmapFactory.decodeResource(context.resources, builtinResId)?.asImageBitmap()
+            } else {
+                customTextureCache[textureId]
+            },
+        )
+    }
+    LaunchedEffect(textureId) {
+        if (builtinResId == 0 && bitmap == null) {
+            val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val asset = ReaderCoreHolder.engine().readCustomAssetBytes(textureId)
+                    BitmapFactory.decodeByteArray(asset.bytes, 0, asset.bytes.size)?.asImageBitmap()
+                }.getOrNull()
+            }
+            if (loaded != null) {
+                customTextureCache[textureId] = loaded
+                bitmap = loaded
+            }
+        }
+    }
+    val img = bitmap ?: return
+    val paint = remember(img, opacity) {
+        Paint().apply {
+            shader = ImageShader(img, TileMode.Repeated, TileMode.Repeated)
+            alpha = opacity.coerceIn(0f, 1f)
+        }
+    }
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        drawIntoCanvas { canvas ->
+            canvas.drawRect(0f, 0f, size.width, size.height, paint)
+        }
+    }
 }

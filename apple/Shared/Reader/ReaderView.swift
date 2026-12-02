@@ -34,6 +34,7 @@ struct ReaderView: View {
     @State private var showMacToc = false
     @State private var showMacAnnotations = false
     @State private var showMacSearch = false
+    @State private var macPdfZoomScale: CGFloat = 1.0
 
     private var hasAnyMacPopover: Bool {
         showMacToc || showMacAnnotations || showMacSearch || vm.showSettings || showTts
@@ -120,10 +121,14 @@ struct ReaderView: View {
             #else
             let dockSettings = ReaderEngineHolder.isTabletLike && wide
             #endif
-            let pdfTwoPage = isPdf && ReaderEngineHolder.isTabletLike && wide && vm.settings.readingFlow != "scrolled"
+            let pdfTwoPage = isPdf && ReaderEngineHolder.isTabletLike && wide
 
             ZStack(alignment: .topLeading) {
                 bgColor.ignoresSafeArea()
+                PaperTextureBackground(
+                    textureId: vm.settings.backgroundTextureId,
+                    opacity: vm.settings.backgroundTextureOpacity
+                )
 
                 if vm.isLoading {
                     if showDelayedSpinner {
@@ -188,6 +193,13 @@ struct ReaderView: View {
                                     darkFgHex: palette.fgHex,
                                     highlightQuery: vm.pendingSearchQuery,
                                     cropInsets: vm.activePdfCrop,
+                                    macZoomScale: {
+                                        #if os(macOS)
+                                        return $macPdfZoomScale
+                                        #else
+                                        return nil
+                                        #endif
+                                    }(),
                                     onPageSelected: { page in
                                         if tts.state.active && tts.state.bookId == book.bookId && page != tts.state.section {
                                             pauseAutoFollowIfTtsActive()
@@ -572,6 +584,13 @@ struct ReaderView: View {
                         showAnnotationsPopover: $showMacAnnotations,
                         showSearchPopover: $showMacSearch,
                         showTts: $showTts,
+                        pdfZoomScale: macPdfZoomScale,
+                        onPdfZoomIn: {
+                            macPdfZoomScale = min(4.0, (macPdfZoomScale + 0.25))
+                        },
+                        onPdfZoomOut: {
+                            macPdfZoomScale = max(1.0, (macPdfZoomScale - 0.25))
+                        },
                         onCloseWindow: {
                             requestMacCloseReaderWindow()
                         },
@@ -611,13 +630,6 @@ struct ReaderView: View {
             .frame(width: macFullWidth, height: macFullHeight, alignment: .topLeading)
             .offset(y: -macTopInset)
             #endif
-            .readerToast(
-                message: $vm.snackbarMessage,
-                duration: 2.4,
-                bottomPadding: 20,
-                foreground: bgColor,
-                background: fgColor
-            )
             .onAppear {
                 isWideViewport = wide
                 #if os(macOS)
@@ -631,6 +643,19 @@ struct ReaderView: View {
             .onChange(of: pdfTwoPage) { val in vm.isPdfTwoPageSpread = val }
             #endif
         }
+        .readerToast(
+            message: $vm.snackbarMessage,
+            duration: 2.4,
+            bottomPadding: {
+                #if os(macOS)
+                44
+                #else
+                20
+                #endif
+            }(),
+            foreground: bgColor,
+            background: fgColor
+        )
         .ignoresSafeArea(.keyboard)
         #if os(macOS)
         .background(
@@ -1079,14 +1104,22 @@ struct ReaderView: View {
         }
         if vm.showHud {
             vm.showHud = false
+            vm.pendingSearchQuery = nil
+            if !isPdf { webController.clearSearchHighlight() }
             macWindowHolder.reevaluateTopHover(forceSync: true)
             return
         }
         macWindowHolder.reevaluateTopHover(forceSync: true)
         let step = pdfTwoPage ? 2 : 1
+        let clearCenterSearch = {
+            vm.pendingSearchQuery = nil
+            if !isPdf { webController.clearSearchHighlight() }
+        }
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
-            if !(normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65) {
+            if normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65 {
+                clearCenterSearch()
+            } else {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             }
@@ -1097,6 +1130,8 @@ struct ReaderView: View {
             } else if normX > 0.67 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
+            } else {
+                clearCenterSearch()
             }
         default:
             if normX < 0.33 {
@@ -1105,6 +1140,8 @@ struct ReaderView: View {
             } else if normX > 0.67 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
+            } else {
+                clearCenterSearch()
             }
         }
         #else
@@ -1114,6 +1151,8 @@ struct ReaderView: View {
                 vm.expireUndoIfNeeded()
             }
             vm.showHud.toggle()
+            vm.pendingSearchQuery = nil
+            if !isPdf { webController.clearSearchHighlight() }
         }
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
@@ -1272,6 +1311,13 @@ struct ReaderView: View {
             if vm.hasTextSelection {
                 webController.clearSelection()
                 return nil
+            }
+            if vm.pendingSearchQuery != nil {
+                vm.pendingSearchQuery = nil
+                return nil
+            }
+            if !isPdf {
+                webController.clearSearchHighlight()
             }
             if vm.footnotePopup != nil {
                 vm.footnotePopup = nil
@@ -1720,3 +1766,69 @@ private struct ReaderModalDismissGuard: UIViewControllerRepresentable {
     }
 }
 #endif
+
+private struct PaperTextureBackground: View {
+    let textureId: String
+    let opacity: Double
+
+    @State private var customImage: Image?
+    @MainActor private static var customCache: [String: Image] = [:]
+
+    private var builtinAssetName: String? {
+        switch textureId {
+        case "paper-warm": return "tex_paper_warm"
+        case "linen": return "tex_linen"
+        case "kraft": return "tex_kraft"
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        Group {
+            if textureId != "none" {
+                if let assetName = builtinAssetName {
+                    Image(assetName)
+                        .resizable(resizingMode: .tile)
+                        .opacity(opacity)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                } else if let customImage {
+                    customImage
+                        .resizable(resizingMode: .tile)
+                        .opacity(opacity)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .task(id: textureId) {
+            guard textureId != "none", builtinAssetName == nil else {
+                customImage = nil
+                return
+            }
+            if let cached = Self.customCache[textureId] {
+                customImage = cached
+                return
+            }
+            do {
+                let engine = try ReaderEngineHolder.shared.engine()
+                let asset = try await engine.readCustomAssetBytes(assetId: textureId)
+                let img: Image? = {
+                    #if canImport(UIKit)
+                    return UIImage(data: asset.bytes).map { Image(uiImage: $0) }
+                    #elseif canImport(AppKit)
+                    return NSImage(data: asset.bytes).map { Image(nsImage: $0) }
+                    #else
+                    return nil
+                    #endif
+                }()
+                if let img {
+                    Self.customCache[textureId] = img
+                }
+                customImage = img
+            } catch {
+                customImage = nil
+            }
+        }
+    }
+}

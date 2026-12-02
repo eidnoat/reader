@@ -1254,9 +1254,10 @@ impl AppCore {
         Ok(cfg)
     }
 
-    /// Persist WebDAV settings. The plaintext password is never stored here.
+    /// Persist cloud sync settings. Plaintext secrets are never stored here.
     pub fn save_webdav_settings(&self, mut cfg: WebDavConfig) -> ReaderResult<()> {
         cfg.password = String::new();
+        cfg.s3_secret_key = String::new();
         cfg.device_id = String::new();
         self.storage
             .set_sync_kv(WEBDAV_CONFIG_KEY, &serde_json::to_string(&cfg)?)
@@ -1265,20 +1266,7 @@ impl AppCore {
     pub fn load_webdav_settings(&self) -> ReaderResult<WebDavConfig> {
         let cfg = match self.storage.get_sync_kv(WEBDAV_CONFIG_KEY)? {
             Some(s) => serde_json::from_str(&s)?,
-            None => WebDavConfig {
-                enabled: false,
-                server_url: String::new(),
-                username: String::new(),
-                password: String::new(),
-                root_path: "/".to_string(),
-                sync_progress: true,
-                sync_bookmarks: true,
-                sync_notes: true,
-                sync_shelf: true,
-                sync_books: true,
-                conflict_policy: Default::default(),
-                device_id: String::new(),
-            },
+            None => WebDavConfig::default(),
         };
         self.webdav_with_device(cfg)
     }

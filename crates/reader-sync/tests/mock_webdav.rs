@@ -147,6 +147,7 @@ fn cfg(url: &str, device: &str, policy: ConflictPolicy) -> WebDavConfig {
         sync_books: true,
         conflict_policy: policy,
         device_id: device.into(),
+        ..WebDavConfig::default()
     }
 }
 

@@ -48,7 +48,9 @@ import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.library.formatFileSize
 import com.eidnoat.reader.ui.reader.ViewSettingsEditor
+import com.eidnoat.reader.ui.reader.BUILTIN_THEME_PRESETS
 import com.eidnoat.reader.ui.reader.ViewSettingsState
+import com.eidnoat.reader.ui.reader.resolveReaderPalette
 import com.eidnoat.reader.ui.reader.themePresetLabel
 import com.eidnoat.reader.ui.webdav.WebDavActions
 import kotlinx.coroutines.Dispatchers
@@ -184,10 +186,13 @@ fun SettingsScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 val ds = defaultSettings ?: ViewSettingsState()
-                val flowLabel = stringResource(
-                    if (ds.readingFlow == "scrolled") R.string.settings_flow_scrolled else R.string.settings_flow_paginated,
-                )
-                val themeLabel = themePresetLabel(ds.themePreset)
+                val flowLabel = stringResource(R.string.settings_flow_paginated)
+                val resolved = resolveReaderPalette(ds, isSystemDark = androidx.compose.foundation.isSystemInDarkTheme())
+                val themeLabel = if (BUILTIN_THEME_PRESETS.any { it.id == resolved.id }) {
+                    themePresetLabel(resolved.id)
+                } else {
+                    resolved.name
+                }
                 Text(
                     text = stringResource(
                         R.string.settings_default_layout_desc_fmt,
@@ -212,13 +217,28 @@ fun SettingsScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 val wd = webdav
-                val providerName = stringResource(R.string.sync_provider_webdav)
+                val isS3 = wd?.backend == "s3"
+                val providerName = stringResource(if (isS3) R.string.sync_provider_s3 else R.string.sync_provider_webdav)
+                val hasTarget = wd != null && if (isS3) {
+                    wd.s3Endpoint.isNotBlank() && wd.s3Bucket.isNotBlank()
+                } else {
+                    wd.serverUrl.isNotBlank()
+                }
                 Text(
                     text = when {
-                        wd != null && wd.enabled && wd.serverUrl.isNotBlank() ->
-                            stringResource(R.string.settings_cloud_sync_enabled_fmt, providerName, wd.serverUrl, wd.rootPath)
-                        wd != null && wd.serverUrl.isNotBlank() ->
-                            stringResource(R.string.settings_cloud_sync_saved_fmt, providerName, wd.serverUrl)
+                        wd != null && wd.enabled && hasTarget ->
+                            stringResource(
+                                R.string.settings_cloud_sync_enabled_fmt,
+                                providerName,
+                                com.eidnoat.reader.ui.webdav.WebDavActions.syncTargetLabel(wd),
+                                wd.rootPath,
+                            )
+                        wd != null && hasTarget ->
+                            stringResource(
+                                R.string.settings_cloud_sync_saved_fmt,
+                                providerName,
+                                com.eidnoat.reader.ui.webdav.WebDavActions.syncTargetLabel(wd),
+                            )
                         else -> stringResource(R.string.settings_cloud_sync_unconfigured)
                     },
                     style = MaterialTheme.typography.bodySmall,

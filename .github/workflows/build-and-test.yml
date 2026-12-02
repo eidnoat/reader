@@ -265,6 +265,7 @@ jobs:
           set -euo pipefail
           free -m && nproc
           mkdir -p artifacts_out
+          APP_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/' || echo 0.1.0)"
 
           KS_FILE="${RUNNER_TEMP}/reader.keystore"
           cleanup() {
@@ -282,7 +283,7 @@ jobs:
               GRADLE_TASKS+=(assembleDebug)
             fi
 
-            if ! gradle --no-daemon --build-cache -p android "${GRADLE_TASKS[@]}"; then
+            if ! gradle --no-daemon --build-cache -p android -PreaderVersionName="$APP_VERSION" "${GRADLE_TASKS[@]}"; then
               LINT_TXT="android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
               if [ -f "$LINT_TXT" ]; then
                 grep -E "Error:|Warning:" -A2 "$LINT_TXT" | grep -B1 -A2 "Error:" | head -80 || true
@@ -314,7 +315,7 @@ jobs:
             fi
           else
             echo "::warning::Fixed signing secrets (READER_KEYSTORE_BASE64, READER_KEYSTORE_PASSWORD, READER_KEY_ALIAS, READER_KEY_PASSWORD) are not yet configured in GitHub Settings -> Secrets and variables -> Actions; building ephemeral debug APK only. Run ./scripts/init-keystore.sh --print-ci-env locally to configure fixed signing."
-            if ! gradle --no-daemon --build-cache -p android -PallowEphemeralDebugKey=true testDebugUnitTest lintDebug assembleDebug; then
+            if ! gradle --no-daemon --build-cache -p android -PreaderVersionName="$APP_VERSION" -PallowEphemeralDebugKey=true testDebugUnitTest lintDebug assembleDebug; then
               LINT_TXT="android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
               if [ -f "$LINT_TXT" ]; then
                 grep -E "Error:|Warning:" -A2 "$LINT_TXT" | grep -B1 -A2 "Error:" | head -80 || true

@@ -69,16 +69,38 @@ enum WebDavActions {
     private static let coalescer = BackgroundSyncCoalescer()
     private static let foregroundGate = ForegroundSyncGate()
 
+    static func isSyncConfigured(_ cfg: WebDavConfigDto) -> Bool {
+        if cfg.backend == "s3" {
+            return !cfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !cfg.s3Bucket.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !cfg.s3AccessKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !cfg.s3SecretKey.isEmpty
+        }
+        return !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func syncTargetLabel(_ cfg: WebDavConfigDto) -> String {
+        if cfg.backend == "s3" {
+            let bucket = cfg.s3Bucket.trimmingCharacters(in: .whitespacesAndNewlines)
+            let endpoint = cfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+            return bucket.isEmpty ? endpoint : "\(endpoint)/\(bucket)"
+        }
+        return cfg.serverUrl
+    }
+
     static func loadConfig() async throws -> WebDavConfigDto {
         var cfg = try await ReaderEngineHolder.shared.engine().loadWebdavSettings()
         cfg.password = KeychainCredentialStore.shared.loadPassword()
+        cfg.s3SecretKey = KeychainCredentialStore.shared.loadS3SecretKey()
         return cfg
     }
 
     static func saveConfig(_ cfg: WebDavConfigDto) async throws {
         KeychainCredentialStore.shared.savePassword(cfg.password)
+        KeychainCredentialStore.shared.saveS3SecretKey(cfg.s3SecretKey)
         var sanitized = cfg
         sanitized.password = ""
+        sanitized.s3SecretKey = ""
         try await ReaderEngineHolder.shared.engine().saveWebdavSettings(cfg: sanitized)
     }
 
@@ -106,7 +128,7 @@ enum WebDavActions {
     static func syncIfEnabled() async -> SyncOutcomeDto? {
         guard let cfg = try? await loadConfig(),
               cfg.enabled,
-              !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              isSyncConfigured(cfg)
         else { return nil }
         guard let outcome = try? await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg) else {
             return nil
@@ -119,7 +141,7 @@ enum WebDavActions {
     static func syncBookStateIfEnabled(bookId: String) async -> SyncOutcomeDto? {
         guard let cfg = try? await loadConfig(),
               cfg.enabled,
-              !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              isSyncConfigured(cfg)
         else { return nil }
         return try? await ReaderEngineHolder.shared.engine().syncWebdavBookState(cfg: cfg, bookId: bookId)
     }
@@ -145,7 +167,7 @@ enum WebDavActions {
             guard await foregroundGate.tryBegin(cooldown: cooldown) else { return }
             guard let cfg = try? await loadConfig(),
                   cfg.enabled,
-                  !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                  isSyncConfigured(cfg)
             else {
                 await foregroundGate.end(recordCooldown: false)
                 return
@@ -162,7 +184,7 @@ enum WebDavActions {
 
     static func isCloudSyncEnabled() async -> Bool {
         guard let cfg = try? await loadConfig() else { return false }
-        return cfg.enabled && !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return cfg.enabled && isSyncConfigured(cfg)
     }
 
     static func downloadBook(bookId: String) async throws -> BookSummaryDto {
@@ -172,7 +194,7 @@ enum WebDavActions {
 
     static func deleteRemoteBook(bookId: String) async throws {
         let cfg = try await loadConfig()
-        guard cfg.enabled, !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard cfg.enabled, isSyncConfigured(cfg) else {
             throw NSError(domain: "Reader.WebDAV", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cloud sync is not enabled"])
         }
         try await ReaderEngineHolder.shared.engine().deleteRemoteBook(cfg: cfg, bookId: bookId)
