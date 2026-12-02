@@ -740,10 +740,18 @@ pub struct DownloadProgressDto {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct WebDavConfigDto {
     pub enabled: bool,
+    /// "webdav" | "s3"
+    pub backend: String,
     pub server_url: String,
     pub username: String,
     pub password: String,
     pub root_path: String,
+    pub s3_endpoint: String,
+    pub s3_region: String,
+    pub s3_bucket: String,
+    pub s3_access_key: String,
+    pub s3_secret_key: String,
+    pub s3_path_style: bool,
     pub sync_progress: bool,
     pub sync_bookmarks: bool,
     pub sync_notes: bool,
@@ -757,10 +765,17 @@ impl From<reader_model::WebDavConfig> for WebDavConfigDto {
     fn from(c: reader_model::WebDavConfig) -> Self {
         Self {
             enabled: c.enabled,
+            backend: c.backend,
             server_url: c.server_url,
             username: c.username,
             password: c.password,
             root_path: c.root_path,
+            s3_endpoint: c.s3_endpoint,
+            s3_region: c.s3_region,
+            s3_bucket: c.s3_bucket,
+            s3_access_key: c.s3_access_key,
+            s3_secret_key: c.s3_secret_key,
+            s3_path_style: c.s3_path_style,
             sync_progress: c.sync_progress,
             sync_bookmarks: c.sync_bookmarks,
             sync_notes: c.sync_notes,
@@ -781,10 +796,21 @@ impl From<WebDavConfigDto> for reader_model::WebDavConfig {
     fn from(c: WebDavConfigDto) -> Self {
         Self {
             enabled: c.enabled,
+            backend: if c.backend.trim().eq_ignore_ascii_case("s3") {
+                "s3".to_string()
+            } else {
+                "webdav".to_string()
+            },
             server_url: c.server_url,
             username: c.username,
             password: c.password,
             root_path: c.root_path,
+            s3_endpoint: c.s3_endpoint,
+            s3_region: c.s3_region,
+            s3_bucket: c.s3_bucket,
+            s3_access_key: c.s3_access_key,
+            s3_secret_key: c.s3_secret_key,
+            s3_path_style: c.s3_path_style,
             sync_progress: c.sync_progress,
             sync_bookmarks: c.sync_bookmarks,
             sync_notes: c.sync_notes,

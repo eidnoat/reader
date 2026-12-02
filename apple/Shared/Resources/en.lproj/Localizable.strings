@@ -304,10 +304,19 @@
 "settings_asset_deleted_fmt" = "Deleted asset: %1$@";
 
 "sync_provider_webdav" = "WebDAV";
+"sync_provider_s3" = "Object Storage (S3)";
+"sync_backend_title" = "Sync Backend";
+"sync_enable_cloud" = "Enable Cloud Sync";
 "sync_enable_webdav" = "Enable Cloud Sync (WebDAV)";
 "sync_server_url_label" = "Server URL (https://host/dav)";
 "sync_username_label" = "Username";
 "sync_password_label" = "Password (Keychain encrypted)";
+"sync_s3_endpoint_label" = "Endpoint URL";
+"sync_s3_region_label" = "Region (auto for R2)";
+"sync_s3_bucket_label" = "Bucket";
+"sync_s3_access_key_label" = "Access Key ID";
+"sync_s3_secret_key_label" = "Secret Access Key (Keychain encrypted)";
+"sync_s3_path_style_label" = "Path-style URL (R2 / MinIO)";
 "sync_root_path_label" = "Sync root folder (<root>/Reader)";
 "sync_content_title" = "Sync Items";
 "sync_item_progress" = "Reading Progress";

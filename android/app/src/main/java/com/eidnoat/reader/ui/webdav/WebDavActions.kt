@@ -37,14 +37,39 @@ object WebDavActions {
             outcome.statesDownloaded.toInt() > 0 ||
             outcome.coversSynced.toInt() > 0
 
+    fun isSyncConfigured(cfg: WebDavConfigDto): Boolean =
+        if (cfg.backend == "s3") {
+            cfg.s3Endpoint.isNotBlank() &&
+                cfg.s3Bucket.isNotBlank() &&
+                cfg.s3AccessKey.isNotBlank() &&
+                cfg.s3SecretKey.isNotEmpty()
+        } else {
+            cfg.serverUrl.isNotBlank()
+        }
+
+    fun syncTargetLabel(cfg: WebDavConfigDto): String =
+        if (cfg.backend == "s3") {
+            val bucket = cfg.s3Bucket.trim()
+            val endpoint = cfg.s3Endpoint.trim()
+            if (bucket.isEmpty()) endpoint else "$endpoint/$bucket"
+        } else {
+            cfg.serverUrl
+        }
+
     suspend fun loadConfig(ctx: Context): WebDavConfigDto = withContext(Dispatchers.IO) {
+        val store = SecureCredentialStore(ctx)
         val cfg = ReaderCoreHolder.engine().loadWebdavSettings()
-        cfg.copy(password = SecureCredentialStore(ctx).loadPassword())
+        cfg.copy(
+            password = store.loadPassword(),
+            s3SecretKey = store.loadS3SecretKey(),
+        )
     }
 
     suspend fun saveConfig(ctx: Context, cfg: WebDavConfigDto) = withContext(Dispatchers.IO) {
-        SecureCredentialStore(ctx).savePassword(cfg.password)
-        ReaderCoreHolder.engine().saveWebdavSettings(cfg.copy(password = ""))
+        val store = SecureCredentialStore(ctx)
+        store.savePassword(cfg.password)
+        store.saveS3SecretKey(cfg.s3SecretKey)
+        ReaderCoreHolder.engine().saveWebdavSettings(cfg.copy(password = "", s3SecretKey = ""))
     }
 
     suspend fun syncNow(ctx: Context): SyncOutcomeDto {
@@ -54,10 +79,10 @@ object WebDavActions {
         return outcome
     }
 
-    /** Sync only when WebDAV is configured and enabled. Never throws. */
+    /** Sync only when cloud sync is configured and enabled. Never throws. */
     suspend fun syncIfEnabled(ctx: Context): SyncOutcomeDto? {
         val cfg = runCatching { loadConfig(ctx) }.getOrNull() ?: return null
-        if (!cfg.enabled || cfg.serverUrl.isBlank()) return null
+        if (!cfg.enabled || !isSyncConfigured(cfg)) return null
         val outcome = runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }.getOrNull() ?: return null
         recordFullSyncCompleted()
         return outcome
@@ -66,7 +91,7 @@ object WebDavActions {
     /** Lightweight single-book state sync (`books/<bookId>/state.json` only) on book open. */
     suspend fun syncBookStateIfEnabled(ctx: Context, bookId: String): SyncOutcomeDto? {
         val cfg = runCatching { loadConfig(ctx) }.getOrNull() ?: return null
-        if (!cfg.enabled || cfg.serverUrl.isBlank()) return null
+        if (!cfg.enabled || !isSyncConfigured(cfg)) return null
         return withContext(Dispatchers.IO) {
             runCatching { ReaderCoreHolder.engine().syncWebdavBookState(cfg, bookId) }.getOrNull()
         }
@@ -101,7 +126,7 @@ object WebDavActions {
             var outcome: SyncOutcomeDto? = null
             try {
                 val cfg = runCatching { loadConfig(appCtx) }.getOrNull()
-                if (cfg != null && cfg.enabled && cfg.serverUrl.isNotBlank()) {
+                if (cfg != null && cfg.enabled && isSyncConfigured(cfg)) {
                     shouldRecordCooldown = true
                     outcome = runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }.getOrNull()
                 }
@@ -139,7 +164,7 @@ object WebDavActions {
 
     suspend fun isCloudSyncEnabled(ctx: Context): Boolean {
         val cfg = runCatching { loadConfig(ctx) }.getOrNull() ?: return false
-        return cfg.enabled && cfg.serverUrl.isNotBlank()
+        return cfg.enabled && isSyncConfigured(cfg)
     }
 
     suspend fun downloadBook(ctx: Context, bookId: String): BookSummaryDto {
@@ -149,7 +174,7 @@ object WebDavActions {
 
     suspend fun deleteRemoteBook(ctx: Context, bookId: String) {
         val cfg = loadConfig(ctx)
-        if (!cfg.enabled || cfg.serverUrl.isBlank()) {
+        if (!cfg.enabled || !isSyncConfigured(cfg)) {
             error("Cloud sync is not enabled")
         }
         ReaderCoreHolder.engine().deleteRemoteBook(cfg, bookId)

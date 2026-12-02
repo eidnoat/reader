@@ -304,10 +304,19 @@
 "settings_asset_deleted_fmt" = "已删除资源: %1$@";
 
 "sync_provider_webdav" = "WebDAV";
+"sync_provider_s3" = "对象存储 (S3)";
+"sync_backend_title" = "云同步后端";
+"sync_enable_cloud" = "启用云同步";
 "sync_enable_webdav" = "启用 WebDAV 云同步";
 "sync_server_url_label" = "服务器地址 (https://host/dav)";
 "sync_username_label" = "用户名";
 "sync_password_label" = "密码 (Keychain 加密保存)";
+"sync_s3_endpoint_label" = "Endpoint 地址";
+"sync_s3_region_label" = "Region（R2 填 auto）";
+"sync_s3_bucket_label" = "Bucket 名称";
+"sync_s3_access_key_label" = "Access Key ID";
+"sync_s3_secret_key_label" = "Secret Access Key (Keychain 加密保存)";
+"sync_s3_path_style_label" = "Path-style 路径模式（R2 / MinIO）";
 "sync_root_path_label" = "同步根目录 (将创建 <根目录>/Reader)";
 "sync_content_title" = "同步内容";
 "sync_item_progress" = "阅读进度";

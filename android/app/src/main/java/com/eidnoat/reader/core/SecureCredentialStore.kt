@@ -32,21 +32,29 @@ class SecureCredentialStore(context: Context) {
         return gen.generateKey()
     }
 
-    fun savePassword(password: String) {
-        if (password.isEmpty()) {
-            prefs.edit().remove(PREF_PASSWORD).apply()
+    fun savePassword(password: String) = saveSecret(PREF_PASSWORD, password)
+
+    fun loadPassword(): String = loadSecret(PREF_PASSWORD)
+
+    fun saveS3SecretKey(secretKey: String) = saveSecret(PREF_S3_SECRET, secretKey)
+
+    fun loadS3SecretKey(): String = loadSecret(PREF_S3_SECRET)
+
+    private fun saveSecret(prefKey: String, value: String) {
+        if (value.isEmpty()) {
+            prefs.edit().remove(prefKey).apply()
             return
         }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val enc = cipher.doFinal(password.toByteArray(Charsets.UTF_8))
+        val enc = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         val payload = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
             Base64.encodeToString(enc, Base64.NO_WRAP)
-        prefs.edit().putString(PREF_PASSWORD, payload).apply()
+        prefs.edit().putString(prefKey, payload).apply()
     }
 
-    fun loadPassword(): String {
-        val payload = prefs.getString(PREF_PASSWORD, null) ?: return ""
+    private fun loadSecret(prefKey: String): String {
+        val payload = prefs.getString(prefKey, null) ?: return ""
         return runCatching {
             val (iv, data) = payload.split(":", limit = 2)
             val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -65,5 +73,6 @@ class SecureCredentialStore(context: Context) {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val PREFS = "reader_secure_prefs"
         const val PREF_PASSWORD = "webdav_password"
+        const val PREF_S3_SECRET = "s3_secret_key"
     }
 }

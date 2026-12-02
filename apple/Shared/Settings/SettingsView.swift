@@ -116,12 +116,17 @@ struct SettingsView: View {
                 NavigationLink {
                     WebDavSyncView(onLibraryChanged: onLibraryChanged)
                 } label: {
-                    let provider = L10n.string("sync_provider_webdav")
+                    let isS3 = webdav?.backend == "s3"
+                    let provider = L10n.string(isS3 ? "sync_provider_s3" : "sync_provider_webdav")
+                    let hasTarget: Bool = {
+                        guard let wd = webdav else { return false }
+                        return isS3 ? (!wd.s3Endpoint.isEmpty && !wd.s3Bucket.isEmpty) : !wd.serverUrl.isEmpty
+                    }()
                     let summary: String = {
-                        if let wd = webdav, wd.enabled, !wd.serverUrl.isEmpty {
-                            return L10n.format("settings_cloud_sync_enabled_fmt", provider, wd.serverUrl, wd.rootPath)
-                        } else if let wd = webdav, !wd.serverUrl.isEmpty {
-                            return L10n.format("settings_cloud_sync_saved_fmt", provider, wd.serverUrl)
+                        if let wd = webdav, wd.enabled, hasTarget {
+                            return L10n.format("settings_cloud_sync_enabled_fmt", provider, WebDavActions.syncTargetLabel(wd), wd.rootPath)
+                        } else if let wd = webdav, hasTarget {
+                            return L10n.format("settings_cloud_sync_saved_fmt", provider, WebDavActions.syncTargetLabel(wd))
                         } else {
                             return L10n.string("settings_cloud_sync_unconfigured")
                         }

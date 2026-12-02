@@ -1,0 +1,541 @@
+//! Minimal blocking S3-compatible object storage client (AWS SigV4).
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use quick_xml::events::Event;
+use quick_xml::Reader;
+use reader_model::{ReaderError, ReaderResult, WebDavConfig, WebDavEntry};
+use reqwest::blocking::Client;
+use reqwest::{Method, StatusCode};
+use sha2::{Digest, Sha256};
+
+const S3_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+const EMPTY_SHA256_HEX: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+pub struct S3Client {
+    http: Client,
+    scheme: String,
+    host: String,
+    port: Option<u16>,
+    base_path: String,
+    bucket: String,
+    region: String,
+    access_key: String,
+    secret_key: String,
+    path_style: bool,
+}
+
+fn net(e: impl std::fmt::Display) -> ReaderError {
+    ReaderError::Network(e.to_string())
+}
+
+impl S3Client {
+    pub fn new(cfg: &WebDavConfig) -> ReaderResult<Self> {
+        let raw = cfg.s3_endpoint.trim().trim_end_matches('/').to_string();
+        if raw.is_empty() {
+            return Err(ReaderError::Network("S3 endpoint is empty".to_string()));
+        }
+        let normalized = if raw.starts_with("http://") || raw.starts_with("https://") {
+            raw
+        } else {
+            format!("https://{raw}")
+        };
+        let parsed = url::Url::parse(&normalized)
+            .map_err(|e| ReaderError::Network(format!("invalid S3 endpoint: {e}")))?;
+        let host = parsed
+            .host_str()
+            .ok_or_else(|| ReaderError::Network("S3 endpoint missing host".to_string()))?
+            .to_string();
+        let bucket = cfg.s3_bucket.trim().trim_matches('/').to_string();
+        if bucket.is_empty() {
+            return Err(ReaderError::Network("S3 bucket is empty".to_string()));
+        }
+        let region = {
+            let r = cfg.s3_region.trim();
+            if r.is_empty() {
+                "auto".to_string()
+            } else {
+                r.to_string()
+            }
+        };
+        let access_key = cfg.s3_access_key.trim().to_string();
+        let secret_key = cfg.s3_secret_key.clone();
+        if access_key.is_empty() || secret_key.is_empty() {
+            return Err(ReaderError::Auth(
+                "S3 access key or secret key is empty".to_string(),
+            ));
+        }
+        let http = Client::builder()
+            .timeout(Duration::from_secs(300))
+            .connect_timeout(Duration::from_secs(20))
+            .build()
+            .map_err(net)?;
+        Ok(Self {
+            http,
+            scheme: parsed.scheme().to_string(),
+            host,
+            port: parsed.port(),
+            base_path: parsed.path().trim_end_matches('/').to_string(),
+            bucket,
+            region,
+            access_key,
+            secret_key,
+            path_style: cfg.s3_path_style,
+        })
+    }
+
+    fn host_header(&self) -> String {
+        let raw_host = if self.path_style {
+            self.host.clone()
+        } else {
+            format!("{}.{}", self.bucket, self.host)
+        };
+        match self.port {
+            Some(p) => format!("{raw_host}:{p}"),
+            None => raw_host,
+        }
+    }
+
+    fn canonical_uri_for_key(&self, key: &str) -> String {
+        let encoded_key: Vec<String> = key
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(|s| utf8_percent_encode(s, S3_SEGMENT).to_string())
+            .collect();
+        let key_part = encoded_key.join("/");
+        let mut parts = Vec::new();
+        if !self.base_path.is_empty() {
+            for seg in self.base_path.split('/').filter(|s| !s.is_empty()) {
+                parts.push(utf8_percent_encode(seg, S3_SEGMENT).to_string());
+            }
+        }
+        if self.path_style {
+            parts.push(utf8_percent_encode(&self.bucket, S3_SEGMENT).to_string());
+        }
+        if !key_part.is_empty() {
+            parts.push(key_part);
+        }
+        if parts.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{}", parts.join("/"))
+        }
+    }
+
+    fn send_signed(
+        &self,
+        method: Method,
+        key: &str,
+        query: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> ReaderResult<reqwest::blocking::Response> {
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(net)?
+            .as_secs();
+        self.send_signed_at(method, key, query, body, now_secs)
+    }
+
+    fn send_signed_at(
+        &self,
+        method: Method,
+        key: &str,
+        query: &[(&str, &str)],
+        body: Vec<u8>,
+        now_secs: u64,
+    ) -> ReaderResult<reqwest::blocking::Response> {
+        let (amz_date, date_stamp) = format_amz_datetime(now_secs);
+        let host_hdr = self.host_header();
+        let canonical_uri = self.canonical_uri_for_key(key);
+
+        let mut sorted_q: Vec<(String, String)> = query
+            .iter()
+            .map(|(k, v)| (encode_s3(k), encode_s3(v)))
+            .collect();
+        sorted_q.sort();
+        let canonical_query = sorted_q
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("&");
+
+        let payload_hash = if body.is_empty() {
+            EMPTY_SHA256_HEX.to_string()
+        } else {
+            sha256_hex(&body)
+        };
+
+        let canonical_headers = format!(
+            "host:{host_hdr}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+        );
+        let signed_headers = "host;x-amz-content-sha256;x-amz-date";
+        let canonical_request = format!(
+            "{}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}",
+            method.as_str()
+        );
+
+        let scope = format!("{date_stamp}/{}/s3/aws4_request", self.region);
+        let string_to_sign = format!(
+            "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
+            sha256_hex(canonical_request.as_bytes())
+        );
+
+        let k_date = hmac_sha256(
+            format!("AWS4{}", self.secret_key).as_bytes(),
+            date_stamp.as_bytes(),
+        );
+        let k_region = hmac_sha256(&k_date, self.region.as_bytes());
+        let k_service = hmac_sha256(&k_region, b"s3");
+        let k_signing = hmac_sha256(&k_service, b"aws4_request");
+        let signature = hex_lower(&hmac_sha256(&k_signing, string_to_sign.as_bytes()));
+
+        let auth_header = format!(
+            "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_headers}, Signature={signature}",
+            self.access_key
+        );
+
+        let url = if canonical_query.is_empty() {
+            format!("{}://{host_hdr}{canonical_uri}", self.scheme)
+        } else {
+            format!(
+                "{}://{host_hdr}{canonical_uri}?{canonical_query}",
+                self.scheme
+            )
+        };
+
+        self.http
+            .request(method, url)
+            .header("Host", &host_hdr)
+            .header("x-amz-content-sha256", &payload_hash)
+            .header("x-amz-date", &amz_date)
+            .header("Authorization", auth_header)
+            .body(body)
+            .send()
+            .map_err(net)
+    }
+
+    fn check(status: StatusCode, what: &str) -> ReaderResult<()> {
+        if status.is_success() {
+            return Ok(());
+        }
+        match status {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                Err(ReaderError::Auth(format!("{what}: HTTP {status}")))
+            }
+            StatusCode::NOT_FOUND => Err(ReaderError::NotFound(what.to_string())),
+            _ => Err(ReaderError::Network(format!("{what}: HTTP {status}"))),
+        }
+    }
+
+    pub fn test_connection(&self, root_path: &str) -> ReaderResult<()> {
+        let prefix = normalize_key_prefix(root_path);
+        let query: Vec<(&str, &str)> = if prefix.is_empty() {
+            vec![("list-type", "2"), ("max-keys", "1")]
+        } else {
+            vec![("list-type", "2"), ("max-keys", "1"), ("prefix", &prefix)]
+        };
+        let resp = self.send_signed(Method::GET, "", &query, Vec::new())?;
+        Self::check(resp.status(), "S3 ListObjectsV2")
+    }
+
+    pub fn get_opt(&self, path: &str) -> ReaderResult<Option<Vec<u8>>> {
+        let key = path.trim_start_matches('/');
+        let resp = self.send_signed(Method::GET, key, &[], Vec::new())?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        Self::check(resp.status(), &format!("S3 GET {key}"))?;
+        Ok(Some(resp.bytes().map_err(net)?.to_vec()))
+    }
+
+    pub fn get(&self, path: &str) -> ReaderResult<Vec<u8>> {
+        self.get_opt(path)?
+            .ok_or_else(|| ReaderError::NotFound(path.to_string()))
+    }
+
+    pub fn get_with_progress<F>(&self, path: &str, mut on_progress: F) -> ReaderResult<Vec<u8>>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
+        use std::io::Read;
+        let key = path.trim_start_matches('/');
+        let mut resp = self.send_signed(Method::GET, key, &[], Vec::new())?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Err(ReaderError::NotFound(path.to_string()));
+        }
+        Self::check(resp.status(), &format!("S3 GET {key}"))?;
+        let total = resp.content_length();
+        let mut out = Vec::with_capacity(total.unwrap_or(0).min(64 * 1024 * 1024) as usize);
+        let mut buf = [0u8; 32 * 1024];
+        let mut downloaded: u64 = 0;
+        let mut last_reported: u64 = 0;
+        on_progress(0, total);
+        loop {
+            let n = resp.read(&mut buf).map_err(net)?;
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+            downloaded += n as u64;
+            if downloaded.saturating_sub(last_reported) >= 64 * 1024 {
+                last_reported = downloaded;
+                on_progress(downloaded, total);
+            }
+        }
+        on_progress(downloaded, total.or(Some(downloaded)));
+        Ok(out)
+    }
+
+    pub fn put(&self, path: &str, body: Vec<u8>) -> ReaderResult<()> {
+        let key = path.trim_start_matches('/');
+        let resp = self.send_signed(Method::PUT, key, &[], body)?;
+        Self::check(resp.status(), &format!("S3 PUT {key}"))
+    }
+
+    pub fn delete(&self, path: &str) -> ReaderResult<()> {
+        let key = path.trim_start_matches('/');
+        let resp = self.send_signed(Method::DELETE, key, &[], Vec::new())?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+        Self::check(resp.status(), &format!("S3 DELETE {key}"))
+    }
+
+    pub fn list(&self, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
+        let prefix = normalize_key_prefix(path);
+        let query: Vec<(&str, &str)> = if prefix.is_empty() {
+            vec![("delimiter", "/"), ("list-type", "2")]
+        } else {
+            vec![("delimiter", "/"), ("list-type", "2"), ("prefix", &prefix)]
+        };
+        let resp = self.send_signed(Method::GET, "", &query, Vec::new())?;
+        Self::check(resp.status(), &format!("S3 LIST {path}"))?;
+        let xml = resp.text().map_err(net)?;
+        parse_list_objects_v2(&xml, &prefix)
+    }
+}
+
+fn normalize_key_prefix(path: &str) -> String {
+    let trimmed = path.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        format!("{trimmed}/")
+    }
+}
+
+fn encode_s3(s: &str) -> String {
+    utf8_percent_encode(s, S3_SEGMENT).to_string()
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    hex_lower(&Sha256::digest(data))
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+    const BLOCK_SIZE: usize = 64;
+    let mut key_block = [0u8; BLOCK_SIZE];
+    if key.len() > BLOCK_SIZE {
+        let hashed = Sha256::digest(key);
+        key_block[..32].copy_from_slice(&hashed);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0x36u8; BLOCK_SIZE];
+    let mut opad = [0x5cu8; BLOCK_SIZE];
+    for i in 0..BLOCK_SIZE {
+        ipad[i] ^= key_block[i];
+        opad[i] ^= key_block[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(data);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_hash);
+    outer.finalize().into()
+}
+
+/// Howard Hinnant's civil-from-days UTC formatter -> `(YYYYMMDDTHHMMSSZ, YYYYMMDD)`.
+fn format_amz_datetime(unix_secs: u64) -> (String, String) {
+    let days = (unix_secs / 86_400) as i64;
+    let secs_of_day = unix_secs % 86_400;
+    let hour = secs_of_day / 3_600;
+    let min = (secs_of_day % 3_600) / 60;
+    let sec = secs_of_day % 60;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if month <= 2 { 1 } else { 0 };
+
+    let date_stamp = format!("{year:04}{month:02}{day:02}");
+    let amz_date = format!("{date_stamp}T{hour:02}{min:02}{sec:02}Z");
+    (amz_date, date_stamp)
+}
+
+fn parse_list_objects_v2(xml: &str, prefix: &str) -> ReaderResult<Vec<WebDavEntry>> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut out = Vec::new();
+    let mut in_contents = false;
+    let mut in_common_prefixes = false;
+    let mut field = String::new();
+    let mut key = String::new();
+    let mut size: Option<u64> = None;
+    let mut modified: Option<String> = None;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                let name = String::from_utf8_lossy(e.local_name().as_ref()).to_lowercase();
+                match name.as_str() {
+                    "contents" => {
+                        in_contents = true;
+                        key.clear();
+                        size = None;
+                        modified = None;
+                    }
+                    "commonprefixes" => {
+                        in_common_prefixes = true;
+                        key.clear();
+                    }
+                    _ => {}
+                }
+                field = name;
+            }
+            Ok(Event::Text(t)) => {
+                let value = t.unescape().map_err(net)?.to_string();
+                if in_contents {
+                    match field.as_str() {
+                        "key" => key = value,
+                        "size" => size = value.trim().parse().ok(),
+                        "lastmodified" => modified = Some(value),
+                        _ => {}
+                    }
+                } else if in_common_prefixes && field == "prefix" {
+                    key = value;
+                }
+            }
+            Ok(Event::End(e)) => {
+                let name = String::from_utf8_lossy(e.local_name().as_ref()).to_lowercase();
+                if name == "contents" && in_contents {
+                    in_contents = false;
+                    let trimmed = key.trim_end_matches('/');
+                    if !trimmed.is_empty() && key != prefix {
+                        let name = trimmed.rsplit('/').next().unwrap_or(trimmed).to_string();
+                        out.push(WebDavEntry {
+                            name,
+                            path: format!("/{trimmed}"),
+                            is_directory: false,
+                            size,
+                            last_modified: modified.take(),
+                        });
+                    }
+                } else if name == "commonprefixes" && in_common_prefixes {
+                    in_common_prefixes = false;
+                    let trimmed = key.trim_end_matches('/');
+                    if !trimmed.is_empty() && key != prefix {
+                        let name = trimmed.rsplit('/').next().unwrap_or(trimmed).to_string();
+                        out.push(WebDavEntry {
+                            name,
+                            path: format!("/{trimmed}"),
+                            is_directory: true,
+                            size: None,
+                            last_modified: None,
+                        });
+                    }
+                }
+                field.clear();
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => {
+                return Err(ReaderError::Network(format!(
+                    "invalid S3 ListObjectsV2 xml: {e}"
+                )))
+            }
+            _ => {}
+        }
+    }
+
+    out.sort_by(|a, b| {
+        b.is_directory
+            .cmp(&a.is_directory)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amz_datetime_formats_epoch_and_known_date() {
+        assert_eq!(
+            format_amz_datetime(0),
+            ("19700101T000000Z".into(), "19700101".into())
+        );
+        // 2024-02-29 12:34:56 UTC = 1709210096
+        assert_eq!(
+            format_amz_datetime(1_709_210_096),
+            ("20240229T123456Z".into(), "20240229".into())
+        );
+    }
+
+    #[test]
+    fn hmac_sha256_matches_rfc_4231_vector() {
+        // RFC 4231 Test Case 2: key = "Jefe", data = "what do ya want for nothing?"
+        let mac = hmac_sha256(b"Jefe", b"what do ya want for nothing?");
+        assert_eq!(
+            hex_lower(&mac),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
+
+    #[test]
+    fn parses_list_objects_v2_xml() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <Name>my-bucket</Name>
+  <Prefix>Reader/</Prefix>
+  <CommonPrefixes><Prefix>Reader/books/</Prefix></CommonPrefixes>
+  <Contents>
+    <Key>Reader/index.json</Key>
+    <LastModified>2026-12-01T10:00:00.000Z</LastModified>
+    <Size>1234</Size>
+  </Contents>
+</ListBucketResult>"#;
+        let entries = parse_list_objects_v2(xml, "Reader/").unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries[0].is_directory);
+        assert_eq!(entries[0].name, "books");
+        assert_eq!(entries[0].path, "/Reader/books");
+        assert!(!entries[1].is_directory);
+        assert_eq!(entries[1].name, "index.json");
+        assert_eq!(entries[1].size, Some(1234));
+    }
+}

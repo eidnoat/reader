@@ -1,21 +1,43 @@
 import Foundation
 import Security
 
-/// Keychain-backed credential store for the WebDAV password (mirrors Android SecureCredentialStore).
+/// Keychain-backed credential store for cloud sync secrets (mirrors Android SecureCredentialStore).
 final class KeychainCredentialStore {
     static let shared = KeychainCredentialStore()
 
     private let service = "com.eidnoat.reader.webdav"
-    private let account = "webdav_password"
+    private let webdavAccount = "webdav_password"
+    private let s3SecretAccount = "s3_secret_key"
 
     private init() {}
 
     func savePassword(_ password: String) {
-        if password.isEmpty {
-            clear()
+        saveSecret(password, account: webdavAccount)
+    }
+
+    func loadPassword() -> String {
+        loadSecret(account: webdavAccount)
+    }
+
+    func saveS3SecretKey(_ secretKey: String) {
+        saveSecret(secretKey, account: s3SecretAccount)
+    }
+
+    func loadS3SecretKey() -> String {
+        loadSecret(account: s3SecretAccount)
+    }
+
+    func clear() {
+        clearSecret(account: webdavAccount)
+        clearSecret(account: s3SecretAccount)
+    }
+
+    private func saveSecret(_ secret: String, account: String) {
+        if secret.isEmpty {
+            clearSecret(account: account)
             return
         }
-        guard let data = password.data(using: .utf8) else { return }
+        guard let data = secret.data(using: .utf8) else { return }
 
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -36,7 +58,7 @@ final class KeychainCredentialStore {
         }
     }
 
-    func loadPassword() -> String {
+    private func loadSecret(account: String) -> String {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -55,7 +77,7 @@ final class KeychainCredentialStore {
         return decoded
     }
 
-    func clear() {
+    private func clearSecret(account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

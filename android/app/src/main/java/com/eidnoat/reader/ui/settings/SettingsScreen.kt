@@ -217,13 +217,28 @@ fun SettingsScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 val wd = webdav
-                val providerName = stringResource(R.string.sync_provider_webdav)
+                val isS3 = wd?.backend == "s3"
+                val providerName = stringResource(if (isS3) R.string.sync_provider_s3 else R.string.sync_provider_webdav)
+                val hasTarget = wd != null && if (isS3) {
+                    wd.s3Endpoint.isNotBlank() && wd.s3Bucket.isNotBlank()
+                } else {
+                    wd.serverUrl.isNotBlank()
+                }
                 Text(
                     text = when {
-                        wd != null && wd.enabled && wd.serverUrl.isNotBlank() ->
-                            stringResource(R.string.settings_cloud_sync_enabled_fmt, providerName, wd.serverUrl, wd.rootPath)
-                        wd != null && wd.serverUrl.isNotBlank() ->
-                            stringResource(R.string.settings_cloud_sync_saved_fmt, providerName, wd.serverUrl)
+                        wd != null && wd.enabled && hasTarget ->
+                            stringResource(
+                                R.string.settings_cloud_sync_enabled_fmt,
+                                providerName,
+                                com.eidnoat.reader.ui.webdav.WebDavActions.syncTargetLabel(wd),
+                                wd.rootPath,
+                            )
+                        wd != null && hasTarget ->
+                            stringResource(
+                                R.string.settings_cloud_sync_saved_fmt,
+                                providerName,
+                                com.eidnoat.reader.ui.webdav.WebDavActions.syncTargetLabel(wd),
+                            )
                         else -> stringResource(R.string.settings_cloud_sync_unconfigured)
                     },
                     style = MaterialTheme.typography.bodySmall,
