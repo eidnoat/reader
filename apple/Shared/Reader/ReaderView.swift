@@ -881,6 +881,12 @@ struct ReaderView: View {
                     }
                 },
                 onDelete: { vm.deleteNote($0) },
+                onAddPageNote: isPdf ? {
+                    vm.showNotes = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        vm.openPdfPageNoteEditor()
+                    }
+                } : nil,
                 onExportMarkdown: { vm.exportNotesMarkdown() },
                 onCopyExported: { text in
                     copyToPlatformClipboard(text)
@@ -890,12 +896,18 @@ struct ReaderView: View {
         }
         #endif
         .sheet(item: $vm.pendingNoteEdit) { ctx in
+            let isPage = ctx.isPageNote || (ctx.existingNote?.locator.hasPrefix("page:") == true)
+            let pageIdx = ctx.existingNote.map { Int($0.sectionIndex) } ?? vm.pdfPageIndex
             NoteEditorSheet(
                 quote: ctx.selection?.quote,
                 existingNote: ctx.existingNote,
-                onSave: { color, style, body in
+                isPageNote: isPage,
+                defaultTitle: isPage ? vm.defaultPdfPageNoteTitle(pageIndex: pageIdx) : nil,
+                onSave: { title, color, style, body in
                     if let existing = ctx.existingNote {
-                        vm.updateExistingNote(existing, color: color, style: style, noteText: body)
+                        vm.updateExistingNote(existing, color: color, style: style, noteText: body, title: isPage ? title : nil)
+                    } else if ctx.isPageNote {
+                        vm.savePageNote(title: title, color: color, noteText: body)
                     } else if let sel = ctx.selection {
                         vm.saveSelectionHighlight(payload: sel, color: color, style: style, noteText: body)
                     }
@@ -1494,6 +1506,16 @@ private struct ReaderHudOverlayView: View {
                     }
 
                     if isPdf {
+                        Button { vm.openPdfPageNoteEditor() } label: {
+                            Image(systemName: "square.and.pencil")
+                                .font(.system(size: 15.5, weight: .medium))
+                                .foregroundStyle(barFgColor)
+                                .frame(width: 38, height: 38)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(ReaderHudPressStyle())
+                        .help(L10n.string("reader_add_page_note"))
+
                         let hasCrop = !vm.activePdfCrop.isEmpty
                         Button { vm.showPdfCropEditor = true } label: {
                             Image(systemName: "crop")

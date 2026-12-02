@@ -949,6 +949,7 @@ fun ReaderScreen(
                         },
                         onDismissUndo = viewModel::dismissUndoJump,
                         onOpenPdfCrop = { viewModel.setShowPdfCropEditor(true) },
+                        onAddPageNote = viewModel::openPdfPageNoteEditor,
                     )
                 }
 
@@ -1119,19 +1120,33 @@ fun ReaderScreen(
                     viewModel.onHighlightTap(note.noteId)
                 },
                 onDelete = viewModel::deleteNote,
+                onAddPageNote = if (isPdf) {
+                    {
+                        viewModel.setShowNotes(false)
+                        viewModel.openPdfPageNoteEditor()
+                    }
+                } else {
+                    null
+                },
                 onExportMarkdown = viewModel::exportNotesMarkdown,
                 onDismiss = { viewModel.setShowNotes(false) },
             )
         }
 
-        state.pendingNoteEdit?.let { (selectionPayload, existingNote, _) ->
+        state.pendingNoteEdit?.let { (selectionPayload, existingNote, isNewPageNote) ->
+            val isPageNote = isNewPageNote || (existingNote?.locator?.startsWith("page:") == true)
+            val pageIdx = existingNote?.sectionIndex?.toInt() ?: state.pdfPageIndex
             NoteEditorDialog(
                 quote = selectionPayload?.quote,
                 existingNote = existingNote,
+                isPageNote = isPageNote,
+                defaultTitle = if (isPageNote) viewModel.defaultPdfPageNoteTitle(pageIdx) else null,
                 onDismiss = viewModel::dismissNoteEditor,
-                onSave = { color, style, body ->
+                onSave = { title, color, style, body ->
                     if (existingNote != null) {
-                        viewModel.updateExistingNote(existingNote, color, style, body)
+                        viewModel.updateExistingNote(existingNote, color, style, body, title = if (isPageNote) title else null)
+                    } else if (isNewPageNote) {
+                        viewModel.savePageNote(title, color, body)
                     } else if (selectionPayload != null) {
                         viewModel.saveSelectionHighlight(selectionPayload, color, style, body)
                     }
@@ -1400,6 +1415,7 @@ private fun ReaderHudOverlay(
     onUndoJump: () -> Unit,
     onDismissUndo: () -> Unit,
     onOpenPdfCrop: () -> Unit,
+    onAddPageNote: () -> Unit,
 ) {
     val isBookmarked = state.notes.any {
         val sec = if (isPdf) state.pdfPageIndex.toUInt() else state.sectionIndex.toUInt()
@@ -1469,6 +1485,12 @@ private fun ReaderHudOverlay(
                             }
                         }
                         if (isPdf) {
+                            IconButton(onClick = onAddPageNote) {
+                                Icon(
+                                    Icons.Outlined.EditNote,
+                                    contentDescription = stringResource(R.string.reader_add_page_note),
+                                )
+                            }
                             val activePdfCrop = if (state.settings.readingFlow == "scrolled") state.pdfCropScrolled else state.pdfCropPaginated
                             IconButton(onClick = onOpenPdfCrop) {
                                 Icon(

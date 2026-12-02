@@ -173,9 +173,14 @@
 "selection_clear" = "Clear selection";
 "note_editor_new" = "New Note";
 "note_editor_edit" = "Edit Note";
+"note_editor_title_label" = "Title";
+"note_editor_title_hint" = "Title (optional, defaults to page)";
 "note_editor_hint" = "Note text (optional)";
+"note_editor_page_note_hint" = "Note text";
 "note_editor_style_highlight" = "Highlight";
 "note_editor_style_underline" = "Underline";
+"note_type_label" = "Note";
+"reader_add_page_note" = "Add Page Note";
 "footnote_default_title" = "Footnote";
 "action_copy_all" = "Copy All";
 "image_lightbox_close" = "Close preview";

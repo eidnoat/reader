@@ -187,6 +187,17 @@ struct MacReaderTopBarOverlay: View {
                     }
 
                     if isPdf {
+                        MacReaderTopBarButton(
+                            systemName: "square.and.pencil",
+                            tint: fgColor,
+                            isActive: false,
+                            controlsVisible: controlsVisible
+                        ) {
+                            closeOtherPopovers(keeping: "")
+                            vm.openPdfPageNoteEditor()
+                        }
+                        .help(L10n.string("reader_add_page_note"))
+
                         let minPdfZoom: CGFloat = 1.0
                         MacReaderTopBarButton(
                             systemName: "minus.magnifyingglass",
@@ -583,6 +594,18 @@ private struct MacReaderAnnotationsPopover: View {
                 .controlSize(.small)
 
                 Spacer()
+
+                if isPdf {
+                    Button {
+                        onDismiss()
+                        vm.openPdfPageNoteEditor()
+                    } label: {
+                        Label(L10n.string("reader_add_page_note"), systemImage: "square.and.pencil")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.accentColor)
+                }
 
                 Button {
                     if vm.notes.isEmpty {

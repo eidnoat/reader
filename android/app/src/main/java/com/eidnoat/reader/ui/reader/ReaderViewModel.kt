@@ -1160,10 +1160,70 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun updateExistingNote(note: BookNoteDto, color: String, style: String, noteText: String?) {
+    fun defaultPdfPageNoteTitle(pageIndex: Int): String {
+        val pageLabel = str(R.string.search_page_label_fmt, pageIndex + 1)
+        val chapter = _uiState.value.toc.lastOrNull { it.index.toInt() <= pageIndex }
+        val chapTitle = chapter?.title?.trim().orEmpty()
+        return if (chapTitle.isNotEmpty()) "$pageLabel · $chapTitle" else pageLabel
+    }
+
+    fun openPdfPageNoteEditor() {
+        _uiState.update { it.copy(pendingNoteEdit = Triple(null, null, true)) }
+    }
+
+    fun savePageNote(title: String?, color: String, noteText: String?) {
+        val state = _uiState.value
+        val book = state.book ?: return
+        val pageIdx = state.pdfPageIndex.coerceAtLeast(0)
+        val cleanedTitle = title?.trim().orEmpty()
+        val finalTitle = cleanedTitle.ifEmpty { defaultPdfPageNoteTitle(pageIdx) }
+        val finalNote = noteText?.trim()?.ifEmpty { null }
+        val dto = BookNoteDto(
+            noteId = "",
+            bookId = book.bookId,
+            noteType = "note",
+            sectionIndex = pageIdx.toUInt(),
+            locator = "page:$pageIdx",
+            quoteText = finalTitle,
+            noteText = finalNote,
+            color = color,
+            style = "highlight",
+            createdAt = 0L,
+            updatedAt = 0L,
+        )
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { ReaderCoreHolder.engine().upsertNote(dto) }
+            }
+            refreshNotes(book.bookId)
+            _uiState.update {
+                it.copy(
+                    pendingNoteEdit = null,
+                    snackbarMessage = str(R.string.reader_note_saved),
+                )
+            }
+            WebDavActions.triggerBackgroundSync(getApplication())
+        }
+    }
+
+    fun updateExistingNote(
+        note: BookNoteDto,
+        color: String,
+        style: String,
+        noteText: String?,
+        title: String? = null,
+    ) {
+        val isPageNote = note.locator.startsWith("page:")
+        val finalNote = noteText?.trim()?.ifEmpty { null }
+        val updatedQuote = if (isPageNote && title != null) {
+            title.trim().ifEmpty { defaultPdfPageNoteTitle(note.sectionIndex.toInt()) }
+        } else {
+            note.quoteText
+        }
         val updated = note.copy(
-            noteType = if (noteText.isNullOrBlank()) "highlight" else "note",
-            noteText = noteText?.trim()?.ifEmpty { null },
+            noteType = if (isPageNote || finalNote != null) "note" else "highlight",
+            quoteText = updatedQuote,
+            noteText = finalNote,
             color = color,
             style = style,
         )

@@ -24,6 +24,7 @@ struct NoteEditorContext: Identifiable {
     let id = UUID()
     var selection: SelectionPayload?
     var existingNote: BookNoteDto?
+    var isPageNote: Bool = false
 }
 
 @MainActor
@@ -950,14 +951,66 @@ final class ReaderViewModel: ObservableObject {
         }
     }
 
-    func updateExistingNote(_ note: BookNoteDto, color: String, style: String, noteText: String?) {
+    func defaultPdfPageNoteTitle(pageIndex: Int) -> String {
+        let pageLabel = L10n.format("search_page_label_fmt", pageIndex + 1)
+        if let chapter = toc.last(where: { Int($0.index) <= pageIndex }),
+           !chapter.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            return "\(pageLabel) · \(chapter.title)"
+        }
+        return pageLabel
+    }
+
+    func openPdfPageNoteEditor() {
+        pendingNoteEdit = NoteEditorContext(selection: nil, existingNote: nil, isPageNote: true)
+    }
+
+    func savePageNote(title: String?, color: String, noteText: String?) {
+        guard let bookId = book?.bookId else { return }
+        let pageIdx = max(0, pdfPageIndex)
+        let cleanedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let finalTitle = cleanedTitle.isEmpty ? defaultPdfPageNoteTitle(pageIndex: pageIdx) : cleanedTitle
+        let cleanedNote = noteText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalNote = (cleanedNote?.isEmpty == false) ? cleanedNote : nil
+        let dto = BookNoteDto(
+            noteId: "",
+            bookId: bookId,
+            noteType: "note",
+            sectionIndex: UInt32(pageIdx),
+            locator: "page:\(pageIdx)",
+            quoteText: finalTitle,
+            noteText: finalNote,
+            color: color,
+            style: "highlight",
+            createdAt: 0,
+            updatedAt: 0
+        )
+        Task {
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                _ = try? await engine.upsertNote(note: dto)
+                await refreshNotes(bookId: bookId)
+                self.pendingNoteEdit = nil
+                self.snackbarMessage = L10n.string("reader_note_saved")
+                WebDavActions.triggerBackgroundSync()
+            }
+        }
+    }
+
+    func updateExistingNote(_ note: BookNoteDto, color: String, style: String, noteText: String?, title: String? = nil) {
         let cleaned = noteText?.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalNote = (cleaned?.isEmpty == false) ? cleaned : nil
+        let isPageNote = note.locator.hasPrefix("page:")
         var updated = note
-        updated.noteType = finalNote == nil ? "highlight" : "note"
+        updated.noteType = (isPageNote || finalNote != nil) ? "note" : "highlight"
         updated.noteText = finalNote
         updated.color = color
         updated.style = style
+        if isPageNote, let title {
+            let cleanedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            updated.quoteText = cleanedTitle.isEmpty
+                ? defaultPdfPageNoteTitle(pageIndex: Int(note.sectionIndex))
+                : cleanedTitle
+        }
         Task {
             if let engine = try? ReaderEngineHolder.shared.engine() {
                 _ = try? await engine.upsertNote(note: updated)
