@@ -1569,13 +1569,20 @@ internal class ReflowPagerContainer(
         nextSlot.webView.translationX = 0f
         activeSlot.webView.translationX = 0f
 
+        prevSlot.webView.alpha = 0f
+        prevSlot.webView.visibility = View.INVISIBLE
         prevSlot.webView.isFocusable = false
         prevSlot.webView.isFocusableInTouchMode = false
         prevSlot.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+
+        nextSlot.webView.alpha = 0f
+        nextSlot.webView.visibility = View.INVISIBLE
         nextSlot.webView.isFocusable = false
         nextSlot.webView.isFocusableInTouchMode = false
         nextSlot.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
 
+        activeSlot.webView.alpha = 1f
+        activeSlot.webView.visibility = View.VISIBLE
         activeSlot.webView.isFocusable = true
         activeSlot.webView.isFocusableInTouchMode = true
         activeSlot.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -1600,7 +1607,13 @@ internal class ReflowPagerContainer(
             adj.initialAnchor = if (dir < 0) "__LAST__" else "char:0"
             loadSlot(adj, targetSec, targetUrl, isActive = false)
         }
+        val w = width.toFloat().coerceAtLeast(1f)
         other.webView.translationX = 0f
+        other.webView.alpha = 0f
+        other.webView.visibility = View.INVISIBLE
+        adj.webView.translationX = (if (dir > 0) w else -w) + currentTransitionTx
+        adj.webView.alpha = 1f
+        adj.webView.visibility = View.VISIBLE
         bringChildToFront(adj.webView)
         bringChildToFront(activeSlot.webView)
     }
