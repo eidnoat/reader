@@ -508,7 +508,7 @@ private fun parseAndroidHexColor(raw: String, fallback: Int): Int =
 private fun bootStyleTag(bgHex: String, fgHex: String): String {
     val bg = safeCssHex(bgHex, "#F6EFE1")
     val fg = safeCssHex(fgHex, "#3A2E21")
-    return """<style id="reader-boot-style">:root{--reader-bg:$bg;--reader-fg:$fg;--reader-accent:$fg;}html,body{background-color:$bg !important;color:$fg !important;}body{opacity:0 !important;}</style>"""
+    return """<style id="reader-boot-style">:root{--reader-bg:$bg;--reader-fg:$fg;--reader-accent:$fg;}html,body{background-color:transparent !important;color:$fg !important;}body{opacity:0 !important;}</style>"""
 }
 
 private fun wrapTxtXhtml(title: String, articleXhtml: String, bgHex: String, fgHex: String): String =
@@ -1056,7 +1056,7 @@ internal class ReflowPagerContainer(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
-            setBackgroundColor(parseAndroidHexColor(bgHex, Color.TRANSPARENT))
+            setBackgroundColor(Color.TRANSPARENT)
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             bridgeReadyProvider = { !destroyed && slot === activeSlot && slot.isReady }
@@ -1323,9 +1323,8 @@ internal class ReflowPagerContainer(
         this.onUserNavigate = onUserNavigate
 
         if (bgChanged) {
-            val bgInt = parseAndroidHexColor(bgHex, Color.TRANSPARENT)
-            setBackgroundColor(bgInt)
-            allSlots().forEach { it.webView.setBackgroundColor(bgInt) }
+            setBackgroundColor(Color.TRANSPARENT)
+            allSlots().forEach { it.webView.setBackgroundColor(Color.TRANSPARENT) }
         }
 
         val targetUrl = buildChapterUrl(
@@ -2133,7 +2132,7 @@ fun ReflowReaderView(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 )
-                container.setBackgroundColor(parseAndroidHexColor(bgHex, Color.TRANSPARENT))
+                container.setBackgroundColor(Color.TRANSPARENT)
                 pagerContainerHolder[0] = container
             }
         },

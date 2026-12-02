@@ -125,6 +125,10 @@ struct ReaderView: View {
 
             ZStack(alignment: .topLeading) {
                 bgColor.ignoresSafeArea()
+                PaperTextureBackground(
+                    textureId: vm.settings.backgroundTextureId,
+                    opacity: vm.settings.backgroundTextureOpacity
+                )
 
                 if vm.isLoading {
                     if showDelayedSpinner {
@@ -1762,3 +1766,69 @@ private struct ReaderModalDismissGuard: UIViewControllerRepresentable {
     }
 }
 #endif
+
+private struct PaperTextureBackground: View {
+    let textureId: String
+    let opacity: Double
+
+    @State private var customImage: Image?
+    @MainActor private static var customCache: [String: Image] = [:]
+
+    private var builtinAssetName: String? {
+        switch textureId {
+        case "paper-warm": return "tex_paper_warm"
+        case "linen": return "tex_linen"
+        case "kraft": return "tex_kraft"
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        Group {
+            if textureId != "none" {
+                if let assetName = builtinAssetName {
+                    Image(assetName)
+                        .resizable(resizingMode: .tile)
+                        .opacity(opacity)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                } else if let customImage {
+                    customImage
+                        .resizable(resizingMode: .tile)
+                        .opacity(opacity)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .task(id: textureId) {
+            guard textureId != "none", builtinAssetName == nil else {
+                customImage = nil
+                return
+            }
+            if let cached = Self.customCache[textureId] {
+                customImage = cached
+                return
+            }
+            do {
+                let engine = try ReaderEngineHolder.shared.engine()
+                let asset = try await engine.readCustomAssetBytes(assetId: textureId)
+                let img: Image? = {
+                    #if canImport(UIKit)
+                    return UIImage(data: asset.bytes).map { Image(uiImage: $0) }
+                    #elseif canImport(AppKit)
+                    return NSImage(data: asset.bytes).map { Image(nsImage: $0) }
+                    #else
+                    return nil
+                    #endif
+                }()
+                if let img {
+                    Self.customCache[textureId] = img
+                }
+                customImage = img
+            } catch {
+                customImage = nil
+            }
+        }
+    }
+}

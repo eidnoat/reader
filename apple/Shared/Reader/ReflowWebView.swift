@@ -449,7 +449,7 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
     private static func bootStyleTag(bgHex: String, fgHex: String) -> String {
         let bg = safeHex(bgHex, fallback: "#F6EFE1")
         let fg = safeHex(fgHex, fallback: "#3A2E21")
-        return "<style id=\"reader-boot-style\">:root{--reader-bg:\(bg);--reader-fg:\(fg);--reader-accent:\(fg);}html,body{background-color:\(bg) !important;color:\(fg) !important;}body{opacity:0 !important;}</style>"
+        return "<style id=\"reader-boot-style\">:root{--reader-bg:\(bg);--reader-fg:\(fg);--reader-accent:\(fg);}html,body{background-color:transparent !important;color:\(fg) !important;}body{opacity:0 !important;}</style>"
     }
 
     private static func wrapTxtXhtml(title: String, article: String, bgHex: String, fgHex: String) -> String {
@@ -976,7 +976,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         self.containerView = container
         self.bgHex = initialBgHex
         container.coordinator = self
-        container.backgroundColor = platformThemeColor(hex: initialBgHex)
+        container.backgroundColor = .clear
         setupSlotsIfNeeded()
     }
     #else
@@ -985,7 +985,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         self.bgHex = initialBgHex
         container.coordinator = self
         container.wantsLayer = true
-        container.layer?.backgroundColor = platformThemeColor(hex: initialBgHex).cgColor
+        container.layer?.backgroundColor = NSColor.clear.cgColor
         setupSlotsIfNeeded()
     }
     #endif
@@ -1059,11 +1059,10 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         wv.navigationDelegate = self
 
         #if os(iOS)
-        let bg = platformThemeColor(hex: bgHex)
         wv.isOpaque = false
         wv.backgroundColor = .clear
         wv.scrollView.backgroundColor = .clear
-        wv.underPageBackgroundColor = bg
+        wv.underPageBackgroundColor = .clear
         wv.alpha = 0
         wv.scrollView.bounces = false
         wv.scrollView.contentInsetAdjustmentBehavior = .never
@@ -1075,10 +1074,9 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             forMainFrameOnly: false
         )
         config.userContentController.addUserScript(suppressContextMenuScript)
-        let bg = platformThemeColor(hex: bgHex)
         wv.setValue(false, forKey: "drawsBackground")
         wv.wantsLayer = true
-        wv.layer?.backgroundColor = bg.cgColor
+        wv.layer?.backgroundColor = NSColor.clear.cgColor
         wv.alphaValue = 0
         wv.isPaginated = isHorizontalPaginated
         wv.webController = controller
@@ -1446,16 +1444,15 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
 
     private func applyThemeBackground(hex: String) {
         #if os(iOS)
-        let color = platformThemeColor(hex: hex)
-        containerView?.backgroundColor = color
+        containerView?.backgroundColor = .clear
         for slot in allSlots() {
             slot.webView.isOpaque = false
             slot.webView.backgroundColor = .clear
             slot.webView.scrollView.backgroundColor = .clear
-            slot.webView.underPageBackgroundColor = color
+            slot.webView.underPageBackgroundColor = .clear
         }
         #else
-        let cg = platformThemeColor(hex: hex).cgColor
+        let cg = NSColor.clear.cgColor
         containerView?.layer?.backgroundColor = cg
         for slot in allSlots() {
             slot.webView.layer?.backgroundColor = cg
