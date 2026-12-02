@@ -1100,14 +1100,22 @@ struct ReaderView: View {
         }
         if vm.showHud {
             vm.showHud = false
+            vm.pendingSearchQuery = nil
+            if !isPdf { webController.clearSearchHighlight() }
             macWindowHolder.reevaluateTopHover(forceSync: true)
             return
         }
         macWindowHolder.reevaluateTopHover(forceSync: true)
         let step = pdfTwoPage ? 2 : 1
+        let clearCenterSearch = {
+            vm.pendingSearchQuery = nil
+            if !isPdf { webController.clearSearchHighlight() }
+        }
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
-            if !(normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65) {
+            if normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65 {
+                clearCenterSearch()
+            } else {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             }
@@ -1118,6 +1126,8 @@ struct ReaderView: View {
             } else if normX > 0.67 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
+            } else {
+                clearCenterSearch()
             }
         default:
             if normX < 0.33 {
@@ -1126,6 +1136,8 @@ struct ReaderView: View {
             } else if normX > 0.67 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
+            } else {
+                clearCenterSearch()
             }
         }
         #else
@@ -1135,6 +1147,8 @@ struct ReaderView: View {
                 vm.expireUndoIfNeeded()
             }
             vm.showHud.toggle()
+            vm.pendingSearchQuery = nil
+            if !isPdf { webController.clearSearchHighlight() }
         }
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
@@ -1293,6 +1307,13 @@ struct ReaderView: View {
             if vm.hasTextSelection {
                 webController.clearSelection()
                 return nil
+            }
+            if vm.pendingSearchQuery != nil {
+                vm.pendingSearchQuery = nil
+                return nil
+            }
+            if !isPdf {
+                webController.clearSearchHighlight()
             }
             if vm.footnotePopup != nil {
                 vm.footnotePopup = nil

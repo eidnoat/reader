@@ -522,20 +522,24 @@ fun ReaderScreen(
                 pauseAutoFollowIfTtsActive()
                 if (isPdf) viewModel.prevPdfPage(step) else webController.prevPage()
             }
+            val toggleHudAndClearSearch = {
+                viewModel.toggleHud()
+                if (!isPdf) webController.clearSearchHighlight()
+            }
             when (state.settings.tapZoneMode) {
                 "fullscreennext" -> {
-                    if (nx in 0.35f..0.65f && ny in 0.35f..0.65f) viewModel.toggleHud()
+                    if (nx in 0.35f..0.65f && ny in 0.35f..0.65f) toggleHudAndClearSearch()
                     else goNext()
                 }
                 "swapped" -> when {
                     nx < 0.33f -> goNext()
                     nx > 0.67f -> goPrev()
-                    else -> viewModel.toggleHud()
+                    else -> toggleHudAndClearSearch()
                 }
                 else -> when {
                     nx < 0.33f -> goPrev()
                     nx > 0.67f -> goNext()
-                    else -> viewModel.toggleHud()
+                    else -> toggleHudAndClearSearch()
                 }
             }
         }

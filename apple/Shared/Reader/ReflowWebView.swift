@@ -135,6 +135,10 @@ final class ReflowWebController: ObservableObject {
         eval("window.ReaderBridge && window.ReaderBridge.clearSelection()")
     }
 
+    func clearSearchHighlight() {
+        eval("window.ReaderBridge && window.ReaderBridge.clearSearchHighlight()")
+    }
+
     func highlightTtsText(_ snippet: String, autoFollow: Bool) {
         let q = jsQuote(snippet)
         let follow = autoFollow ? "true" : "false"

@@ -1337,6 +1337,7 @@
   }
 
   function turnPaginatedPage(dir) {
+    clearMarks("reader-search-hit");
     cancelOngoingAnimation();
     pinnedToLast = false;
     resizeAnchor = -1;
@@ -2429,6 +2430,7 @@
     },
 
     goToFraction(frac) {
+      clearMarks("reader-search-hit");
       pinnedToLast = false;
       recalcLayout(false, true);
       const clamped = Math.max(0, Math.min(1, Number(frac) || 0));
@@ -2444,6 +2446,7 @@
     },
 
     goToAnchor(locator) {
+      clearMarks("reader-search-hit");
       goToAnchorInternal(locator, false);
     },
 
@@ -2452,6 +2455,10 @@
       if (!scrollToSearchInternal(query, false, near) && near >= 0) {
         goToAnchorInternal("char:" + near, false);
       }
+    },
+
+    clearSearchHighlight() {
+      clearMarks("reader-search-hit");
     },
 
     renderHighlights(notesJson) {

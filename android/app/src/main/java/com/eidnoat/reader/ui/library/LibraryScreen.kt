@@ -522,16 +522,16 @@ private fun LibraryNavigationDrawerSheet(
             AnimatedVisibility(visible = groupExpanded) {
                 Column(modifier = Modifier.padding(start = 16.dp)) {
                     NavigationDrawerItem(
-                        icon = if (selectedGroup == null) {
-                            { Icon(Icons.Outlined.Check, contentDescription = null) }
-                        } else {
-                            null
-                        },
                         label = {
                             Text(
                                 text = stringResource(R.string.filter_all),
                                 fontWeight = if (selectedGroup == null) FontWeight.SemiBold else FontWeight.Normal,
                             )
+                        },
+                        badge = if (selectedGroup == null) {
+                            { Icon(Icons.Outlined.Check, contentDescription = null) }
+                        } else {
+                            null
                         },
                         selected = selectedGroup == null,
                         onClick = { onGroupSelected(null) },
@@ -540,11 +540,6 @@ private fun LibraryNavigationDrawerSheet(
                     groups.forEach { grp ->
                         val isSelected = selectedGroup == grp
                         NavigationDrawerItem(
-                            icon = if (isSelected) {
-                                { Icon(Icons.Outlined.Check, contentDescription = null) }
-                            } else {
-                                null
-                            },
                             label = {
                                 Text(
                                     text = grp,
@@ -552,6 +547,11 @@ private fun LibraryNavigationDrawerSheet(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                            },
+                            badge = if (isSelected) {
+                                { Icon(Icons.Outlined.Check, contentDescription = null) }
+                            } else {
+                                null
                             },
                             selected = isSelected,
                             onClick = { onGroupSelected(grp) },
@@ -600,16 +600,16 @@ private fun LibraryNavigationDrawerSheet(
                     SORT_OPTIONS.forEach { (key, labelRes) ->
                         val isSelected = sortMode == key
                         NavigationDrawerItem(
-                            icon = if (isSelected) {
-                                { Icon(Icons.Outlined.Check, contentDescription = null) }
-                            } else {
-                                null
-                            },
                             label = {
                                 Text(
                                     text = stringResource(labelRes),
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                 )
+                            },
+                            badge = if (isSelected) {
+                                { Icon(Icons.Outlined.Check, contentDescription = null) }
+                            } else {
+                                null
                             },
                             selected = isSelected,
                             onClick = { onSortSelected(key) },

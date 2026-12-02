@@ -743,6 +743,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 pageTotal = state.pdfPageCount,
                 overallFraction = frac.coerceIn(0.0, 1.0),
                 currentLocator = "page:$clamped",
+                pendingSearchQuery = if (clamped != state.pdfPageIndex) null else it.pendingSearchQuery,
             )
         }
         recordPageTurnForUndo("pdf:$clamped")
@@ -1250,7 +1251,14 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val bookId = _uiState.value.book?.bookId ?: return
         searchJob?.cancel()
         if (query.trim().isEmpty()) {
-            _uiState.update { it.copy(searchQuery = query, searchResults = emptyList(), isSearching = false) }
+            _uiState.update {
+                it.copy(
+                    searchQuery = query,
+                    searchResults = emptyList(),
+                    isSearching = false,
+                    pendingSearchQuery = null,
+                )
+            }
             return
         }
         _uiState.update { it.copy(searchQuery = query, isSearching = true) }
@@ -1420,7 +1428,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         if (snap != null && System.currentTimeMillis() - snap.createdAtMs >= UNDO_JUMP_TIMEOUT_MS) {
             clearUndoSnapshotState()
         }
-        _uiState.update { it.copy(showHud = !it.showHud) }
+        _uiState.update { it.copy(showHud = !it.showHud, pendingSearchQuery = null) }
     }
 
     fun hideHud() {

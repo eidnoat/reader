@@ -319,6 +319,10 @@ class ReflowWebController {
         eval("window.ReaderBridge && window.ReaderBridge.clearSelection()")
     }
 
+    fun clearSearchHighlight() {
+        eval("window.ReaderBridge && window.ReaderBridge.clearSearchHighlight()")
+    }
+
     fun highlightTtsText(snippet: String, autoFollow: Boolean) {
         val quoted = JSONObject.quote(snippet)
         val follow = if (autoFollow) "true" else "false"
