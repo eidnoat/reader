@@ -218,10 +218,12 @@
 "settings_txt_regex_label" = "自定义分章正则（留空使用内置规则）";
 "settings_txt_reindex_btn" = "应用并重新分章";
 "settings_color_mode" = "色彩模式";
+"settings_color_mode_themes" = "色彩模式与主题";
+"settings_light_theme" = "浅色主题";
+"settings_dark_theme" = "深色主题";
 "settings_color_system" = "跟随系统";
 "settings_color_light" = "浅色";
 "settings_color_dark" = "深色";
-"settings_color_oled" = "OLED黑";
 "settings_theme_presets" = "精选主题与自定义主题";
 "theme_white" = "纯白";
 "theme_sepia" = "羊皮纸";

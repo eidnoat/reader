@@ -48,7 +48,9 @@ import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.library.formatFileSize
 import com.eidnoat.reader.ui.reader.ViewSettingsEditor
+import com.eidnoat.reader.ui.reader.BUILTIN_THEME_PRESETS
 import com.eidnoat.reader.ui.reader.ViewSettingsState
+import com.eidnoat.reader.ui.reader.resolveReaderPalette
 import com.eidnoat.reader.ui.reader.themePresetLabel
 import com.eidnoat.reader.ui.webdav.WebDavActions
 import kotlinx.coroutines.Dispatchers
@@ -185,7 +187,12 @@ fun SettingsScreen(
                 )
                 val ds = defaultSettings ?: ViewSettingsState()
                 val flowLabel = stringResource(R.string.settings_flow_paginated)
-                val themeLabel = themePresetLabel(ds.themePreset)
+                val resolved = resolveReaderPalette(ds, isSystemDark = androidx.compose.foundation.isSystemInDarkTheme())
+                val themeLabel = if (BUILTIN_THEME_PRESETS.any { it.id == resolved.id }) {
+                    themePresetLabel(resolved.id)
+                } else {
+                    resolved.name
+                }
                 Text(
                     text = stringResource(
                         R.string.settings_default_layout_desc_fmt,

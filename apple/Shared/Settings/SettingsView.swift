@@ -95,7 +95,10 @@ struct SettingsView: View {
                 } label: {
                     let ds = defaultSettings ?? ViewSettingsState()
                     let flowLabel = L10n.string("settings_flow_paginated")
-                    let themeLabel = themePresetLabel(ds.themePreset)
+                    let resolved = resolveReaderPalette(ds, isSystemDark: colorScheme == .dark)
+                    let themeLabel = BUILTIN_THEME_PRESETS.contains(where: { $0.id == resolved.id })
+                        ? themePresetLabel(resolved.id)
+                        : resolved.name
                     HStack(spacing: 12) {
                         SettingsRowIcon(systemName: "textformat.size", color: .orange)
                         VStack(alignment: .leading, spacing: 2) {

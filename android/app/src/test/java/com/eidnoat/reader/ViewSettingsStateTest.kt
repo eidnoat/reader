@@ -40,29 +40,40 @@ class ViewSettingsStateTest {
     }
 
     @Test
-    fun paletteResolvesSixPresetsAndSystemDarkAndOled() {
+    fun paletteResolvesLightAndDarkThemesAndLegacyMigration() {
         assertEquals(6, BUILTIN_THEME_PRESETS.size)
 
-        val sepiaLight = resolveReaderPalette(
-            ViewSettingsState(colorMode = "system", themePreset = "sepia"),
-            isSystemDark = false,
+        val settings = ViewSettingsState(
+            colorMode = "system",
+            lightThemePreset = "sepia",
+            darkThemePreset = "oledblack",
         )
+        val sepiaLight = resolveReaderPalette(settings, isSystemDark = false)
         assertFalse(sepiaLight.isDark)
         assertEquals("#F6EFE1", sepiaLight.bgHex)
 
-        val sepiaAutoDark = resolveReaderPalette(
-            ViewSettingsState(colorMode = "system", themePreset = "sepia"),
-            isSystemDark = true,
-        )
-        assertTrue(sepiaAutoDark.isDark)
-        assertEquals("darkgray", sepiaAutoDark.id)
+        val oledAutoDark = resolveReaderPalette(settings, isSystemDark = true)
+        assertTrue(oledAutoDark.isDark)
+        assertEquals("oledblack", oledAutoDark.id)
 
-        val oled = resolveReaderPalette(
-            ViewSettingsState(colorMode = "oled", themePreset = "white"),
-            isSystemDark = false,
+        val customSettings = ViewSettingsState(
+            colorMode = "light",
+            lightThemePreset = "custom",
+            lightCustomThemeId = "c1",
+            darkThemePreset = "custom",
+            darkCustomThemeId = "c2",
+            customThemes = listOf(
+                CustomThemeItem("c1", "Day", "#FAF0E0", "#2E2418", "#D86018", false),
+                CustomThemeItem("c2", "Night", "#101216", "#D8DCE2", "#EAECEF", true),
+            ),
         )
-        assertEquals("#000000", oled.bgHex)
-        assertTrue(oled.isDark)
+        assertEquals("c1", resolveReaderPalette(customSettings, isSystemDark = true).id)
+        assertEquals("c2", resolveReaderPalette(customSettings.copy(colorMode = "dark"), isSystemDark = false).id)
+
+        val migrated = ViewSettingsState.fromJson("""{"colorMode":"oled","themePreset":"white"}""")
+        assertEquals("dark", migrated.colorMode)
+        assertEquals("oledblack", migrated.darkThemePreset)
+        assertEquals("#000000", resolveReaderPalette(migrated, isSystemDark = false).bgHex)
     }
 
     @Test

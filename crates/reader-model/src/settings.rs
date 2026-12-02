@@ -16,14 +16,27 @@ impl DeviceFormFactor {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ColorMode {
     #[default]
     System,
     Light,
     Dark,
-    Oled,
+}
+
+impl<'de> Deserialize<'de> for ColorMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Ok(match raw.to_ascii_lowercase().as_str() {
+            "light" => Self::Light,
+            "dark" | "oled" => Self::Dark,
+            _ => Self::System,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -37,6 +50,10 @@ pub enum ThemePreset {
     DarkGray,
     OledBlack,
     Custom,
+}
+
+fn default_dark_theme_preset() -> ThemePreset {
+    ThemePreset::DarkGray
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -152,9 +169,21 @@ pub struct ViewSettings {
     pub chinese_conversion: ChineseConversionMode,
 
     // Theme & Eye Protection
+    #[serde(default)]
     pub color_mode: ColorMode,
+    #[serde(default)]
     pub theme_preset: ThemePreset,
+    #[serde(default)]
     pub active_custom_theme_id: Option<String>,
+    #[serde(default)]
+    pub light_theme_preset: ThemePreset,
+    #[serde(default)]
+    pub light_custom_theme_id: Option<String>,
+    #[serde(default = "default_dark_theme_preset")]
+    pub dark_theme_preset: ThemePreset,
+    #[serde(default)]
+    pub dark_custom_theme_id: Option<String>,
+    #[serde(default)]
     pub custom_themes: Vec<CustomThemePalette>,
     pub dim_images_in_dark: bool,
     pub invert_transparent_images_in_dark: bool,
@@ -218,6 +247,10 @@ impl ViewSettings {
             color_mode: ColorMode::System,
             theme_preset: ThemePreset::White,
             active_custom_theme_id: None,
+            light_theme_preset: ThemePreset::White,
+            light_custom_theme_id: None,
+            dark_theme_preset: ThemePreset::DarkGray,
+            dark_custom_theme_id: None,
             custom_themes: Vec::new(),
             dim_images_in_dark: true,
             invert_transparent_images_in_dark: false,
@@ -284,5 +317,18 @@ mod tests {
         let json = serde_json::to_string(&orig).unwrap();
         let decoded: ViewSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(orig, decoded);
+    }
+
+    #[test]
+    fn legacy_oled_color_mode_deserializes_to_dark() {
+        let mut orig = ViewSettings::default_for_phone();
+        let mut value = serde_json::to_value(&orig).unwrap();
+        value["colorMode"] = serde_json::Value::String("oled".to_string());
+        let decoded: ViewSettings = serde_json::from_value(value).unwrap();
+        orig.color_mode = ColorMode::Dark;
+        assert_eq!(decoded.color_mode, ColorMode::Dark);
+        assert_eq!(decoded.light_theme_preset, ThemePreset::White);
+        assert_eq!(decoded.dark_theme_preset, ThemePreset::DarkGray);
+        assert_eq!(decoded, orig);
     }
 }

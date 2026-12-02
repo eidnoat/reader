@@ -37,22 +37,39 @@ final class ViewSettingsStateTests: XCTestCase {
         XCTAssertEqual(parsed, ViewSettingsState())
     }
 
-    func testResolveReaderPaletteRespectsDarkAndOled() {
+    func testResolveReaderPaletteRespectsLightDarkAndCustomThemes() {
         var settings = ViewSettingsState()
         settings.colorMode = "system"
-        settings.themePreset = "sepia"
+        settings.lightThemePreset = "sepia"
+        settings.darkThemePreset = "oledblack"
 
         XCTAssertEqual(resolveReaderPalette(settings, isSystemDark: false).id, "sepia")
-        XCTAssertEqual(resolveReaderPalette(settings, isSystemDark: true).id, "darkgray")
+        XCTAssertEqual(resolveReaderPalette(settings, isSystemDark: true).id, "oledblack")
 
-        // Dark preset with colorMode == "system" must still switch back to light when system is light.
-        settings.themePreset = "darkgray"
-        XCTAssertFalse(resolveReaderPalette(settings, isSystemDark: false).isDark)
-        XCTAssertTrue(resolveReaderPalette(settings, isSystemDark: true).isDark)
+        // Custom light and dark themes configured separately and selected via colorMode.
+        settings.customThemes = [
+            CustomThemeItem(id: "cLight", name: "Paper", backgroundHex: "#FAF0E0", textHex: "#2E2418", accentHex: "#D86018", isDark: false),
+            CustomThemeItem(id: "cDark", name: "Midnight", backgroundHex: "#101216", textHex: "#D8DCE2", accentHex: "#EAECEF", isDark: true),
+        ]
+        settings.lightThemePreset = "custom"
+        settings.lightCustomThemeId = "cLight"
+        settings.darkThemePreset = "custom"
+        settings.darkCustomThemeId = "cDark"
 
-        settings.colorMode = "oled"
-        XCTAssertEqual(resolveReaderPalette(settings, isSystemDark: false).id, "oledblack")
+        settings.colorMode = "light"
+        XCTAssertEqual(resolveReaderPalette(settings, isSystemDark: true).id, "cLight")
+        XCTAssertFalse(resolveReaderPalette(settings, isSystemDark: true).isDark)
+
+        settings.colorMode = "dark"
+        XCTAssertEqual(resolveReaderPalette(settings, isSystemDark: false).id, "cDark")
         XCTAssertTrue(resolveReaderPalette(settings, isSystemDark: false).isDark)
+
+        // Legacy oled colorMode migrates to dark + oledblack.
+        let legacyJson = #"{"colorMode":"oled","themePreset":"white"}"#
+        let migrated = ViewSettingsState.fromJson(legacyJson)
+        XCTAssertEqual(migrated.colorMode, "dark")
+        XCTAssertEqual(migrated.darkThemePreset, "oledblack")
+        XCTAssertEqual(resolveReaderPalette(migrated, isSystemDark: false).id, "oledblack")
     }
 
     func testResolveEffectiveColumnCount() {

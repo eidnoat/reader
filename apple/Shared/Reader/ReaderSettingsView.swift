@@ -51,6 +51,7 @@ struct ViewSettingsEditor: View {
     @State private var showFontPicker = false
     @State private var showTexturePicker = false
     @State private var showCustomThemeCreator = false
+    @State private var customThemeCreatorIsDark = false
     @State private var regexInput: String = ""
 
     private let tabKeys = [
@@ -125,13 +126,18 @@ struct ViewSettingsEditor: View {
         }
         .sheet(isPresented: $showCustomThemeCreator) {
             CustomThemeCreatorSheet(
+                initialIsDark: customThemeCreatorIsDark,
                 onCreate: { item in
                     showCustomThemeCreator = false
                     onUpdateSettings {
                         $0.customThemes.append(item)
-                        $0.themePreset = "custom"
-                        $0.activeCustomThemeId = item.id
-                        $0.colorMode = item.isDark ? "dark" : "light"
+                        if item.isDark {
+                            $0.darkThemePreset = "custom"
+                            $0.darkCustomThemeId = item.id
+                        } else {
+                            $0.lightThemePreset = "custom"
+                            $0.lightCustomThemeId = item.id
+                        }
                     }
                 },
                 onDismiss: { showCustomThemeCreator = false }
@@ -327,7 +333,7 @@ struct ViewSettingsEditor: View {
 
     @ViewBuilder
     private var themeSections: some View {
-        Section(L10n.string("settings_color_mode")) {
+        Section(L10n.string("settings_color_mode_themes")) {
             Picker(
                 L10n.string("settings_color_mode"),
                 selection: Binding(
@@ -338,76 +344,54 @@ struct ViewSettingsEditor: View {
                 Text(L10n.string("settings_color_system")).tag("system")
                 Text(L10n.string("settings_color_light")).tag("light")
                 Text(L10n.string("settings_color_dark")).tag("dark")
-                Text(L10n.string("settings_color_oled")).tag("oled")
             }
             .pickerStyle(.segmented)
-        }
 
-        Section(L10n.string("settings_theme_presets")) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(BUILTIN_THEME_PRESETS, id: \.id) { preset in
-                        let selected = settings.themePreset == preset.id
-                        Button {
-                            onUpdateSettings {
-                                $0.themePreset = preset.id
-                                $0.activeCustomThemeId = nil
-                                $0.colorMode = preset.isDark ? "dark" : "light"
-                            }
-                        } label: {
-                            VStack(spacing: 6) {
-                                Text("Aa")
-                                    .font(.caption.weight(selected ? .bold : .regular))
-                                    .foregroundColor(Color(hex: preset.fgHex))
-                                    .frame(width: 44, height: 44)
-                                    .background(Circle().fill(Color(hex: preset.bgHex)))
-                                    .overlay(
-                                        Circle().stroke(
-                                            selected ? Color.accentColor : Color.gray.opacity(0.35),
-                                            lineWidth: selected ? 2.5 : 1
-                                        )
-                                    )
-                                Text(themePresetLabel(preset.id))
-                                    .font(.caption2.weight(selected ? .semibold : .regular))
-                                    .foregroundColor(selected ? .primary : .secondary)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 6)
-            }
-
-            ForEach(settings.customThemes) { ct in
-                let selected = settings.themePreset == "custom" && settings.activeCustomThemeId == ct.id
-                Button {
+            themeModeRow(
+                title: L10n.string("settings_light_theme"),
+                isDarkMode: false,
+                selectedPresetId: settings.lightThemePreset,
+                selectedCustomId: settings.lightCustomThemeId,
+                onSelectBuiltin: { presetId in
                     onUpdateSettings {
-                        $0.themePreset = "custom"
-                        $0.activeCustomThemeId = ct.id
-                        $0.colorMode = ct.isDark ? "dark" : "light"
+                        $0.lightThemePreset = presetId
+                        $0.lightCustomThemeId = nil
                     }
-                } label: {
-                    HStack {
-                        Circle()
-                            .fill(Color(hex: ct.backgroundHex))
-                            .frame(width: 18, height: 18)
-                            .overlay(Circle().stroke(Color.gray.opacity(0.4), lineWidth: 1))
-                        Text(ct.name)
-                            .foregroundColor(.primary)
-                        Spacer()
-                        if selected {
-                            Image(systemName: "checkmark")
-                                .foregroundColor(.accentColor)
-                        }
+                },
+                onSelectCustom: { customId in
+                    onUpdateSettings {
+                        $0.lightThemePreset = "custom"
+                        $0.lightCustomThemeId = customId
                     }
+                },
+                onNewTheme: {
+                    customThemeCreatorIsDark = false
+                    showCustomThemeCreator = true
                 }
-            }
+            )
 
-            Button {
-                showCustomThemeCreator = true
-            } label: {
-                Label(L10n.string("settings_theme_new"), systemImage: "plus.circle")
-            }
+            themeModeRow(
+                title: L10n.string("settings_dark_theme"),
+                isDarkMode: true,
+                selectedPresetId: settings.darkThemePreset,
+                selectedCustomId: settings.darkCustomThemeId,
+                onSelectBuiltin: { presetId in
+                    onUpdateSettings {
+                        $0.darkThemePreset = presetId
+                        $0.darkCustomThemeId = nil
+                    }
+                },
+                onSelectCustom: { customId in
+                    onUpdateSettings {
+                        $0.darkThemePreset = "custom"
+                        $0.darkCustomThemeId = customId
+                    }
+                },
+                onNewTheme: {
+                    customThemeCreatorIsDark = true
+                    showCustomThemeCreator = true
+                }
+            )
         }
 
         Section {
@@ -450,6 +434,89 @@ struct ViewSettingsEditor: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func themeModeRow(
+        title: String,
+        isDarkMode: Bool,
+        selectedPresetId: String,
+        selectedCustomId: String?,
+        onSelectBuiltin: @escaping (String) -> Void,
+        onSelectCustom: @escaping (String) -> Void,
+        onNewTheme: @escaping () -> Void
+    ) -> some View {
+        let builtins = BUILTIN_THEME_PRESETS.filter { $0.isDark == isDarkMode }
+        let customs = settings.customThemes.filter { $0.isDark == isDarkMode }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Button(action: onNewTheme) {
+                    Label(L10n.string("settings_theme_new"), systemImage: "plus.circle")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(builtins, id: \.id) { preset in
+                        let selected = selectedPresetId == preset.id
+                        themeCircleButton(
+                            label: themePresetLabel(preset.id),
+                            bgHex: preset.bgHex,
+                            fgHex: preset.fgHex,
+                            selected: selected,
+                            action: { onSelectBuiltin(preset.id) }
+                        )
+                    }
+                    ForEach(customs) { ct in
+                        let selected = selectedPresetId == "custom" && selectedCustomId == ct.id
+                        themeCircleButton(
+                            label: ct.name,
+                            bgHex: ct.backgroundHex,
+                            fgHex: ct.textHex,
+                            selected: selected,
+                            action: { onSelectCustom(ct.id) }
+                        )
+                    }
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 6)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func themeCircleButton(
+        label: String,
+        bgHex: String,
+        fgHex: String,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Text("Aa")
+                    .font(.caption.weight(selected ? .bold : .regular))
+                    .foregroundColor(Color(hex: fgHex))
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(Color(hex: bgHex)))
+                    .overlay(
+                        Circle().stroke(
+                            selected ? Color.accentColor : Color.gray.opacity(0.35),
+                            lineWidth: selected ? 2.5 : 1
+                        )
+                    )
+                Text(label)
+                    .font(.caption2.weight(selected ? .semibold : .regular))
+                    .foregroundColor(selected ? .primary : .secondary)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -605,14 +672,25 @@ struct ViewSettingsEditor: View {
 }
 
 private struct CustomThemeCreatorSheet: View {
+    let initialIsDark: Bool
     @State private var name = L10n.string("custom_theme_default_name")
-    @State private var bgHex = "#F2EAD8"
-    @State private var fgHex = "#2E261E"
-    @State private var accentHex = "#1A1A1A"
-    @State private var isDark = false
+    @State private var bgHex: String
+    @State private var fgHex: String
+    @State private var accentHex: String
+    @State private var isDark: Bool
 
     var onCreate: (CustomThemeItem) -> Void
     var onDismiss: () -> Void
+
+    init(initialIsDark: Bool, onCreate: @escaping (CustomThemeItem) -> Void, onDismiss: @escaping () -> Void) {
+        self.initialIsDark = initialIsDark
+        self.onCreate = onCreate
+        self.onDismiss = onDismiss
+        _isDark = State(initialValue: initialIsDark)
+        _bgHex = State(initialValue: initialIsDark ? "#181A1F" : "#F2EAD8")
+        _fgHex = State(initialValue: initialIsDark ? "#D6DAE0" : "#2E261E")
+        _accentHex = State(initialValue: initialIsDark ? "#EAECEF" : "#1A1A1A")
+    }
 
     var body: some View {
         NavigationStack {

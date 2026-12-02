@@ -46,6 +46,10 @@ struct ViewSettingsState: Codable, Equatable {
     var colorMode: String = "system"
     var themePreset: String = "white"
     var activeCustomThemeId: String? = nil
+    var lightThemePreset: String = "white"
+    var lightCustomThemeId: String? = nil
+    var darkThemePreset: String = "darkgray"
+    var darkCustomThemeId: String? = nil
     var customThemes: [CustomThemeItem] = []
     var dimImagesInDark: Bool = true
     var invertTransparentImagesInDark: Bool = false
@@ -105,10 +109,48 @@ struct ViewSettingsState: Codable, Equatable {
         overrideBookLayout = try c.decodeIfPresent(Bool.self, forKey: .overrideBookLayout) ?? d.overrideBookLayout
         overrideBookColor = try c.decodeIfPresent(Bool.self, forKey: .overrideBookColor) ?? d.overrideBookColor
         chineseConversion = try c.decodeIfPresent(String.self, forKey: .chineseConversion) ?? d.chineseConversion
-        colorMode = try c.decodeIfPresent(String.self, forKey: .colorMode) ?? d.colorMode
+        let rawColorMode = try c.decodeIfPresent(String.self, forKey: .colorMode) ?? d.colorMode
+        colorMode = (rawColorMode == "oled") ? "dark" : (["system", "light", "dark"].contains(rawColorMode) ? rawColorMode : "system")
         themePreset = try c.decodeIfPresent(String.self, forKey: .themePreset) ?? d.themePreset
         activeCustomThemeId = try c.decodeIfPresent(String.self, forKey: .activeCustomThemeId)?.nonEmpty
         customThemes = try c.decodeIfPresent([CustomThemeItem].self, forKey: .customThemes) ?? []
+        let decodedLightPreset = try c.decodeIfPresent(String.self, forKey: .lightThemePreset)
+        let decodedLightCustomId = try c.decodeIfPresent(String.self, forKey: .lightCustomThemeId)?.nonEmpty
+        let decodedDarkPreset = try c.decodeIfPresent(String.self, forKey: .darkThemePreset)
+        let decodedDarkCustomId = try c.decodeIfPresent(String.self, forKey: .darkCustomThemeId)?.nonEmpty
+
+        if let lp = decodedLightPreset {
+            lightThemePreset = lp
+            lightCustomThemeId = decodedLightCustomId
+        } else if themePreset == "custom", let cid = activeCustomThemeId,
+                  let ct = customThemes.first(where: { $0.id == cid }), !ct.isDark {
+            lightThemePreset = "custom"
+            lightCustomThemeId = cid
+        } else if let builtin = BUILTIN_THEME_PRESETS.first(where: { $0.id == themePreset }), !builtin.isDark {
+            lightThemePreset = builtin.id
+            lightCustomThemeId = nil
+        } else {
+            lightThemePreset = d.lightThemePreset
+            lightCustomThemeId = nil
+        }
+
+        if let dp = decodedDarkPreset {
+            darkThemePreset = dp
+            darkCustomThemeId = decodedDarkCustomId
+        } else if themePreset == "custom", let cid = activeCustomThemeId,
+                  let ct = customThemes.first(where: { $0.id == cid }), ct.isDark {
+            darkThemePreset = "custom"
+            darkCustomThemeId = cid
+        } else if let builtin = BUILTIN_THEME_PRESETS.first(where: { $0.id == themePreset }), builtin.isDark {
+            darkThemePreset = builtin.id
+            darkCustomThemeId = nil
+        } else if rawColorMode == "oled" {
+            darkThemePreset = "oledblack"
+            darkCustomThemeId = nil
+        } else {
+            darkThemePreset = d.darkThemePreset
+            darkCustomThemeId = nil
+        }
         dimImagesInDark = try c.decodeIfPresent(Bool.self, forKey: .dimImagesInDark) ?? d.dimImagesInDark
         invertTransparentImagesInDark = try c.decodeIfPresent(Bool.self, forKey: .invertTransparentImagesInDark) ?? d.invertTransparentImagesInDark
         backgroundTextureId = try c.decodeIfPresent(String.self, forKey: .backgroundTextureId) ?? d.backgroundTextureId
@@ -166,41 +208,49 @@ private extension String {
 }
 
 func resolveReaderPalette(_ settings: ViewSettingsState, isSystemDark: Bool) -> ResolvedPalette {
-    let forceDark: Bool
+    let useDark: Bool
     switch settings.colorMode {
     case "dark", "oled":
-        forceDark = true
+        useDark = true
     case "light":
-        forceDark = false
+        useDark = false
     default:
-        forceDark = isSystemDark
+        useDark = isSystemDark
     }
 
-    if settings.colorMode == "oled" {
-        return BUILTIN_THEME_PRESETS.first { $0.id == "oledblack" } ?? BUILTIN_THEME_PRESETS[5]
-    }
-
-    if settings.themePreset == "custom", let activeId = settings.activeCustomThemeId {
-        if let custom = settings.customThemes.first(where: { $0.id == activeId }), custom.isDark == forceDark {
+    if useDark {
+        if settings.darkThemePreset == "custom", let cid = settings.darkCustomThemeId,
+           let custom = settings.customThemes.first(where: { $0.id == cid && $0.isDark }) {
             return ResolvedPalette(
                 id: custom.id,
                 name: custom.name,
                 bgHex: custom.backgroundHex,
                 fgHex: custom.textHex,
                 accentHex: custom.accentHex,
-                isDark: custom.isDark
+                isDark: true
             )
         }
-    }
-
-    let chosen = BUILTIN_THEME_PRESETS.first { $0.id == settings.themePreset } ?? BUILTIN_THEME_PRESETS[1]
-    if forceDark && !chosen.isDark {
+        if let builtin = BUILTIN_THEME_PRESETS.first(where: { $0.id == settings.darkThemePreset && $0.isDark }) {
+            return builtin
+        }
         return BUILTIN_THEME_PRESETS.first { $0.id == "darkgray" } ?? BUILTIN_THEME_PRESETS[4]
+    } else {
+        if settings.lightThemePreset == "custom", let cid = settings.lightCustomThemeId,
+           let custom = settings.customThemes.first(where: { $0.id == cid && !$0.isDark }) {
+            return ResolvedPalette(
+                id: custom.id,
+                name: custom.name,
+                bgHex: custom.backgroundHex,
+                fgHex: custom.textHex,
+                accentHex: custom.accentHex,
+                isDark: false
+            )
+        }
+        if let builtin = BUILTIN_THEME_PRESETS.first(where: { $0.id == settings.lightThemePreset && !$0.isDark }) {
+            return builtin
+        }
+        return BUILTIN_THEME_PRESETS.first { $0.id == "white" } ?? BUILTIN_THEME_PRESETS[0]
     }
-    if !forceDark && chosen.isDark {
-        return BUILTIN_THEME_PRESETS[1]
-    }
-    return chosen
 }
 
 func resolveEffectiveColumnCount(

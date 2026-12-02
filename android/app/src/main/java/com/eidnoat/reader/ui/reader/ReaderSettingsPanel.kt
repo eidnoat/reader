@@ -516,12 +516,13 @@ private fun ThemeTab(
 ) {
     val s = settings
     var showCustomThemeDialog by remember { mutableStateOf(false) }
+    var customThemeCreatorIsDark by remember { mutableStateOf(false) }
     val texPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImportCustomAsset("texture", uri)
     }
 
     Text(
-        stringResource(R.string.settings_color_mode),
+        stringResource(R.string.settings_color_mode_themes),
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
     )
@@ -530,7 +531,6 @@ private fun ThemeTab(
             "system" to R.string.settings_color_system,
             "light" to R.string.settings_color_light,
             "dark" to R.string.settings_color_dark,
-            "oled" to R.string.settings_color_oled,
         ).forEach { (k, labelRes) ->
             FilterChip(
                 selected = s.colorMode == k,
@@ -540,75 +540,41 @@ private fun ThemeTab(
         }
     }
 
-    Text(
-        stringResource(R.string.settings_theme_presets),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
+    ThemeModeRow(
+        title = stringResource(R.string.settings_light_theme),
+        isDarkMode = false,
+        selectedPresetId = s.lightThemePreset,
+        selectedCustomId = s.lightCustomThemeId,
+        customThemes = s.customThemes,
+        onSelectBuiltin = { presetId ->
+            onUpdateSettings { it.copy(lightThemePreset = presetId, lightCustomThemeId = null) }
+        },
+        onSelectCustom = { customId ->
+            onUpdateSettings { it.copy(lightThemePreset = "custom", lightCustomThemeId = customId) }
+        },
+        onNewTheme = {
+            customThemeCreatorIsDark = false
+            showCustomThemeDialog = true
+        },
     )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BUILTIN_THEME_PRESETS.forEach { preset ->
-            val selected = s.themePreset == preset.id
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.clickable {
-                    onUpdateSettings {
-                        it.copy(
-                            themePreset = preset.id,
-                            activeCustomThemeId = null,
-                            colorMode = if (preset.isDark) "dark" else "light",
-                        )
-                    }
-                },
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .shadow(elevation = if (selected) 6.dp else 0.dp, shape = CircleShape)
-                        .clip(CircleShape)
-                        .background(parseHexColor(preset.bgHex))
-                        .border(
-                            width = if (selected) 2.5.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Gray.copy(alpha = 0.55f),
-                            shape = CircleShape,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "Aa",
-                        color = parseHexColor(preset.fgHex),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    )
-                }
-                Text(
-                    themePresetLabel(preset.id),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
-        }
-        s.customThemes.forEach { ct ->
-            val selected = s.themePreset == "custom" && s.activeCustomThemeId == ct.id
-            FilterChip(
-                selected = selected,
-                onClick = {
-                    onUpdateSettings {
-                        it.copy(
-                            themePreset = "custom",
-                            activeCustomThemeId = ct.id,
-                            colorMode = if (ct.isDark) "dark" else "light",
-                        )
-                    }
-                },
-                label = { Text(ct.name) },
-            )
-        }
-        OutlinedButton(onClick = { showCustomThemeDialog = true }) {
-            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(stringResource(R.string.settings_theme_new))
-        }
-    }
+
+    ThemeModeRow(
+        title = stringResource(R.string.settings_dark_theme),
+        isDarkMode = true,
+        selectedPresetId = s.darkThemePreset,
+        selectedCustomId = s.darkCustomThemeId,
+        customThemes = s.customThemes,
+        onSelectBuiltin = { presetId ->
+            onUpdateSettings { it.copy(darkThemePreset = presetId, darkCustomThemeId = null) }
+        },
+        onSelectCustom = { customId ->
+            onUpdateSettings { it.copy(darkThemePreset = "custom", darkCustomThemeId = customId) }
+        },
+        onNewTheme = {
+            customThemeCreatorIsDark = true
+            showCustomThemeDialog = true
+        },
+    )
 
     SwitchRow(stringResource(R.string.settings_dim_images), s.dimImagesInDark) { c ->
         onUpdateSettings { it.copy(dimImagesInDark = c) }
@@ -657,16 +623,24 @@ private fun ThemeTab(
 
     if (showCustomThemeDialog) {
         CustomThemeCreatorDialog(
+            initialIsDark = customThemeCreatorIsDark,
             onDismiss = { showCustomThemeDialog = false },
             onCreate = { item ->
                 showCustomThemeDialog = false
                 onUpdateSettings {
-                    it.copy(
-                        customThemes = it.customThemes + item,
-                        themePreset = "custom",
-                        activeCustomThemeId = item.id,
-                        colorMode = if (item.isDark) "dark" else "light",
-                    )
+                    if (item.isDark) {
+                        it.copy(
+                            customThemes = it.customThemes + item,
+                            darkThemePreset = "custom",
+                            darkCustomThemeId = item.id,
+                        )
+                    } else {
+                        it.copy(
+                            customThemes = it.customThemes + item,
+                            lightThemePreset = "custom",
+                            lightCustomThemeId = item.id,
+                        )
+                    }
                 }
             },
         )
@@ -872,17 +846,110 @@ private fun SwitchRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThemeModeRow(
+    title: String,
+    isDarkMode: Boolean,
+    selectedPresetId: String,
+    selectedCustomId: String?,
+    customThemes: List<CustomThemeItem>,
+    onSelectBuiltin: (String) -> Unit,
+    onSelectCustom: (String) -> Unit,
+    onNewTheme: () -> Unit,
+) {
+    val builtins = BUILTIN_THEME_PRESETS.filter { it.isDark == isDarkMode }
+    val customs = customThemes.filter { it.isDark == isDarkMode }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+        )
+        TextButton(onClick = onNewTheme) {
+            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(stringResource(R.string.settings_theme_new))
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        builtins.forEach { preset ->
+            ThemeCircleItem(
+                label = themePresetLabel(preset.id),
+                bgHex = preset.bgHex,
+                fgHex = preset.fgHex,
+                selected = selectedPresetId == preset.id,
+                onClick = { onSelectBuiltin(preset.id) },
+            )
+        }
+        customs.forEach { ct ->
+            ThemeCircleItem(
+                label = ct.name,
+                bgHex = ct.backgroundHex,
+                fgHex = ct.textHex,
+                selected = selectedPresetId == "custom" && selectedCustomId == ct.id,
+                onClick = { onSelectCustom(ct.id) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThemeCircleItem(
+    label: String,
+    bgHex: String,
+    fgHex: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .shadow(elevation = if (selected) 6.dp else 0.dp, shape = CircleShape)
+                .clip(CircleShape)
+                .background(parseHexColor(bgHex))
+                .border(
+                    width = if (selected) 2.5.dp else 1.dp,
+                    color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Gray.copy(alpha = 0.55f),
+                    shape = CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "Aa",
+                color = parseHexColor(fgHex),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            )
+        }
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        )
+    }
+}
+
 @Composable
 private fun CustomThemeCreatorDialog(
+    initialIsDark: Boolean,
     onDismiss: () -> Unit,
     onCreate: (CustomThemeItem) -> Unit,
 ) {
     val defaultName = stringResource(R.string.custom_theme_default_name)
     var name by remember { mutableStateOf(defaultName) }
-    var bgHex by remember { mutableStateOf("#F2EAD8") }
-    var fgHex by remember { mutableStateOf("#2E261E") }
-    var accentHex by remember { mutableStateOf("#1A1A1A") }
-    var isDark by remember { mutableStateOf(false) }
+    var bgHex by remember { mutableStateOf(if (initialIsDark) "#181A1F" else "#F2EAD8") }
+    var fgHex by remember { mutableStateOf(if (initialIsDark) "#D6DAE0" else "#2E261E") }
+    var accentHex by remember { mutableStateOf(if (initialIsDark) "#EAECEF" else "#1A1A1A") }
+    var isDark by remember { mutableStateOf(initialIsDark) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

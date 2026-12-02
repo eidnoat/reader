@@ -225,10 +225,12 @@
     <string name="settings_txt_regex_label">Custom chapter regex (empty = built-in)</string>
     <string name="settings_txt_reindex_btn">Apply &amp; Re-split Chapters</string>
     <string name="settings_color_mode">Color Mode</string>
+    <string name="settings_color_mode_themes">Color Mode &amp; Themes</string>
+    <string name="settings_light_theme">Light Theme</string>
+    <string name="settings_dark_theme">Dark Theme</string>
     <string name="settings_color_system">System</string>
     <string name="settings_color_light">Light</string>
     <string name="settings_color_dark">Dark</string>
-    <string name="settings_color_oled">OLED Black</string>
     <string name="settings_theme_presets">Themes &amp; Custom Themes</string>
     <string name="theme_white">White</string>
     <string name="theme_sepia">Sepia</string>

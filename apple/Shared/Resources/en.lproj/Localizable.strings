@@ -218,10 +218,12 @@
 "settings_txt_regex_label" = "Custom chapter regex (empty = built-in)";
 "settings_txt_reindex_btn" = "Apply & Re-split Chapters";
 "settings_color_mode" = "Color Mode";
+"settings_color_mode_themes" = "Color Mode & Themes";
+"settings_light_theme" = "Light Theme";
+"settings_dark_theme" = "Dark Theme";
 "settings_color_system" = "System";
 "settings_color_light" = "Light";
 "settings_color_dark" = "Dark";
-"settings_color_oled" = "OLED Black";
 "settings_theme_presets" = "Themes & Custom Themes";
 "theme_white" = "White";
 "theme_sepia" = "Sepia";

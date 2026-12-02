@@ -51,6 +51,10 @@ data class ViewSettingsState(
     val colorMode: String = "system",
     val themePreset: String = "white",
     val activeCustomThemeId: String? = null,
+    val lightThemePreset: String = "white",
+    val lightCustomThemeId: String? = null,
+    val darkThemePreset: String = "darkgray",
+    val darkCustomThemeId: String? = null,
     val customThemes: List<CustomThemeItem> = emptyList(),
     val dimImagesInDark: Boolean = true,
     val invertTransparentImagesInDark: Boolean = false,
@@ -99,6 +103,10 @@ data class ViewSettingsState(
         appendField(sb, "colorMode", colorMode)
         appendField(sb, "themePreset", themePreset)
         appendNullableStringField(sb, "activeCustomThemeId", activeCustomThemeId)
+        appendField(sb, "lightThemePreset", lightThemePreset)
+        appendNullableStringField(sb, "lightCustomThemeId", lightCustomThemeId)
+        appendField(sb, "darkThemePreset", darkThemePreset)
+        appendNullableStringField(sb, "darkCustomThemeId", darkCustomThemeId)
         sb.append(",\"customThemes\":[")
         customThemes.forEachIndexed { index, t ->
             if (index > 0) sb.append(',')
@@ -167,6 +175,40 @@ data class ViewSettingsState(
                     isDark = item["isDark"] as? Boolean ?: false,
                 )
             }
+            val rawColorMode = map.str("colorMode", "system")
+            val normalizedColorMode = when (rawColorMode) {
+                "oled" -> "dark"
+                "light", "dark", "system" -> rawColorMode
+                else -> "system"
+            }
+            val legacyThemePreset = map.str("themePreset", "white")
+            val legacyActiveCustomId = map.optStr("activeCustomThemeId")
+            val decodedLightPreset = map.optStr("lightThemePreset")
+            val decodedLightCustomId = map.optStr("lightCustomThemeId")
+            val decodedDarkPreset = map.optStr("darkThemePreset")
+            val decodedDarkCustomId = map.optStr("darkCustomThemeId")
+
+            val (resolvedLightPreset, resolvedLightCustomId) = when {
+                decodedLightPreset != null -> decodedLightPreset to decodedLightCustomId
+                legacyThemePreset == "custom" && legacyActiveCustomId != null &&
+                    themes.any { it.id == legacyActiveCustomId && !it.isDark } ->
+                    "custom" to legacyActiveCustomId
+                BUILTIN_THEME_PRESETS.any { it.id == legacyThemePreset && !it.isDark } ->
+                    legacyThemePreset to null
+                else -> "white" to null
+            }
+
+            val (resolvedDarkPreset, resolvedDarkCustomId) = when {
+                decodedDarkPreset != null -> decodedDarkPreset to decodedDarkCustomId
+                legacyThemePreset == "custom" && legacyActiveCustomId != null &&
+                    themes.any { it.id == legacyActiveCustomId && it.isDark } ->
+                    "custom" to legacyActiveCustomId
+                BUILTIN_THEME_PRESETS.any { it.id == legacyThemePreset && it.isDark } ->
+                    legacyThemePreset to null
+                rawColorMode == "oled" -> "oledblack" to null
+                else -> "darkgray" to null
+            }
+
             return ViewSettingsState(
                 fontFamily = map.str("fontFamily", "lxgw-wenkai"),
                 cjkFontFamily = map.str("cjkFontFamily", "Noto Serif CJK"),
@@ -183,9 +225,13 @@ data class ViewSettingsState(
                 overrideBookLayout = map.bool("overrideBookLayout", true),
                 overrideBookColor = map.bool("overrideBookColor", false),
                 chineseConversion = map.str("chineseConversion", "none"),
-                colorMode = map.str("colorMode", "system"),
-                themePreset = map.str("themePreset", "white"),
-                activeCustomThemeId = map.optStr("activeCustomThemeId"),
+                colorMode = normalizedColorMode,
+                themePreset = legacyThemePreset,
+                activeCustomThemeId = legacyActiveCustomId,
+                lightThemePreset = resolvedLightPreset,
+                lightCustomThemeId = resolvedLightCustomId,
+                darkThemePreset = resolvedDarkPreset,
+                darkCustomThemeId = resolvedDarkCustomId,
                 customThemes = themes,
                 dimImagesInDark = map.bool("dimImagesInDark", true),
                 invertTransparentImagesInDark = map.bool("invertTransparentImagesInDark", false),
@@ -218,28 +264,28 @@ data class ViewSettingsState(
 }
 
 fun resolveReaderPalette(settings: ViewSettingsState, isSystemDark: Boolean): ResolvedPalette {
-    val forceDark = when (settings.colorMode) {
-        "oled" -> return BUILTIN_THEME_PRESETS.last()
-        "dark" -> true
+    val useDark = when (settings.colorMode) {
+        "dark", "oled" -> true
         "light" -> false
         else -> isSystemDark
     }
 
-    if (settings.themePreset == "custom" && settings.activeCustomThemeId != null) {
-        settings.customThemes.firstOrNull { it.id == settings.activeCustomThemeId }?.let { c ->
-            if (c.isDark == forceDark) {
-                return ResolvedPalette(c.id, c.name, c.backgroundHex, c.textHex, c.accentHex, c.isDark)
+    if (useDark) {
+        if (settings.darkThemePreset == "custom" && settings.darkCustomThemeId != null) {
+            settings.customThemes.firstOrNull { it.id == settings.darkCustomThemeId && it.isDark }?.let { c ->
+                return ResolvedPalette(c.id, c.name, c.backgroundHex, c.textHex, c.accentHex, true)
             }
         }
-    }
-
-    val chosen = BUILTIN_THEME_PRESETS.firstOrNull { it.id == settings.themePreset }
-        ?: BUILTIN_THEME_PRESETS[1]
-
-    return when {
-        forceDark && !chosen.isDark -> BUILTIN_THEME_PRESETS.first { it.id == "darkgray" }
-        !forceDark && chosen.isDark -> BUILTIN_THEME_PRESETS[1]
-        else -> chosen
+        return BUILTIN_THEME_PRESETS.firstOrNull { it.id == settings.darkThemePreset && it.isDark }
+            ?: BUILTIN_THEME_PRESETS.first { it.id == "darkgray" }
+    } else {
+        if (settings.lightThemePreset == "custom" && settings.lightCustomThemeId != null) {
+            settings.customThemes.firstOrNull { it.id == settings.lightCustomThemeId && !it.isDark }?.let { c ->
+                return ResolvedPalette(c.id, c.name, c.backgroundHex, c.textHex, c.accentHex, false)
+            }
+        }
+        return BUILTIN_THEME_PRESETS.firstOrNull { it.id == settings.lightThemePreset && !it.isDark }
+            ?: BUILTIN_THEME_PRESETS.first { it.id == "white" }
     }
 }
 
