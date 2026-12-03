@@ -9,6 +9,11 @@ final class PdfBitmapCache {
 
     private init() {
         cache.countLimit = 18
+        #if os(macOS)
+        cache.totalCostLimit = 384 * 1024 * 1024
+        #else
+        cache.totalCostLimit = 160 * 1024 * 1024
+        #endif
     }
 
     func get(key: String) -> CGImage? {
@@ -16,7 +21,8 @@ final class PdfBitmapCache {
     }
 
     func put(key: String, image: CGImage) {
-        cache.setObject(image, forKey: key as NSString)
+        let cost = max(1, image.bytesPerRow * image.height)
+        cache.setObject(image, forKey: key as NSString, cost: cost)
     }
 }
 
@@ -671,16 +677,22 @@ private struct PdfSinglePageView: View {
         self._image = State(initialValue: PdfBitmapCache.shared.get(key: key))
     }
 
-    private func croppedImage(from source: CGImage, crop: PdfCropInsets) -> CGImage {
+    private func croppedImage(from source: CGImage, crop: PdfCropInsets, renderKey: String) -> CGImage {
         let c = crop.clamped()
         guard !c.isEmpty, source.width > 16, source.height > 16 else { return source }
+        let cropKey = "\(renderKey)#crop:\(Int((c.left * 1000).rounded())),\(Int((c.top * 1000).rounded())),\(Int((c.right * 1000).rounded())),\(Int((c.bottom * 1000).rounded()))"
+        if let cached = PdfBitmapCache.shared.get(key: cropKey) {
+            return cached
+        }
         let w = Double(source.width)
         let h = Double(source.height)
         let x = max(0, min(source.width - 1, Int((c.left * w).rounded())))
         let y = max(0, min(source.height - 1, Int((c.top * h).rounded())))
         let cw = max(1, min(source.width - x, Int((c.visibleWidthFraction * w).rounded())))
         let ch = max(1, min(source.height - y, Int((c.visibleHeightFraction * h).rounded())))
-        return source.cropping(to: CGRect(x: x, y: y, width: cw, height: ch)) ?? source
+        let cropped = source.cropping(to: CGRect(x: x, y: y, width: cw, height: ch)) ?? source
+        PdfBitmapCache.shared.put(key: cropKey, image: cropped)
+        return cropped
     }
 
     @ViewBuilder
@@ -713,14 +725,14 @@ private struct PdfSinglePageView: View {
     }
 
     var body: some View {
-        let displayImage = image.map { croppedImage(from: $0, crop: cropInsets) }
+        let renderKey = "\(bookId):\(pageIndex)@\(renderWidthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
+        let displayImage = image.map { croppedImage(from: $0, crop: cropInsets, renderKey: renderKey) }
         let aspect: CGFloat = {
             if let displayImage, displayImage.height > 0 {
                 return CGFloat(displayImage.width) / CGFloat(displayImage.height)
             }
             return 0.7
         }()
-        let renderKey = "\(bookId):\(pageIndex)@\(renderWidthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
 
         ZStack {
             if let displayImage {

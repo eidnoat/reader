@@ -35,8 +35,8 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var state = TtsPlaybackState()
 
     private let maxAhead = 12
-    private let maxConsecutiveFailures = 16
-    private let retryBackoffSec: [TimeInterval] = [1, 2, 4, 8, 12, 15]
+    private let maxConsecutiveFailures = 4
+    private let retryBackoffSec: [TimeInterval] = [1, 2, 4]
 
     private var currentSettings = TtsUserSettings.load()
     private var sentencesBySection: [Int: [String]] = [:]
@@ -113,7 +113,7 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             sleepRemainingSec: state.sleepRemainingSec,
             autoFollow: true,
             previewing: false,
-            error: nil
+            error: error
         )
         loadBookArtworkIfNeeded(bookId: bookId, bookTitle: bookTitle)
         updateNowPlaying()
@@ -145,6 +145,13 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 player.rate = Float(clampTtsRate(currentSettings.rate))
                 player.play()
                 state.playing = true
+            }
+            updateNowPlaying()
+        } else {
+            userPaused.toggle()
+            state.playing = !userPaused
+            if userPaused {
+                state.preparing = false
             }
             updateNowPlaying()
         }
@@ -262,7 +269,7 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    func stop() {
+    func stop(error: String? = nil) {
         sessionSeq &+= 1
         userPaused = false
         chapterSleepOriginSection = nil
@@ -289,7 +296,7 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             sleepRemainingSec: nil,
             autoFollow: true,
             previewing: false,
-            error: nil
+            error: error
         )
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         configureAudioSessionIfNeeded(active: false)
@@ -380,8 +387,7 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         do {
             engine = try ReaderEngineHolder.shared.engine()
         } catch {
-            state.error = error.localizedDescription
-            stop()
+            stop(error: error.localizedDescription)
             return
         }
 
@@ -463,6 +469,11 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
                 var synthesized: TtsAudioDto?
                 while synthesized == nil && !Task.isCancelled && seq == sessionSeq {
+                    while userPaused && !Task.isCancelled && seq == sessionSeq {
+                        try? await Task.sleep(nanoseconds: 150_000_000)
+                    }
+                    if Task.isCancelled || seq != sessionSeq { return }
+                    state.preparing = true
                     do {
                         if let task = prefetch[sentIdx] {
                             synthesized = try await task.value
@@ -479,8 +490,7 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         prefetch[sentIdx] = nil
                         consecutiveFailures += 1
                         if consecutiveFailures >= maxConsecutiveFailures {
-                            state.error = L10n.string("tts_synth_failed")
-                            stop()
+                            stop(error: L10n.string("tts_synth_failed"))
                             return
                         }
                         let backoffIdx = min(consecutiveFailures - 1, retryBackoffSec.count - 1)
@@ -489,6 +499,9 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
                 prefetch[sentIdx] = nil
 
+                while userPaused && !Task.isCancelled && seq == sessionSeq {
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                }
                 guard let dto = synthesized, !Task.isCancelled, seq == sessionSeq else { return }
 
                 // Best-effort prefetch of first sentence of next section near chapter tail

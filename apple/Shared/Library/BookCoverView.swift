@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -18,6 +19,7 @@ final class BookCoverImageCache: @unchecked Sendable {
 
     private init() {
         cache.countLimit = 48
+        cache.totalCostLimit = 48 * 1024 * 1024
     }
 
     func cachedImage(forPath path: String?) -> Image? {
@@ -37,22 +39,55 @@ final class BookCoverImageCache: @unchecked Sendable {
         #endif
     }
 
+    private func downsampleCGImage(at url: URL, maxPixelSize: CGFloat = 720) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+
     func loadAndCache(path: String) -> Image? {
         if let hit = cachedImage(forPath: path) {
             return hit
         }
-        guard FileManager.default.fileExists(atPath: path),
-              let data = try? Data(contentsOf: URL(fileURLWithPath: path))
-        else { return nil }
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        let fileUrl = URL(fileURLWithPath: path)
 
         #if canImport(UIKit)
-        guard let ui = UIImage(data: data) else { return nil }
-        cache.setObject(ui, forKey: path as NSString)
+        if let cg = downsampleCGImage(at: fileUrl) {
+            let ui = UIImage(cgImage: cg)
+            let cost = cg.bytesPerRow * cg.height
+            cache.setObject(ui, forKey: path as NSString, cost: cost)
+            return Image(uiImage: ui)
+        }
+        guard let data = try? Data(contentsOf: fileUrl),
+              let ui = UIImage(data: data)
+        else { return nil }
+        let cost = ui.cgImage.map { $0.bytesPerRow * $0.height } ?? data.count
+        cache.setObject(ui, forKey: path as NSString, cost: cost)
         return Image(uiImage: ui)
         #elseif canImport(AppKit)
-        guard let raw = NSImage(data: data) else { return nil }
+        let raw: NSImage
+        if let cg = downsampleCGImage(at: fileUrl) {
+            raw = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        } else if let data = try? Data(contentsOf: fileUrl),
+                  let decoded = NSImage(data: data)
+        {
+            raw = decoded
+        } else {
+            return nil
+        }
         let stored = cropMacCoverToShelfAspect(raw)
-        cache.setObject(stored, forKey: path as NSString)
+        let cost = stored
+            .cgImage(forProposedRect: nil, context: nil, hints: nil)
+            .map { $0.bytesPerRow * $0.height } ?? (720 * 720 * 4)
+        cache.setObject(stored, forKey: path as NSString, cost: cost)
         return Image(nsImage: stored)
         #else
         return nil

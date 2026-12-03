@@ -197,29 +197,41 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true) }
             try {
-                val cfg = WebDavActions.loadConfig(appContext)
-                if (cfg.enabled && WebDavActions.isSyncConfigured(cfg)) {
                     _uiState.update { it.copy(isSyncing = true) }
-                    val outcome = runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }
+                    val outcome = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val cfg = WebDavActions.loadConfig(appContext)
+                            if (cfg.enabled && WebDavActions.isSyncConfigured(cfg)) {
+                                ReaderCoreHolder.engine().syncWebdav(cfg).also {
+                                    WebDavActions.recordFullSyncCompleted()
+                                }
+                            } else {
+                                null
+                            }
+                        }
+                    }
                     outcome
                         .onSuccess { res ->
-                            WebDavActions.recordFullSyncCompleted()
-                            val msg = str(
-                                R.string.library_sync_done_fmt,
-                                res.booksAdded.toInt(),
-                                res.statesUploaded.toInt(),
-                                res.statesDownloaded.toInt(),
-                            ) + if (res.conflicts.isNotEmpty()) {
-                                str(R.string.library_sync_conflicts_fmt, res.conflicts.size)
+                            if (res == null) {
+                                _uiState.update { it.copy(isSyncing = false) }
                             } else {
-                                ""
-                            } + if (res.failures.isNotEmpty()) {
-                                str(R.string.library_sync_failures_fmt, res.failures.size)
-                            } else {
-                                ""
+                                val msg = str(
+                                    R.string.library_sync_done_fmt,
+                                    res.booksAdded.toInt(),
+                                    res.statesUploaded.toInt(),
+                                    res.statesDownloaded.toInt(),
+                                ) + if (res.conflicts.isNotEmpty()) {
+                                    str(R.string.library_sync_conflicts_fmt, res.conflicts.size)
+                                } else {
+                                    ""
+                                } + if (res.failures.isNotEmpty()) {
+                                    str(R.string.library_sync_failures_fmt, res.failures.size)
+                                } else {
+                                    ""
+                                }
+                                _uiState.update { it.copy(isSyncing = false, snackbarMessage = msg) }
+                                refreshLibrary(applyRemoteShelfState = true)
                             }
-                            _uiState.update { it.copy(isSyncing = false, snackbarMessage = msg) }
-                            refreshLibrary(applyRemoteShelfState = true)
                         }
                         .onFailure { err ->
                             _uiState.update {
@@ -228,8 +240,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                                     snackbarMessage = str(R.string.library_sync_failed_fmt, err.message.orEmpty()),
                                 )
                             }
-                        }
-                } else {
+                        } else {
                     refreshLibrary(applyRemoteShelfState = false)
                 }
             } finally {
@@ -283,13 +294,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         val appContext = context.applicationContext
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true) }
-            val outcome = runCatching {
-                val cfg = WebDavActions.loadConfig(appContext)
-                if (!cfg.enabled || !WebDavActions.isSyncConfigured(cfg)) {
-                    return@runCatching null
-                }
-                ReaderCoreHolder.engine().syncWebdav(cfg).also {
-                    WebDavActions.recordFullSyncCompleted()
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cfg = WebDavActions.loadConfig(appContext)
+                    if (!cfg.enabled || !WebDavActions.isSyncConfigured(cfg)) {
+                        return@runCatching null
+                    }
+                    ReaderCoreHolder.engine().syncWebdav(cfg).also {
+                        WebDavActions.recordFullSyncCompleted()
+                    }
                 }
             }
             outcome

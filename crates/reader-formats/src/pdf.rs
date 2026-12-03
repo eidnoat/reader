@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Mutex, OnceLock};
+use std::sync::{mpsc, Condvar, Mutex, OnceLock};
 
 const MAX_CACHED_DOCS: usize = 2;
 
@@ -63,6 +63,7 @@ enum PdfCommand {
     ExtractPageText {
         path: PathBuf,
         page_index: u32,
+        include_segments: bool,
         reply: mpsc::SyncSender<ReaderResult<PdfPageTextData>>,
     },
     PageSize {
@@ -72,8 +73,26 @@ enum PdfCommand {
     },
 }
 
+#[derive(Default)]
+struct PdfQueues {
+    high: VecDeque<PdfCommand>,
+    low: VecDeque<PdfCommand>,
+}
+
 struct PdfWorkerHandle {
-    tx: mpsc::Sender<PdfCommand>,
+    queue: std::sync::Arc<(Mutex<PdfQueues>, Condvar)>,
+}
+
+impl PdfCommand {
+    fn is_high_priority(&self) -> bool {
+        !matches!(
+            self,
+            PdfCommand::ExtractPageText {
+                include_segments: false,
+                ..
+            }
+        )
+    }
 }
 
 pub fn set_pdfium_search_dir(dir: PathBuf) {
@@ -121,7 +140,8 @@ fn bind_pdfium() -> Result<&'static Pdfium, String> {
 fn worker() -> ReaderResult<&'static PdfWorkerHandle> {
     let res = PDF_WORKER.get_or_init(|| {
         let (init_tx, init_rx) = mpsc::sync_channel::<Result<(), String>>(1);
-        let (cmd_tx, cmd_rx) = mpsc::channel::<PdfCommand>();
+        let queue = std::sync::Arc::new((Mutex::new(PdfQueues::default()), Condvar::new()));
+        let worker_queue = std::sync::Arc::clone(&queue);
 
         std::thread::Builder::new()
             .name("pdfium-worker".to_string())
@@ -136,12 +156,12 @@ fn worker() -> ReaderResult<&'static PdfWorkerHandle> {
                         return;
                     }
                 };
-                run_worker_loop(pdfium, cmd_rx);
+                run_worker_loop(pdfium, worker_queue);
             })
             .map_err(|e| format!("failed to spawn PDFium worker thread: {e}"))?;
 
         match init_rx.recv() {
-            Ok(Ok(())) => Ok(PdfWorkerHandle { tx: cmd_tx }),
+            Ok(Ok(())) => Ok(PdfWorkerHandle { queue }),
             Ok(Err(e)) => Err(e),
             Err(e) => Err(format!("PDFium worker init channel closed: {e}")),
         }
@@ -249,10 +269,24 @@ fn render_doc_page(
     })
 }
 
-fn run_worker_loop(pdfium: &'static Pdfium, rx: mpsc::Receiver<PdfCommand>) {
+fn next_pdf_command(queue: &(Mutex<PdfQueues>, Condvar)) -> Option<PdfCommand> {
+    let (lock, cv) = queue;
+    let mut guard = lock.lock().ok()?;
+    loop {
+        if let Some(cmd) = guard.high.pop_front() {
+            return Some(cmd);
+        }
+        if let Some(cmd) = guard.low.pop_front() {
+            return Some(cmd);
+        }
+        guard = cv.wait(guard).ok()?;
+    }
+}
+
+fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueues>, Condvar)>) {
     let mut cache: VecDeque<CachedDoc> = VecDeque::with_capacity(MAX_CACHED_DOCS);
 
-    while let Ok(cmd) = rx.recv() {
+    while let Some(cmd) = next_pdf_command(&queue) {
         match cmd {
             PdfCommand::Inspect {
                 path,
@@ -315,6 +349,7 @@ fn run_worker_loop(pdfium: &'static Pdfium, rx: mpsc::Receiver<PdfCommand>) {
             PdfCommand::ExtractPageText {
                 path,
                 page_index,
+                include_segments,
                 reply,
             } => {
                 let res = (|| {
@@ -337,24 +372,28 @@ fn run_worker_loop(pdfium: &'static Pdfium, rx: mpsc::Receiver<PdfCommand>) {
                         .text()
                         .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
                     let full_text = text_obj.all();
-                    let segments = text_obj
-                        .segments()
-                        .iter()
-                        .filter_map(|seg| {
-                            let s = seg.text();
-                            if s.trim().is_empty() {
-                                return None;
-                            }
-                            let b = seg.bounds();
-                            Some(PdfTextSegment {
-                                text: s,
-                                left: (b.left().value / w).clamp(0.0, 1.0),
-                                top: (1.0 - (b.top().value / h)).clamp(0.0, 1.0),
-                                right: (b.right().value / w).clamp(0.0, 1.0),
-                                bottom: (1.0 - (b.bottom().value / h)).clamp(0.0, 1.0),
+                    let segments = if include_segments {
+                        text_obj
+                            .segments()
+                            .iter()
+                            .filter_map(|seg| {
+                                let s = seg.text();
+                                if s.trim().is_empty() {
+                                    return None;
+                                }
+                                let b = seg.bounds();
+                                Some(PdfTextSegment {
+                                    text: s,
+                                    left: (b.left().value / w).clamp(0.0, 1.0),
+                                    top: (1.0 - (b.top().value / h)).clamp(0.0, 1.0),
+                                    right: (b.right().value / w).clamp(0.0, 1.0),
+                                    bottom: (1.0 - (b.bottom().value / h)).clamp(0.0, 1.0),
+                                })
                             })
-                        })
-                        .collect();
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                     Ok(PdfPageTextData {
                         full_text,
                         segments,
@@ -388,10 +427,20 @@ fn call_worker<T>(
 ) -> ReaderResult<T> {
     let handle = worker()?;
     let (tx, rx) = mpsc::sync_channel(1);
-    handle
-        .tx
-        .send(build_cmd(tx))
-        .map_err(|e| ReaderError::Internal(format!("PDF worker send failed: {e}")))?;
+    let cmd = build_cmd(tx);
+    let high = cmd.is_high_priority();
+    {
+        let (lock, cv) = &*handle.queue;
+        let mut guard = lock
+            .lock()
+            .map_err(|_| ReaderError::Internal("PDF worker queue lock poisoned".to_string()))?;
+        if high {
+            guard.high.push_back(cmd);
+        } else {
+            guard.low.push_back(cmd);
+        }
+        cv.notify_one();
+    }
     rx.recv()
         .map_err(|e| ReaderError::Internal(format!("PDF worker recv failed: {e}")))?
 }
@@ -433,8 +482,20 @@ pub fn extract_pdf_page_text(path: &Path, page_index: u32) -> ReaderResult<PdfPa
     call_worker(|reply| PdfCommand::ExtractPageText {
         path: p,
         page_index,
+        include_segments: true,
         reply,
     })
+}
+
+pub fn extract_pdf_page_plain_text(path: &Path, page_index: u32) -> ReaderResult<String> {
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::ExtractPageText {
+        path: p,
+        page_index,
+        include_segments: false,
+        reply,
+    })
+    .map(|d| d.full_text)
 }
 
 pub fn pdf_page_size(path: &Path, page_index: u32) -> ReaderResult<(f32, f32)> {

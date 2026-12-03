@@ -5,8 +5,8 @@ use reader_formats::epub::{
     inspect_epub, read_epub_resource, read_epub_spine, read_epub_toc, visit_epub_spine_texts,
 };
 use reader_formats::pdf::{
-    extract_pdf_page_text, inspect_pdf, inspect_pdf_without_cover, is_valid_pdf_header,
-    render_pdf_page, set_pdfium_search_dir, PdfPageTextData, PdfRenderedPage,
+    extract_pdf_page_plain_text, extract_pdf_page_text, inspect_pdf, inspect_pdf_without_cover,
+    is_valid_pdf_header, render_pdf_page, set_pdfium_search_dir, PdfPageTextData, PdfRenderedPage,
 };
 use reader_formats::txt::{
     decode_txt_slice, index_txt_file, index_txt_file_with_encoding, is_valid_encoding_label,
@@ -413,8 +413,8 @@ impl AppCore {
                         cover_sha256 = Some(sha);
                     }
                     for page_idx in 0..pdf_meta.page_count.min(MAX_PDF_FTS_PAGES) {
-                        if let Ok(text_data) = extract_pdf_page_text(&dest_path, page_idx) {
-                            fts_sections.push((page_idx, text_data.full_text));
+                        if let Ok(full_text) = extract_pdf_page_plain_text(&dest_path, page_idx) {
+                            fts_sections.push((page_idx, full_text));
                         }
                     }
                 }
@@ -1385,7 +1385,8 @@ impl AppCore {
             .lock()
             .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
-        reader_sync::resolve_conflict(&self.storage, &cfg, book_id, use_remote)
+        let client = self.get_or_create_sync_client(&cfg)?;
+        reader_sync::resolve_conflict_with_client(&self.storage, &cfg, &client, book_id, use_remote)
     }
 
     pub fn get_download_progress(&self, book_id: &str) -> Option<(u64, Option<u64>)> {
@@ -1509,8 +1510,8 @@ impl AppCore {
                 if let Ok(pdf_meta) = inspect_pdf_without_cover(&local_path) {
                     let mut fts_sections = Vec::new();
                     for page_idx in 0..pdf_meta.page_count.min(MAX_PDF_FTS_PAGES) {
-                        if let Ok(text_data) = extract_pdf_page_text(&local_path, page_idx) {
-                            fts_sections.push((page_idx, text_data.full_text));
+                        if let Ok(full_text) = extract_pdf_page_plain_text(&local_path, page_idx) {
+                            fts_sections.push((page_idx, full_text));
                         }
                     }
                     if !fts_sections.is_empty() {

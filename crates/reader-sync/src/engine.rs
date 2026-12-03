@@ -622,11 +622,26 @@ pub fn resolve_conflict(
     use_remote: bool,
 ) -> ReaderResult<()> {
     let client = RemoteClient::new(cfg)?;
+    resolve_conflict_with_client(storage, cfg, &client, book_id, use_remote)
+}
+
+pub fn resolve_conflict_with_client(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    book_id: &str,
+    use_remote: bool,
+) -> ReaderResult<()> {
     let base = build_sync_base_path(cfg);
+    let scope = cache_scope_id(cfg, &base);
     let path = format!("{}/state.json", book_dir(&base, book_id));
-    let mut state: RemoteState = match client.get_opt(&path)? {
-        Some(b) => serde_json::from_slice(&b).unwrap_or_default(),
-        None => RemoteState::default(),
+    let mut state_etag: Option<String> = None;
+    let mut state: RemoteState = match client.get_if_none_match(&path, None)? {
+        ConditionalGet::Found { bytes, etag } => {
+            state_etag = etag;
+            serde_json::from_slice(&bytes).unwrap_or_default()
+        }
+        ConditionalGet::NotFound | ConditionalGet::NotModified => RemoteState::default(),
     };
     if use_remote {
         if let Some(r) = state.progress {
@@ -634,9 +649,16 @@ pub fn resolve_conflict(
         }
     } else {
         state.progress = storage.get_progress(book_id)?;
-        client.mkcol_all(&book_dir(&base, book_id))?;
-        client.put(&path, serde_json::to_vec(&state)?)?;
+        state_etag = client.put_with_etag(&path, serde_json::to_vec(&state)?)?;
     }
+    let mut state_cache = load_state_cache(storage, &scope);
+    if let Some(etag) = state_etag {
+        let local_sig = compute_local_state_sig(storage, cfg, book_id)?;
+        state_cache.insert(book_id.to_string(), CachedStateEntry { etag, local_sig });
+    } else {
+        state_cache.remove(book_id);
+    }
+    save_state_cache(storage, &scope, &state_cache);
     Ok(())
 }
 
@@ -1429,8 +1451,8 @@ fn sync_state_cached(
                                     remote: r.clone(),
                                 });
                                 progress_for_remote = Some(r.clone());
-                                // leave both sides untouched
-                                let put_etag = finish_notes(
+                                // leave both sides untouched and do not cache 304 fast-path until resolved
+                                let _ = finish_notes(
                                     storage,
                                     cfg,
                                     client,
@@ -1444,16 +1466,7 @@ fn sync_state_cached(
                                     reset_remote_state,
                                     out,
                                 )?;
-                                if put_etag.is_some() {
-                                    remote_etag = put_etag;
-                                } else if upload {
-                                    remote_etag = None;
-                                }
-                                let sig = compute_local_state_sig(storage, cfg, &book.book_id)?;
-                                return Ok(remote_etag.map(|etag| CachedStateEntry {
-                                    etag,
-                                    local_sig: sig,
-                                }));
+                                return Ok(None);
                             }
                             if r.updated_at != l.updated_at {
                                 r.updated_at > l.updated_at

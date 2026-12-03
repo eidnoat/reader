@@ -997,3 +997,59 @@ fn concurrent_multi_book_sync_and_streaming_download() {
     );
     assert!(!dir_b.join("books/bk_05.epub.part").exists());
 }
+
+#[test]
+fn prompt_conflict_persists_across_304_syncs_until_resolved() {
+    let url = start_server();
+    let dir_a = tmp("prompt_304_a");
+    let dir_b = tmp("prompt_304_b");
+    let file_a = dir_a.join("b.txt");
+    std::fs::write(&file_a, b"text").unwrap();
+
+    let a = Storage::open(&dir_a.join("reader.db")).unwrap();
+    let b = Storage::open(&dir_b.join("reader.db")).unwrap();
+    let ca = cfg(&url, "devA", ConflictPolicy::Prompt);
+    let cb = cfg(&url, "devB", ConflictPolicy::Prompt);
+
+    a.upsert_book(&book("bk_p", file_a.to_str().unwrap()))
+        .unwrap();
+    a.upsert_progress(&BookProgress {
+        book_id: "bk_p".into(),
+        section_index: 1,
+        locator: "loc-1".into(),
+        fraction: 0.1,
+        page_current: 1,
+        page_total: 10,
+        updated_at: 1000,
+        device_id: "devA".into(),
+    })
+    .unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+
+    // Device B reads to 50% and uploads.
+    b.upsert_progress(&BookProgress {
+        book_id: "bk_p".into(),
+        section_index: 5,
+        locator: "loc-5".into(),
+        fraction: 0.5,
+        page_current: 5,
+        page_total: 10,
+        updated_at: 2000,
+        device_id: "devB".into(),
+    })
+    .unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+
+    // Device A syncs without resolving -> conflict must still be reported on repeated syncs.
+    let c1 = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert_eq!(c1.conflicts.len(), 1);
+    let c2 = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert_eq!(c2.conflicts.len(), 1);
+
+    // Resolve using remote -> next sync has zero conflicts.
+    reader_sync::resolve_conflict(&a, &ca, "bk_p", true).unwrap();
+    let c3 = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert!(c3.conflicts.is_empty());
+    assert!((a.get_progress("bk_p").unwrap().unwrap().fraction - 0.5).abs() < 1e-6);
+}
