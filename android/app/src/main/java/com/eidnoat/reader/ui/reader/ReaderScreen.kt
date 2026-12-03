@@ -8,7 +8,9 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.provider.Settings
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -43,6 +45,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -162,7 +165,12 @@ fun ReaderScreen(
     val isPdf = book.format.equals("PDF", ignoreCase = true)
 
     var brightnessHudText by remember { mutableStateOf<String?>(null) }
-    var currentBrightness by remember { mutableFloatStateOf(0.5f) }
+    var currentBrightness by remember {
+        val sys = runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
+        }.getOrDefault(0.5f).coerceIn(0.05f, 1.0f)
+        mutableFloatStateOf(sys)
+    }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var pillSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
@@ -419,6 +427,11 @@ fun ReaderScreen(
                 controller.isAppearanceLightStatusBars = !latestIsSystemDark
                 controller.isAppearanceLightNavigationBars = !latestIsSystemDark
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                val lp = activity.window.attributes
+                if (lp.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    activity.window.attributes = lp
+                }
             }
         }
     }
@@ -720,6 +733,7 @@ fun ReaderScreen(
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterStart)
+                                    .windowInsetsPadding(WindowInsets.systemGestures.only(WindowInsetsSides.Start))
                                     .fillMaxHeight(0.75f)
                                     .width(24.dp)
                                     .pointerInput(Unit) {
@@ -730,7 +744,17 @@ fun ReaderScreen(
                                             val activity = context.findActivity() ?: return@detectVerticalDragGestures
                                             val win = activity.window
                                             val lp = win.attributes
-                                            val cur = if (lp.screenBrightness in 0.01f..1.0f) lp.screenBrightness else currentBrightness
+                                            val cur = if (lp.screenBrightness in 0.01f..1.0f) {
+                                                lp.screenBrightness
+                                            } else {
+                                                runCatching {
+                                                    Settings.System.getInt(
+                                                        context.contentResolver,
+                                                        Settings.System.SCREEN_BRIGHTNESS,
+                                                        128,
+                                                    ) / 255f
+                                                }.getOrDefault(currentBrightness).coerceIn(0.05f, 1.0f)
+                                            }
                                             val next = (cur - dragAmount / 700f).coerceIn(0.05f, 1.0f)
                                             currentBrightness = next
                                             lp.screenBrightness = next
