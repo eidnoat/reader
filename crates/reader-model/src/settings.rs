@@ -213,7 +213,6 @@ pub struct ViewSettings {
     // Controls & Ergonomics
     pub tap_zone_mode: TapZoneMode,
     pub volume_keys_to_flip: bool,
-    pub left_edge_brightness_gesture: bool,
     pub keep_screen_on: bool,
     pub orientation_lock: ScreenOrientationLock,
 }
@@ -277,7 +276,6 @@ impl ViewSettings {
 
             tap_zone_mode: TapZoneMode::ThreeZone,
             volume_keys_to_flip: false,
-            left_edge_brightness_gesture: true,
             keep_screen_on: false,
             orientation_lock: ScreenOrientationLock::Auto,
         }

@@ -73,7 +73,6 @@ struct ViewSettingsState: Codable, Equatable {
     var headerFooterFontSizeSp: Double = 12.0
     var tapZoneMode: String = "threezone"
     var volumeKeysToFlip: Bool = false
-    var leftEdgeBrightnessGesture: Bool = true
     var keepScreenOn: Bool = false
     var orientationLock: String = "auto"
 
@@ -174,7 +173,6 @@ struct ViewSettingsState: Codable, Equatable {
         headerFooterFontSizeSp = try c.decodeIfPresent(Double.self, forKey: .headerFooterFontSizeSp) ?? d.headerFooterFontSizeSp
         tapZoneMode = try c.decodeIfPresent(String.self, forKey: .tapZoneMode) ?? d.tapZoneMode
         volumeKeysToFlip = try c.decodeIfPresent(Bool.self, forKey: .volumeKeysToFlip) ?? d.volumeKeysToFlip
-        leftEdgeBrightnessGesture = try c.decodeIfPresent(Bool.self, forKey: .leftEdgeBrightnessGesture) ?? d.leftEdgeBrightnessGesture
         keepScreenOn = try c.decodeIfPresent(Bool.self, forKey: .keepScreenOn) ?? d.keepScreenOn
         orientationLock = try c.decodeIfPresent(String.self, forKey: .orientationLock) ?? d.orientationLock
     }

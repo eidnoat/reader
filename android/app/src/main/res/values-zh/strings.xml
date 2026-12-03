@@ -96,7 +96,6 @@
     <!-- 阅读器 -->
     <string name="reader_unable_to_open">无法打开书籍</string>
     <string name="reader_back_to_library">返回书架</string>
-    <string name="reader_brightness_fmt">亮度 %1$d%%</string>
     <string name="reader_first_chapter">已经是第一章</string>
     <string name="reader_last_chapter">已读到全书末尾</string>
     <string name="reader_last_page">已是最后一页</string>
@@ -294,7 +293,6 @@
     <string name="settings_tap_full_next">全屏点按下一页</string>
     <string name="settings_tap_swapped">左右互换</string>
     <string name="settings_volume_flip">音量键上下翻页</string>
-    <string name="settings_left_brightness">屏幕左侧上下滑动调节亮度</string>
     <string name="settings_keep_screen_on">阅读时保持屏幕常亮</string>
     <string name="settings_orientation_lock">屏幕方向锁定</string>
     <string name="settings_orient_auto">跟随系统</string>

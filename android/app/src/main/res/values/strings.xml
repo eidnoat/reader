@@ -96,7 +96,6 @@
     <!-- Reader -->
     <string name="reader_unable_to_open">Unable to open book</string>
     <string name="reader_back_to_library">Back to Bookshelf</string>
-    <string name="reader_brightness_fmt">Brightness %1$d%%</string>
     <string name="reader_first_chapter">Already at first chapter</string>
     <string name="reader_last_chapter">Reached end of book</string>
     <string name="reader_last_page">Already at last page</string>
@@ -294,7 +293,6 @@
     <string name="settings_tap_full_next">Tap Anywhere Next</string>
     <string name="settings_tap_swapped">Left Next / Right Prev</string>
     <string name="settings_volume_flip">Volume keys turn pages</string>
-    <string name="settings_left_brightness">Left-edge swipe for brightness</string>
     <string name="settings_keep_screen_on">Keep screen on while reading</string>
     <string name="settings_orientation_lock">Screen Orientation</string>
     <string name="settings_orient_auto">Auto</string>

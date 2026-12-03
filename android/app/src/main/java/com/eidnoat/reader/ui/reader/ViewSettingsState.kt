@@ -78,7 +78,6 @@ data class ViewSettingsState(
     val headerFooterFontSizeSp: Float = 12f,
     val tapZoneMode: String = "threezone",
     val volumeKeysToFlip: Boolean = false,
-    val leftEdgeBrightnessGesture: Boolean = true,
     val keepScreenOn: Boolean = false,
     val orientationLock: String = "auto",
 ) {
@@ -142,7 +141,6 @@ data class ViewSettingsState(
         appendNumberField(sb, "headerFooterFontSizeSp", headerFooterFontSizeSp)
         appendField(sb, "tapZoneMode", tapZoneMode)
         appendBoolField(sb, "volumeKeysToFlip", volumeKeysToFlip)
-        appendBoolField(sb, "leftEdgeBrightnessGesture", leftEdgeBrightnessGesture)
         appendBoolField(sb, "keepScreenOn", keepScreenOn)
         appendField(sb, "orientationLock", orientationLock)
         sb.append('}')
@@ -255,7 +253,6 @@ data class ViewSettingsState(
                 headerFooterFontSizeSp = map.flt("headerFooterFontSizeSp", 12f),
                 tapZoneMode = map.str("tapZoneMode", "threezone"),
                 volumeKeysToFlip = map.bool("volumeKeysToFlip", false),
-                leftEdgeBrightnessGesture = map.bool("leftEdgeBrightnessGesture", true),
                 keepScreenOn = map.bool("keepScreenOn", false),
                 orientationLock = map.str("orientationLock", "auto"),
             )

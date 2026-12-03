@@ -778,9 +778,6 @@ private fun InteractionTab(
     SwitchRow(stringResource(R.string.settings_volume_flip), s.volumeKeysToFlip) { c ->
         onUpdateSettings { it.copy(volumeKeysToFlip = c) }
     }
-    SwitchRow(stringResource(R.string.settings_left_brightness), s.leftEdgeBrightnessGesture) { c ->
-        onUpdateSettings { it.copy(leftEdgeBrightnessGesture = c) }
-    }
     SwitchRow(stringResource(R.string.settings_keep_screen_on), s.keepScreenOn) { c ->
         onUpdateSettings { it.copy(keepScreenOn = c) }
     }
