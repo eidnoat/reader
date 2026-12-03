@@ -245,8 +245,8 @@ struct BookDetailView: View {
                             .buttonStyle(.bordered)
                     }
                     if let onDelete {
-                        Button(L10n.string("action_remove"), action: onDelete)
-                            .buttonStyle(.borderless)
+                        Button(L10n.string("action_remove"), role: .destructive, action: onDelete)
+                            .buttonStyle(.bordered)
                     }
                 }
 

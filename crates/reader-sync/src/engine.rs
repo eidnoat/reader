@@ -398,14 +398,32 @@ pub fn download_book_with_progress<F>(
 where
     F: FnMut(u64, Option<u64>),
 {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    download_book_with_progress_cancellable(storage, cfg, book_id, books_dir, &cancel, on_progress)
+}
+
+/// Download the remote file (and cover) of a remote-only book with byte-level progress updates
+/// and cooperative cancellation.
+pub fn download_book_with_progress_cancellable<F>(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    book_id: &str,
+    books_dir: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    on_progress: F,
+) -> ReaderResult<PathBuf>
+where
+    F: FnMut(u64, Option<u64>),
+{
     let client = RemoteClient::new(cfg)?;
     let mut book = storage
         .get_book(book_id)?
         .ok_or_else(|| ReaderError::NotFound(book_id.to_string()))?;
     let base = build_sync_base_path(cfg);
     let ext = ext_of(book.format);
-    let bytes = client.get_with_progress(
+    let bytes = client.get_with_progress_cancellable(
         &format!("{}/{book_id}.{ext}", book_dir(&base, book_id)),
+        cancel,
         on_progress,
     )?;
     std::fs::create_dir_all(books_dir)?;

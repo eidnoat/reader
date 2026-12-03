@@ -4,10 +4,11 @@ pub mod s3;
 
 pub use engine::{
     add_pending_cloud_delete, add_pending_cloud_state_reset, append_log, browse,
-    delete_remote_book, download_book, download_book_with_progress, download_to,
-    list_pending_cloud_deletes, list_pending_cloud_state_resets, read_log,
-    remove_pending_cloud_delete, remove_pending_cloud_state_reset, resolve_conflict, sync_all,
-    sync_book_state, test_connection, ProgressConflict, SyncOutcome,
+    delete_remote_book, download_book, download_book_with_progress,
+    download_book_with_progress_cancellable, download_to, list_pending_cloud_deletes,
+    list_pending_cloud_state_resets, read_log, remove_pending_cloud_delete,
+    remove_pending_cloud_state_reset, resolve_conflict, sync_all, sync_book_state,
+    test_connection, ProgressConflict, SyncOutcome,
 };
 
 use client::WebDavClient;
@@ -56,6 +57,21 @@ impl RemoteClient {
         match self {
             Self::WebDav(c) => c.get_with_progress(path, on_progress),
             Self::S3(c) => c.get_with_progress(path, on_progress),
+        }
+    }
+
+    pub fn get_with_progress_cancellable<F>(
+        &self,
+        path: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+        on_progress: F,
+    ) -> ReaderResult<Vec<u8>>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
+        match self {
+            Self::WebDav(c) => c.get_with_progress_cancellable(path, cancel, on_progress),
+            Self::S3(c) => c.get_with_progress_cancellable(path, cancel, on_progress),
         }
     }
 

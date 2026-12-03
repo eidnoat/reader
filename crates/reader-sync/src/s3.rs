@@ -259,11 +259,28 @@ impl S3Client {
             .ok_or_else(|| ReaderError::NotFound(path.to_string()))
     }
 
-    pub fn get_with_progress<F>(&self, path: &str, mut on_progress: F) -> ReaderResult<Vec<u8>>
+    pub fn get_with_progress<F>(&self, path: &str, on_progress: F) -> ReaderResult<Vec<u8>>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        self.get_with_progress_cancellable(path, &cancel, on_progress)
+    }
+
+    pub fn get_with_progress_cancellable<F>(
+        &self,
+        path: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+        mut on_progress: F,
+    ) -> ReaderResult<Vec<u8>>
     where
         F: FnMut(u64, Option<u64>),
     {
         use std::io::Read;
+        use std::sync::atomic::Ordering;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ReaderError::Cancelled);
+        }
         let key = path.trim_start_matches('/');
         let mut resp = self.send_signed(Method::GET, key, &[], Vec::new())?;
         if resp.status() == StatusCode::NOT_FOUND {
@@ -277,6 +294,9 @@ impl S3Client {
         let mut last_reported: u64 = 0;
         on_progress(0, total);
         loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(ReaderError::Cancelled);
+            }
             let n = resp.read(&mut buf).map_err(net)?;
             if n == 0 {
                 break;

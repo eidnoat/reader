@@ -382,6 +382,15 @@ fun LibraryScreen(
             )
         }
     }
+
+    state.downloadingBook?.let { dlBook ->
+        CloudDownloadProgressDialog(
+            book = dlBook,
+            downloadBytes = state.downloadBytes,
+            downloadTotalBytes = state.downloadTotalBytes,
+            onCancel = viewModel::cancelExportDownload,
+        )
+    }
 }
 
 @Composable

@@ -31,6 +31,9 @@ pub enum ReaderError {
 
     #[error("Internal error: {0}")]
     Internal(String),
+
+    #[error("Operation cancelled")]
+    Cancelled,
 }
 
 pub type ReaderResult<T> = Result<T, ReaderError>;

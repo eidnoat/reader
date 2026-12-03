@@ -72,6 +72,8 @@ pub struct AppCore {
     storage: Arc<Storage>,
     sync_mutex: std::sync::Mutex<()>,
     download_progress: std::sync::Mutex<std::collections::HashMap<String, (u64, Option<u64>)>>,
+    download_cancellations:
+        std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
 }
 
 fn now_epoch_ms() -> i64 {
@@ -179,6 +181,7 @@ impl AppCore {
             storage,
             sync_mutex: std::sync::Mutex::new(()),
             download_progress: std::sync::Mutex::new(std::collections::HashMap::new()),
+            download_cancellations: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -1337,9 +1340,20 @@ impl AppCore {
             .and_then(|map| map.get(book_id).copied())
     }
 
+    pub fn cancel_download(&self, book_id: &str) {
+        if let Ok(map) = self.download_cancellations.lock() {
+            if let Some(flag) = map.get(book_id) {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
     pub fn webdav_download_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<Book> {
         struct ProgressGuard<'a> {
             map: &'a std::sync::Mutex<std::collections::HashMap<String, (u64, Option<u64>)>>,
+            cancellations: &'a std::sync::Mutex<
+                std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>,
+            >,
             book_id: String,
         }
         impl Drop for ProgressGuard<'_> {
@@ -1347,23 +1361,32 @@ impl AppCore {
                 if let Ok(mut m) = self.map.lock() {
                     m.remove(&self.book_id);
                 }
+                if let Ok(mut c) = self.cancellations.lock() {
+                    c.remove(&self.book_id);
+                }
             }
         }
 
+        let cancel_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
         if let Ok(mut m) = self.download_progress.lock() {
             m.insert(book_id.to_string(), (0, None));
         }
+        if let Ok(mut c) = self.download_cancellations.lock() {
+            c.insert(book_id.to_string(), Arc::clone(&cancel_flag));
+        }
         let _guard = ProgressGuard {
             map: &self.download_progress,
+            cancellations: &self.download_cancellations,
             book_id: book_id.to_string(),
         };
 
         let cfg = self.webdav_with_device(cfg)?;
-        let local_path = reader_sync::download_book_with_progress(
+        let local_path = reader_sync::download_book_with_progress_cancellable(
             &self.storage,
             &cfg,
             book_id,
             &self.data_dir.join("books"),
+            &cancel_flag,
             |downloaded, total| {
                 if let Ok(mut m) = self.download_progress.lock() {
                     m.insert(book_id.to_string(), (downloaded, total));

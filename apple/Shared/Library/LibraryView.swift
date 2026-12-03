@@ -335,6 +335,12 @@ struct LibraryView: View {
                                     .monospacedDigit()
                             }
                         }
+
+                        Button(L10n.string("action_cancel"), role: .cancel) {
+                            vm.cancelDownload()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
                     .padding(20)
                     .frame(width: 280)
