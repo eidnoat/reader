@@ -240,6 +240,7 @@ fun BookPreviewSheet(
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onExport: () -> Unit,
+    onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -255,6 +256,10 @@ fun BookPreviewSheet(
             },
             onEdit = onEdit,
             onExport = onExport,
+            onDelete = {
+                onDismiss()
+                onDelete()
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)

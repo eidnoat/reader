@@ -312,9 +312,35 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         var targetSec = curSec
         var targetSent = curSent + delta
         if targetSent < 0 {
-            if curSec > 0, let prevSents = sentencesBySection[curSec - 1], !prevSents.isEmpty {
-                targetSec = curSec - 1
-                targetSent = prevSents.count - 1
+            if curSec > 0 {
+                if let prevSents = sentencesBySection[curSec - 1], !prevSents.isEmpty {
+                    targetSec = curSec - 1
+                    targetSent = prevSents.count - 1
+                } else {
+                    let capturedSeq = sessionSeq
+                    let title = state.bookTitle
+                    Task { [weak self] in
+                        guard let self else { return }
+                        var probeSec = curSec - 1
+                        while probeSec >= 0 {
+                            guard self.sessionSeq == capturedSeq, self.state.active else { return }
+                            if let loaded = try? await self.loadSectionSentences(bookId: bookId, section: probeSec),
+                               !loaded.isEmpty
+                            {
+                                guard self.sessionSeq == capturedSeq, self.state.active else { return }
+                                self.restartAt(
+                                    bookId: bookId,
+                                    bookTitle: title,
+                                    section: probeSec,
+                                    sentence: loaded.count - 1
+                                )
+                                return
+                            }
+                            probeSec -= 1
+                        }
+                    }
+                    return
+                }
             } else {
                 targetSent = 0
             }

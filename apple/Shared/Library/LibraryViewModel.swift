@@ -39,6 +39,7 @@ final class LibraryViewModel: ObservableObject {
     private var lastAppliedShelfUpdatedAt: Int64 = 0
     private var activeDownloadTask: Task<Void, Never>? = nil
     private var cancelledDownloadBookId: String? = nil
+    private var searchDebounceTask: Task<Void, Never>? = nil
 
     init() {
         if let legacy = UserDefaults.standard.string(forKey: legacyGroupDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -140,7 +141,12 @@ final class LibraryViewModel: ObservableObject {
 
     func onSearchQueryChanged(_ query: String) {
         searchQuery = query
-        refreshLibrary()
+        searchDebounceTask?.cancel()
+        searchDebounceTask = Task {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
+            self.refreshLibrary()
+        }
     }
 
     func onGroupFilterSelected(_ group: String?) {

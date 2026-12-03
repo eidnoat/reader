@@ -223,6 +223,13 @@ impl AppCore {
     /// sandbox container path changes across reinstalls (notably on iOS where every reinstall
     /// generates a new container UUID).
     fn relocate_sandbox_paths(storage: &Storage, data_dir: &Path) {
+        const LAST_DATA_DIR_KEY: &str = "core.last_data_dir";
+        let current_dir = data_dir.to_string_lossy();
+        if let Ok(Some(prev)) = storage.get_sync_kv(LAST_DATA_DIR_KEY) {
+            if prev == current_dir.as_ref() {
+                return;
+            }
+        }
         let books_dir = data_dir.join("books");
         let covers_dir = data_dir.join("covers");
         if let Ok(books) = storage.list_books(&LibraryQuery {
@@ -290,6 +297,7 @@ impl AppCore {
                 }
             }
         }
+        let _ = storage.set_sync_kv(LAST_DATA_DIR_KEY, current_dir.as_ref());
     }
 
     pub fn health_check(&self) -> ReaderResult<CoreHealth> {
@@ -1643,27 +1651,6 @@ fn collect_section_matches(
 
 const TTS_CACHE_MAX_BYTES: u64 = 300 * 1024 * 1024;
 
-fn strip_markup(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => {
-                in_tag = false;
-                out.push('\n');
-            }
-            c if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    out.replace("&nbsp;", " ")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&amp;", "&")
-}
-
 impl AppCore {
     pub fn tts_voices(&self) -> Vec<reader_model::TtsVoice> {
         reader_tts::curated_default_voices()
@@ -1677,7 +1664,20 @@ impl AppCore {
     ) -> ReaderResult<Vec<String>> {
         let (book, path) = self.require_local_book(book_id)?;
         let text = match book.format {
-            BookFormat::Txt => strip_markup(&self.get_txt_chapter_xhtml(book_id, section_index)?),
+            BookFormat::Txt => {
+                let encoding = self
+                    .storage
+                    .get_txt_meta(book_id)?
+                    .map(|(enc, _)| enc)
+                    .unwrap_or_else(|| "UTF-8".to_string());
+                let span = self
+                    .storage
+                    .get_txt_chapter(book_id, section_index)?
+                    .ok_or_else(|| {
+                        ReaderError::NotFound(format!("TXT chapter {section_index} not found"))
+                    })?;
+                read_txt_chapter_plain(&path, &encoding, &span)?
+            }
             BookFormat::Epub => extract_epub_spine_plain_text(&path, section_index)?,
             BookFormat::Pdf => {
                 self.extract_pdf_page_text(book_id, section_index)?

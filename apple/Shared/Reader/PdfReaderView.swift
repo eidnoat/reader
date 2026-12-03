@@ -63,6 +63,9 @@ struct PdfReaderView: View {
     @State private var macZoomedTurnActive: Bool = false
     @State private var macPinchBaseZoom: CGFloat = 1.0
     @State private var macIsPinching: Bool = false
+    @State private var iosPanOffset: CGSize = .zero
+    @State private var iosPanDragStart: CGSize? = nil
+    @State private var iosPinchBaseZoom: CGFloat = 1.0
 
     private var darkPaletteKey: String {
         isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
@@ -92,19 +95,59 @@ struct PdfReaderView: View {
                         ForEach(Array(spreads.enumerated()), id: \.offset) { idx, sp in
                             pdfSpreadContent(spread: sp, renderBucket: renderBucket)
                                 .scaleEffect(idx == selectedSpreadIdx ? zoomScale : 1.0)
+                                .offset(idx == selectedSpreadIdx ? iosPanOffset : .zero)
                                 .padding(.horizontal, 6)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .contentShape(Rectangle())
                                 .gesture(
                                     MagnificationGesture()
                                         .onChanged { val in
-                                            zoomScale = min(4.0, max(1.0, val))
+                                            let nextZoom = min(4.0, max(1.0, iosPinchBaseZoom * val))
+                                            zoomScale = nextZoom
+                                            if nextZoom <= 1.05 {
+                                                iosPanOffset = .zero
+                                            }
                                         }
+                                        .onEnded { _ in
+                                            iosPinchBaseZoom = zoomScale
+                                            if zoomScale <= 1.05 {
+                                                withAnimation(.easeOut(duration: 0.16)) {
+                                                    zoomScale = 1.0
+                                                    iosPinchBaseZoom = 1.0
+                                                    iosPanOffset = .zero
+                                                }
+                                            }
+                                        }
+                                )
+                                .simultaneousGesture(
+                                    DragGesture(minimumDistance: 6)
+                                        .onChanged { value in
+                                            guard zoomScale > 1.05 else { return }
+                                            let base = iosPanDragStart ?? iosPanOffset
+                                            if iosPanDragStart == nil { iosPanDragStart = base }
+                                            let maxX = max(0, (zoomScale - 1) * geo.size.width * 0.5)
+                                            let maxY = max(0, (zoomScale - 1) * geo.size.height * 0.5)
+                                            iosPanOffset = CGSize(
+                                                width: min(maxX, max(-maxX, base.width + value.translation.width)),
+                                                height: min(maxY, max(-maxY, base.height + value.translation.height))
+                                            )
+                                        }
+                                        .onEnded { _ in
+                                            iosPanDragStart = nil
+                                        },
+                                    including: zoomScale > 1.05 ? .all : .subviews
                                 )
                                 .simultaneousGesture(
                                     SpatialTapGesture(count: 2).onEnded { _ in
                                         withAnimation(.easeInOut(duration: 0.18)) {
-                                            zoomScale = zoomScale > 1.2 ? 1.0 : 2.0
+                                            if zoomScale > 1.2 {
+                                                zoomScale = 1.0
+                                                iosPinchBaseZoom = 1.0
+                                                iosPanOffset = .zero
+                                            } else {
+                                                zoomScale = 2.0
+                                                iosPinchBaseZoom = 2.0
+                                            }
                                         }
                                     }
                                 )
@@ -136,6 +179,9 @@ struct PdfReaderView: View {
                     }
                     .onChange(of: selectedSpreadIdx) { newIdx in
                         zoomScale = 1.0
+                        iosPinchBaseZoom = 1.0
+                        iosPanOffset = .zero
+                        iosPanDragStart = nil
                         guard newIdx >= 0 && newIdx < spreads.count else { return }
                         let sp = spreads[newIdx]
                         if sp.leftPage != currentPage && sp.rightPage != currentPage {

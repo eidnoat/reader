@@ -173,7 +173,7 @@ enum WebDavActions {
                 return
             }
             let outcome = try? await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
-            await foregroundGate.end(recordCooldown: true)
+            await foregroundGate.end(recordCooldown: outcome != nil)
             if let outcome, hasRemoteChanges(outcome), let onRemoteChanges {
                 await MainActor.run {
                     onRemoteChanges()

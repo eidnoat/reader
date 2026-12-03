@@ -158,6 +158,8 @@ struct CachedIndexMeta {
 struct CachedStateEntry {
     etag: String,
     local_sig: u64,
+    #[serde(default)]
+    remote: Option<RemoteState>,
 }
 
 fn cache_scope_id(cfg: &WebDavConfig, base: &str) -> String {
@@ -192,20 +194,39 @@ fn save_index_cache(storage: &Storage, scope: &str, etag: Option<String>, index:
     }
 }
 
-fn load_state_cache(storage: &Storage, scope: &str) -> HashMap<String, CachedStateEntry> {
-    let key = format!("webdav.state_cache.{scope}");
+fn book_state_cache_key(scope: &str, book_id: &str) -> String {
+    format!("webdav.state_cache.{scope}.{book_id}")
+}
+
+fn load_book_state_cache(
+    storage: &Storage,
+    scope: &str,
+    book_id: &str,
+) -> Option<CachedStateEntry> {
+    let key = book_state_cache_key(scope, book_id);
     storage
         .get_sync_kv(&key)
         .ok()
         .flatten()
         .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
 }
 
-fn save_state_cache(storage: &Storage, scope: &str, cache: &HashMap<String, CachedStateEntry>) {
-    let key = format!("webdav.state_cache.{scope}");
-    if let Ok(json) = serde_json::to_string(cache) {
-        let _ = storage.set_sync_kv(&key, &json);
+fn save_book_state_cache(
+    storage: &Storage,
+    scope: &str,
+    book_id: &str,
+    entry: Option<&CachedStateEntry>,
+) {
+    let key = book_state_cache_key(scope, book_id);
+    match entry {
+        Some(e) => {
+            if let Ok(json) = serde_json::to_string(e) {
+                let _ = storage.set_sync_kv(&key, &json);
+            }
+        }
+        None => {
+            let _ = storage.set_sync_kv(&key, "");
+        }
     }
 }
 
@@ -644,21 +665,28 @@ pub fn resolve_conflict_with_client(
         ConditionalGet::NotFound | ConditionalGet::NotModified => RemoteState::default(),
     };
     if use_remote {
-        if let Some(r) = state.progress {
-            storage.upsert_progress(&r)?;
+        if let Some(ref r) = state.progress {
+            storage.upsert_progress(r)?;
         }
     } else {
         state.progress = storage.get_progress(book_id)?;
         state_etag = client.put_with_etag(&path, serde_json::to_vec(&state)?)?;
     }
-    let mut state_cache = load_state_cache(storage, &scope);
     if let Some(etag) = state_etag {
         let local_sig = compute_local_state_sig(storage, cfg, book_id)?;
-        state_cache.insert(book_id.to_string(), CachedStateEntry { etag, local_sig });
+        save_book_state_cache(
+            storage,
+            &scope,
+            book_id,
+            Some(&CachedStateEntry {
+                etag,
+                local_sig,
+                remote: Some(state),
+            }),
+        );
     } else {
-        state_cache.remove(book_id);
+        save_book_state_cache(storage, &scope, book_id, None);
     }
-    save_state_cache(storage, &scope, &state_cache);
     Ok(())
 }
 
@@ -1000,8 +1028,6 @@ pub fn sync_all_with_client(
     }
 
     // ---- priority per-book state sync (concurrent, before large file uploads) ----
-    let mut state_cache = load_state_cache(storage, &scope);
-    let mut state_cache_dirty = false;
     let active_books: Vec<Book> = local_map
         .values()
         .filter(|b| b.deleted_at.is_none())
@@ -1015,7 +1041,7 @@ pub fn sync_all_with_client(
     {
         let state_results = run_bounded(&active_books, MAX_STATE_WORKERS, |b| {
             let reset_remote_state = pending_state_resets.contains(&b.book_id);
-            let cached = state_cache.get(&b.book_id).cloned();
+            let cached = load_book_state_cache(storage, &scope, &b.book_id);
             if cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks {
                 let mut local_out = SyncOutcome::default();
                 let res = sync_state_cached(
@@ -1028,7 +1054,7 @@ pub fn sync_all_with_client(
                     cached.as_ref(),
                     &mut local_out,
                 );
-                (b.book_id.clone(), b.title.clone(), local_out, res)
+                (b.book_id.clone(), b.title.clone(), cached, local_out, res)
             } else if reset_remote_state {
                 let state_path = format!("{}/state.json", book_dir(&base, &b.book_id));
                 let res = client.delete(&state_path).map(|()| {
@@ -1038,47 +1064,48 @@ pub fn sync_all_with_client(
                 (
                     b.book_id.clone(),
                     b.title.clone(),
+                    cached,
                     SyncOutcome::default(),
                     res,
                 )
             } else {
+                let same = cached.clone();
                 (
                     b.book_id.clone(),
                     b.title.clone(),
+                    cached,
                     SyncOutcome::default(),
-                    Ok(cached),
+                    Ok(same),
                 )
             }
         });
 
-        for (book_id, title, local_out, res) in state_results {
+        for (book_id, title, old_entry, local_out, res) in state_results {
             out.result.states_uploaded += local_out.result.states_uploaded;
             out.result.states_downloaded += local_out.result.states_downloaded;
             out.conflicts.extend(local_out.conflicts);
             match res {
                 Ok(Some(new_entry)) => {
-                    let changed = state_cache
-                        .get(&book_id)
+                    let changed = old_entry
+                        .as_ref()
                         .map(|old| {
-                            old.etag != new_entry.etag || old.local_sig != new_entry.local_sig
+                            old.etag != new_entry.etag
+                                || old.local_sig != new_entry.local_sig
+                                || old.remote.is_none() != new_entry.remote.is_none()
                         })
                         .unwrap_or(true);
                     if changed {
-                        state_cache.insert(book_id, new_entry);
-                        state_cache_dirty = true;
+                        save_book_state_cache(storage, &scope, &book_id, Some(&new_entry));
                     }
                 }
                 Ok(None) => {
-                    if state_cache.remove(&book_id).is_some() {
-                        state_cache_dirty = true;
+                    if old_entry.is_some() {
+                        save_book_state_cache(storage, &scope, &book_id, None);
                     }
                 }
                 Err(err) => out.result.failures.push(format!("{title}: {err}")),
             }
         }
-    }
-    if state_cache_dirty {
-        save_state_cache(storage, &scope, &state_cache);
     }
 
     // ---- concurrent streaming file / cover upload ----
@@ -1324,8 +1351,7 @@ pub fn sync_book_state_with_client(
 
     let base = build_sync_base_path(cfg);
     let scope = cache_scope_id(cfg, &base);
-    let mut state_cache = load_state_cache(storage, &scope);
-    let cached = state_cache.get(&book.book_id).cloned();
+    let cached = load_book_state_cache(storage, &scope, &book.book_id);
     out.result.total_books = 1;
 
     if cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks {
@@ -1340,22 +1366,16 @@ pub fn sync_book_state_with_client(
             &mut out,
         )?;
         match new_entry {
-            Some(entry) => {
-                state_cache.insert(book.book_id.clone(), entry);
-                save_state_cache(storage, &scope, &state_cache);
-            }
-            None => {
-                if state_cache.remove(&book.book_id).is_some() {
-                    save_state_cache(storage, &scope, &state_cache);
-                }
-            }
+            Some(entry) => save_book_state_cache(storage, &scope, &book.book_id, Some(&entry)),
+            None if cached.is_some() => save_book_state_cache(storage, &scope, &book.book_id, None),
+            None => {}
         }
     } else if reset_remote_state {
         let state_path = format!("{}/state.json", book_dir(&base, &book.book_id));
         client.delete(&state_path)?;
         let _ = remove_pending_cloud_state_reset(storage, &book.book_id);
-        if state_cache.remove(&book.book_id).is_some() {
-            save_state_cache(storage, &scope, &state_cache);
+        if cached.is_some() {
+            save_book_state_cache(storage, &scope, &book.book_id, None);
         }
     }
 
@@ -1403,11 +1423,15 @@ fn sync_state_cached(
                 if local_sig_before == c.local_sig {
                     return Ok(Some(c.clone()));
                 }
-                match client.get_if_none_match(&path, None)? {
-                    ConditionalGet::Found { bytes, etag } => {
-                        (Some(parse_remote_state(&book.book_id, &bytes)?), etag)
+                if let Some(cached_remote) = c.remote.clone() {
+                    (Some(cached_remote), Some(c.etag.clone()))
+                } else {
+                    match client.get_if_none_match(&path, None)? {
+                        ConditionalGet::Found { bytes, etag } => {
+                            (Some(parse_remote_state(&book.book_id, &bytes)?), etag)
+                        }
+                        ConditionalGet::NotFound | ConditionalGet::NotModified => (None, None),
                     }
-                    ConditionalGet::NotFound | ConditionalGet::NotModified => (None, None),
                 }
             }
             ConditionalGet::Found { bytes, etag } => {
@@ -1495,7 +1519,8 @@ fn sync_state_cached(
             (None, None) => {}
         }
     }
-    let put_etag = finish_notes(
+    let remote_for_cache = remote.clone();
+    let (put_etag, uploaded_state) = finish_notes(
         storage,
         cfg,
         client,
@@ -1514,6 +1539,11 @@ fn sync_state_cached(
     } else if upload {
         remote_etag = None;
     }
+    let final_remote = uploaded_state.or(if had_remote {
+        Some(remote_for_cache)
+    } else {
+        None
+    });
     let local_sig_after = if downloaded {
         compute_local_state_sig(storage, cfg, &book.book_id)?
     } else {
@@ -1522,6 +1552,7 @@ fn sync_state_cached(
     Ok(remote_etag.map(|etag| CachedStateEntry {
         etag,
         local_sig: local_sig_after,
+        remote: final_remote,
     }))
 }
 
@@ -1607,7 +1638,7 @@ fn finish_notes(
     mut downloaded: bool,
     reset_remote_state: bool,
     out: &mut SyncOutcome,
-) -> ReaderResult<Option<String>> {
+) -> ReaderResult<(Option<String>, Option<RemoteState>)> {
     let (local_bookmarks, local_other) = if cfg.sync_bookmarks || cfg.sync_notes {
         partition_notes(storage.list_notes(&book.book_id, true)?)
     } else {
@@ -1651,16 +1682,18 @@ fn finish_notes(
         out.result.states_downloaded += 1;
     }
     let mut uploaded_etag = None;
+    let mut uploaded_state = None;
     if upload {
         let state = RemoteState {
             progress: progress_for_remote,
             notes: notes_for_remote,
         };
         uploaded_etag = client.put_with_etag(path, serde_json::to_vec(&state)?)?;
+        uploaded_state = Some(state);
         out.result.states_uploaded += 1;
     }
     if reset_remote_state {
         let _ = remove_pending_cloud_state_reset(storage, &book.book_id);
     }
-    Ok(uploaded_etag)
+    Ok((uploaded_etag, uploaded_state))
 }

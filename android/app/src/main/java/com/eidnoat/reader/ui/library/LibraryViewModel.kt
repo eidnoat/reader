@@ -61,6 +61,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val keySelectedGroup = "selected_group_filter"
     private var exportDownloadJob: kotlinx.coroutines.Job? = null
     private var cancelledExportDownloadBookId: String? = null
+    private var searchDebounceJob: kotlinx.coroutines.Job? = null
 
     private val _uiState = MutableStateFlow(
         LibraryUiState(
@@ -172,7 +173,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onSearchQueryChanged(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
-        refreshLibrary()
+        searchDebounceJob?.cancel()
+        searchDebounceJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(200)
+            refreshLibrary()
+        }
     }
 
     fun onGroupFilterSelected(group: String?) {
