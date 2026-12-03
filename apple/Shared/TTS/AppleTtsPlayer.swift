@@ -113,7 +113,7 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             sleepRemainingSec: state.sleepRemainingSec,
             autoFollow: true,
             previewing: false,
-            error: error
+            error: nil
         )
         loadBookArtworkIfNeeded(bookId: bookId, bookTitle: bookTitle)
         updateNowPlaying()
