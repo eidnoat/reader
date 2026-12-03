@@ -219,6 +219,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         .onSuccess { res ->
                             if (res == null) {
                                 _uiState.update { it.copy(isSyncing = false) }
+                                refreshLibrary(applyRemoteShelfState = false)
                             } else {
                                 val msg = str(
                                     R.string.library_sync_done_fmt,
@@ -245,9 +246,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                                     snackbarMessage = str(R.string.library_sync_failed_fmt, err.message.orEmpty()),
                                 )
                             }
-                        } else {
-                    refreshLibrary(applyRemoteShelfState = false)
-                }
+                        }
             } finally {
                 _uiState.update { it.copy(isRefreshing = false) }
             }
