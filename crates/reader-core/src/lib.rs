@@ -66,6 +66,37 @@ pub struct BookExportInfo {
     pub mime_type: String,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct SyncClientCacheKey {
+    backend: String,
+    server_url: String,
+    username: String,
+    password: String,
+    s3_endpoint: String,
+    s3_region: String,
+    s3_bucket: String,
+    s3_access_key: String,
+    s3_secret_key: String,
+    s3_path_style: bool,
+}
+
+impl SyncClientCacheKey {
+    fn from_cfg(cfg: &WebDavConfig) -> Self {
+        Self {
+            backend: cfg.backend.trim().to_ascii_lowercase(),
+            server_url: cfg.server_url.trim().to_string(),
+            username: cfg.username.clone(),
+            password: cfg.password.clone(),
+            s3_endpoint: cfg.s3_endpoint.trim().to_string(),
+            s3_region: cfg.s3_region.trim().to_string(),
+            s3_bucket: cfg.s3_bucket.trim().to_string(),
+            s3_access_key: cfg.s3_access_key.trim().to_string(),
+            s3_secret_key: cfg.s3_secret_key.clone(),
+            s3_path_style: cfg.s3_path_style,
+        }
+    }
+}
+
 pub struct AppCore {
     data_dir: PathBuf,
     cache_dir: PathBuf,
@@ -74,6 +105,8 @@ pub struct AppCore {
     download_progress: std::sync::Mutex<std::collections::HashMap<String, (u64, Option<u64>)>>,
     download_cancellations:
         std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+    cached_sync_client:
+        std::sync::Mutex<Option<(SyncClientCacheKey, Arc<reader_sync::RemoteClient>)>>,
 }
 
 fn now_epoch_ms() -> i64 {
@@ -182,6 +215,7 @@ impl AppCore {
             sync_mutex: std::sync::Mutex::new(()),
             download_progress: std::sync::Mutex::new(std::collections::HashMap::new()),
             download_cancellations: std::sync::Mutex::new(std::collections::HashMap::new()),
+            cached_sync_client: std::sync::Mutex::new(None),
         })
     }
 
@@ -1278,6 +1312,25 @@ impl AppCore {
         reader_sync::read_log(&self.storage)
     }
 
+    fn get_or_create_sync_client(
+        &self,
+        cfg: &WebDavConfig,
+    ) -> ReaderResult<Arc<reader_sync::RemoteClient>> {
+        let key = SyncClientCacheKey::from_cfg(cfg);
+        if let Ok(guard) = self.cached_sync_client.lock() {
+            if let Some((cached_key, client)) = guard.as_ref() {
+                if *cached_key == key {
+                    return Ok(Arc::clone(client));
+                }
+            }
+        }
+        let client = Arc::new(reader_sync::RemoteClient::new(cfg)?);
+        if let Ok(mut guard) = self.cached_sync_client.lock() {
+            *guard = Some((key, Arc::clone(&client)));
+        }
+        Ok(client)
+    }
+
     pub fn webdav_test(&self, cfg: WebDavConfig) -> ReaderResult<()> {
         reader_sync::test_connection(&cfg)
     }
@@ -1288,7 +1341,8 @@ impl AppCore {
             .lock()
             .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
-        match reader_sync::sync_all(&self.storage, &cfg, &self.data_dir) {
+        let client = self.get_or_create_sync_client(&cfg)?;
+        match reader_sync::sync_all_with_client(&self.storage, &cfg, &client, &self.data_dir) {
             Ok(o) => Ok(o),
             Err(e) => {
                 reader_sync::append_log(&self.storage, &format!("sync failed: {e}"));
@@ -1307,7 +1361,8 @@ impl AppCore {
             .lock()
             .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
-        reader_sync::sync_book_state(&self.storage, &cfg, book_id)
+        let client = self.get_or_create_sync_client(&cfg)?;
+        reader_sync::sync_book_state_with_client(&self.storage, &cfg, &client, book_id)
     }
 
     pub fn webdav_delete_remote_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<()> {
@@ -1381,9 +1436,11 @@ impl AppCore {
         };
 
         let cfg = self.webdav_with_device(cfg)?;
-        let local_path = reader_sync::download_book_with_progress_cancellable(
+        let client = self.get_or_create_sync_client(&cfg)?;
+        let local_path = reader_sync::download_book_with_client(
             &self.storage,
             &cfg,
+            &client,
             book_id,
             &self.data_dir.join("books"),
             &cancel_flag,
