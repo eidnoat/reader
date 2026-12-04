@@ -57,6 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -73,6 +74,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -98,6 +100,7 @@ import uniffi.reader_ffi.PdfTextSelectionDto
 import uniffi.reader_ffi.PdfTextSegmentDto
 import java.nio.ByteBuffer
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private const val FALLBACK_DARK_FG_R = 0xD4 / 255f
@@ -550,11 +553,16 @@ fun PdfReaderView(
                                 var totalDx = 0f
                                 var totalDy = 0f
                                 var multiTouch = false
+                                var zoomedPanSlopPassed = false
+                                val touchSlop = viewConfiguration.touchSlop
                                 do {
                                     val event = awaitPointerEvent()
                                     val pressedCount = event.changes.count { it.pressed }
                                     if (pressedCount >= 2) {
                                         multiTouch = true
+                                        totalDx = 0f
+                                        totalDy = 0f
+                                        zoomedPanSlopPassed = false
                                         if (latestActiveSelection != null) {
                                             latestOnSelectionChanged(null)
                                         }
@@ -574,13 +582,22 @@ fun PdfReaderView(
                                         event.changes.forEach { it.consume() }
                                     } else if (scale > 1.05f && !latestIsSelecting && event.changes.none { it.isConsumed }) {
                                         val pan = event.calculatePan()
-                                        val maxX = size.width * (scale - 1f) / 2f
-                                        val maxY = size.height * (scale - 1f) / 2f
-                                        offset = Offset(
-                                            (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                            (offset.y + pan.y).coerceIn(-maxY, maxY),
-                                        )
-                                        event.changes.forEach { it.consume() }
+                                        totalDx += pan.x
+                                        totalDy += pan.y
+                                        if (!zoomedPanSlopPassed &&
+                                            hypot(totalDx.toDouble(), totalDy.toDouble()) > touchSlop.toDouble()
+                                        ) {
+                                            zoomedPanSlopPassed = true
+                                        }
+                                        if (zoomedPanSlopPassed) {
+                                            val maxX = size.width * (scale - 1f) / 2f
+                                            val maxY = size.height * (scale - 1f) / 2f
+                                            offset = Offset(
+                                                (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                                (offset.y + pan.y).coerceIn(-maxY, maxY),
+                                            )
+                                            event.changes.forEach { it.consume() }
+                                        }
                                     } else if (!animatePageTurn && pressedCount == 1 && !latestIsSelecting && event.changes.none { it.isConsumed }) {
                                         event.changes.firstOrNull { it.pressed }?.let { ch ->
                                             val delta = ch.positionChange()
@@ -657,6 +674,8 @@ fun PdfReaderView(
                         Text(stringResource(R.string.reader_pdf_no_pages), style = MaterialTheme.typography.bodyMedium)
                     } else if (pageSpread.rightPage != null) {
                         val isActiveSpread = pageIdx == pagerState.currentPage
+                        val activeZoom = if (isActiveSpread) scale else 1f
+                        val activePan = if (isActiveSpread) offset else Offset.Zero
                         Row(
                             modifier = Modifier.fillMaxSize(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -675,6 +694,8 @@ fun PdfReaderView(
                                 activeSelection = activeSelection,
                                 viewportBounds = viewportBounds,
                                 isInteractive = isActiveSpread,
+                                zoomScale = activeZoom,
+                                panOffset = activePan,
                                 onSelectionChanged = onSelectionChanged,
                                 onSelectingStateChanged = { isSelecting = it },
                                 onSelectionGestureFinished = { lastSelectionGestureEndMs = SystemClock.uptimeMillis() },
@@ -697,6 +718,8 @@ fun PdfReaderView(
                                 activeSelection = activeSelection,
                                 viewportBounds = viewportBounds,
                                 isInteractive = isActiveSpread,
+                                zoomScale = activeZoom,
+                                panOffset = activePan,
                                 onSelectionChanged = onSelectionChanged,
                                 onSelectingStateChanged = { isSelecting = it },
                                 onSelectionGestureFinished = { lastSelectionGestureEndMs = SystemClock.uptimeMillis() },
@@ -722,6 +745,8 @@ fun PdfReaderView(
                             activeSelection = activeSelection,
                             viewportBounds = viewportBounds,
                             isInteractive = isActiveSpread,
+                            zoomScale = if (isActiveSpread) scale else 1f,
+                            panOffset = if (isActiveSpread) offset else Offset.Zero,
                             onSelectionChanged = onSelectionChanged,
                             onSelectingStateChanged = { isSelecting = it },
                             onSelectionGestureFinished = { lastSelectionGestureEndMs = SystemClock.uptimeMillis() },
@@ -750,6 +775,8 @@ private fun PdfSinglePageCanvas(
     activeSelection: PdfActiveSelection? = null,
     viewportBounds: Rect = Rect.Zero,
     isInteractive: Boolean = true,
+    zoomScale: Float = 1f,
+    panOffset: Offset = Offset.Zero,
     onSelectionChanged: (PdfActiveSelection?) -> Unit = {},
     onSelectingStateChanged: (Boolean) -> Unit = {},
     onSelectionGestureFinished: () -> Unit = {},
@@ -820,6 +847,7 @@ private fun PdfSinglePageCanvas(
     val coalescer = remember(bookId, pageIndex) { PdfSelectionCoalescer(scope) }
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
+    var pageCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var pageBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
     var pageSizePx by remember { mutableStateOf(IntSize.Zero) }
     var dragAnchorRange by remember(bookId, pageIndex) { mutableStateOf<Pair<Int, Int>?>(null) }
@@ -831,6 +859,45 @@ private fun PdfSinglePageCanvas(
     val latestOnSelectionChanged by rememberUpdatedState(onSelectionChanged)
     val pageSel = activeSelection?.takeIf { it.pageIndex == pageIndex }
     val latestPageSel by rememberUpdatedState(pageSel)
+
+    LaunchedEffect(pageBoundsInRoot, viewportBounds, cropInsets, zoomScale, panOffset) {
+        fun syncBoundsAndAnchor() {
+            val freshBounds = pageCoords?.takeIf { it.isAttached }?.boundsInRoot() ?: pageBoundsInRoot
+            if (freshBounds != pageBoundsInRoot && freshBounds.width > 1f) {
+                pageBoundsInRoot = freshBounds
+                onPageBoundsChanged(pageIndex, freshBounds)
+            }
+            val sel = latestPageSel ?: return
+            if (freshBounds.width <= 1f || viewportBounds.width <= 1f) return
+            val (ax, topY, botY) = computePdfSelectionViewportAnchor(
+                rects = sel.rects,
+                crop = latestCrop,
+                pageLeft = freshBounds.left,
+                pageTop = freshBounds.top,
+                pageW = freshBounds.width,
+                pageH = freshBounds.height,
+                viewportLeft = viewportBounds.left,
+                viewportTop = viewportBounds.top,
+                viewportW = viewportBounds.width,
+                viewportH = viewportBounds.height,
+            )
+            if (abs(ax - sel.anchorNormX) > 0.002f ||
+                abs(topY - sel.topNormY) > 0.002f ||
+                abs(botY - sel.bottomNormY) > 0.002f
+            ) {
+                latestOnSelectionChanged(
+                    sel.copy(
+                        anchorNormX = ax,
+                        topNormY = topY,
+                        bottomNormY = botY,
+                    ),
+                )
+            }
+        }
+        syncBoundsAndAnchor()
+        withFrameNanos { }
+        syncBoundsAndAnchor()
+    }
 
     fun publishSelectionDto(dto: PdfTextSelectionDto, sizePx: IntSize) {
         val rects = dto.rects.map { PdfNormRect(it.left, it.top, it.right, it.bottom) }
@@ -893,28 +960,16 @@ private fun PdfSinglePageCanvas(
             viewH = sizePx.height.toFloat(),
             crop = latestCrop,
         )
-        val hit = withContext(Dispatchers.IO) {
-            runCatching {
-                ReaderCoreHolder.engine().pdfHitTestChar(bookId, pageIndex.toUInt(), nx, ny)
-            }.getOrNull()
-        } ?: return
-        if (gen != coalescer.generation) return
-        val hitInt = hit.toInt()
-        val reqStart: UInt
-        val reqEnd: UInt
-        if (hitInt < anchor.first) {
-            reqStart = hitInt.toUInt()
-            reqEnd = maxOf(hitInt + 1, anchor.second).toUInt()
-        } else if (hitInt >= anchor.second) {
-            reqStart = anchor.first.toUInt()
-            reqEnd = (hitInt + 1).toUInt()
-        } else {
-            reqStart = anchor.first.toUInt()
-            reqEnd = anchor.second.toUInt()
-        }
         val dto = withContext(Dispatchers.IO) {
             runCatching {
-                ReaderCoreHolder.engine().pdfSelectionInfo(bookId, pageIndex.toUInt(), reqStart, reqEnd)
+                ReaderCoreHolder.engine().pdfDragSelection(
+                    bookId,
+                    pageIndex.toUInt(),
+                    anchor.first.toUInt(),
+                    anchor.second.toUInt(),
+                    nx,
+                    ny,
+                )
             }.getOrNull()
         } ?: return
         if (gen != coalescer.generation) return
@@ -925,7 +980,6 @@ private fun PdfSinglePageCanvas(
         pointInPage: Offset,
         sizePx: IntSize,
         fixedChar: Int,
-        isStartHandle: Boolean,
         gen: Int,
     ) {
         val (nx, ny) = mapCroppedViewPointToPdfNorm(
@@ -935,25 +989,17 @@ private fun PdfSinglePageCanvas(
             viewH = sizePx.height.toFloat(),
             crop = latestCrop,
         )
-        val hit = withContext(Dispatchers.IO) {
-            runCatching {
-                ReaderCoreHolder.engine().pdfHitTestChar(bookId, pageIndex.toUInt(), nx, ny)
-            }.getOrNull()
-        } ?: return
-        if (gen != coalescer.generation) return
-        val hitInt = hit.toInt()
-        val reqStart: UInt
-        val reqEnd: UInt
-        if (isStartHandle) {
-            reqStart = minOf(hitInt, fixedChar).toUInt()
-            reqEnd = if (hitInt < fixedChar) fixedChar.toUInt() else (hitInt + 1).toUInt()
-        } else {
-            reqStart = if (hitInt >= fixedChar) fixedChar.toUInt() else hitInt.toUInt()
-            reqEnd = if (hitInt >= fixedChar) (hitInt + 1).toUInt() else maxOf(hitInt + 1, fixedChar).toUInt()
-        }
+        val fixed = fixedChar.coerceAtLeast(0).toUInt()
         val dto = withContext(Dispatchers.IO) {
             runCatching {
-                ReaderCoreHolder.engine().pdfSelectionInfo(bookId, pageIndex.toUInt(), reqStart, reqEnd)
+                ReaderCoreHolder.engine().pdfDragSelection(
+                    bookId,
+                    pageIndex.toUInt(),
+                    fixed,
+                    fixed,
+                    nx,
+                    ny,
+                )
             }.getOrNull()
         } ?: return
         if (gen != coalescer.generation) return
@@ -980,6 +1026,7 @@ private fun PdfSinglePageCanvas(
                 modifier = Modifier
                     .aspectRatio(aspect)
                     .onGloballyPositioned { coords ->
+                        pageCoords = coords
                         pageSizePx = coords.size
                         val b = coords.boundsInRoot()
                         pageBoundsInRoot = b
@@ -1146,7 +1193,6 @@ private fun PdfSinglePageCanvas(
                                                 pointInPage = posSnapshot,
                                                 sizePx = sz,
                                                 fixedChar = endChar,
-                                                isStartHandle = true,
                                                 gen = gen,
                                             )
                                         }
@@ -1218,7 +1264,6 @@ private fun PdfSinglePageCanvas(
                                                 pointInPage = posSnapshot,
                                                 sizePx = sz,
                                                 fixedChar = startChar,
-                                                isStartHandle = false,
                                                 gen = gen,
                                             )
                                         }

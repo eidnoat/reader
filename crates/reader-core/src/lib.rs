@@ -4,9 +4,9 @@ use reader_formats::epub::{
 };
 use reader_formats::pdf::{
     extract_pdf_page_plain_text, extract_pdf_page_text, inspect_pdf, inspect_pdf_without_cover,
-    is_valid_pdf_header, pdf_highlight_rects, pdf_hit_test_char, pdf_selection_info,
-    pdf_word_range_at, render_pdf_page, set_pdfium_search_dir, PdfHighlightRangeRects,
-    PdfPageTextData, PdfRenderedPage, PdfTextSelection,
+    is_valid_pdf_header, pdf_drag_selection, pdf_highlight_rects, pdf_hit_test_char,
+    pdf_selection_info, pdf_word_range_at, render_pdf_page, set_pdfium_search_dir,
+    PdfHighlightRangeRects, PdfPageTextData, PdfRenderedPage, PdfTextSelection,
 };
 pub use reader_formats::pdf::{
     PdfHighlightRangeRects as CorePdfHighlightRangeRects,
@@ -933,6 +933,19 @@ impl AppCore {
     ) -> ReaderResult<PdfTextSelection> {
         let path = self.require_local_pdf(book_id)?;
         pdf_selection_info(&path, page_index, start_char, end_char)
+    }
+
+    pub fn pdf_drag_selection(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        anchor_start: u32,
+        anchor_end: u32,
+        norm_x: f32,
+        norm_y: f32,
+    ) -> ReaderResult<Option<PdfTextSelection>> {
+        let path = self.require_local_pdf(book_id)?;
+        pdf_drag_selection(&path, page_index, anchor_start, anchor_end, norm_x, norm_y)
     }
 
     pub fn pdf_highlight_rects(
@@ -1923,6 +1936,10 @@ mod tests {
         );
         assert!(matches!(
             core.pdf_hit_test_char(&epub_book.book_id, 0, 0.5, 0.5),
+            Err(ReaderError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            core.pdf_drag_selection(&epub_book.book_id, 0, 0, 1, 0.5, 0.5),
             Err(ReaderError::InvalidFormat(_))
         ));
 

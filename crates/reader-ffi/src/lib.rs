@@ -653,6 +653,30 @@ impl ReaderEngine {
         Ok(sel.into())
     }
 
+    pub async fn pdf_drag_selection(
+        &self,
+        book_id: String,
+        page_index: u32,
+        anchor_start: u32,
+        anchor_end: u32,
+        norm_x: f32,
+        norm_y: f32,
+    ) -> Result<Option<PdfTextSelectionDto>, FfiError> {
+        let sel = self
+            .blocking(move |core| {
+                core.pdf_drag_selection(
+                    &book_id,
+                    page_index,
+                    anchor_start,
+                    anchor_end,
+                    norm_x,
+                    norm_y,
+                )
+            })
+            .await?;
+        Ok(sel.map(Into::into))
+    }
+
     pub async fn pdf_highlight_rects(
         &self,
         book_id: String,

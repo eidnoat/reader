@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Condvar, Mutex, OnceLock};
 
 const MAX_CACHED_DOCS: usize = 2;
+const MAX_CACHED_TEXT_PAGES: usize = 4;
 
 static PDFIUM_SEARCH_DIR: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 static PDF_WORKER: OnceLock<Result<PdfWorkerHandle, String>> = OnceLock::new();
@@ -117,6 +118,15 @@ enum PdfCommand {
         start_char: u32,
         end_char: u32,
         reply: mpsc::SyncSender<ReaderResult<PdfTextSelection>>,
+    },
+    DragSelection {
+        path: PathBuf,
+        page_index: u32,
+        anchor_start: u32,
+        anchor_end: u32,
+        norm_x: f32,
+        norm_y: f32,
+        reply: mpsc::SyncSender<ReaderResult<Option<PdfTextSelection>>>,
     },
     HighlightRects {
         path: PathBuf,
@@ -322,39 +332,155 @@ fn render_doc_page(
     })
 }
 
-fn norm_to_pdf_point(norm_x: f32, norm_y: f32, page_w: f32, page_h: f32) -> (f32, f32) {
-    let x = norm_x.clamp(0.0, 1.0) * page_w.max(1.0);
-    let y = (1.0 - norm_y.clamp(0.0, 1.0)) * page_h.max(1.0);
-    (x, y)
+#[derive(Debug, Clone, Copy)]
+struct PdfPageTransform {
+    ox: f32,
+    oy: f32,
+    ux: f32,
+    uy: f32,
+    vx: f32,
+    vy: f32,
+    det: f32,
 }
 
-fn pdf_rect_to_norm(
-    left: f32,
-    top: f32,
-    right: f32,
-    bottom: f32,
-    page_w: f32,
-    page_h: f32,
-) -> Option<PdfNormalizedRect> {
-    let w = page_w.max(1.0);
-    let h = page_h.max(1.0);
-    let nl = (left / w).clamp(0.0, 1.0);
-    let nr = (right / w).clamp(0.0, 1.0);
-    let nt = (1.0 - (top / h)).clamp(0.0, 1.0);
-    let nb = (1.0 - (bottom / h)).clamp(0.0, 1.0);
-    let l = nl.min(nr);
-    let r = nl.max(nr);
-    let t = nt.min(nb);
-    let b = nt.max(nb);
-    if r <= l + 1e-5 || b <= t + 1e-5 {
-        return None;
+impl PdfPageTransform {
+    fn from_three_points(p00: (f32, f32), p10: (f32, f32), p01: (f32, f32)) -> Option<Self> {
+        let ux = p10.0 - p00.0;
+        let uy = p10.1 - p00.1;
+        let vx = p01.0 - p00.0;
+        let vy = p01.1 - p00.1;
+        let det = ux * vy - uy * vx;
+        if !det.is_finite() || det.abs() <= 1e-3 {
+            return None;
+        }
+        Some(Self {
+            ox: p00.0,
+            oy: p00.1,
+            ux,
+            uy,
+            vx,
+            vy,
+            det,
+        })
     }
-    Some(PdfNormalizedRect {
-        left: l,
-        top: t,
-        right: r,
-        bottom: b,
-    })
+
+    fn from_box_and_rotation(
+        left: f32,
+        bottom: f32,
+        right: f32,
+        top: f32,
+        rotation_degrees: f32,
+    ) -> Option<Self> {
+        let rot = ((rotation_degrees.round() as i32) % 360 + 360) % 360;
+        let (p00, p10, p01) = match rot {
+            90 => ((left, bottom), (left, top), (right, bottom)),
+            180 => ((right, bottom), (left, bottom), (right, top)),
+            270 => ((right, top), (right, bottom), (left, top)),
+            _ => ((left, top), (right, top), (left, bottom)),
+        };
+        Self::from_three_points(p00, p10, p01)
+    }
+
+    fn from_page(page: &PdfPage<'_>) -> Self {
+        const V: Pixels = 10_000;
+        let cfg = PdfRenderConfig::new().set_fixed_size(V, V);
+        if let (Ok((x00, y00)), Ok((x10, y10)), Ok((x01, y01))) = (
+            page.pixels_to_points(0, 0, &cfg),
+            page.pixels_to_points(V, 0, &cfg),
+            page.pixels_to_points(0, V, &cfg),
+        ) {
+            if let Some(t) = Self::from_three_points(
+                (x00.value, y00.value),
+                (x10.value, y10.value),
+                (x01.value, y01.value),
+            ) {
+                return t;
+            }
+        }
+
+        let rot = page.rotation().map(|r| r.as_degrees()).unwrap_or(0.0);
+        if let Ok(boundary) = page
+            .boundaries()
+            .crop()
+            .or_else(|_| page.boundaries().media())
+        {
+            let b = boundary.bounds;
+            if let Some(t) = Self::from_box_and_rotation(
+                b.left().value,
+                b.bottom().value,
+                b.right().value,
+                b.top().value,
+                rot,
+            ) {
+                return t;
+            }
+        }
+
+        let w = page.width().value.max(1.0);
+        let h = page.height().value.max(1.0);
+        Self::from_box_and_rotation(0.0, 0.0, w, h, 0.0).expect("non-zero page size")
+    }
+
+    fn pdf_point_to_norm(&self, px: f32, py: f32) -> (f32, f32) {
+        let dx = px - self.ox;
+        let dy = py - self.oy;
+        let nx = (dx * self.vy - dy * self.vx) / self.det;
+        let ny = (-dx * self.uy + dy * self.ux) / self.det;
+        (nx, ny)
+    }
+
+    fn pdf_rect_to_norm(
+        &self,
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+    ) -> Option<PdfNormalizedRect> {
+        let corners = [
+            self.pdf_point_to_norm(left, bottom),
+            self.pdf_point_to_norm(left, top),
+            self.pdf_point_to_norm(right, bottom),
+            self.pdf_point_to_norm(right, top),
+        ];
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for (x, y) in corners {
+            if !x.is_finite() || !y.is_finite() {
+                return None;
+            }
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        let l = min_x.clamp(0.0, 1.0);
+        let r = max_x.clamp(0.0, 1.0);
+        let t = min_y.clamp(0.0, 1.0);
+        let b = max_y.clamp(0.0, 1.0);
+        if r <= l + 1e-5 || b <= t + 1e-5 {
+            return None;
+        }
+        Some(PdfNormalizedRect {
+            left: l,
+            top: t,
+            right: r,
+            bottom: b,
+        })
+    }
+}
+
+#[cfg(test)]
+impl PdfPageTransform {
+    fn norm_to_pdf_point(&self, norm_x: f32, norm_y: f32) -> (f32, f32) {
+        let nx = norm_x.clamp(0.0, 1.0);
+        let ny = norm_y.clamp(0.0, 1.0);
+        (
+            self.ox + nx * self.ux + ny * self.vx,
+            self.oy + nx * self.uy + ny * self.vy,
+        )
+    }
 }
 
 fn merge_line_rects(rects: Vec<PdfNormalizedRect>) -> Vec<PdfNormalizedRect> {
@@ -366,9 +492,12 @@ fn merge_line_rects(rects: Vec<PdfNormalizedRect>) -> Vec<PdfNormalizedRect> {
         if let Some(prev) = out.last_mut() {
             let prev_h = (prev.bottom - prev.top).max(1e-5);
             let cur_h = (r.bottom - r.top).max(1e-5);
+            let min_h = prev_h.min(cur_h);
+            let max_h = prev_h.max(cur_h);
             let v_overlap = prev.bottom.min(r.bottom) - prev.top.max(r.top);
             let h_gap = prev.left.max(r.left) - prev.right.min(r.right);
-            if v_overlap >= 0.65 * prev_h.min(cur_h) && h_gap <= 0.015 {
+            let max_gap = (max_h * 1.8).clamp(0.015, 0.055);
+            if v_overlap >= 0.50 * min_h && max_h <= min_h * 2.5 && h_gap <= max_gap {
                 prev.left = prev.left.min(r.left);
                 prev.top = prev.top.min(r.top);
                 prev.right = prev.right.max(r.right);
@@ -476,6 +605,195 @@ fn expand_initial_char_range(chars: &[Option<char>], hit_idx: usize) -> (u32, u3
     (hit_idx as u32, (hit_idx + 1) as u32)
 }
 
+#[derive(Debug, Clone)]
+struct CachedPdfChar {
+    ch: Option<char>,
+    rect: Option<PdfNormalizedRect>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HitTestMode {
+    Strict,
+    Word,
+    Drag,
+}
+
+fn is_skippable_hit_char(c: char, mode: HitTestMode) -> bool {
+    if matches!(c, '\0' | '\r' | '\n' | '\u{FFFE}' | '\u{FFFF}') {
+        return true;
+    }
+    mode == HitTestMode::Word && c.is_whitespace()
+}
+
+fn resolve_drag_selection_range(anchor_start: u32, anchor_end: u32, hit_char: u32) -> (u32, u32) {
+    let a_start = anchor_start.min(anchor_end);
+    let a_end = anchor_start.max(anchor_end);
+    if hit_char < a_start {
+        (hit_char, a_end.max(hit_char.saturating_add(1)))
+    } else if hit_char >= a_end {
+        (a_start, hit_char.saturating_add(1))
+    } else {
+        (a_start, a_end)
+    }
+}
+
+struct CachedPageText {
+    key: (PathBuf, u64, u32),
+    chars: Vec<CachedPdfChar>,
+}
+
+impl CachedPageText {
+    fn hit_test_norm(&self, norm_x: f32, norm_y: f32, mode: HitTestMode) -> Option<usize> {
+        let nx = norm_x.clamp(0.0, 1.0);
+        let ny = norm_y.clamp(0.0, 1.0);
+
+        let mut best_direct: Option<(usize, f32)> = None;
+        let mut best_same_line: Option<(usize, f32)> = None;
+        let mut best_near: Option<(usize, f32)> = None;
+
+        for (idx, item) in self.chars.iter().enumerate() {
+            if let Some(c) = item.ch {
+                if is_skippable_hit_char(c, mode) {
+                    continue;
+                }
+            }
+            let Some(r) = item.rect.as_ref() else {
+                continue;
+            };
+
+            let dx = if nx < r.left {
+                r.left - nx
+            } else if nx > r.right {
+                nx - r.right
+            } else {
+                0.0
+            };
+            let dy = if ny < r.top {
+                r.top - ny
+            } else if ny > r.bottom {
+                ny - r.bottom
+            } else {
+                0.0
+            };
+
+            if dx == 0.0 && dy == 0.0 {
+                let cx = (r.left + r.right) * 0.5;
+                let cy = (r.top + r.bottom) * 0.5;
+                let dist2 = (nx - cx) * (nx - cx) + (ny - cy) * (ny - cy);
+                if best_direct.is_none_or(|(_, best)| dist2 < best) {
+                    best_direct = Some((idx, dist2));
+                }
+                continue;
+            }
+
+            if mode == HitTestMode::Drag && dy <= 0.004 && dx <= 0.12 {
+                let score = dx + dy * 4.0;
+                if best_same_line.is_none_or(|(_, best)| score < best) {
+                    best_same_line = Some((idx, score));
+                }
+            }
+
+            let near_score = match mode {
+                HitTestMode::Strict if dx <= 0.008 && dy <= 0.004 => Some(dy * 3.0 + dx),
+                HitTestMode::Word if dx <= 0.018 && dy <= 0.014 => Some(dy * 2.5 + dx),
+                HitTestMode::Drag if dx <= 0.055 && dy <= 0.035 => Some(dy * 3.0 + dx),
+                _ => None,
+            };
+            if let Some(score) = near_score {
+                if best_near.is_none_or(|(_, best)| score < best) {
+                    best_near = Some((idx, score));
+                }
+            }
+        }
+
+        best_direct
+            .or(best_same_line)
+            .or(best_near)
+            .map(|(idx, _)| idx)
+    }
+
+    fn selection_rects(&self, start: usize, end: usize) -> Vec<PdfNormalizedRect> {
+        let s = start.min(self.chars.len());
+        let e = end.min(self.chars.len());
+        if s >= e {
+            return Vec::new();
+        }
+        let rects: Vec<PdfNormalizedRect> = self.chars[s..e]
+            .iter()
+            .filter_map(|c| c.rect.clone())
+            .collect();
+        merge_line_rects(rects)
+    }
+
+    fn selection_info(&self, start_char: u32, end_char: u32) -> PdfTextSelection {
+        let total = self.chars.len();
+        let (raw_s, raw_e) = if start_char <= end_char {
+            (start_char as usize, end_char as usize)
+        } else {
+            (end_char as usize, start_char as usize)
+        };
+        let s = raw_s.min(total);
+        let e = raw_e.min(total);
+        if s >= e {
+            return PdfTextSelection {
+                start_char: s as u32,
+                end_char: e as u32,
+                text: String::new(),
+                rects: Vec::new(),
+            };
+        }
+        let collected: Vec<char> = self.chars[s..e].iter().filter_map(|c| c.ch).collect();
+        let text = clean_pdf_selection_text(&collected);
+        let rects = self.selection_rects(s, e);
+        PdfTextSelection {
+            start_char: s as u32,
+            end_char: e as u32,
+            text,
+            rects,
+        }
+    }
+
+    fn word_range_at(&self, norm_x: f32, norm_y: f32) -> Option<PdfTextSelection> {
+        let hit_idx = self.hit_test_norm(norm_x, norm_y, HitTestMode::Word)?;
+        let total = self.chars.len();
+        if hit_idx >= total {
+            return None;
+        }
+        let win_start = hit_idx.saturating_sub(64);
+        let win_end = (hit_idx + 65).min(total);
+        let window: Vec<Option<char>> = self.chars[win_start..win_end]
+            .iter()
+            .map(|c| c.ch)
+            .collect();
+        let (rel_s, rel_e) = expand_initial_char_range(&window, hit_idx - win_start);
+        let s = (win_start + rel_s as usize) as u32;
+        let e = (win_start + rel_e as usize) as u32;
+        let sel = self.selection_info(s, e);
+        if sel.rects.is_empty() {
+            None
+        } else {
+            Some(sel)
+        }
+    }
+
+    fn drag_selection(
+        &self,
+        anchor_start: u32,
+        anchor_end: u32,
+        norm_x: f32,
+        norm_y: f32,
+    ) -> Option<PdfTextSelection> {
+        let hit = self.hit_test_norm(norm_x, norm_y, HitTestMode::Drag)? as u32;
+        let (s, e) = resolve_drag_selection_range(anchor_start, anchor_end, hit);
+        let sel = self.selection_info(s, e);
+        if sel.rects.is_empty() {
+            None
+        } else {
+            Some(sel)
+        }
+    }
+}
+
 fn load_page_for_text<'a>(
     doc: &'a PdfDocument<'static>,
     page_index: u32,
@@ -497,91 +815,60 @@ fn load_page_for_text<'a>(
     Ok((page, w, h))
 }
 
-fn extract_range_rects(
-    text_obj: &PdfPageText<'_>,
-    start: usize,
-    end: usize,
-    w: f32,
-    h: f32,
-) -> Vec<PdfNormalizedRect> {
-    if start >= end {
-        return Vec::new();
-    }
-    let seg_rects: Vec<PdfNormalizedRect> = text_obj
-        .segments_subset(start, end - start)
-        .iter()
-        .filter_map(|seg| {
-            let b = seg.bounds();
-            pdf_rect_to_norm(
-                b.left().value,
-                b.top().value,
-                b.right().value,
-                b.bottom().value,
-                w,
-                h,
-            )
-        })
-        .collect();
-    let merged = merge_line_rects(seg_rects);
-    if !merged.is_empty() {
-        return merged;
+fn get_or_load_cached_page_text<'a>(
+    pdfium: &'static Pdfium,
+    doc_cache: &mut VecDeque<CachedDoc>,
+    text_cache: &'a mut VecDeque<CachedPageText>,
+    path: &Path,
+    page_index: u32,
+) -> ReaderResult<&'a CachedPageText> {
+    let file_len = std::fs::metadata(path)?.len();
+    let key = (path.to_path_buf(), file_len, page_index);
+    if let Some(pos) = text_cache.iter().position(|c| c.key == key) {
+        if let Some(hit) = text_cache.remove(pos) {
+            text_cache.push_back(hit);
+        }
+        return Ok(text_cache.back().expect("just pushed"));
     }
 
-    let chars = text_obj.chars();
-    let char_rects: Vec<PdfNormalizedRect> = (start..end)
-        .filter_map(|idx| {
-            let ch = chars.get(idx).ok()?;
-            let b = ch.loose_bounds().or_else(|_| ch.tight_bounds()).ok()?;
-            pdf_rect_to_norm(
-                b.left().value,
-                b.top().value,
-                b.right().value,
-                b.bottom().value,
-                w,
-                h,
-            )
-        })
-        .collect();
-    merge_line_rects(char_rects)
-}
-
-fn extract_range_selection(
-    text_obj: &PdfPageText<'_>,
-    start_char: u32,
-    end_char: u32,
-    w: f32,
-    h: f32,
-) -> PdfTextSelection {
+    let doc = open_cached_doc(pdfium, doc_cache, path)?;
+    let (page, _, _) = load_page_for_text(doc, page_index)?;
+    let transform = PdfPageTransform::from_page(&page);
+    let text_obj = page
+        .text()
+        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
     let total = usize::try_from(text_obj.len().max(0)).unwrap_or(0);
-    let (raw_s, raw_e) = if start_char <= end_char {
-        (start_char as usize, end_char as usize)
-    } else {
-        (end_char as usize, start_char as usize)
-    };
-    let s = raw_s.min(total);
-    let e = raw_e.min(total);
-    if s >= e {
-        return PdfTextSelection {
-            start_char: s as u32,
-            end_char: e as u32,
-            text: String::new(),
-            rects: Vec::new(),
-        };
-    }
-
     let chars_coll = text_obj.chars();
-    let collected: Vec<char> = (s..e)
-        .filter_map(|idx| chars_coll.get(idx).ok().and_then(|c| c.unicode_char()))
-        .collect();
-    let text = clean_pdf_selection_text(&collected);
-    let rects = extract_range_rects(text_obj, s, e, w, h);
-
-    PdfTextSelection {
-        start_char: s as u32,
-        end_char: e as u32,
-        text,
-        rects,
+    let mut chars = Vec::with_capacity(total);
+    for idx in 0..total {
+        let Ok(tc) = chars_coll.get(idx) else {
+            chars.push(CachedPdfChar {
+                ch: None,
+                rect: None,
+            });
+            continue;
+        };
+        let ch = tc.unicode_char();
+        let rect = tc
+            .loose_bounds()
+            .or_else(|_| tc.tight_bounds())
+            .ok()
+            .and_then(|b| {
+                transform.pdf_rect_to_norm(
+                    b.left().value,
+                    b.top().value,
+                    b.right().value,
+                    b.bottom().value,
+                )
+            });
+        chars.push(CachedPdfChar { ch, rect });
     }
+
+    if text_cache.len() >= MAX_CACHED_TEXT_PAGES {
+        text_cache.pop_front();
+    }
+    text_cache.push_back(CachedPageText { key, chars });
+    Ok(text_cache.back().expect("just pushed"))
 }
 
 fn next_pdf_command(queue: &(Mutex<PdfQueues>, Condvar)) -> Option<PdfCommand> {
@@ -600,6 +887,7 @@ fn next_pdf_command(queue: &(Mutex<PdfQueues>, Condvar)) -> Option<PdfCommand> {
 
 fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueues>, Condvar)>) {
     let mut cache: VecDeque<CachedDoc> = VecDeque::with_capacity(MAX_CACHED_DOCS);
+    let mut text_cache: VecDeque<CachedPageText> = VecDeque::with_capacity(MAX_CACHED_TEXT_PAGES);
 
     while let Some(cmd) = next_pdf_command(&queue) {
         match cmd {
@@ -669,7 +957,8 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
             } => {
                 let res = (|| {
                     let doc = open_cached_doc(pdfium, &mut cache, &path)?;
-                    let (page, w, h) = load_page_for_text(doc, page_index)?;
+                    let (page, _, _) = load_page_for_text(doc, page_index)?;
+                    let transform = PdfPageTransform::from_page(&page);
                     let text_obj = page
                         .text()
                         .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
@@ -684,12 +973,18 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
                                     return None;
                                 }
                                 let b = seg.bounds();
+                                let rect = transform.pdf_rect_to_norm(
+                                    b.left().value,
+                                    b.top().value,
+                                    b.right().value,
+                                    b.bottom().value,
+                                )?;
                                 Some(PdfTextSegment {
                                     text: s,
-                                    left: (b.left().value / w).clamp(0.0, 1.0),
-                                    top: (1.0 - (b.top().value / h)).clamp(0.0, 1.0),
-                                    right: (b.right().value / w).clamp(0.0, 1.0),
-                                    bottom: (1.0 - (b.bottom().value / h)).clamp(0.0, 1.0),
+                                    left: rect.left,
+                                    top: rect.top,
+                                    right: rect.right,
+                                    bottom: rect.bottom,
                                 })
                             })
                             .collect()
@@ -723,29 +1018,16 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
                 reply,
             } => {
                 let res = (|| {
-                    let doc = open_cached_doc(pdfium, &mut cache, &path)?;
-                    let (page, w, h) = load_page_for_text(doc, page_index)?;
-                    let text_obj = page
-                        .text()
-                        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
-                    let (px, py) = norm_to_pdf_point(norm_x, norm_y, w, h);
-                    let chars = text_obj.chars();
-                    let hit = chars
-                        .get_char_near_point(
-                            PdfPoints::new(px),
-                            PdfPoints::new(12.0),
-                            PdfPoints::new(py),
-                            PdfPoints::new(10.0),
-                        )
-                        .or_else(|| {
-                            chars.get_char_near_point(
-                                PdfPoints::new(px),
-                                PdfPoints::new(32.0),
-                                PdfPoints::new(py),
-                                PdfPoints::new(22.0),
-                            )
-                        });
-                    Ok(hit.map(|c| c.index() as u32))
+                    let cached = get_or_load_cached_page_text(
+                        pdfium,
+                        &mut cache,
+                        &mut text_cache,
+                        &path,
+                        page_index,
+                    )?;
+                    Ok(cached
+                        .hit_test_norm(norm_x, norm_y, HitTestMode::Strict)
+                        .map(|idx| idx as u32))
                 })();
                 let _ = reply.send(res);
             }
@@ -757,50 +1039,14 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
                 reply,
             } => {
                 let res = (|| {
-                    let doc = open_cached_doc(pdfium, &mut cache, &path)?;
-                    let (page, w, h) = load_page_for_text(doc, page_index)?;
-                    let text_obj = page
-                        .text()
-                        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
-                    let (px, py) = norm_to_pdf_point(norm_x, norm_y, w, h);
-                    let chars = text_obj.chars();
-                    let hit = chars
-                        .get_char_near_point(
-                            PdfPoints::new(px),
-                            PdfPoints::new(10.0),
-                            PdfPoints::new(py),
-                            PdfPoints::new(10.0),
-                        )
-                        .or_else(|| {
-                            chars.get_char_near_point(
-                                PdfPoints::new(px),
-                                PdfPoints::new(16.0),
-                                PdfPoints::new(py),
-                                PdfPoints::new(14.0),
-                            )
-                        });
-                    let Some(hit_char) = hit else {
-                        return Ok(None);
-                    };
-                    let hit_idx = hit_char.index();
-                    let total = usize::try_from(text_obj.len().max(0)).unwrap_or(0);
-                    if hit_idx >= total {
-                        return Ok(None);
-                    }
-                    let win_start = hit_idx.saturating_sub(64);
-                    let win_end = (hit_idx + 65).min(total);
-                    let window: Vec<Option<char>> = (win_start..win_end)
-                        .map(|i| chars.get(i).ok().and_then(|c| c.unicode_char()))
-                        .collect();
-                    let (rel_s, rel_e) = expand_initial_char_range(&window, hit_idx - win_start);
-                    let s = (win_start + rel_s as usize) as u32;
-                    let e = (win_start + rel_e as usize) as u32;
-                    let sel = extract_range_selection(&text_obj, s, e, w, h);
-                    if sel.rects.is_empty() {
-                        Ok(None)
-                    } else {
-                        Ok(Some(sel))
-                    }
+                    let cached = get_or_load_cached_page_text(
+                        pdfium,
+                        &mut cache,
+                        &mut text_cache,
+                        &path,
+                        page_index,
+                    )?;
+                    Ok(cached.word_range_at(norm_x, norm_y))
                 })();
                 let _ = reply.send(res);
             }
@@ -812,14 +1058,35 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
                 reply,
             } => {
                 let res = (|| {
-                    let doc = open_cached_doc(pdfium, &mut cache, &path)?;
-                    let (page, w, h) = load_page_for_text(doc, page_index)?;
-                    let text_obj = page
-                        .text()
-                        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
-                    Ok(extract_range_selection(
-                        &text_obj, start_char, end_char, w, h,
-                    ))
+                    let cached = get_or_load_cached_page_text(
+                        pdfium,
+                        &mut cache,
+                        &mut text_cache,
+                        &path,
+                        page_index,
+                    )?;
+                    Ok(cached.selection_info(start_char, end_char))
+                })();
+                let _ = reply.send(res);
+            }
+            PdfCommand::DragSelection {
+                path,
+                page_index,
+                anchor_start,
+                anchor_end,
+                norm_x,
+                norm_y,
+                reply,
+            } => {
+                let res = (|| {
+                    let cached = get_or_load_cached_page_text(
+                        pdfium,
+                        &mut cache,
+                        &mut text_cache,
+                        &path,
+                        page_index,
+                    )?;
+                    Ok(cached.drag_selection(anchor_start, anchor_end, norm_x, norm_y))
                 })();
                 let _ = reply.send(res);
             }
@@ -833,12 +1100,14 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
                     if ranges.is_empty() {
                         return Ok(Vec::new());
                     }
-                    let doc = open_cached_doc(pdfium, &mut cache, &path)?;
-                    let (page, w, h) = load_page_for_text(doc, page_index)?;
-                    let text_obj = page
-                        .text()
-                        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
-                    let total = usize::try_from(text_obj.len().max(0)).unwrap_or(0);
+                    let cached = get_or_load_cached_page_text(
+                        pdfium,
+                        &mut cache,
+                        &mut text_cache,
+                        &path,
+                        page_index,
+                    )?;
+                    let total = cached.chars.len();
                     let out = ranges
                         .into_iter()
                         .map(|(start_char, end_char)| {
@@ -849,7 +1118,7 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
                             };
                             let s = raw_s.min(total);
                             let e = raw_e.min(total);
-                            let rects = extract_range_rects(&text_obj, s, e, w, h);
+                            let rects = cached.selection_rects(s, e);
                             PdfHighlightRangeRects {
                                 start_char: s as u32,
                                 end_char: e as u32,
@@ -998,6 +1267,26 @@ pub fn pdf_selection_info(
     })
 }
 
+pub fn pdf_drag_selection(
+    path: &Path,
+    page_index: u32,
+    anchor_start: u32,
+    anchor_end: u32,
+    norm_x: f32,
+    norm_y: f32,
+) -> ReaderResult<Option<PdfTextSelection>> {
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::DragSelection {
+        path: p,
+        page_index,
+        anchor_start,
+        anchor_end,
+        norm_x,
+        norm_y,
+        reply,
+    })
+}
+
 pub fn pdf_highlight_rects(
     path: &Path,
     page_index: u32,
@@ -1032,17 +1321,44 @@ mod tests {
 
     #[test]
     fn norm_and_rect_conversions_roundtrip_and_reject_degenerate_rects() {
-        let (px, py) = norm_to_pdf_point(0.25, 0.2, 600.0, 800.0);
+        let tf = PdfPageTransform::from_box_and_rotation(0.0, 0.0, 600.0, 800.0, 0.0).unwrap();
+        let (px, py) = tf.norm_to_pdf_point(0.25, 0.2);
         assert!((px - 150.0).abs() < 1e-4);
         assert!((py - 640.0).abs() < 1e-4);
 
-        let rect = pdf_rect_to_norm(150.0, 640.0, 300.0, 600.0, 600.0, 800.0).unwrap();
+        let rect = tf.pdf_rect_to_norm(150.0, 640.0, 300.0, 600.0).unwrap();
         assert!((rect.left - 0.25).abs() < 1e-4);
         assert!((rect.top - 0.20).abs() < 1e-4);
         assert!((rect.right - 0.50).abs() < 1e-4);
         assert!((rect.bottom - 0.25).abs() < 1e-4);
 
-        assert!(pdf_rect_to_norm(100.0, 500.0, 100.0, 480.0, 600.0, 800.0).is_none());
+        assert!(tf.pdf_rect_to_norm(100.0, 500.0, 100.0, 480.0).is_none());
+    }
+
+    #[test]
+    fn page_transform_handles_crop_box_origin_and_rotations() {
+        // Cropped LaTeX/scan page with non-zero CropBox origin (50, 60)..(562, 732)
+        let cropped =
+            PdfPageTransform::from_box_and_rotation(50.0, 60.0, 562.0, 732.0, 0.0).unwrap();
+        let (cx, cy) = cropped.norm_to_pdf_point(0.5, 0.25);
+        assert!((cx - 306.0).abs() < 1e-4);
+        assert!((cy - 564.0).abs() < 1e-4);
+        let (rx, ry) = cropped.pdf_point_to_norm(cx, cy);
+        assert!((rx - 0.5).abs() < 1e-4);
+        assert!((ry - 0.25).abs() < 1e-4);
+
+        // 90, 180, 270 degree page rotations preserve exact point & rect round-trip.
+        for rot in [90.0_f32, 180.0, 270.0] {
+            let tf =
+                PdfPageTransform::from_box_and_rotation(50.0, 60.0, 450.0, 660.0, rot).unwrap();
+            let (px, py) = tf.norm_to_pdf_point(0.2, 0.35);
+            let (nx, ny) = tf.pdf_point_to_norm(px, py);
+            assert!((nx - 0.2).abs() < 1e-4, "rot={rot} nx={nx}");
+            assert!((ny - 0.35).abs() < 1e-4, "rot={rot} ny={ny}");
+
+            let r = tf.pdf_rect_to_norm(130.0, 300.0, 210.0, 240.0).unwrap();
+            assert!(r.right > r.left && r.bottom > r.top);
+        }
     }
 
     #[test]
@@ -1072,6 +1388,110 @@ mod tests {
         assert!((merged[0].left - 0.10).abs() < 1e-5);
         assert!((merged[0].right - 0.45).abs() < 1e-5);
         assert!((merged[1].top - 0.26).abs() < 1e-5);
+
+        // Justified spaces inside the same column merge, but wide two-column gutters do not.
+        let two_col = vec![
+            PdfNormalizedRect {
+                left: 0.10,
+                top: 0.40,
+                right: 0.28,
+                bottom: 0.425,
+            },
+            PdfNormalizedRect {
+                left: 0.31,
+                top: 0.40,
+                right: 0.44,
+                bottom: 0.425,
+            },
+            PdfNormalizedRect {
+                left: 0.52,
+                top: 0.40,
+                right: 0.85,
+                bottom: 0.425,
+            },
+        ];
+        let merged_cols = merge_line_rects(two_col);
+        assert_eq!(merged_cols.len(), 2);
+        assert!((merged_cols[0].right - 0.44).abs() < 1e-5);
+        assert!((merged_cols[1].left - 0.52).abs() < 1e-5);
+    }
+
+    #[test]
+    fn resolve_drag_selection_range_handles_word_and_handles() {
+        // Extending initial word [10, 15) forward & backward
+        assert_eq!(resolve_drag_selection_range(10, 15, 22), (10, 23));
+        assert_eq!(resolve_drag_selection_range(10, 15, 4), (4, 15));
+        assert_eq!(resolve_drag_selection_range(10, 15, 12), (10, 15));
+
+        // Handle drag anchored at a single boundary char (20, 20)
+        assert_eq!(resolve_drag_selection_range(20, 20, 14), (14, 20));
+        assert_eq!(resolve_drag_selection_range(20, 20, 25), (20, 26));
+        assert_eq!(resolve_drag_selection_range(20, 20, 20), (20, 21));
+    }
+
+    #[test]
+    fn cached_page_text_hit_test_modes_and_drag_selection() {
+        fn make_char(ch: char, left: f32, top: f32, right: f32, bottom: f32) -> CachedPdfChar {
+            CachedPdfChar {
+                ch: Some(ch),
+                rect: Some(PdfNormalizedRect {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                }),
+            }
+        }
+
+        let chars = vec![
+            make_char('H', 0.10, 0.10, 0.12, 0.13),
+            make_char('i', 0.12, 0.10, 0.13, 0.13),
+            make_char(' ', 0.13, 0.10, 0.15, 0.13),
+            make_char('w', 0.15, 0.10, 0.17, 0.13),
+            make_char('o', 0.17, 0.10, 0.19, 0.13),
+            make_char('\n', 0.19, 0.10, 0.195, 0.13),
+            make_char('N', 0.10, 0.145, 0.12, 0.175),
+            make_char('e', 0.12, 0.145, 0.14, 0.175),
+        ];
+        let cached = CachedPageText {
+            key: (PathBuf::from("dummy.pdf"), 1, 0),
+            chars,
+        };
+
+        // Strict rejects empty far margin, accepts direct hit
+        assert_eq!(cached.hit_test_norm(0.85, 0.85, HitTestMode::Strict), None);
+        assert_eq!(
+            cached.hit_test_norm(0.11, 0.115, HitTestMode::Strict),
+            Some(0)
+        );
+
+        // Word skips whitespace center (0.14) and hits adjacent non-space char
+        let word_hit = cached
+            .hit_test_norm(0.14, 0.115, HitTestMode::Word)
+            .unwrap();
+        assert!(
+            word_hit == 1 || word_hit == 3,
+            "unexpected word_hit={word_hit}"
+        );
+
+        // Drag past end of line 1 (x=0.25, y=0.115) snaps to 'o' (4) on same line, not line 2
+        assert_eq!(
+            cached.hit_test_norm(0.25, 0.115, HitTestMode::Drag),
+            Some(4)
+        );
+
+        let word = cached.word_range_at(0.11, 0.115).unwrap();
+        assert_eq!(word.start_char, 0);
+        assert_eq!(word.end_char, 2);
+        assert_eq!(word.text, "Hi");
+
+        let dragged = cached
+            .drag_selection(word.start_char, word.end_char, 0.18, 0.115)
+            .unwrap();
+        assert_eq!(dragged.start_char, 0);
+        assert_eq!(dragged.end_char, 5);
+        assert_eq!(dragged.text, "Hi wo");
+        assert_eq!(dragged.rects.len(), 1);
     }
 
     #[test]
