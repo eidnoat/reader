@@ -189,6 +189,29 @@ fun ReaderTocSheet(
     }
 }
 
+@Composable
+private fun resolveOverlaySectionTitle(
+    isPdf: Boolean,
+    format: String,
+    sectionIndex: Int,
+    epubSpine: List<String>,
+    toc: List<TocItemDto>,
+    tocRefs: List<TocRef>,
+): String {
+    if (isPdf) {
+        return stringResource(R.string.search_page_label_fmt, sectionIndex + 1)
+    }
+    val matchedIdx = findCurrentTocIndex(
+        format = format,
+        sectionIndex = sectionIndex,
+        pdfPageIndex = sectionIndex,
+        epubSpine = epubSpine,
+        toc = tocRefs,
+    )
+    return toc.getOrNull(matchedIdx)?.title
+        ?: stringResource(R.string.search_section_label_fmt, sectionIndex + 1)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderSearchSheet(
@@ -197,6 +220,8 @@ fun ReaderSearchSheet(
     isSearching: Boolean,
     isPdf: Boolean,
     toc: List<TocItemDto>,
+    format: String = if (isPdf) "PDF" else "EPUB",
+    epubSpine: List<String> = emptyList(),
     containerColor: Color = MaterialTheme.colorScheme.surface,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     onQueryChange: (String) -> Unit,
@@ -247,18 +272,23 @@ fun ReaderSearchSheet(
             } else if (query.isNotBlank() && results.isEmpty()) {
                 Text(stringResource(R.string.search_no_results), style = MaterialTheme.typography.bodySmall)
             } else {
+                val tocRefs = remember(toc) {
+                    toc.map { TocRef(it.index.toInt(), it.href, it.page?.toInt()) }
+                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                 ) {
                     items(results) { hit ->
-                        val secTitle = if (isPdf) {
-                            stringResource(R.string.search_page_label_fmt, hit.sectionIndex.toInt() + 1)
-                        } else {
-                            toc.firstOrNull { it.index == hit.sectionIndex }?.title
-                                ?: stringResource(R.string.search_section_label_fmt, hit.sectionIndex.toInt() + 1)
-                        }
+                        val secTitle = resolveOverlaySectionTitle(
+                            isPdf = isPdf,
+                            format = format,
+                            sectionIndex = hit.sectionIndex.toInt(),
+                            epubSpine = epubSpine,
+                            toc = toc,
+                            tocRefs = tocRefs,
+                        )
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -315,6 +345,8 @@ fun ReaderNotesSheet(
     notes: List<BookNoteDto>,
     toc: List<TocItemDto>,
     isPdf: Boolean,
+    format: String = if (isPdf) "PDF" else "EPUB",
+    epubSpine: List<String> = emptyList(),
     containerColor: Color = MaterialTheme.colorScheme.surface,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     onJump: (BookNoteDto) -> Unit,
@@ -407,18 +439,23 @@ fun ReaderNotesSheet(
             if (filteredNotes.isEmpty()) {
                 Text(stringResource(R.string.notes_empty_hint), style = MaterialTheme.typography.bodySmall)
             } else {
+                val tocRefs = remember(toc) {
+                    toc.map { TocRef(it.index.toInt(), it.href, it.page?.toInt()) }
+                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                 ) {
                     items(filteredNotes, key = { it.noteId }) { note ->
-                        val secTitle = if (isPdf) {
-                            stringResource(R.string.search_page_label_fmt, note.sectionIndex.toInt() + 1)
-                        } else {
-                            toc.firstOrNull { it.index == note.sectionIndex }?.title
-                                ?: stringResource(R.string.search_section_label_fmt, note.sectionIndex.toInt() + 1)
-                        }
+                        val secTitle = resolveOverlaySectionTitle(
+                            isPdf = isPdf,
+                            format = format,
+                            sectionIndex = note.sectionIndex.toInt(),
+                            epubSpine = epubSpine,
+                            toc = toc,
+                            tocRefs = tocRefs,
+                        )
                         val swatchColor = HIGHLIGHT_COLORS.firstOrNull { it.first == note.color }?.second
                             ?: Color(0xFFFFD54F)
                         Row(

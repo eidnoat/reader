@@ -108,6 +108,17 @@ class ViewSettingsStateTest {
         assertEquals(1, findCurrentTocIndex("EPUB", 2, 0, epubSpine, epubToc))
         assertEquals(2, findCurrentTocIndex("EPUB", 3, 0, epubSpine, epubToc))
 
+        // Front-matter spine entries shift spineIndex vs toc.index (e.g. spine 6 = Ch1, toc[6] = Ch6)
+        val shiftedSpine = listOf("cover.xhtml", "preface.xhtml", "toc.xhtml", "ch1.xhtml", "ch2.xhtml", "ch3.xhtml", "ch6.xhtml")
+        val shiftedToc = listOf(
+            TocRef(0, "ch1.xhtml", null),
+            TocRef(1, "ch2.xhtml", null),
+            TocRef(2, "ch3.xhtml", null),
+            TocRef(3, "ch6.xhtml", null),
+        )
+        assertEquals(0, findCurrentTocIndex("EPUB", 3, 0, shiftedSpine, shiftedToc))
+        assertEquals(3, findCurrentTocIndex("EPUB", 6, 0, shiftedSpine, shiftedToc))
+
         val pdfToc = listOf(
             TocRef(0, "p0", 0),
             TocRef(1, "p10", 10),

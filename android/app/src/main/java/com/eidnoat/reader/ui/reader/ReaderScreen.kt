@@ -1095,6 +1095,8 @@ fun ReaderScreen(
                 isSearching = state.isSearching,
                 isPdf = isPdf,
                 toc = state.toc,
+                format = state.book?.format ?: book.format,
+                epubSpine = state.epubSpine,
                 containerColor = barBgColor,
                 contentColor = fgColor,
                 onQueryChange = viewModel::runSearch,
@@ -1111,6 +1113,8 @@ fun ReaderScreen(
                 notes = state.notes,
                 toc = state.toc,
                 isPdf = isPdf,
+                format = state.book?.format ?: book.format,
+                epubSpine = state.epubSpine,
                 containerColor = barBgColor,
                 contentColor = fgColor,
                 onJump = {

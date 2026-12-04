@@ -187,6 +187,99 @@ fn atomic_copy_if_missing(src: &Path, dst: &Path, expected_size: u64) -> ReaderR
     Ok(())
 }
 
+fn epub_href_matches_for_toc(toc_href: &str, spine_href: &str) -> bool {
+    let clean_a = toc_href
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches("./")
+        .trim_start_matches('/');
+    let clean_b = spine_href
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches("./")
+        .trim_start_matches('/');
+    if clean_a.is_empty() || clean_b.is_empty() {
+        return false;
+    }
+    clean_a == clean_b
+        || clean_b.ends_with(&format!("/{clean_a}"))
+        || clean_a.ends_with(&format!("/{clean_b}"))
+}
+
+fn resolve_note_section_title(
+    format: BookFormat,
+    section_index: u32,
+    epub_spine: &[String],
+    toc: &[TocItem],
+) -> String {
+    match format {
+        BookFormat::Pdf => {
+            if let Some(item) = toc
+                .iter()
+                .rev()
+                .find(|t| t.page.is_some_and(|p| p <= section_index))
+            {
+                let trimmed = item.title.trim();
+                if !trimmed.is_empty() {
+                    return format!("第 {} 页 · {trimmed}", section_index + 1);
+                }
+            }
+            format!("第 {} 页", section_index + 1)
+        }
+        BookFormat::Epub => {
+            if let Some(active_href) = epub_spine.get(section_index as usize) {
+                let clean_active = active_href
+                    .split('#')
+                    .next()
+                    .unwrap_or("")
+                    .trim_start_matches('/');
+                if !clean_active.is_empty() {
+                    if let Some(exact) = toc.iter().find(|t| {
+                        t.href
+                            .split('#')
+                            .next()
+                            .unwrap_or("")
+                            .trim_start_matches('/')
+                            == clean_active
+                    }) {
+                        return exact.title.clone();
+                    }
+                    if let Some(suffix) = toc
+                        .iter()
+                        .find(|t| epub_href_matches_for_toc(&t.href, active_href))
+                    {
+                        return suffix.title.clone();
+                    }
+                }
+                let max_spine = (section_index as usize).min(epub_spine.len().saturating_sub(1));
+                for sp_idx in (0..=max_spine).rev() {
+                    let sp_href = &epub_spine[sp_idx];
+                    if let Some(matched) = toc
+                        .iter()
+                        .rev()
+                        .find(|t| epub_href_matches_for_toc(&t.href, sp_href))
+                    {
+                        return matched.title.clone();
+                    }
+                }
+            }
+            toc.iter()
+                .rev()
+                .find(|t| t.page.unwrap_or(t.index) <= section_index)
+                .map(|t| t.title.clone())
+                .unwrap_or_else(|| format!("第 {} 节", section_index + 1))
+        }
+        BookFormat::Txt => toc
+            .iter()
+            .rev()
+            .find(|t| t.page.unwrap_or(t.index) <= section_index)
+            .map(|t| t.title.clone())
+            .unwrap_or_else(|| format!("第 {} 节", section_index + 1)),
+    }
+}
+
 impl AppCore {
     pub fn open(
         data_dir: impl AsRef<Path>,
@@ -1221,12 +1314,12 @@ impl AppCore {
             .get_book(book_id)?
             .ok_or_else(|| ReaderError::NotFound(format!("book not found: {book_id}")))?;
         let notes = self.storage.list_notes(book_id, false)?;
-        let toc_titles: std::collections::HashMap<u32, String> = self
-            .get_book_toc(book_id)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|t| (t.index, t.title))
-            .collect();
+        let toc = self.get_book_toc(book_id).unwrap_or_default();
+        let epub_spine = if book.format == BookFormat::Epub {
+            self.get_epub_spine(book_id).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
 
         let mut md = format!("# {}\n> 作者: {}\n\n", book.title, book.author);
         if notes.is_empty() {
@@ -1237,10 +1330,8 @@ impl AppCore {
         let mut last_sec: Option<u32> = None;
         for n in notes {
             if last_sec != Some(n.section_index) {
-                let sec_title = toc_titles
-                    .get(&n.section_index)
-                    .cloned()
-                    .unwrap_or_else(|| format!("第 {} 节", n.section_index + 1));
+                let sec_title =
+                    resolve_note_section_title(book.format, n.section_index, &epub_spine, &toc);
                 md.push_str(&format!("## {sec_title}\n\n"));
                 last_sec = Some(n.section_index);
             }
@@ -2280,5 +2371,55 @@ mod tests {
         assert!(conv_str.contains("<p>簡體測試</p>"));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_note_section_title_maps_epub_spine_href_instead_of_toc_index() {
+        let spine = vec![
+            "Text/cover.xhtml".to_string(),
+            "Text/preface.xhtml".to_string(),
+            "Text/ch01.xhtml".to_string(),
+            "Text/ch01_sub.xhtml".to_string(),
+            "Text/ch06.xhtml".to_string(),
+        ];
+        // Note: TOC skips cover/preface and maps index 0 -> ch01, index 1 -> ch01#s2, index 2 -> ch06!
+        let toc = vec![
+            TocItem {
+                index: 0,
+                title: "第一章 為什麼我們是人？".to_string(),
+                href: "Text/ch01.xhtml".to_string(),
+                level: 0,
+                page: None,
+            },
+            TocItem {
+                index: 1,
+                title: "1.1 延伸小节".to_string(),
+                href: "Text/ch01.xhtml#sec2".to_string(),
+                level: 1,
+                page: None,
+            },
+            TocItem {
+                index: 2,
+                title: "第六章 基因的自私算盤".to_string(),
+                href: "Text/ch06.xhtml".to_string(),
+                level: 0,
+                page: None,
+            },
+        ];
+
+        // Spine index 2 ("Text/ch01.xhtml") must resolve to Chapter 1, NOT TOC index 2 ("第六章")!
+        assert_eq!(
+            resolve_note_section_title(BookFormat::Epub, 2, &spine, &toc),
+            "第一章 為什麼我們是人？"
+        );
+        // Unlisted spine 3 ("Text/ch01_sub.xhtml") falls back to owning chapter (ch01 / 1.1)
+        assert_eq!(
+            resolve_note_section_title(BookFormat::Epub, 3, &spine, &toc),
+            "1.1 延伸小节"
+        );
+        assert_eq!(
+            resolve_note_section_title(BookFormat::Epub, 4, &spine, &toc),
+            "第六章 基因的自私算盤"
+        );
     }
 }

@@ -887,6 +887,8 @@ struct ReaderView: View {
                 isSearching: vm.isSearching,
                 isPdf: isPdf,
                 toc: vm.toc,
+                format: vm.book?.format ?? book.format,
+                epubSpine: vm.epubSpine,
                 onQueryChange: { vm.runSearch($0) },
                 onSelectHit: {
                     pauseAutoFollowIfTtsActive()
@@ -900,6 +902,8 @@ struct ReaderView: View {
                 notes: vm.notes,
                 toc: vm.toc,
                 isPdf: isPdf,
+                format: vm.book?.format ?? book.format,
+                epubSpine: vm.epubSpine,
                 exportedMarkdown: $vm.exportedMarkdown,
                 onJump: {
                     pauseAutoFollowIfTtsActive()

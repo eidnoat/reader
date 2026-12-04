@@ -348,4 +348,15 @@ final class PaginationHelpersTests: XCTestCase {
             pdfHighlightHitTest(pointInPage: CGPoint(x: 350, y: 700), pageSize: CGSize(width: 400, height: 800), crop: crop, highlights: highlights)
         )
     }
+
+    func testFindCurrentTocIndexMapsShiftedEpubSpineByHrefNotTocIndex() {
+        let spine = ["cover.xhtml", "preface.xhtml", "toc.xhtml", "ch1.xhtml", "ch2.xhtml", "ch6.xhtml"]
+        let toc = [
+            TocRef(index: 0, href: "ch1.xhtml", page: nil),
+            TocRef(index: 1, href: "ch2.xhtml", page: nil),
+            TocRef(index: 2, href: "ch6.xhtml", page: nil),
+        ]
+        XCTAssertEqual(findCurrentTocIndex(format: "EPUB", sectionIndex: 3, pdfPageIndex: 0, epubSpine: spine, toc: toc), 0)
+        XCTAssertEqual(findCurrentTocIndex(format: "EPUB", sectionIndex: 5, pdfPageIndex: 0, epubSpine: spine, toc: toc), 2)
+    }
 }
