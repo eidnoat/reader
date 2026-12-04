@@ -37,6 +37,9 @@ final class LibraryViewModel: ObservableObject {
 
     private let legacyGroupDefaultsKey = "reader.library.selected_group"
     private var lastAppliedShelfUpdatedAt: Int64 = 0
+    private var activeDownloadTask: Task<Void, Never>? = nil
+    private var cancelledDownloadBookId: String? = nil
+    private var searchDebounceTask: Task<Void, Never>? = nil
 
     init() {
         if let legacy = UserDefaults.standard.string(forKey: legacyGroupDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -138,7 +141,12 @@ final class LibraryViewModel: ObservableObject {
 
     func onSearchQueryChanged(_ query: String) {
         searchQuery = query
-        refreshLibrary()
+        searchDebounceTask?.cancel()
+        searchDebounceTask = Task {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
+            self.refreshLibrary()
+        }
     }
 
     func onGroupFilterSelected(_ group: String?) {
@@ -271,40 +279,76 @@ final class LibraryViewModel: ObservableObject {
         }
     }
 
+    func cancelDownload() {
+        guard let targetId = downloadingBookId else { return }
+        cancelledDownloadBookId = targetId
+        activeDownloadTask?.cancel()
+        activeDownloadTask = nil
+        downloadingBookId = nil
+        downloadBytes = 0
+        downloadTotalBytes = nil
+        Task {
+            try? await ReaderEngineHolder.shared.engine().cancelDownload(bookId: targetId)
+        }
+    }
+
+    private func downloadBookFromCloud(_ book: BookSummaryDto) async throws -> BookSummaryDto? {
+        let targetId = book.bookId
+        cancelledDownloadBookId = nil
+        downloadingBookId = targetId
+        downloadBytes = 0
+        downloadTotalBytes = book.fileSize > 0 ? Int64(book.fileSize) : nil
+
+        let pollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                if let engine = try? ReaderEngineHolder.shared.engine(),
+                   let prog = engine.getDownloadProgress(bookId: targetId)
+                {
+                    self?.downloadBytes = Int64(prog.downloadedBytes)
+                    if let tot = prog.totalBytes, tot > 0 {
+                        self?.downloadTotalBytes = Int64(tot)
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
+
+        defer {
+            pollTask.cancel()
+            if self.downloadingBookId == targetId {
+                self.downloadingBookId = nil
+                self.downloadBytes = 0
+                self.downloadTotalBytes = nil
+            }
+            self.activeDownloadTask = nil
+        }
+
+        do {
+            let updated = try await WebDavActions.downloadBook(bookId: targetId)
+            if Task.isCancelled || self.cancelledDownloadBookId == targetId {
+                return nil
+            }
+            self.refreshLibrary()
+            return updated
+        } catch {
+            if Task.isCancelled || self.cancelledDownloadBookId == targetId {
+                return nil
+            }
+            throw error
+        }
+    }
+
     func openOrDownloadBook(_ book: BookSummaryDto, onReady: @escaping (BookSummaryDto) -> Void) {
         if book.hasLocalFile {
             onReady(book)
             return
         }
         guard downloadingBookId == nil else { return }
-        downloadingBookId = book.bookId
-        downloadBytes = 0
-        downloadTotalBytes = book.fileSize > 0 ? Int64(book.fileSize) : nil
-        let targetId = book.bookId
-        Task {
-            let pollTask = Task { @MainActor [weak self] in
-                while !Task.isCancelled {
-                    if let engine = try? ReaderEngineHolder.shared.engine(),
-                       let prog = engine.getDownloadProgress(bookId: targetId)
-                    {
-                        self?.downloadBytes = Int64(prog.downloadedBytes)
-                        if let tot = prog.totalBytes, tot > 0 {
-                            self?.downloadTotalBytes = Int64(tot)
-                        }
-                    }
-                    try? await Task.sleep(nanoseconds: 150_000_000)
-                }
-            }
-            defer {
-                pollTask.cancel()
-                self.downloadingBookId = nil
-                self.downloadBytes = 0
-                self.downloadTotalBytes = nil
-            }
+        activeDownloadTask = Task {
             do {
-                let updated = try await WebDavActions.downloadBook(bookId: targetId)
-                self.refreshLibrary()
-                onReady(updated)
+                if let updated = try await self.downloadBookFromCloud(book) {
+                    onReady(updated)
+                }
             } catch {
                 self.snackbarMessage = L10n.format("download_failed_fmt", error.localizedDescription)
             }
@@ -361,38 +405,22 @@ final class LibraryViewModel: ObservableObject {
     }
 
     func exportBook(_ book: BookSummaryDto) {
-        Task {
+        if !book.hasLocalFile && downloadingBookId != nil {
+            return
+        }
+        let task = Task {
             do {
                 if !book.hasLocalFile {
                     if book.hasFileOnRemote {
-                        let targetId = book.bookId
-                        self.downloadingBookId = targetId
-                        self.downloadBytes = 0
-                        self.downloadTotalBytes = book.fileSize > 0 ? Int64(book.fileSize) : nil
-                        let pollTask = Task {
-                            while !Task.isCancelled {
-                                try? await Task.sleep(nanoseconds: 120_000_000)
-                                if let prog = try? await ReaderEngineHolder.shared.engine().getDownloadProgress(bookId: targetId) {
-                                    self.downloadBytes = Int64(prog.downloadedBytes)
-                                    if let t = prog.totalBytes, t > 0 {
-                                        self.downloadTotalBytes = Int64(t)
-                                    }
-                                }
-                            }
+                        guard (try await self.downloadBookFromCloud(book)) != nil else {
+                            return
                         }
-                        defer {
-                            pollTask.cancel()
-                            self.downloadingBookId = nil
-                            self.downloadBytes = 0
-                            self.downloadTotalBytes = nil
-                        }
-                        _ = try await WebDavActions.downloadBook(bookId: targetId)
-                        self.refreshLibrary()
                     } else {
                         self.snackbarMessage = L10n.string("library_export_not_downloaded")
                         return
                     }
                 }
+                if Task.isCancelled { return }
 
                 let info = try await ReaderEngineHolder.shared.engine().getBookExportInfo(bookId: book.bookId)
                 let srcUrl = URL(fileURLWithPath: info.localPath)
@@ -424,6 +452,9 @@ final class LibraryViewModel: ObservableObject {
             } catch {
                 self.snackbarMessage = L10n.format("library_export_failed_fmt", error.localizedDescription)
             }
+        }
+        if !book.hasLocalFile {
+            activeDownloadTask = task
         }
     }
 

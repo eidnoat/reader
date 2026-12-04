@@ -7,11 +7,13 @@ import androidx.lifecycle.viewModelScope
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.AppLocaleManager
 import com.eidnoat.reader.core.ReaderCoreHolder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.ProgressConflictDto
 import uniffi.reader_ffi.WebDavConfigDto
 
@@ -85,7 +87,7 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(busy = true) }
         viewModelScope.launch {
             val label = str(labelRes)
-            val result = runCatching { block() }
+            val result = withContext(Dispatchers.IO) { runCatching { block() } }
             val msg = result.getOrElse {
                 str(R.string.sync_failed_fmt, label, it.message.orEmpty())
             }

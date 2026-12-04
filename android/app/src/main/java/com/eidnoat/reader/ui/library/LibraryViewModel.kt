@@ -44,6 +44,9 @@ data class LibraryUiState(
     val deletingBook: BookSummaryDto? = null,
     val previewBook: BookSummaryDto? = null,
     val pendingExport: BookExportInfoDto? = null,
+    val downloadingBook: BookSummaryDto? = null,
+    val downloadBytes: Long = 0L,
+    val downloadTotalBytes: Long? = null,
 )
 
 private data class LibraryRefreshPayload(
@@ -56,6 +59,9 @@ private data class LibraryRefreshPayload(
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val libraryPrefs = app.getSharedPreferences("reader_library_prefs", Context.MODE_PRIVATE)
     private val keySelectedGroup = "selected_group_filter"
+    private var exportDownloadJob: kotlinx.coroutines.Job? = null
+    private var cancelledExportDownloadBookId: String? = null
+    private var searchDebounceJob: kotlinx.coroutines.Job? = null
 
     private val _uiState = MutableStateFlow(
         LibraryUiState(
@@ -167,7 +173,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onSearchQueryChanged(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
-        refreshLibrary()
+        searchDebounceJob?.cancel()
+        searchDebounceJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(200)
+            refreshLibrary()
+        }
     }
 
     fun onGroupFilterSelected(group: String?) {
@@ -192,29 +202,42 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true) }
             try {
-                val cfg = WebDavActions.loadConfig(appContext)
-                if (cfg.enabled && WebDavActions.isSyncConfigured(cfg)) {
                     _uiState.update { it.copy(isSyncing = true) }
-                    val outcome = runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }
+                    val outcome = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val cfg = WebDavActions.loadConfig(appContext)
+                            if (cfg.enabled && WebDavActions.isSyncConfigured(cfg)) {
+                                ReaderCoreHolder.engine().syncWebdav(cfg).also {
+                                    WebDavActions.recordFullSyncCompleted()
+                                }
+                            } else {
+                                null
+                            }
+                        }
+                    }
                     outcome
                         .onSuccess { res ->
-                            WebDavActions.recordFullSyncCompleted()
-                            val msg = str(
-                                R.string.library_sync_done_fmt,
-                                res.booksAdded.toInt(),
-                                res.statesUploaded.toInt(),
-                                res.statesDownloaded.toInt(),
-                            ) + if (res.conflicts.isNotEmpty()) {
-                                str(R.string.library_sync_conflicts_fmt, res.conflicts.size)
+                            if (res == null) {
+                                _uiState.update { it.copy(isSyncing = false) }
+                                refreshLibrary(applyRemoteShelfState = false)
                             } else {
-                                ""
-                            } + if (res.failures.isNotEmpty()) {
-                                str(R.string.library_sync_failures_fmt, res.failures.size)
-                            } else {
-                                ""
+                                val msg = str(
+                                    R.string.library_sync_done_fmt,
+                                    res.booksAdded.toInt(),
+                                    res.statesUploaded.toInt(),
+                                    res.statesDownloaded.toInt(),
+                                ) + if (res.conflicts.isNotEmpty()) {
+                                    str(R.string.library_sync_conflicts_fmt, res.conflicts.size)
+                                } else {
+                                    ""
+                                } + if (res.failures.isNotEmpty()) {
+                                    str(R.string.library_sync_failures_fmt, res.failures.size)
+                                } else {
+                                    ""
+                                }
+                                _uiState.update { it.copy(isSyncing = false, snackbarMessage = msg) }
+                                refreshLibrary(applyRemoteShelfState = true)
                             }
-                            _uiState.update { it.copy(isSyncing = false, snackbarMessage = msg) }
-                            refreshLibrary(applyRemoteShelfState = true)
                         }
                         .onFailure { err ->
                             _uiState.update {
@@ -224,9 +247,6 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                                 )
                             }
                         }
-                } else {
-                    refreshLibrary(applyRemoteShelfState = false)
-                }
             } finally {
                 _uiState.update { it.copy(isRefreshing = false) }
             }
@@ -278,13 +298,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         val appContext = context.applicationContext
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true) }
-            val outcome = runCatching {
-                val cfg = WebDavActions.loadConfig(appContext)
-                if (!cfg.enabled || !WebDavActions.isSyncConfigured(cfg)) {
-                    return@runCatching null
-                }
-                ReaderCoreHolder.engine().syncWebdav(cfg).also {
-                    WebDavActions.recordFullSyncCompleted()
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cfg = WebDavActions.loadConfig(appContext)
+                    if (!cfg.enabled || !WebDavActions.isSyncConfigured(cfg)) {
+                        return@runCatching null
+                    }
+                    ReaderCoreHolder.engine().syncWebdav(cfg).also {
+                        WebDavActions.recordFullSyncCompleted()
+                    }
                 }
             }
             outcome
@@ -444,33 +466,114 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun cancelExportDownload() {
+        val targetId = _uiState.value.downloadingBook?.bookId ?: return
+        cancelledExportDownloadBookId = targetId
+        exportDownloadJob?.cancel()
+        exportDownloadJob = null
+        _uiState.update {
+            it.copy(
+                downloadingBook = null,
+                downloadBytes = 0L,
+                downloadTotalBytes = null,
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { ReaderCoreHolder.engine().cancelDownload(targetId) }
+        }
+    }
+
     fun requestExportBook(context: Context, book: BookSummaryDto) {
+        if (!book.hasLocalFile && _uiState.value.downloadingBook != null) return
         val appContext = context.applicationContext
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (!book.hasLocalFile) {
-                        if (book.hasFileOnRemote) {
-                            WebDavActions.downloadBook(appContext, book.bookId)
-                        } else {
-                            error(str(R.string.library_export_not_downloaded))
+        val needsDownload = !book.hasLocalFile
+        if (needsDownload && !book.hasFileOnRemote) {
+            _uiState.update {
+                it.copy(snackbarMessage = str(R.string.library_export_not_downloaded))
+            }
+            return
+        }
+        cancelledExportDownloadBookId = null
+        val job = viewModelScope.launch {
+            var pollJob: kotlinx.coroutines.Job? = null
+            if (needsDownload) {
+                _uiState.update {
+                    it.copy(
+                        downloadingBook = book,
+                        downloadBytes = 0L,
+                        downloadTotalBytes = book.fileSize.toLong().takeIf { sz -> sz > 0L },
+                    )
+                }
+                pollJob = launch {
+                    while (true) {
+                        val prog = runCatching {
+                            ReaderCoreHolder.engine().getDownloadProgress(book.bookId)
+                        }.getOrNull()
+                        if (prog != null) {
+                            _uiState.update { state ->
+                                if (state.downloadingBook?.bookId == book.bookId) {
+                                    state.copy(
+                                        downloadBytes = prog.downloadedBytes.toLong(),
+                                        downloadTotalBytes = prog.totalBytes?.toLong()?.takeIf { it > 0L }
+                                            ?: state.downloadTotalBytes,
+                                    )
+                                } else {
+                                    state
+                                }
+                            }
                         }
+                        kotlinx.coroutines.delay(150)
                     }
-                    ReaderCoreHolder.engine().getBookExportInfo(book.bookId)
                 }
             }
-            result
-                .onSuccess { info ->
-                    if (!book.hasLocalFile) {
-                        refreshLibrary()
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (needsDownload) {
+                            WebDavActions.downloadBook(appContext, book.bookId)
+                        }
+                        if (cancelledExportDownloadBookId == book.bookId) {
+                            null
+                        } else {
+                            ReaderCoreHolder.engine().getBookExportInfo(book.bookId)
+                        }
                     }
-                    _uiState.update { it.copy(pendingExport = info) }
                 }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(snackbarMessage = str(R.string.library_export_failed_fmt, err.message.orEmpty()))
+                if (cancelledExportDownloadBookId == book.bookId) return@launch
+                result
+                    .onSuccess { info ->
+                        if (info == null) return@onSuccess
+                        if (needsDownload) {
+                            refreshLibrary()
+                        }
+                        _uiState.update { it.copy(pendingExport = info) }
                     }
+                    .onFailure { err ->
+                        if (cancelledExportDownloadBookId == book.bookId) return@onFailure
+                        _uiState.update {
+                            it.copy(snackbarMessage = str(R.string.library_export_failed_fmt, err.message.orEmpty()))
+                        }
+                    }
+            } finally {
+                pollJob?.cancel()
+                if (needsDownload) {
+                    _uiState.update { state ->
+                        if (state.downloadingBook?.bookId == book.bookId) {
+                            state.copy(
+                                downloadingBook = null,
+                                downloadBytes = 0L,
+                                downloadTotalBytes = null,
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                    exportDownloadJob = null
                 }
+            }
+        }
+        if (needsDownload) {
+            exportDownloadJob = job
         }
     }
 

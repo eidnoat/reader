@@ -25,7 +25,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -161,8 +160,6 @@ fun ReaderScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val isPdf = book.format.equals("PDF", ignoreCase = true)
 
-    var brightnessHudText by remember { mutableStateOf<String?>(null) }
-    var currentBrightness by remember { mutableFloatStateOf(0.5f) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var pillSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
@@ -710,52 +707,6 @@ fun ReaderScreen(
                                 onExactPaginationReady = viewModel::onExactPaginationReady,
                                 onUserNavigate = pauseAutoFollowIfTtsActive,
                             )
-                        }
-
-                        if (state.settings.leftEdgeBrightnessGesture &&
-                            !state.showHud &&
-                            !state.showSettings &&
-                            !state.showToc
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .fillMaxHeight(0.75f)
-                                    .width(24.dp)
-                                    .pointerInput(Unit) {
-                                        detectVerticalDragGestures(
-                                            onDragEnd = { brightnessHudText = null },
-                                            onDragCancel = { brightnessHudText = null },
-                                        ) { _, dragAmount ->
-                                            val activity = context.findActivity() ?: return@detectVerticalDragGestures
-                                            val win = activity.window
-                                            val lp = win.attributes
-                                            val cur = if (lp.screenBrightness in 0.01f..1.0f) lp.screenBrightness else currentBrightness
-                                            val next = (cur - dragAmount / 700f).coerceIn(0.05f, 1.0f)
-                                            currentBrightness = next
-                                            lp.screenBrightness = next
-                                            win.attributes = lp
-                                            brightnessHudText = context.getString(
-                                                R.string.reader_brightness_fmt,
-                                                (next * 100).roundToInt(),
-                                            )
-                                        }
-                                    },
-                            )
-                        }
-
-                        brightnessHudText?.let { txt ->
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = Color.Black.copy(alpha = 0.72f),
-                                modifier = Modifier.align(Alignment.Center),
-                            ) {
-                                Text(
-                                    text = txt,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                )
-                            }
                         }
 
                         var overlappingSelectionNotes by remember {

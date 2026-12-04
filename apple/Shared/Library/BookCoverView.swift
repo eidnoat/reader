@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -18,6 +19,7 @@ final class BookCoverImageCache: @unchecked Sendable {
 
     private init() {
         cache.countLimit = 48
+        cache.totalCostLimit = 48 * 1024 * 1024
     }
 
     func cachedImage(forPath path: String?) -> Image? {
@@ -37,22 +39,55 @@ final class BookCoverImageCache: @unchecked Sendable {
         #endif
     }
 
+    private func downsampleCGImage(at url: URL, maxPixelSize: CGFloat = 720) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+
     func loadAndCache(path: String) -> Image? {
         if let hit = cachedImage(forPath: path) {
             return hit
         }
-        guard FileManager.default.fileExists(atPath: path),
-              let data = try? Data(contentsOf: URL(fileURLWithPath: path))
-        else { return nil }
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        let fileUrl = URL(fileURLWithPath: path)
 
         #if canImport(UIKit)
-        guard let ui = UIImage(data: data) else { return nil }
-        cache.setObject(ui, forKey: path as NSString)
+        if let cg = downsampleCGImage(at: fileUrl) {
+            let ui = UIImage(cgImage: cg)
+            let cost = cg.bytesPerRow * cg.height
+            cache.setObject(ui, forKey: path as NSString, cost: cost)
+            return Image(uiImage: ui)
+        }
+        guard let data = try? Data(contentsOf: fileUrl),
+              let ui = UIImage(data: data)
+        else { return nil }
+        let cost = ui.cgImage.map { $0.bytesPerRow * $0.height } ?? data.count
+        cache.setObject(ui, forKey: path as NSString, cost: cost)
         return Image(uiImage: ui)
         #elseif canImport(AppKit)
-        guard let raw = NSImage(data: data) else { return nil }
+        let raw: NSImage
+        if let cg = downsampleCGImage(at: fileUrl) {
+            raw = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        } else if let data = try? Data(contentsOf: fileUrl),
+                  let decoded = NSImage(data: data)
+        {
+            raw = decoded
+        } else {
+            return nil
+        }
         let stored = cropMacCoverToShelfAspect(raw)
-        cache.setObject(stored, forKey: path as NSString)
+        let cost = stored
+            .cgImage(forProposedRect: nil, context: nil, hints: nil)
+            .map { $0.bytesPerRow * $0.height } ?? (720 * 720 * 4)
+        cache.setObject(stored, forKey: path as NSString, cost: cost)
         return Image(nsImage: stored)
         #else
         return nil
@@ -135,6 +170,7 @@ private struct FallbackCoverArtView: View {
 }
 
 struct BookCoverView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let book: BookSummaryDto
     @State private var loadedImage: Image?
 
@@ -143,32 +179,123 @@ struct BookCoverView: View {
         self._loadedImage = State(initialValue: BookCoverImageCache.shared.cachedImage(forPath: book.coverPath))
     }
 
+    private var pageEdgeThickness: CGFloat {
+        if let pages = book.pageCount {
+            switch pages {
+            case 0..<80: return 2.5
+            case 80..<250: return 3.5
+            default: return 4.5
+            }
+        }
+        let mb = Double(book.fileSize) / (1024.0 * 1024.0)
+        if mb < 0.8 { return 2.5 }
+        if mb < 5.0 { return 3.5 }
+        return 4.5
+    }
+
     var body: some View {
-        Color.clear
-            .aspectRatio(coverAspectRatio, contentMode: .fit)
-            .overlay {
-                if let loadedImage {
-                    loadedImage
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    FallbackCoverArtView(book: book)
+        let isDark = colorScheme == .dark
+        let edgeWidth = pageEdgeThickness
+
+        ZStack(alignment: .trailing) {
+            // Physical page-stack block peeking out on the right edge behind the front cover
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: isDark
+                            ? [Color(hex: "#3E3A35"), Color(hex: "#2B2824"), Color(hex: "#1F1D1A")]
+                            : [Color(hex: "#FAF7F0"), Color(hex: "#EAE3D5"), Color(hex: "#D7CFC0")],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .overlay(alignment: .trailing) {
+                    HStack(spacing: 1) {
+                        Rectangle()
+                            .fill((isDark ? Color.white : Color.black).opacity(0.08))
+                            .frame(width: 0.5)
+                        Rectangle()
+                            .fill((isDark ? Color.white : Color.black).opacity(0.06))
+                            .frame(width: 0.5)
+                    }
+                    .padding(.trailing, 1.5)
                 }
-            }
-            .overlay(alignment: .topLeading) {
-                if book.hasFileOnRemote {
-                    CloudStatusBadge(remoteOnly: !book.hasLocalFile)
-                        .padding(6)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(
+                            isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.10),
+                            lineWidth: 0.5
+                        )
+                )
+                .padding(.vertical, 1.5)
+                .padding(.leading, 3)
+
+            // Front cover
+            Color.clear
+                .aspectRatio(coverAspectRatio, contentMode: .fit)
+                .overlay {
+                    if let loadedImage {
+                        loadedImage
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        FallbackCoverArtView(book: book)
+                    }
                 }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-            )
-            .task(id: book.coverPath) {
-                await loadCoverIfNeeded()
-            }
+                // Spine crease + subtle diagonal cover sheen
+                .overlay(alignment: .leading) {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.22), location: 0.0),
+                            .init(color: .white.opacity(isDark ? 0.16 : 0.28), location: 0.28),
+                            .init(color: .black.opacity(0.22), location: 0.55),
+                            .init(color: .white.opacity(isDark ? 0.08 : 0.12), location: 0.78),
+                            .init(color: .clear, location: 1.0),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 8)
+                    .allowsHitTesting(false)
+                }
+                .overlay {
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isDark ? 0.07 : 0.12),
+                            Color.white.opacity(0.01),
+                            Color.black.opacity(isDark ? 0.14 : 0.06),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .allowsHitTesting(false)
+                }
+                .overlay(alignment: .topLeading) {
+                    if book.hasFileOnRemote {
+                        CloudStatusBadge(remoteOnly: !book.hasLocalFile)
+                            .padding(6)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.08),
+                            lineWidth: 0.5
+                        )
+                )
+                .shadow(
+                    color: Color.black.opacity(isDark ? 0.35 : 0.16),
+                    radius: 2,
+                    x: 1,
+                    y: 0
+                )
+                .padding(.trailing, edgeWidth)
+        }
+        .aspectRatio(coverAspectRatio, contentMode: .fit)
+        .task(id: book.coverPath) {
+            await loadCoverIfNeeded()
+        }
     }
 
     private func loadCoverIfNeeded() async {
@@ -249,4 +376,121 @@ func decodePlatformImage(data: Data) -> Image? {
     #else
     return nil
     #endif
+}
+
+private final class CoverGlowColorCache: @unchecked Sendable {
+    static let shared = CoverGlowColorCache()
+    private let lock = NSLock()
+    private var cache: [String: (r: Double, g: Double, b: Double)] = [:]
+
+    func rgb(forPath path: String) -> (r: Double, g: Double, b: Double)? {
+        lock.lock()
+        let hit = cache[path]
+        lock.unlock()
+        if let hit { return hit }
+
+        let url = URL(fileURLWithPath: path)
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let thumb = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 24,
+                  kCGImageSourceShouldCacheImmediately: true,
+              ] as CFDictionary)
+        else { return nil }
+
+        var pixel: [UInt8] = [0, 0, 0, 0]
+        guard let ctx = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        ctx.interpolationQuality = .medium
+        ctx.draw(thumb, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+
+        let rgb = (Double(pixel[0]) / 255.0, Double(pixel[1]) / 255.0, Double(pixel[2]) / 255.0)
+        lock.lock()
+        cache[path] = rgb
+        lock.unlock()
+        return rgb
+    }
+}
+
+struct BookshelfBackdropView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let firstBook: BookSummaryDto?
+
+    @State private var glowRgb: (r: Double, g: Double, b: Double)? = nil
+
+    private var defaultGlowColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.44, green: 0.50, blue: 0.58)
+            : Color(red: 0.76, green: 0.67, blue: 0.54)
+    }
+
+    private var ambientGlowColor: Color {
+        guard let rgb = glowRgb else { return defaultGlowColor }
+        let lum = 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b
+        if colorScheme == .dark {
+            // Boost overly dark covers so they still cast a subtle luminous tint in dark mode.
+            let boost = lum < 0.25 ? (0.32 - lum) : 0.0
+            return Color(
+                red: min(1.0, rgb.r + boost),
+                green: min(1.0, rgb.g + boost),
+                blue: min(1.0, rgb.b + boost)
+            )
+        }
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        let topBg = isDark ? Color(hex: "#1A1917") : Color(hex: "#F8F6F1")
+        let bottomBg = isDark ? Color(hex: "#111110") : Color(hex: "#EFECE4")
+
+        ZStack {
+            LinearGradient(
+                colors: [topBg, bottomBg],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            Image("tex_paper_warm")
+                .resizable(resizingMode: .tile)
+                .opacity(isDark ? 0.035 : 0.085)
+
+            GeometryReader { geo in
+                let radius = max(geo.size.width, geo.size.height) * 0.62
+                RadialGradient(
+                    colors: [
+                        ambientGlowColor.opacity(isDark ? 0.20 : 0.14),
+                        ambientGlowColor.opacity(isDark ? 0.06 : 0.04),
+                        .clear,
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.08),
+                    startRadius: 10,
+                    endRadius: max(180, radius)
+                )
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.45), value: glowRgb.map { "\($0.r),\($0.g),\($0.b)" } ?? "")
+        .task(id: "\(firstBook?.bookId ?? "")|\(firstBook?.coverPath ?? "")") {
+            guard let path = firstBook?.coverPath, !path.isEmpty else {
+                glowRgb = nil
+                return
+            }
+            let sampled = await Task.detached(priority: .utility) {
+                CoverGlowColorCache.shared.rgb(forPath: path)
+            }.value
+            if !Task.isCancelled {
+                glowRgb = sampled
+            }
+        }
+    }
 }

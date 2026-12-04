@@ -51,12 +51,12 @@ struct MacLibraryView: View {
     /// Computes a fixed column count from the settled target width so sidebar toggling
     /// performs ONE single smooth layout pass rather than 30 intermediate column-count jumps.
     private func gridColumns(for availableWidth: CGFloat) -> [GridItem] {
-        let horizontalPadding: CGFloat = 56
-        let spacing: CGFloat = 24
-        let idealCardWidth: CGFloat = 172
+        let horizontalPadding: CGFloat = 64
+        let spacing: CGFloat = 32
+        let idealCardWidth: CGFloat = 148
         let usable = max(idealCardWidth, availableWidth - horizontalPadding)
         let count = max(2, Int(((usable + spacing) / (idealCardWidth + spacing)).rounded(.down)))
-        return Array(repeating: GridItem(.flexible(minimum: 136, maximum: 200), spacing: spacing, alignment: .top), count: count)
+        return Array(repeating: GridItem(.flexible(minimum: 120, maximum: 172), spacing: spacing, alignment: .top), count: count)
     }
 
     var body: some View {
@@ -371,7 +371,7 @@ struct MacLibraryView: View {
 
     private func gridBooksView(availableWidth: CGFloat) -> some View {
         ScrollView {
-            LazyVGrid(columns: gridColumns(for: availableWidth), spacing: 28) {
+            LazyVGrid(columns: gridColumns(for: availableWidth), spacing: 32) {
                 ForEach(vm.books, id: \.bookId) { book in
                     MacBookGridCard(
                         book: book,
@@ -384,8 +384,8 @@ struct MacLibraryView: View {
                 }
             }
             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: vm.books.map(\.bookId))
-            .padding(.horizontal, 28)
-            .padding(.top, 20)
+            .padding(.horizontal, 32)
+            .padding(.top, 22)
             .padding(.bottom, 32)
         }
     }
@@ -479,6 +479,12 @@ struct MacLibraryView: View {
                             .monospacedDigit()
                     }
                 }
+
+                Button(L10n.string("action_cancel"), role: .cancel) {
+                    vm.cancelDownload()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
             .padding(20)
             .frame(width: 280)
@@ -614,71 +620,40 @@ private struct MacBookGridCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ZStack(alignment: .bottomTrailing) {
-                BookCoverView(book: book)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(
-                                isInspected
-                                    ? Color.accentColor
-                                    : (isHovering ? Color.primary.opacity(0.22) : Color.clear),
-                                lineWidth: isInspected ? 2.5 : 1
-                            )
-                    )
-                    .shadow(
-                        color: Color.black.opacity(colorScheme == .dark ? 0.34 : 0.13),
-                        radius: 6,
-                        x: 0,
-                        y: 3
-                    )
-                    .scaleEffect(isHovering ? 1.02 : 1.0)
-                    .animation(.easeOut(duration: 0.14), value: isHovering)
-                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .onTapGesture(perform: onOpen)
-
-                if isHovering {
-                    Menu {
-                        contextMenuItems
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 26, height: 26)
-                            .background(
-                                Circle()
-                                    .fill(.ultraThinMaterial)
-                                    .overlay(Circle().fill(Color.black.opacity(0.45)))
-                            )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .padding(8)
-                    .transition(.opacity)
-                }
-            }
-
-            // Strictly fixed-height metadata block so every book in the same row aligns identically.
-            VStack(alignment: .leading, spacing: 3) {
-                Text(book.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2, reservesSpace: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: onOpen)
-
-                Text(book.author.isEmpty ? " " : book.author)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1, reservesSpace: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                progressFooter
-                    .frame(height: 14)
-                    .padding(.top, 2)
-            }
-            .padding(.horizontal, 2)
+            BookCoverView(book: book)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            isInspected
+                                ? Color.accentColor
+                                : (isHovering
+                                    ? Color.primary.opacity(0.24)
+                                    : (colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08))),
+                            lineWidth: isInspected ? 2.5 : (isHovering ? 1 : 0.5)
+                        )
+                )
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? (isHovering ? 0.56 : 0.48) : (isHovering ? 0.28 : 0.22)),
+                    radius: isHovering ? 15 : 12,
+                    x: isHovering ? 3 : 0,
+                    y: isHovering ? 9 : 7
+                )
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.26 : 0.10),
+                    radius: 3,
+                    x: 0,
+                    y: 2
+                )
+                .scaleEffect(isHovering ? 1.025 : 1.0)
+                .rotation3DEffect(
+                    .degrees(isHovering ? -6.5 : 0.0),
+                    axis: (x: 0, y: 1, z: 0),
+                    anchor: .leading,
+                    perspective: 0.45
+                )
+                .animation(.spring(response: 0.26, dampingFraction: 0.8), value: isHovering)
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .onTapGesture(perform: onOpen)
         }
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.12)) {
@@ -687,33 +662,6 @@ private struct MacBookGridCard: View {
         }
         .contextMenu {
             contextMenuItems
-        }
-    }
-
-    @ViewBuilder
-    private var progressFooter: some View {
-        let hasProgress = book.progressFraction > 0.001
-        let frac = min(1.0, max(0.0, book.progressFraction))
-        if hasProgress {
-            HStack(spacing: 6) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule(style: .continuous)
-                            .fill(Color.primary.opacity(0.10))
-                        Capsule(style: .continuous)
-                            .fill(Color.accentColor.opacity(0.85))
-                            .frame(width: max(4, geo.size.width * CGFloat(frac)))
-                    }
-                }
-                .frame(height: 3.5)
-
-                Text("\(Int((frac * 100).rounded()))%")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-        } else {
-            Color.clear
         }
     }
 

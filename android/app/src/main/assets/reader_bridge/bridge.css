@@ -362,7 +362,9 @@ body #reader-content sub {
 }
 
 body.is-txt #reader-content p,
-body.override-layout #reader-content p {
+body.override-layout #reader-content p,
+body.override-layout #reader-content blockquote,
+body.override-layout #reader-content div:not(:has(p, div, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, section, article)) {
   margin-top: 0 !important;
   margin-bottom: var(--reader-para-spacing) !important;
   padding-top: 0 !important;
@@ -407,7 +409,17 @@ body.override-layout #reader-content,
 body.override-layout #reader-content p,
 body.override-layout #reader-content div,
 body.override-layout #reader-content span,
-body.override-layout #reader-content li {
+body.override-layout #reader-content li,
+body.override-layout #reader-content blockquote,
+body.override-layout #reader-content dd,
+body.override-layout #reader-content dt,
+body.override-layout #reader-content section,
+body.override-layout #reader-content article,
+body.override-layout #reader-content em,
+body.override-layout #reader-content i,
+body.override-layout #reader-content a,
+body.override-layout #reader-content font,
+body.override-layout #reader-content small {
   font-size: var(--reader-font-size) !important;
   font-weight: var(--reader-font-weight) !important;
   -webkit-text-stroke: var(--reader-text-stroke) !important;

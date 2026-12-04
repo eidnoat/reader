@@ -127,8 +127,8 @@ object WebDavActions {
             try {
                 val cfg = runCatching { loadConfig(appCtx) }.getOrNull()
                 if (cfg != null && cfg.enabled && isSyncConfigured(cfg)) {
-                    shouldRecordCooldown = true
                     outcome = runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }.getOrNull()
+                    shouldRecordCooldown = outcome != null
                 }
             } finally {
                 if (shouldRecordCooldown) {

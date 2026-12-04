@@ -199,7 +199,6 @@ pub struct ViewSettings {
     pub page_turn_animation: PageTurnAnimation,
     pub column_mode: ColumnMode,
     pub column_gap_dp: u16,
-    pub max_line_width_dp: u16,
     pub writing_mode: WritingMode,
 
     // Header / Footer Chrome
@@ -213,7 +212,6 @@ pub struct ViewSettings {
     // Controls & Ergonomics
     pub tap_zone_mode: TapZoneMode,
     pub volume_keys_to_flip: bool,
-    pub left_edge_brightness_gesture: bool,
     pub keep_screen_on: bool,
     pub orientation_lock: ScreenOrientationLock,
 }
@@ -265,7 +263,6 @@ impl ViewSettings {
             page_turn_animation: PageTurnAnimation::Push,
             column_mode: ColumnMode::Single,
             column_gap_dp: 24,
-            max_line_width_dp: 680,
             writing_mode: WritingMode::Auto,
 
             show_header: true,
@@ -277,7 +274,6 @@ impl ViewSettings {
 
             tap_zone_mode: TapZoneMode::ThreeZone,
             volume_keys_to_flip: false,
-            left_edge_brightness_gesture: true,
             keep_screen_on: false,
             orientation_lock: ScreenOrientationLock::Auto,
         }
@@ -292,7 +288,6 @@ impl ViewSettings {
         s.margin_right_dp = 28;
         s.column_mode = ColumnMode::Auto;
         s.column_gap_dp = 44;
-        s.max_line_width_dp = 680;
         s
     }
 }

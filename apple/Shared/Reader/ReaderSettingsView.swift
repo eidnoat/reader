@@ -559,9 +559,6 @@ struct ViewSettingsEditor: View {
                 labeledSlider(L10n.string("settings_col_gap"), "\(settings.columnGapDp) pt", value: Double(settings.columnGapDp), range: 12...72) { v in
                     onUpdateSettings { $0.columnGapDp = Int(v.rounded()) }
                 }
-                labeledSlider(L10n.string("settings_max_line_width"), "\(settings.maxLineWidthDp) pt", value: Double(settings.maxLineWidthDp), range: 480...1080) { v in
-                    onUpdateSettings { $0.maxLineWidthDp = Int(v.rounded()) }
-                }
             }
 
             Section(L10n.string("settings_margins")) {

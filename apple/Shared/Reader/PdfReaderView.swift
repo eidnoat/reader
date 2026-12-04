@@ -9,6 +9,11 @@ final class PdfBitmapCache {
 
     private init() {
         cache.countLimit = 18
+        #if os(macOS)
+        cache.totalCostLimit = 384 * 1024 * 1024
+        #else
+        cache.totalCostLimit = 160 * 1024 * 1024
+        #endif
     }
 
     func get(key: String) -> CGImage? {
@@ -16,7 +21,8 @@ final class PdfBitmapCache {
     }
 
     func put(key: String, image: CGImage) {
-        cache.setObject(image, forKey: key as NSString)
+        let cost = max(1, image.bytesPerRow * image.height)
+        cache.setObject(image, forKey: key as NSString, cost: cost)
     }
 }
 
@@ -57,6 +63,9 @@ struct PdfReaderView: View {
     @State private var macZoomedTurnActive: Bool = false
     @State private var macPinchBaseZoom: CGFloat = 1.0
     @State private var macIsPinching: Bool = false
+    @State private var iosPanOffset: CGSize = .zero
+    @State private var iosPanDragStart: CGSize? = nil
+    @State private var iosPinchBaseZoom: CGFloat = 1.0
 
     private var darkPaletteKey: String {
         isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
@@ -86,19 +95,59 @@ struct PdfReaderView: View {
                         ForEach(Array(spreads.enumerated()), id: \.offset) { idx, sp in
                             pdfSpreadContent(spread: sp, renderBucket: renderBucket)
                                 .scaleEffect(idx == selectedSpreadIdx ? zoomScale : 1.0)
+                                .offset(idx == selectedSpreadIdx ? iosPanOffset : .zero)
                                 .padding(.horizontal, 6)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .contentShape(Rectangle())
                                 .gesture(
                                     MagnificationGesture()
                                         .onChanged { val in
-                                            zoomScale = min(4.0, max(1.0, val))
+                                            let nextZoom = min(4.0, max(1.0, iosPinchBaseZoom * val))
+                                            zoomScale = nextZoom
+                                            if nextZoom <= 1.05 {
+                                                iosPanOffset = .zero
+                                            }
                                         }
+                                        .onEnded { _ in
+                                            iosPinchBaseZoom = zoomScale
+                                            if zoomScale <= 1.05 {
+                                                withAnimation(.easeOut(duration: 0.16)) {
+                                                    zoomScale = 1.0
+                                                    iosPinchBaseZoom = 1.0
+                                                    iosPanOffset = .zero
+                                                }
+                                            }
+                                        }
+                                )
+                                .simultaneousGesture(
+                                    DragGesture(minimumDistance: 6)
+                                        .onChanged { value in
+                                            guard zoomScale > 1.05 else { return }
+                                            let base = iosPanDragStart ?? iosPanOffset
+                                            if iosPanDragStart == nil { iosPanDragStart = base }
+                                            let maxX = max(0, (zoomScale - 1) * geo.size.width * 0.5)
+                                            let maxY = max(0, (zoomScale - 1) * geo.size.height * 0.5)
+                                            iosPanOffset = CGSize(
+                                                width: min(maxX, max(-maxX, base.width + value.translation.width)),
+                                                height: min(maxY, max(-maxY, base.height + value.translation.height))
+                                            )
+                                        }
+                                        .onEnded { _ in
+                                            iosPanDragStart = nil
+                                        },
+                                    including: zoomScale > 1.05 ? .all : .subviews
                                 )
                                 .simultaneousGesture(
                                     SpatialTapGesture(count: 2).onEnded { _ in
                                         withAnimation(.easeInOut(duration: 0.18)) {
-                                            zoomScale = zoomScale > 1.2 ? 1.0 : 2.0
+                                            if zoomScale > 1.2 {
+                                                zoomScale = 1.0
+                                                iosPinchBaseZoom = 1.0
+                                                iosPanOffset = .zero
+                                            } else {
+                                                zoomScale = 2.0
+                                                iosPinchBaseZoom = 2.0
+                                            }
                                         }
                                     }
                                 )
@@ -130,6 +179,9 @@ struct PdfReaderView: View {
                     }
                     .onChange(of: selectedSpreadIdx) { newIdx in
                         zoomScale = 1.0
+                        iosPinchBaseZoom = 1.0
+                        iosPanOffset = .zero
+                        iosPanDragStart = nil
                         guard newIdx >= 0 && newIdx < spreads.count else { return }
                         let sp = spreads[newIdx]
                         if sp.leftPage != currentPage && sp.rightPage != currentPage {
@@ -671,16 +723,22 @@ private struct PdfSinglePageView: View {
         self._image = State(initialValue: PdfBitmapCache.shared.get(key: key))
     }
 
-    private func croppedImage(from source: CGImage, crop: PdfCropInsets) -> CGImage {
+    private func croppedImage(from source: CGImage, crop: PdfCropInsets, renderKey: String) -> CGImage {
         let c = crop.clamped()
         guard !c.isEmpty, source.width > 16, source.height > 16 else { return source }
+        let cropKey = "\(renderKey)#crop:\(Int((c.left * 1000).rounded())),\(Int((c.top * 1000).rounded())),\(Int((c.right * 1000).rounded())),\(Int((c.bottom * 1000).rounded()))"
+        if let cached = PdfBitmapCache.shared.get(key: cropKey) {
+            return cached
+        }
         let w = Double(source.width)
         let h = Double(source.height)
         let x = max(0, min(source.width - 1, Int((c.left * w).rounded())))
         let y = max(0, min(source.height - 1, Int((c.top * h).rounded())))
         let cw = max(1, min(source.width - x, Int((c.visibleWidthFraction * w).rounded())))
         let ch = max(1, min(source.height - y, Int((c.visibleHeightFraction * h).rounded())))
-        return source.cropping(to: CGRect(x: x, y: y, width: cw, height: ch)) ?? source
+        let cropped = source.cropping(to: CGRect(x: x, y: y, width: cw, height: ch)) ?? source
+        PdfBitmapCache.shared.put(key: cropKey, image: cropped)
+        return cropped
     }
 
     @ViewBuilder
@@ -713,14 +771,14 @@ private struct PdfSinglePageView: View {
     }
 
     var body: some View {
-        let displayImage = image.map { croppedImage(from: $0, crop: cropInsets) }
+        let renderKey = "\(bookId):\(pageIndex)@\(renderWidthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
+        let displayImage = image.map { croppedImage(from: $0, crop: cropInsets, renderKey: renderKey) }
         let aspect: CGFloat = {
             if let displayImage, displayImage.height > 0 {
                 return CGFloat(displayImage.width) / CGFloat(displayImage.height)
             }
             return 0.7
         }()
-        let renderKey = "\(bookId):\(pageIndex)@\(renderWidthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
 
         ZStack {
             if let displayImage {

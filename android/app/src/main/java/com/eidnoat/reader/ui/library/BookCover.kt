@@ -3,15 +3,21 @@ package com.eidnoat.reader.ui.library
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDone
@@ -28,6 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -186,30 +194,131 @@ fun BookCoverCard(
     modifier: Modifier = Modifier,
 ) {
     val bitmap = rememberCoverBitmap(book.coverPath, syncFallback = false)
+    val isDark = isSystemInDarkTheme()
+    val pageEdgeDp = remember(book.pageCount, book.fileSize) {
+        val pages = book.pageCount?.toInt()
+        when {
+            pages != null && pages < 80 -> 2.5.dp
+            pages != null && pages < 250 -> 3.5.dp
+            pages != null -> 4.5.dp
+            book.fileSize.toDouble() / (1024.0 * 1024.0) < 0.8 -> 2.5.dp
+            book.fileSize.toDouble() / (1024.0 * 1024.0) < 5.0 -> 3.5.dp
+            else -> 4.5.dp
+        }
+    }
+    val pageEdgeShape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 9.dp, bottomEnd = 9.dp)
+    val coverShape = RoundedCornerShape(10.dp)
 
     Box(
-        modifier = modifier
-            .aspectRatio(COVER_ASPECT_RATIO)
-            .clip(RoundedCornerShape(10.dp)),
+        modifier = modifier.aspectRatio(COVER_ASPECT_RATIO),
     ) {
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap,
-                contentDescription = book.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            FallbackCoverSurface(book = book)
+        // Physical page-stack block peeking out on the right edge behind the front cover
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 1.5.dp, bottom = 1.5.dp, start = 3.dp)
+                .clip(pageEdgeShape)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = if (isDark) {
+                            listOf(Color(0xFF3E3A35), Color(0xFF2B2824), Color(0xFF1F1D1A))
+                        } else {
+                            listOf(Color(0xFFFAF7F0), Color(0xFFEAE3D5), Color(0xFFD7CFC0))
+                        },
+                    ),
+                )
+                .border(
+                    width = 0.5.dp,
+                    color = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.10f),
+                    shape = pageEdgeShape,
+                ),
+        ) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(end = 1.5.dp),
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                val grainColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
+                Box(modifier = Modifier.width(0.5.dp).fillMaxHeight().background(grainColor))
+                Box(modifier = Modifier.width(0.5.dp).fillMaxHeight().background(grainColor.copy(alpha = 0.06f)))
+            }
         }
 
-        if (book.hasFileOnRemote) {
-            CloudStatusBadge(
-                remoteOnly = !book.hasLocalFile,
+        // Front cover
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(end = pageEdgeDp)
+                .shadow(
+                    elevation = 2.dp,
+                    shape = coverShape,
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.35f else 0.16f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.35f else 0.16f),
+                )
+                .clip(coverShape)
+                .border(
+                    BorderStroke(
+                        0.5.dp,
+                        if (isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.08f),
+                    ),
+                    shape = coverShape,
+                ),
+        ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = book.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                FallbackCoverSurface(book = book)
+            }
+
+            // Left spine crease
+            Box(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp),
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .width(8.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.22f),
+                            0.28f to Color.White.copy(alpha = if (isDark) 0.16f else 0.28f),
+                            0.55f to Color.Black.copy(alpha = 0.22f),
+                            0.78f to Color.White.copy(alpha = if (isDark) 0.08f else 0.12f),
+                            1.0f to Color.Transparent,
+                        ),
+                    ),
             )
+
+            // Subtle diagonal cover sheen
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = if (isDark) 0.07f else 0.12f),
+                                Color.White.copy(alpha = 0.01f),
+                                Color.Black.copy(alpha = if (isDark) 0.14f else 0.06f),
+                            ),
+                            start = Offset.Zero,
+                            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+                        ),
+                    ),
+            )
+
+            if (book.hasFileOnRemote) {
+                CloudStatusBadge(
+                    remoteOnly = !book.hasLocalFile,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp),
+                )
+            }
         }
     }
 }

@@ -74,6 +74,8 @@ impl S3Client {
         let http = Client::builder()
             .timeout(Duration::from_secs(300))
             .connect_timeout(Duration::from_secs(20))
+            .pool_max_idle_per_host(8)
+            .pool_idle_timeout(Duration::from_secs(90))
             .build()
             .map_err(net)?;
         Ok(Self {
@@ -128,6 +130,30 @@ impl S3Client {
         }
     }
 
+    fn send_signed_stream(
+        &self,
+        method: Method,
+        key: &str,
+        query: &[(&str, &str)],
+        payload_hash: &str,
+        body: reqwest::blocking::Body,
+        extra_headers: &[(&str, &str)],
+    ) -> ReaderResult<reqwest::blocking::Response> {
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(net)?
+            .as_secs();
+        self.send_signed_at_inner(
+            method,
+            key,
+            query,
+            payload_hash,
+            body,
+            extra_headers,
+            now_secs,
+        )
+    }
+
     fn send_signed(
         &self,
         method: Method,
@@ -150,6 +176,33 @@ impl S3Client {
         body: Vec<u8>,
         now_secs: u64,
     ) -> ReaderResult<reqwest::blocking::Response> {
+        let payload_hash = if body.is_empty() {
+            EMPTY_SHA256_HEX.to_string()
+        } else {
+            sha256_hex(&body)
+        };
+        self.send_signed_at_inner(
+            method,
+            key,
+            query,
+            &payload_hash,
+            reqwest::blocking::Body::from(body),
+            &[],
+            now_secs,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send_signed_at_inner(
+        &self,
+        method: Method,
+        key: &str,
+        query: &[(&str, &str)],
+        payload_hash: &str,
+        body: reqwest::blocking::Body,
+        extra_headers: &[(&str, &str)],
+        now_secs: u64,
+    ) -> ReaderResult<reqwest::blocking::Response> {
         let (amz_date, date_stamp) = format_amz_datetime(now_secs);
         let host_hdr = self.host_header();
         let canonical_uri = self.canonical_uri_for_key(key);
@@ -164,12 +217,6 @@ impl S3Client {
             .map(|(k, v)| format!("{k}={v}"))
             .collect::<Vec<_>>()
             .join("&");
-
-        let payload_hash = if body.is_empty() {
-            EMPTY_SHA256_HEX.to_string()
-        } else {
-            sha256_hex(&body)
-        };
 
         let canonical_headers = format!(
             "host:{host_hdr}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
@@ -209,15 +256,17 @@ impl S3Client {
             )
         };
 
-        self.http
+        let mut req = self
+            .http
             .request(method, url)
             .header("Host", &host_hdr)
-            .header("x-amz-content-sha256", &payload_hash)
+            .header("x-amz-content-sha256", payload_hash)
             .header("x-amz-date", &amz_date)
-            .header("Authorization", auth_header)
-            .body(body)
-            .send()
-            .map_err(net)
+            .header("Authorization", auth_header);
+        for (k, v) in extra_headers {
+            req = req.header(*k, *v);
+        }
+        req.body(body).send().map_err(net)
     }
 
     fn check(status: StatusCode, what: &str) -> ReaderResult<()> {
@@ -244,14 +293,47 @@ impl S3Client {
         Self::check(resp.status(), "S3 ListObjectsV2")
     }
 
-    pub fn get_opt(&self, path: &str) -> ReaderResult<Option<Vec<u8>>> {
+    pub fn get_if_none_match(
+        &self,
+        path: &str,
+        etag: Option<&str>,
+    ) -> ReaderResult<crate::ConditionalGet> {
         let key = path.trim_start_matches('/');
-        let resp = self.send_signed(Method::GET, key, &[], Vec::new())?;
+        let mut extra = Vec::new();
+        if let Some(tag) = etag.filter(|s| !s.trim().is_empty()) {
+            extra.push(("If-None-Match", tag));
+        }
+        let resp = self.send_signed_stream(
+            Method::GET,
+            key,
+            &[],
+            EMPTY_SHA256_HEX,
+            reqwest::blocking::Body::from(Vec::new()),
+            &extra,
+        )?;
+        if resp.status() == StatusCode::NOT_MODIFIED {
+            return Ok(crate::ConditionalGet::NotModified);
+        }
         if resp.status() == StatusCode::NOT_FOUND {
-            return Ok(None);
+            return Ok(crate::ConditionalGet::NotFound);
         }
         Self::check(resp.status(), &format!("S3 GET {key}"))?;
-        Ok(Some(resp.bytes().map_err(net)?.to_vec()))
+        let resp_etag = resp
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+        Ok(crate::ConditionalGet::Found {
+            bytes: resp.bytes().map_err(net)?.to_vec(),
+            etag: resp_etag,
+        })
+    }
+
+    pub fn get_opt(&self, path: &str) -> ReaderResult<Option<Vec<u8>>> {
+        match self.get_if_none_match(path, None)? {
+            crate::ConditionalGet::Found { bytes, .. } => Ok(Some(bytes)),
+            crate::ConditionalGet::NotFound | crate::ConditionalGet::NotModified => Ok(None),
+        }
     }
 
     pub fn get(&self, path: &str) -> ReaderResult<Vec<u8>> {
@@ -259,11 +341,43 @@ impl S3Client {
             .ok_or_else(|| ReaderError::NotFound(path.to_string()))
     }
 
-    pub fn get_with_progress<F>(&self, path: &str, mut on_progress: F) -> ReaderResult<Vec<u8>>
+    pub fn get_with_progress<F>(&self, path: &str, on_progress: F) -> ReaderResult<Vec<u8>>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        self.get_with_progress_cancellable(path, &cancel, on_progress)
+    }
+
+    pub fn get_with_progress_cancellable<F>(
+        &self,
+        path: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+        on_progress: F,
+    ) -> ReaderResult<Vec<u8>>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
+        let mut out = Vec::new();
+        self.get_to_writer_with_progress_cancellable(path, &mut out, cancel, on_progress)?;
+        Ok(out)
+    }
+
+    pub fn get_to_writer_with_progress_cancellable<W: std::io::Write, F>(
+        &self,
+        path: &str,
+        writer: &mut W,
+        cancel: &std::sync::atomic::AtomicBool,
+        mut on_progress: F,
+    ) -> ReaderResult<()>
     where
         F: FnMut(u64, Option<u64>),
     {
         use std::io::Read;
+        use std::sync::atomic::Ordering;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ReaderError::Cancelled);
+        }
         let key = path.trim_start_matches('/');
         let mut resp = self.send_signed(Method::GET, key, &[], Vec::new())?;
         if resp.status() == StatusCode::NOT_FOUND {
@@ -271,31 +385,69 @@ impl S3Client {
         }
         Self::check(resp.status(), &format!("S3 GET {key}"))?;
         let total = resp.content_length();
-        let mut out = Vec::with_capacity(total.unwrap_or(0).min(64 * 1024 * 1024) as usize);
         let mut buf = [0u8; 32 * 1024];
         let mut downloaded: u64 = 0;
         let mut last_reported: u64 = 0;
         on_progress(0, total);
         loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(ReaderError::Cancelled);
+            }
             let n = resp.read(&mut buf).map_err(net)?;
             if n == 0 {
                 break;
             }
-            out.extend_from_slice(&buf[..n]);
+            writer.write_all(&buf[..n])?;
             downloaded += n as u64;
             if downloaded.saturating_sub(last_reported) >= 64 * 1024 {
                 last_reported = downloaded;
                 on_progress(downloaded, total);
             }
         }
+        writer.flush()?;
         on_progress(downloaded, total.or(Some(downloaded)));
-        Ok(out)
+        Ok(())
+    }
+
+    pub fn put_with_etag(&self, path: &str, body: Vec<u8>) -> ReaderResult<Option<String>> {
+        let key = path.trim_start_matches('/');
+        let resp = self.send_signed(Method::PUT, key, &[], body)?;
+        Self::check(resp.status(), &format!("S3 PUT {key}"))?;
+        Ok(resp
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string()))
+    }
+
+    pub fn put_file(&self, path: &str, file_path: &std::path::Path) -> ReaderResult<()> {
+        use std::io::Read;
+        let key = path.trim_start_matches('/');
+        let mut hasher = Sha256::new();
+        let mut f = std::fs::File::open(file_path)?;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = f.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        let payload_hash = hex_lower(&hasher.finalize());
+        let stream_file = std::fs::File::open(file_path)?;
+        let resp = self.send_signed_stream(
+            Method::PUT,
+            key,
+            &[],
+            &payload_hash,
+            reqwest::blocking::Body::from(stream_file),
+            &[],
+        )?;
+        Self::check(resp.status(), &format!("S3 PUT {key}"))
     }
 
     pub fn put(&self, path: &str, body: Vec<u8>) -> ReaderResult<()> {
-        let key = path.trim_start_matches('/');
-        let resp = self.send_signed(Method::PUT, key, &[], body)?;
-        Self::check(resp.status(), &format!("S3 PUT {key}"))
+        self.put_with_etag(path, body).map(|_| ())
     }
 
     pub fn delete(&self, path: &str) -> ReaderResult<()> {

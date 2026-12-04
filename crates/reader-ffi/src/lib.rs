@@ -925,6 +925,10 @@ impl ReaderEngine {
             })
     }
 
+    pub fn cancel_download(&self, book_id: String) {
+        self.core.cancel_download(&book_id);
+    }
+
     pub async fn download_remote_book(
         &self,
         cfg: WebDavConfigDto,

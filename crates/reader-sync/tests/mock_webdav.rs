@@ -9,6 +9,8 @@ use reader_storage::Storage;
 #[derive(Default)]
 struct Dav {
     files: BTreeMap<String, Vec<u8>>,
+    etags: BTreeMap<String, String>,
+    next_etag: u64,
     dirs: BTreeSet<String>,
 }
 
@@ -70,7 +72,15 @@ fn start_server() -> String {
                     .unwrap_or(&path)
                     .trim_end_matches('/')
                     .to_string();
+                let if_none_match: Option<String> = head.lines().find_map(|l| {
+                    l.to_lowercase().strip_prefix("if-none-match:").map(|_| {
+                        l.split_once(':')
+                            .map(|(_, v)| v.trim().to_string())
+                            .unwrap_or_default()
+                    })
+                });
                 let mut d = dav.lock().unwrap();
+                let mut resp_etag: Option<String> = None;
                 let (status, resp): (&str, Vec<u8>) = match method.as_str() {
                     "MKCOL" => {
                         if d.dirs.insert(path) {
@@ -80,11 +90,23 @@ fn start_server() -> String {
                         }
                     }
                     "PUT" => {
+                        d.next_etag += 1;
+                        let tag = format!("\"{}\"", d.next_etag);
+                        d.etags.insert(path.clone(), tag.clone());
                         d.files.insert(path, body);
+                        resp_etag = Some(tag);
                         ("201 Created", vec![])
                     }
                     "GET" => match d.files.get(&path) {
-                        Some(b) => ("200 OK", b.clone()),
+                        Some(b) => {
+                            let tag = d.etags.get(&path).cloned();
+                            if if_none_match.is_some() && if_none_match == tag {
+                                ("304 Not Modified", vec![])
+                            } else {
+                                resp_etag = tag;
+                                ("200 OK", b.clone())
+                            }
+                        }
                         None => ("404 Not Found", vec![]),
                     },
                     "DELETE" => {
@@ -121,8 +143,11 @@ fn start_server() -> String {
                     }
                     _ => ("405 Method Not Allowed", vec![]),
                 };
+                let etag_hdr = resp_etag
+                    .map(|t| format!("ETag: {t}\r\n"))
+                    .unwrap_or_default();
                 let head = format!(
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 {status}\r\n{etag_hdr}Content-Length: {}\r\nConnection: close\r\n\r\n",
                     resp.len()
                 );
                 let _ = stream.write_all(head.as_bytes());
@@ -842,4 +867,189 @@ fn sync_book_state_syncs_single_book_without_touching_others() {
     let p2 = b.get_progress("bk2").unwrap().unwrap();
     assert_eq!(p2.section_index, 1);
     assert_eq!(p2.locator, "loc-0.2");
+}
+
+#[test]
+fn etag_304_skips_unchanged_and_handles_local_edits() {
+    let url = start_server();
+    let dir_a = tmp("etag_a");
+    let a = Storage::open(&dir_a.join("reader.db")).unwrap();
+    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+
+    let file1 = dir_a.join("books/b1.epub");
+    let file2 = dir_a.join("books/b2.epub");
+    std::fs::create_dir_all(file1.parent().unwrap()).unwrap();
+    std::fs::write(&file1, b"epub-1").unwrap();
+    std::fs::write(&file2, b"epub-2").unwrap();
+
+    a.upsert_book(&book("b1", file1.to_str().unwrap())).unwrap();
+    a.upsert_book(&book("b2", file2.to_str().unwrap())).unwrap();
+    a.upsert_progress(&BookProgress {
+        book_id: "b1".into(),
+        section_index: 1,
+        locator: "loc-1".into(),
+        fraction: 0.2,
+        page_current: 2,
+        page_total: 10,
+        updated_at: 1000,
+        device_id: "devA".into(),
+    })
+    .unwrap();
+
+    let first = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert_eq!(first.result.files_uploaded, 2);
+    assert_eq!(first.result.states_uploaded, 1);
+
+    // Second sync with zero changes -> 304 fast-path hits cleanly.
+    let second = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert_eq!(second.result.files_uploaded, 0);
+    assert_eq!(second.result.states_uploaded, 0);
+    assert_eq!(second.result.states_downloaded, 0);
+    assert!(second.result.failures.is_empty());
+
+    // Local progress edit on b1 while remote is unchanged -> must still merge & upload b1.
+    a.upsert_progress(&BookProgress {
+        book_id: "b1".into(),
+        section_index: 3,
+        locator: "loc-3".into(),
+        fraction: 0.6,
+        page_current: 6,
+        page_total: 10,
+        updated_at: 2000,
+        device_id: "devA".into(),
+    })
+    .unwrap();
+    let third = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert_eq!(third.result.states_uploaded, 1);
+    assert_eq!(third.result.states_downloaded, 0);
+    assert!(third.result.failures.is_empty());
+}
+
+#[test]
+fn concurrent_multi_book_sync_and_streaming_download() {
+    let url = start_server();
+    let dir_a = tmp("conc_a");
+    let dir_b = tmp("conc_b");
+    let a = Storage::open(&dir_a.join("reader.db")).unwrap();
+    let b = Storage::open(&dir_b.join("reader.db")).unwrap();
+    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+    let cb = cfg(&url, "devB", ConflictPolicy::Silent);
+
+    std::fs::create_dir_all(dir_a.join("books")).unwrap();
+    std::fs::create_dir_all(dir_a.join("covers")).unwrap();
+
+    for i in 0..10 {
+        let id = format!("bk_{i:02}");
+        let fp = dir_a.join(format!("books/{id}.epub"));
+        let cp = dir_a.join(format!("covers/{id}.jpg"));
+        std::fs::write(&fp, format!("payload-{i}-{}", "x".repeat(128))).unwrap();
+        std::fs::write(&cp, format!("cover-{i}")).unwrap();
+
+        let mut bk = book(&id, fp.to_str().unwrap());
+        bk.cover_path = Some(cp.to_str().unwrap().into());
+        bk.cover_sha256 = Some(format!("sha_{i}"));
+        a.upsert_book(&bk).unwrap();
+        a.upsert_progress(&BookProgress {
+            book_id: id.clone(),
+            section_index: i as u32,
+            locator: format!("loc-{i}"),
+            fraction: (i as f64) * 0.08,
+            page_current: i as u32 + 1,
+            page_total: 10,
+            updated_at: 1000 + i as i64,
+            device_id: "devA".into(),
+        })
+        .unwrap();
+        a.upsert_note(&note(
+            &format!("n_{i}"),
+            &id,
+            reader_model::NoteType::Note,
+            &format!("loc-{i}"),
+            2000 + i as i64,
+        ))
+        .unwrap();
+    }
+
+    let up = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert_eq!(up.result.files_uploaded, 10);
+    assert_eq!(up.result.states_uploaded, 10);
+    assert!(up.result.failures.is_empty());
+
+    let down = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    assert_eq!(down.result.books_added, 10);
+    assert_eq!(down.result.states_downloaded, 10);
+    assert_eq!(down.result.covers_synced, 10);
+    assert!(down.result.failures.is_empty());
+
+    for i in 0..10 {
+        let id = format!("bk_{i:02}");
+        assert_eq!(
+            b.get_progress(&id).unwrap().unwrap().section_index,
+            i as u32
+        );
+        assert_eq!(b.list_notes(&id, false).unwrap().len(), 1);
+    }
+
+    let dl_path = reader_sync::download_book(&b, &cb, "bk_05", &dir_b.join("books")).unwrap();
+    assert_eq!(
+        std::fs::read(&dl_path).unwrap(),
+        format!("payload-5-{}", "x".repeat(128)).as_bytes()
+    );
+    assert!(!dir_b.join("books/bk_05.epub.part").exists());
+}
+
+#[test]
+fn prompt_conflict_persists_across_304_syncs_until_resolved() {
+    let url = start_server();
+    let dir_a = tmp("prompt_304_a");
+    let dir_b = tmp("prompt_304_b");
+    let file_a = dir_a.join("b.txt");
+    std::fs::write(&file_a, b"text").unwrap();
+
+    let a = Storage::open(&dir_a.join("reader.db")).unwrap();
+    let b = Storage::open(&dir_b.join("reader.db")).unwrap();
+    let ca = cfg(&url, "devA", ConflictPolicy::Prompt);
+    let cb = cfg(&url, "devB", ConflictPolicy::Prompt);
+
+    a.upsert_book(&book("bk_p", file_a.to_str().unwrap()))
+        .unwrap();
+    a.upsert_progress(&BookProgress {
+        book_id: "bk_p".into(),
+        section_index: 1,
+        locator: "loc-1".into(),
+        fraction: 0.1,
+        page_current: 1,
+        page_total: 10,
+        updated_at: 1000,
+        device_id: "devA".into(),
+    })
+    .unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+
+    // Device B reads to 50% and uploads.
+    b.upsert_progress(&BookProgress {
+        book_id: "bk_p".into(),
+        section_index: 5,
+        locator: "loc-5".into(),
+        fraction: 0.5,
+        page_current: 5,
+        page_total: 10,
+        updated_at: 2000,
+        device_id: "devB".into(),
+    })
+    .unwrap();
+    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+
+    // Device A syncs without resolving -> conflict must still be reported on repeated syncs.
+    let c1 = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert_eq!(c1.conflicts.len(), 1);
+    let c2 = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert_eq!(c2.conflicts.len(), 1);
+
+    // Resolve using remote -> next sync has zero conflicts.
+    reader_sync::resolve_conflict(&a, &ca, "bk_p", true).unwrap();
+    let c3 = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+    assert!(c3.conflicts.is_empty());
+    assert!((a.get_progress("bk_p").unwrap().unwrap().fraction - 0.5).abs() < 1e-6);
 }

@@ -111,6 +111,8 @@ fun ReaderRoot(
     var downloadingBook by remember { mutableStateOf<BookSummaryDto?>(null) }
     var downloadBytes by remember { mutableLongStateOf(0L) }
     var downloadTotalBytes by remember { mutableStateOf<Long?>(null) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var cancelledDownloadBookId by remember { mutableStateOf<String?>(null) }
     var libraryRefreshSignal by remember { mutableIntStateOf(0) }
     val layoutClass = rememberDeviceLayoutClass()
     val isSystemDark = isSystemInDarkTheme()
@@ -316,11 +318,10 @@ fun ReaderRoot(
                     translationX = -fullW * 0.22f * settingsP
                 },
         ) {
-            Scaffold { innerPadding ->
+            Scaffold(containerColor = Color.Transparent) { innerPadding ->
                 LibraryScreen(
-                    modifier = Modifier
-                        .padding(innerPadding)
-                        .consumeWindowInsets(innerPadding),
+                    modifier = Modifier.consumeWindowInsets(innerPadding),
+                    contentPadding = innerPadding,
                     layoutClass = layoutClass,
                     incomingUri = incomingUri,
                     onIncomingUriConsumed = onIncomingUriConsumed,
@@ -328,10 +329,11 @@ fun ReaderRoot(
                         if (b.hasLocalFile) {
                             openBookWithHero(b, bounds)
                         } else if (b.hasFileOnRemote && downloadingBook == null) {
+                            cancelledDownloadBookId = null
                             downloadingBook = b
                             downloadBytes = 0L
                             downloadTotalBytes = b.fileSize.toLong().takeIf { it > 0L }
-                            scope.launch {
+                            downloadJob = scope.launch {
                                 val pollJob = launch {
                                     while (true) {
                                         val prog = runCatching {
@@ -350,21 +352,28 @@ fun ReaderRoot(
                                 try {
                                     runCatching { WebDavActions.downloadBook(context, b.bookId) }
                                         .onSuccess {
-                                            libraryRefreshSignal += 1
-                                            openBookWithHero(it, bounds)
+                                            if (cancelledDownloadBookId != b.bookId) {
+                                                libraryRefreshSignal += 1
+                                                openBookWithHero(it, bounds)
+                                            }
                                         }
                                         .onFailure {
-                                            Toast.makeText(
-                                                context,
-                                                context.getString(R.string.download_failed_fmt, it.message.orEmpty()),
-                                                Toast.LENGTH_LONG,
-                                            ).show()
+                                            if (cancelledDownloadBookId != b.bookId) {
+                                                Toast.makeText(
+                                                    context,
+                                                    context.getString(R.string.download_failed_fmt, it.message.orEmpty()),
+                                                    Toast.LENGTH_LONG,
+                                                ).show()
+                                            }
                                         }
                                 } finally {
                                     pollJob.cancel()
-                                    downloadingBook = null
-                                    downloadBytes = 0L
-                                    downloadTotalBytes = null
+                                    if (downloadingBook?.bookId == b.bookId) {
+                                        downloadingBook = null
+                                        downloadBytes = 0L
+                                        downloadTotalBytes = null
+                                    }
+                                    downloadJob = null
                                 }
                             }
                         }
@@ -586,58 +595,21 @@ fun ReaderRoot(
 
     val dlBook = downloadingBook
     if (dlBook != null) {
-        val total = downloadTotalBytes?.takeIf { it > 0L }
-        val fraction = if (total != null) (downloadBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
-        AlertDialog(
-            onDismissRequest = {},
-            title = {
-                Text(
-                    text = dlBook.title,
-                    maxLines = 2,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = stringResource(R.string.downloading_from_cloud),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (fraction != null) {
-                        LinearProgressIndicator(
-                            progress = { fraction },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = if (total != null) {
-                                "${formatFileSize(downloadBytes)} / ${formatFileSize(total)}"
-                            } else if (downloadBytes > 0L) {
-                                formatFileSize(downloadBytes)
-                            } else {
-                                ""
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (fraction != null) {
-                            Text(
-                                text = "${(fraction * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
+        com.eidnoat.reader.ui.library.CloudDownloadProgressDialog(
+            book = dlBook,
+            downloadBytes = downloadBytes,
+            downloadTotalBytes = downloadTotalBytes,
+            onCancel = {
+                cancelledDownloadBookId = dlBook.bookId
+                downloadJob?.cancel()
+                downloadJob = null
+                downloadingBook = null
+                downloadBytes = 0L
+                downloadTotalBytes = null
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { ReaderCoreHolder.engine().cancelDownload(dlBook.bookId) }
                 }
             },
-            confirmButton = {},
         )
     }
 }

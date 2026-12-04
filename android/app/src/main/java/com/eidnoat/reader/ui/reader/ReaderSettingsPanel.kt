@@ -701,9 +701,6 @@ private fun LayoutTab(
         LabeledSlider(stringResource(R.string.settings_col_gap), "${s.columnGapDp} dp", s.columnGapDp.toFloat(), 12f..72f) { v ->
             onUpdateSettings { it.copy(columnGapDp = v.roundToInt()) }
         }
-        LabeledSlider(stringResource(R.string.settings_max_line_width), "${s.maxLineWidthDp} dp", s.maxLineWidthDp.toFloat(), 480f..1080f) { v ->
-            onUpdateSettings { it.copy(maxLineWidthDp = v.roundToInt()) }
-        }
 
         Text(stringResource(R.string.settings_margins), style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -777,9 +774,6 @@ private fun InteractionTab(
     }
     SwitchRow(stringResource(R.string.settings_volume_flip), s.volumeKeysToFlip) { c ->
         onUpdateSettings { it.copy(volumeKeysToFlip = c) }
-    }
-    SwitchRow(stringResource(R.string.settings_left_brightness), s.leftEdgeBrightnessGesture) { c ->
-        onUpdateSettings { it.copy(leftEdgeBrightnessGesture = c) }
     }
     SwitchRow(stringResource(R.string.settings_keep_screen_on), s.keepScreenOn) { c ->
         onUpdateSettings { it.copy(keepScreenOn = c) }

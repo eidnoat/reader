@@ -4,15 +4,27 @@ pub mod s3;
 
 pub use engine::{
     add_pending_cloud_delete, add_pending_cloud_state_reset, append_log, browse,
-    delete_remote_book, download_book, download_book_with_progress, download_to,
-    list_pending_cloud_deletes, list_pending_cloud_state_resets, read_log,
-    remove_pending_cloud_delete, remove_pending_cloud_state_reset, resolve_conflict, sync_all,
-    sync_book_state, test_connection, ProgressConflict, SyncOutcome,
+    delete_remote_book, download_book, download_book_with_client, download_book_with_progress,
+    download_book_with_progress_cancellable, download_to, list_pending_cloud_deletes,
+    list_pending_cloud_state_resets, read_log, remove_pending_cloud_delete,
+    remove_pending_cloud_state_reset, resolve_conflict, resolve_conflict_with_client, sync_all,
+    sync_all_with_client, sync_book_state, sync_book_state_with_client, test_connection,
+    ProgressConflict, SyncOutcome,
 };
 
 use client::WebDavClient;
 use reader_model::{ReaderResult, TtsVoice, WebDavConfig, WebDavEntry};
 use s3::S3Client;
+
+#[derive(Debug, Clone)]
+pub enum ConditionalGet {
+    NotModified,
+    Found {
+        bytes: Vec<u8>,
+        etag: Option<String>,
+    },
+    NotFound,
+}
 
 pub enum RemoteClient {
     WebDav(WebDavClient),
@@ -32,6 +44,17 @@ impl RemoteClient {
         match self {
             Self::WebDav(c) => c.test_connection(root_path),
             Self::S3(c) => c.test_connection(root_path),
+        }
+    }
+
+    pub fn get_if_none_match(
+        &self,
+        path: &str,
+        etag: Option<&str>,
+    ) -> ReaderResult<ConditionalGet> {
+        match self {
+            Self::WebDav(c) => c.get_if_none_match(path, etag),
+            Self::S3(c) => c.get_if_none_match(path, etag),
         }
     }
 
@@ -56,6 +79,55 @@ impl RemoteClient {
         match self {
             Self::WebDav(c) => c.get_with_progress(path, on_progress),
             Self::S3(c) => c.get_with_progress(path, on_progress),
+        }
+    }
+
+    pub fn get_with_progress_cancellable<F>(
+        &self,
+        path: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+        on_progress: F,
+    ) -> ReaderResult<Vec<u8>>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
+        match self {
+            Self::WebDav(c) => c.get_with_progress_cancellable(path, cancel, on_progress),
+            Self::S3(c) => c.get_with_progress_cancellable(path, cancel, on_progress),
+        }
+    }
+
+    pub fn get_to_writer_with_progress_cancellable<W: std::io::Write, F>(
+        &self,
+        path: &str,
+        writer: &mut W,
+        cancel: &std::sync::atomic::AtomicBool,
+        on_progress: F,
+    ) -> ReaderResult<()>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
+        match self {
+            Self::WebDav(c) => {
+                c.get_to_writer_with_progress_cancellable(path, writer, cancel, on_progress)
+            }
+            Self::S3(c) => {
+                c.get_to_writer_with_progress_cancellable(path, writer, cancel, on_progress)
+            }
+        }
+    }
+
+    pub fn put_with_etag(&self, path: &str, body: Vec<u8>) -> ReaderResult<Option<String>> {
+        match self {
+            Self::WebDav(c) => c.put_with_etag(path, body),
+            Self::S3(c) => c.put_with_etag(path, body),
+        }
+    }
+
+    pub fn put_file(&self, path: &str, file_path: &std::path::Path) -> ReaderResult<()> {
+        match self {
+            Self::WebDav(c) => c.put_file(path, file_path),
+            Self::S3(c) => c.put_file(path, file_path),
         }
     }
 

@@ -5,8 +5,8 @@ use reader_formats::epub::{
     inspect_epub, read_epub_resource, read_epub_spine, read_epub_toc, visit_epub_spine_texts,
 };
 use reader_formats::pdf::{
-    extract_pdf_page_text, inspect_pdf, inspect_pdf_without_cover, is_valid_pdf_header,
-    render_pdf_page, set_pdfium_search_dir, PdfPageTextData, PdfRenderedPage,
+    extract_pdf_page_plain_text, extract_pdf_page_text, inspect_pdf, inspect_pdf_without_cover,
+    is_valid_pdf_header, render_pdf_page, set_pdfium_search_dir, PdfPageTextData, PdfRenderedPage,
 };
 use reader_formats::txt::{
     decode_txt_slice, index_txt_file, index_txt_file_with_encoding, is_valid_encoding_label,
@@ -66,12 +66,47 @@ pub struct BookExportInfo {
     pub mime_type: String,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct SyncClientCacheKey {
+    backend: String,
+    server_url: String,
+    username: String,
+    password: String,
+    s3_endpoint: String,
+    s3_region: String,
+    s3_bucket: String,
+    s3_access_key: String,
+    s3_secret_key: String,
+    s3_path_style: bool,
+}
+
+impl SyncClientCacheKey {
+    fn from_cfg(cfg: &WebDavConfig) -> Self {
+        Self {
+            backend: cfg.backend.trim().to_ascii_lowercase(),
+            server_url: cfg.server_url.trim().to_string(),
+            username: cfg.username.clone(),
+            password: cfg.password.clone(),
+            s3_endpoint: cfg.s3_endpoint.trim().to_string(),
+            s3_region: cfg.s3_region.trim().to_string(),
+            s3_bucket: cfg.s3_bucket.trim().to_string(),
+            s3_access_key: cfg.s3_access_key.trim().to_string(),
+            s3_secret_key: cfg.s3_secret_key.clone(),
+            s3_path_style: cfg.s3_path_style,
+        }
+    }
+}
+
 pub struct AppCore {
     data_dir: PathBuf,
     cache_dir: PathBuf,
     storage: Arc<Storage>,
     sync_mutex: std::sync::Mutex<()>,
     download_progress: std::sync::Mutex<std::collections::HashMap<String, (u64, Option<u64>)>>,
+    download_cancellations:
+        std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+    cached_sync_client:
+        std::sync::Mutex<Option<(SyncClientCacheKey, Arc<reader_sync::RemoteClient>)>>,
 }
 
 fn now_epoch_ms() -> i64 {
@@ -179,6 +214,8 @@ impl AppCore {
             storage,
             sync_mutex: std::sync::Mutex::new(()),
             download_progress: std::sync::Mutex::new(std::collections::HashMap::new()),
+            download_cancellations: std::sync::Mutex::new(std::collections::HashMap::new()),
+            cached_sync_client: std::sync::Mutex::new(None),
         })
     }
 
@@ -186,6 +223,13 @@ impl AppCore {
     /// sandbox container path changes across reinstalls (notably on iOS where every reinstall
     /// generates a new container UUID).
     fn relocate_sandbox_paths(storage: &Storage, data_dir: &Path) {
+        const LAST_DATA_DIR_KEY: &str = "core.last_data_dir";
+        let current_dir = data_dir.to_string_lossy();
+        if let Ok(Some(prev)) = storage.get_sync_kv(LAST_DATA_DIR_KEY) {
+            if prev == current_dir.as_ref() {
+                return;
+            }
+        }
         let books_dir = data_dir.join("books");
         let covers_dir = data_dir.join("covers");
         if let Ok(books) = storage.list_books(&LibraryQuery {
@@ -253,6 +297,7 @@ impl AppCore {
                 }
             }
         }
+        let _ = storage.set_sync_kv(LAST_DATA_DIR_KEY, current_dir.as_ref());
     }
 
     pub fn health_check(&self) -> ReaderResult<CoreHealth> {
@@ -376,8 +421,8 @@ impl AppCore {
                         cover_sha256 = Some(sha);
                     }
                     for page_idx in 0..pdf_meta.page_count.min(MAX_PDF_FTS_PAGES) {
-                        if let Ok(text_data) = extract_pdf_page_text(&dest_path, page_idx) {
-                            fts_sections.push((page_idx, text_data.full_text));
+                        if let Ok(full_text) = extract_pdf_page_plain_text(&dest_path, page_idx) {
+                            fts_sections.push((page_idx, full_text));
                         }
                     }
                 }
@@ -1275,6 +1320,25 @@ impl AppCore {
         reader_sync::read_log(&self.storage)
     }
 
+    fn get_or_create_sync_client(
+        &self,
+        cfg: &WebDavConfig,
+    ) -> ReaderResult<Arc<reader_sync::RemoteClient>> {
+        let key = SyncClientCacheKey::from_cfg(cfg);
+        if let Ok(guard) = self.cached_sync_client.lock() {
+            if let Some((cached_key, client)) = guard.as_ref() {
+                if *cached_key == key {
+                    return Ok(Arc::clone(client));
+                }
+            }
+        }
+        let client = Arc::new(reader_sync::RemoteClient::new(cfg)?);
+        if let Ok(mut guard) = self.cached_sync_client.lock() {
+            *guard = Some((key, Arc::clone(&client)));
+        }
+        Ok(client)
+    }
+
     pub fn webdav_test(&self, cfg: WebDavConfig) -> ReaderResult<()> {
         reader_sync::test_connection(&cfg)
     }
@@ -1285,7 +1349,8 @@ impl AppCore {
             .lock()
             .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
-        match reader_sync::sync_all(&self.storage, &cfg, &self.data_dir) {
+        let client = self.get_or_create_sync_client(&cfg)?;
+        match reader_sync::sync_all_with_client(&self.storage, &cfg, &client, &self.data_dir) {
             Ok(o) => Ok(o),
             Err(e) => {
                 reader_sync::append_log(&self.storage, &format!("sync failed: {e}"));
@@ -1304,7 +1369,8 @@ impl AppCore {
             .lock()
             .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
-        reader_sync::sync_book_state(&self.storage, &cfg, book_id)
+        let client = self.get_or_create_sync_client(&cfg)?;
+        reader_sync::sync_book_state_with_client(&self.storage, &cfg, &client, book_id)
     }
 
     pub fn webdav_delete_remote_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<()> {
@@ -1327,7 +1393,8 @@ impl AppCore {
             .lock()
             .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
-        reader_sync::resolve_conflict(&self.storage, &cfg, book_id, use_remote)
+        let client = self.get_or_create_sync_client(&cfg)?;
+        reader_sync::resolve_conflict_with_client(&self.storage, &cfg, &client, book_id, use_remote)
     }
 
     pub fn get_download_progress(&self, book_id: &str) -> Option<(u64, Option<u64>)> {
@@ -1337,9 +1404,20 @@ impl AppCore {
             .and_then(|map| map.get(book_id).copied())
     }
 
+    pub fn cancel_download(&self, book_id: &str) {
+        if let Ok(map) = self.download_cancellations.lock() {
+            if let Some(flag) = map.get(book_id) {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
     pub fn webdav_download_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<Book> {
         struct ProgressGuard<'a> {
             map: &'a std::sync::Mutex<std::collections::HashMap<String, (u64, Option<u64>)>>,
+            cancellations: &'a std::sync::Mutex<
+                std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>,
+            >,
             book_id: String,
         }
         impl Drop for ProgressGuard<'_> {
@@ -1347,23 +1425,34 @@ impl AppCore {
                 if let Ok(mut m) = self.map.lock() {
                     m.remove(&self.book_id);
                 }
+                if let Ok(mut c) = self.cancellations.lock() {
+                    c.remove(&self.book_id);
+                }
             }
         }
 
+        let cancel_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
         if let Ok(mut m) = self.download_progress.lock() {
             m.insert(book_id.to_string(), (0, None));
         }
+        if let Ok(mut c) = self.download_cancellations.lock() {
+            c.insert(book_id.to_string(), Arc::clone(&cancel_flag));
+        }
         let _guard = ProgressGuard {
             map: &self.download_progress,
+            cancellations: &self.download_cancellations,
             book_id: book_id.to_string(),
         };
 
         let cfg = self.webdav_with_device(cfg)?;
-        let local_path = reader_sync::download_book_with_progress(
+        let client = self.get_or_create_sync_client(&cfg)?;
+        let local_path = reader_sync::download_book_with_client(
             &self.storage,
             &cfg,
+            &client,
             book_id,
             &self.data_dir.join("books"),
+            &cancel_flag,
             |downloaded, total| {
                 if let Ok(mut m) = self.download_progress.lock() {
                     m.insert(book_id.to_string(), (downloaded, total));
@@ -1429,8 +1518,8 @@ impl AppCore {
                 if let Ok(pdf_meta) = inspect_pdf_without_cover(&local_path) {
                     let mut fts_sections = Vec::new();
                     for page_idx in 0..pdf_meta.page_count.min(MAX_PDF_FTS_PAGES) {
-                        if let Ok(text_data) = extract_pdf_page_text(&local_path, page_idx) {
-                            fts_sections.push((page_idx, text_data.full_text));
+                        if let Ok(full_text) = extract_pdf_page_plain_text(&local_path, page_idx) {
+                            fts_sections.push((page_idx, full_text));
                         }
                     }
                     if !fts_sections.is_empty() {
@@ -1562,27 +1651,6 @@ fn collect_section_matches(
 
 const TTS_CACHE_MAX_BYTES: u64 = 300 * 1024 * 1024;
 
-fn strip_markup(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => {
-                in_tag = false;
-                out.push('\n');
-            }
-            c if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    out.replace("&nbsp;", " ")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&amp;", "&")
-}
-
 impl AppCore {
     pub fn tts_voices(&self) -> Vec<reader_model::TtsVoice> {
         reader_tts::curated_default_voices()
@@ -1596,7 +1664,20 @@ impl AppCore {
     ) -> ReaderResult<Vec<String>> {
         let (book, path) = self.require_local_book(book_id)?;
         let text = match book.format {
-            BookFormat::Txt => strip_markup(&self.get_txt_chapter_xhtml(book_id, section_index)?),
+            BookFormat::Txt => {
+                let encoding = self
+                    .storage
+                    .get_txt_meta(book_id)?
+                    .map(|(enc, _)| enc)
+                    .unwrap_or_else(|| "UTF-8".to_string());
+                let span = self
+                    .storage
+                    .get_txt_chapter(book_id, section_index)?
+                    .ok_or_else(|| {
+                        ReaderError::NotFound(format!("TXT chapter {section_index} not found"))
+                    })?;
+                read_txt_chapter_plain(&path, &encoding, &span)?
+            }
             BookFormat::Epub => extract_epub_spine_plain_text(&path, section_index)?,
             BookFormat::Pdf => {
                 self.extract_pdf_page_text(book_id, section_index)?

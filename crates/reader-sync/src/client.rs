@@ -1,13 +1,19 @@
 //! Minimal blocking WebDAV client (PROPFIND / GET / PUT / MKCOL / DELETE).
 
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use reader_model::{ReaderError, ReaderResult, WebDavConfig, WebDavEntry};
-use reqwest::blocking::{Client, RequestBuilder};
+use reqwest::blocking::{Body, Client, RequestBuilder};
+use reqwest::header::{ETAG, IF_NONE_MATCH};
 use reqwest::{Method, StatusCode};
+
+use crate::ConditionalGet;
 
 const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -21,6 +27,7 @@ pub struct WebDavClient {
     base_path: String,
     username: String,
     password: String,
+    ensured_dirs: Mutex<HashSet<String>>,
 }
 
 fn net(e: impl std::fmt::Display) -> ReaderError {
@@ -36,6 +43,8 @@ impl WebDavClient {
         let http = Client::builder()
             .timeout(Duration::from_secs(300))
             .connect_timeout(Duration::from_secs(20))
+            .pool_max_idle_per_host(8)
+            .pool_idle_timeout(Duration::from_secs(90))
             .build()
             .map_err(net)?;
         Ok(Self {
@@ -44,6 +53,7 @@ impl WebDavClient {
             base_path,
             username: cfg.username.clone(),
             password: cfg.password.clone(),
+            ensured_dirs: Mutex::new(HashSet::new()),
         })
     }
 
@@ -89,13 +99,39 @@ impl WebDavClient {
         }
     }
 
-    pub fn get_opt(&self, path: &str) -> ReaderResult<Option<Vec<u8>>> {
-        let resp = self.req("GET", path).send().map_err(net)?;
+    pub fn get_if_none_match(
+        &self,
+        path: &str,
+        etag: Option<&str>,
+    ) -> ReaderResult<ConditionalGet> {
+        let mut req = self.req("GET", path);
+        if let Some(tag) = etag.filter(|s| !s.trim().is_empty()) {
+            req = req.header(IF_NONE_MATCH, tag);
+        }
+        let resp = req.send().map_err(net)?;
+        if resp.status() == StatusCode::NOT_MODIFIED {
+            return Ok(ConditionalGet::NotModified);
+        }
         if resp.status() == StatusCode::NOT_FOUND {
-            return Ok(None);
+            return Ok(ConditionalGet::NotFound);
         }
         Self::check(resp.status(), &format!("GET {path}"))?;
-        Ok(Some(resp.bytes().map_err(net)?.to_vec()))
+        let resp_etag = resp
+            .headers()
+            .get(ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+        Ok(ConditionalGet::Found {
+            bytes: resp.bytes().map_err(net)?.to_vec(),
+            etag: resp_etag,
+        })
+    }
+
+    pub fn get_opt(&self, path: &str) -> ReaderResult<Option<Vec<u8>>> {
+        match self.get_if_none_match(path, None)? {
+            ConditionalGet::Found { bytes, .. } => Ok(Some(bytes)),
+            ConditionalGet::NotFound | ConditionalGet::NotModified => Ok(None),
+        }
     }
 
     pub fn get(&self, path: &str) -> ReaderResult<Vec<u8>> {
@@ -103,41 +139,122 @@ impl WebDavClient {
             .ok_or_else(|| ReaderError::NotFound(path.to_string()))
     }
 
-    pub fn get_with_progress<F>(&self, path: &str, mut on_progress: F) -> ReaderResult<Vec<u8>>
+    pub fn get_with_progress<F>(&self, path: &str, on_progress: F) -> ReaderResult<Vec<u8>>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        self.get_with_progress_cancellable(path, &cancel, on_progress)
+    }
+
+    pub fn get_with_progress_cancellable<F>(
+        &self,
+        path: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+        on_progress: F,
+    ) -> ReaderResult<Vec<u8>>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
+        let mut out = Vec::new();
+        self.get_to_writer_with_progress_cancellable(path, &mut out, cancel, on_progress)?;
+        Ok(out)
+    }
+
+    pub fn get_to_writer_with_progress_cancellable<W: std::io::Write, F>(
+        &self,
+        path: &str,
+        writer: &mut W,
+        cancel: &std::sync::atomic::AtomicBool,
+        mut on_progress: F,
+    ) -> ReaderResult<()>
     where
         F: FnMut(u64, Option<u64>),
     {
         use std::io::Read;
+        use std::sync::atomic::Ordering;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ReaderError::Cancelled);
+        }
         let mut resp = self.req("GET", path).send().map_err(net)?;
         if resp.status() == StatusCode::NOT_FOUND {
             return Err(ReaderError::NotFound(path.to_string()));
         }
         Self::check(resp.status(), &format!("GET {path}"))?;
         let total = resp.content_length();
-        let mut out = Vec::with_capacity(total.unwrap_or(0).min(64 * 1024 * 1024) as usize);
         let mut buf = [0u8; 32 * 1024];
         let mut downloaded: u64 = 0;
         let mut last_reported: u64 = 0;
         on_progress(0, total);
         loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(ReaderError::Cancelled);
+            }
             let n = resp.read(&mut buf).map_err(net)?;
             if n == 0 {
                 break;
             }
-            out.extend_from_slice(&buf[..n]);
+            writer.write_all(&buf[..n])?;
             downloaded += n as u64;
             if downloaded.saturating_sub(last_reported) >= 64 * 1024 {
                 last_reported = downloaded;
                 on_progress(downloaded, total);
             }
         }
+        writer.flush()?;
         on_progress(downloaded, total.or(Some(downloaded)));
-        Ok(out)
+        Ok(())
+    }
+
+    pub fn put_with_etag(&self, path: &str, body: Vec<u8>) -> ReaderResult<Option<String>> {
+        let parent = path
+            .rsplit_once('/')
+            .map(|(p, _)| p)
+            .unwrap_or("")
+            .trim_end_matches('/');
+        let resp = self
+            .req("PUT", path)
+            .body(body.clone())
+            .send()
+            .map_err(net)?;
+        let status = resp.status();
+        if !parent.is_empty() && (status == StatusCode::NOT_FOUND || status == StatusCode::CONFLICT)
+        {
+            self.mkcol_all(parent)?;
+            let retry = self.req("PUT", path).body(body).send().map_err(net)?;
+            Self::check(retry.status(), &format!("PUT {path}"))?;
+            return Ok(retry
+                .headers()
+                .get(ETAG)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string()));
+        }
+        Self::check(status, &format!("PUT {path}"))?;
+        Ok(resp
+            .headers()
+            .get(ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string()))
+    }
+
+    pub fn put_file(&self, path: &str, file_path: &Path) -> ReaderResult<()> {
+        if let Some((parent, _)) = path.rsplit_once('/') {
+            let parent = parent.trim_end_matches('/');
+            if !parent.is_empty() {
+                self.mkcol_all(parent)?;
+            }
+        }
+        let file = std::fs::File::open(file_path)?;
+        let resp = self
+            .req("PUT", path)
+            .body(Body::from(file))
+            .send()
+            .map_err(net)?;
+        Self::check(resp.status(), &format!("PUT {path}"))
     }
 
     pub fn put(&self, path: &str, body: Vec<u8>) -> ReaderResult<()> {
-        let resp = self.req("PUT", path).body(body).send().map_err(net)?;
-        Self::check(resp.status(), &format!("PUT {path}"))
+        self.put_with_etag(path, body).map(|_| ())
     }
 
     pub fn delete(&self, path: &str) -> ReaderResult<()> {
@@ -149,6 +266,10 @@ impl WebDavClient {
     }
 
     pub fn delete_dir_best_effort(&self, dir_path: &str) {
+        if let Ok(mut ensured) = self.ensured_dirs.lock() {
+            let trimmed = dir_path.trim_end_matches('/');
+            ensured.retain(|d| d != trimmed && !d.starts_with(&format!("{trimmed}/")));
+        }
         let dir_url_no_slash = self.url_for(dir_path);
         let dir_url_slash = if dir_url_no_slash.ends_with('/') {
             dir_url_no_slash.clone()
@@ -170,16 +291,36 @@ impl WebDavClient {
         }
     }
 
-    /// Create every missing directory along `path`.
+    /// Create every missing directory along `path` (caching already-ensured prefixes).
     pub fn mkcol_all(&self, path: &str) -> ReaderResult<()> {
+        let normalized = format!("/{}", trim_slashes(path));
+        if normalized == "/" {
+            return Ok(());
+        }
+        if let Ok(ensured) = self.ensured_dirs.lock() {
+            if ensured.contains(&normalized) {
+                return Ok(());
+            }
+        }
         let mut acc = String::new();
         for seg in path.split('/').filter(|s| !s.is_empty()) {
             acc.push('/');
             acc.push_str(seg);
+            let already = self
+                .ensured_dirs
+                .lock()
+                .map(|g| g.contains(&acc))
+                .unwrap_or(false);
+            if already {
+                continue;
+            }
             let resp = self.req("MKCOL", &acc).send().map_err(net)?;
             let st = resp.status();
             // 405 / 301 = already exists on most servers.
             if st.is_success() || st == StatusCode::METHOD_NOT_ALLOWED || st.is_redirection() {
+                if let Ok(mut g) = self.ensured_dirs.lock() {
+                    g.insert(acc.clone());
+                }
                 continue;
             }
             Self::check(st, &format!("MKCOL {acc}"))?;

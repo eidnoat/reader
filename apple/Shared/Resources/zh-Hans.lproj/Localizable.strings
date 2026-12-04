@@ -205,7 +205,7 @@
 "settings_font_size" = "字号";
 "settings_font_weight" = "字重";
 "settings_line_height" = "行高";
-"settings_para_spacing" = "段距";
+"settings_para_spacing" = "段间距";
 "settings_letter_spacing" = "字间距";
 "settings_first_indent" = "首行缩进";
 "settings_align_justify" = "两端对齐";
@@ -269,7 +269,6 @@
 "settings_write_htb" = "强制横排";
 "settings_write_vrl" = "传统竖排";
 "settings_col_gap" = "中栏间距";
-"settings_max_line_width" = "最大行宽";
 "settings_margins" = "页边距 (上/下/左/右)";
 "settings_margin_compact" = "紧凑";
 "settings_margin_standard" = "标准";

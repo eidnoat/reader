@@ -44,8 +44,8 @@ struct LibraryView: View {
 
     private var gridColumns: [GridItem] {
         let isTablet = ReaderEngineHolder.isTabletLike
-        let minCell: CGFloat = isTablet ? 150 : 104
-        let spacing: CGFloat = isTablet ? 20 : 16
+        let minCell: CGFloat = isTablet ? 132 : 94
+        let spacing: CGFloat = isTablet ? 26 : 20
         return [GridItem(.adaptive(minimum: minCell), spacing: spacing, alignment: .top)]
     }
 
@@ -244,7 +244,7 @@ struct LibraryView: View {
                         }
                     } else {
                         ScrollView {
-                            LazyVGrid(columns: gridColumns, spacing: 22) {
+                            LazyVGrid(columns: gridColumns, spacing: ReaderEngineHolder.isTabletLike ? 28 : 24) {
                                 ForEach(vm.books, id: \.bookId) { book in
                                     BookGridCell(
                                         book: book,
@@ -262,7 +262,8 @@ struct LibraryView: View {
                                 }
                             }
                             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: vm.books.map(\.bookId))
-                            .padding(.top, isMacOS ? 4 : 8)
+                            .padding(.horizontal, 4)
+                            .padding(.top, isMacOS ? 6 : 10)
                             .padding(.bottom, 24)
                         }
                         .clipped()
@@ -335,6 +336,12 @@ struct LibraryView: View {
                                     .monospacedDigit()
                             }
                         }
+
+                        Button(L10n.string("action_cancel"), role: .cancel) {
+                            vm.cancelDownload()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
                     .padding(20)
                     .frame(width: 280)
@@ -404,7 +411,7 @@ struct LibraryView: View {
             #endif
         }
         .readerToast(message: $vm.snackbarMessage, duration: 2.6, bottomPadding: 16)
-        .background(libraryBackgroundColor.ignoresSafeArea())
+        .background(BookshelfBackdropView(firstBook: vm.books.first))
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
         }
@@ -488,14 +495,6 @@ struct LibraryView: View {
                 vm.finishIosExport(file: exported, completed: completed)
             }
         }
-        #endif
-    }
-
-    private var libraryBackgroundColor: Color {
-        #if os(iOS)
-        return Color(uiColor: .systemBackground)
-        #else
-        return AppTheme.background(colorScheme)
         #endif
     }
 
@@ -693,52 +692,10 @@ private struct BookGridCell: View {
     var onDelete: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        Button(action: onOpen) {
             coverView
-                .shadow(
-                    color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.14),
-                    radius: 7,
-                    x: 0,
-                    y: 4
-                )
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onOpen)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .top, spacing: 2) {
-                    Text(book.title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(.primary)
-                        .lineLimit(2, reservesSpace: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: onOpen)
-
-                    bookMenu
-                }
-
-                Text(book.author.isEmpty ? " " : book.author)
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1, reservesSpace: true)
-
-                let hasProgress = book.progressFraction > 0.001
-                let frac = min(1.0, max(0.0, book.progressFraction))
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule(style: .continuous)
-                            .fill(Color.primary.opacity(0.10))
-                        Capsule(style: .continuous)
-                            .fill(Color.primary.opacity(0.62))
-                            .frame(width: max(3, geo.size.width * CGFloat(frac)))
-                    }
-                }
-                .frame(height: 3)
-                .padding(.top, 2)
-                .opacity(hasProgress ? 1 : 0)
-            }
-            .padding(.horizontal, 2)
         }
+        .buttonStyle(BookCover3DPressStyle(isDark: colorScheme == .dark))
         .contextMenu { menuItems }
     }
 
@@ -764,25 +721,41 @@ private struct BookGridCell: View {
         #endif
     }
 
-    private var bookMenu: some View {
-        Menu {
-            menuItems
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(.secondary)
-                .frame(width: 22, height: 20)
-                .contentShape(Rectangle())
-        }
-        .readerToolbarMenuStyle()
-    }
-
     @ViewBuilder
     private var menuItems: some View {
         Button(L10n.string("library_action_details"), action: onDetails)
         Button(L10n.string("library_action_export"), action: onExport)
         Divider()
         Button(L10n.string("library_action_delete"), role: .destructive, action: onDelete)
+    }
+}
+
+private struct BookCover3DPressStyle: ButtonStyle {
+    let isDark: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        configuration.label
+            .shadow(
+                color: Color.black.opacity(isDark ? (pressed ? 0.36 : 0.48) : (pressed ? 0.16 : 0.22)),
+                radius: pressed ? 7 : 12,
+                x: pressed ? 2 : 0,
+                y: pressed ? 4 : 7
+            )
+            .shadow(
+                color: Color.black.opacity(isDark ? 0.28 : 0.10),
+                radius: 3,
+                x: 0,
+                y: 2
+            )
+            .scaleEffect(pressed ? 0.97 : 1.0)
+            .rotation3DEffect(
+                .degrees(pressed ? -7.0 : 0.0),
+                axis: (x: 0, y: 1, z: 0),
+                anchor: .leading,
+                perspective: 0.45
+            )
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: pressed)
     }
 }
 

@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use reader_model::{
     compute_file_sha256, Book, BookFormat, BookNote, BookProgress, ConflictPolicy, NoteType,
@@ -9,9 +10,9 @@ use reader_model::{
 };
 use reader_storage::{LibraryQuery, Storage};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
-use crate::build_sync_base_path;
-use crate::RemoteClient;
+use crate::{build_sync_base_path, ConditionalGet, RemoteClient};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,6 +140,157 @@ const LOG_KEY: &str = "webdav.log";
 const LOG_MAX: usize = 50;
 const PENDING_CLOUD_DELETES_KEY: &str = "webdav.pending_cloud_deletes";
 const PENDING_CLOUD_STATE_RESETS_KEY: &str = "webdav.pending_cloud_state_resets";
+const MAX_STATE_WORKERS: usize = 6;
+const MAX_COVER_WORKERS: usize = 6;
+const MAX_UPLOAD_WORKERS: usize = 3;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CachedIndexMeta {
+    #[serde(default)]
+    etag: Option<String>,
+    #[serde(default)]
+    index: RemoteIndex,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CachedStateEntry {
+    etag: String,
+    local_sig: u64,
+    #[serde(default)]
+    remote: Option<RemoteState>,
+}
+
+fn cache_scope_id(cfg: &WebDavConfig, base: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(cfg.backend.trim().to_ascii_lowercase().as_bytes());
+    hasher.update(b"|");
+    hasher.update(cfg.server_url.trim().as_bytes());
+    hasher.update(b"|");
+    hasher.update(cfg.s3_endpoint.trim().as_bytes());
+    hasher.update(b"|");
+    hasher.update(cfg.s3_bucket.trim().as_bytes());
+    hasher.update(b"|");
+    hasher.update(base.as_bytes());
+    let digest = hasher.finalize();
+    digest[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn load_index_cache(storage: &Storage, scope: &str) -> Option<CachedIndexMeta> {
+    let key = format!("webdav.index_cache.{scope}");
+    let raw = storage.get_sync_kv(&key).ok().flatten()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn save_index_cache(storage: &Storage, scope: &str, etag: Option<String>, index: &RemoteIndex) {
+    let key = format!("webdav.index_cache.{scope}");
+    let payload = CachedIndexMeta {
+        etag,
+        index: index.clone(),
+    };
+    if let Ok(json) = serde_json::to_string(&payload) {
+        let _ = storage.set_sync_kv(&key, &json);
+    }
+}
+
+fn book_state_cache_key(scope: &str, book_id: &str) -> String {
+    format!("webdav.state_cache.{scope}.{book_id}")
+}
+
+fn load_book_state_cache(
+    storage: &Storage,
+    scope: &str,
+    book_id: &str,
+) -> Option<CachedStateEntry> {
+    let key = book_state_cache_key(scope, book_id);
+    storage
+        .get_sync_kv(&key)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+}
+
+fn save_book_state_cache(
+    storage: &Storage,
+    scope: &str,
+    book_id: &str,
+    entry: Option<&CachedStateEntry>,
+) {
+    let key = book_state_cache_key(scope, book_id);
+    match entry {
+        Some(e) => {
+            if let Ok(json) = serde_json::to_string(e) {
+                let _ = storage.set_sync_kv(&key, &json);
+            }
+        }
+        None => {
+            let _ = storage.set_sync_kv(&key, "");
+        }
+    }
+}
+
+fn fnv1a_step(h: &mut u64, bytes: &[u8]) {
+    for &b in bytes {
+        *h ^= u64::from(b);
+        *h = h.wrapping_mul(0x100000001b3);
+    }
+    *h ^= 0xff;
+    *h = h.wrapping_mul(0x100000001b3);
+}
+
+fn compute_local_state_sig(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    book_id: &str,
+) -> ReaderResult<u64> {
+    let mut h: u64 = 0xcbf29ce484222325;
+    fnv1a_step(
+        &mut h,
+        &[
+            u8::from(cfg.sync_progress),
+            u8::from(cfg.sync_notes),
+            u8::from(cfg.sync_bookmarks),
+            match cfg.conflict_policy {
+                ConflictPolicy::Prompt => 0,
+                ConflictPolicy::Silent => 1,
+                ConflictPolicy::Send => 2,
+                ConflictPolicy::Receive => 3,
+            },
+        ],
+    );
+    if cfg.sync_progress {
+        if let Some(p) = storage.get_progress(book_id)? {
+            fnv1a_step(&mut h, &p.updated_at.to_le_bytes());
+            fnv1a_step(&mut h, &p.fraction.to_bits().to_le_bytes());
+            fnv1a_step(&mut h, &p.section_index.to_le_bytes());
+            fnv1a_step(&mut h, p.locator.as_bytes());
+        } else {
+            fnv1a_step(&mut h, b"no-progress");
+        }
+    }
+    if cfg.sync_notes || cfg.sync_bookmarks {
+        let mut notes = storage.list_notes(book_id, true)?;
+        notes.sort_by(|a, b| a.note_id.cmp(&b.note_id));
+        for n in notes {
+            let include = match n.note_type {
+                NoteType::Bookmark => cfg.sync_bookmarks,
+                _ => cfg.sync_notes,
+            };
+            if !include {
+                continue;
+            }
+            fnv1a_step(&mut h, n.note_id.as_bytes());
+            fnv1a_step(&mut h, &n.updated_at.to_le_bytes());
+            fnv1a_step(&mut h, &n.deleted_at.unwrap_or(-1).to_le_bytes());
+            fnv1a_step(&mut h, &n.section_index.to_le_bytes());
+            fnv1a_step(&mut h, n.locator.as_bytes());
+            fnv1a_step(&mut h, n.quote_text.as_deref().unwrap_or("").as_bytes());
+            fnv1a_step(&mut h, n.note_text.as_deref().unwrap_or("").as_bytes());
+        }
+    }
+    Ok(h)
+}
 
 fn now_epoch_ms() -> i64 {
     std::time::SystemTime::now()
@@ -398,19 +550,76 @@ pub fn download_book_with_progress<F>(
 where
     F: FnMut(u64, Option<u64>),
 {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    download_book_with_progress_cancellable(storage, cfg, book_id, books_dir, &cancel, on_progress)
+}
+
+/// Download the remote file (and cover) of a remote-only book with byte-level progress updates
+/// and cooperative cancellation, streaming directly to a temporary `.part` file.
+pub fn download_book_with_progress_cancellable<F>(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    book_id: &str,
+    books_dir: &Path,
+    cancel: &AtomicBool,
+    on_progress: F,
+) -> ReaderResult<PathBuf>
+where
+    F: FnMut(u64, Option<u64>),
+{
     let client = RemoteClient::new(cfg)?;
+    download_book_with_client(
+        storage,
+        cfg,
+        &client,
+        book_id,
+        books_dir,
+        cancel,
+        on_progress,
+    )
+}
+
+pub fn download_book_with_client<F>(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    book_id: &str,
+    books_dir: &Path,
+    cancel: &AtomicBool,
+    on_progress: F,
+) -> ReaderResult<PathBuf>
+where
+    F: FnMut(u64, Option<u64>),
+{
     let mut book = storage
         .get_book(book_id)?
         .ok_or_else(|| ReaderError::NotFound(book_id.to_string()))?;
     let base = build_sync_base_path(cfg);
     let ext = ext_of(book.format);
-    let bytes = client.get_with_progress(
-        &format!("{}/{book_id}.{ext}", book_dir(&base, book_id)),
-        on_progress,
-    )?;
     std::fs::create_dir_all(books_dir)?;
     let dest = books_dir.join(format!("{book_id}.{ext}"));
-    std::fs::write(&dest, &bytes)?;
+    let part_dest = books_dir.join(format!("{book_id}.{ext}.part"));
+    let _ = std::fs::remove_file(&part_dest);
+
+    let stream_res = (|| -> ReaderResult<()> {
+        let file = std::fs::File::create(&part_dest)?;
+        let mut writer = std::io::BufWriter::new(file);
+        client.get_to_writer_with_progress_cancellable(
+            &format!("{}/{book_id}.{ext}", book_dir(&base, book_id)),
+            &mut writer,
+            cancel,
+            on_progress,
+        )
+    })();
+    if let Err(err) = stream_res {
+        let _ = std::fs::remove_file(&part_dest);
+        return Err(err);
+    }
+    if dest.exists() {
+        let _ = std::fs::remove_file(&dest);
+    }
+    std::fs::rename(&part_dest, &dest)?;
+
     let data_dir = books_dir.parent().unwrap_or(books_dir);
     if let Ok(Some(cover)) = client.get_opt(&format!("{}/cover.jpg", book_dir(&base, book_id))) {
         if let Some(cp) = save_cover_to_disk(data_dir, book_id, &cover) {
@@ -434,20 +643,49 @@ pub fn resolve_conflict(
     use_remote: bool,
 ) -> ReaderResult<()> {
     let client = RemoteClient::new(cfg)?;
+    resolve_conflict_with_client(storage, cfg, &client, book_id, use_remote)
+}
+
+pub fn resolve_conflict_with_client(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    book_id: &str,
+    use_remote: bool,
+) -> ReaderResult<()> {
     let base = build_sync_base_path(cfg);
+    let scope = cache_scope_id(cfg, &base);
     let path = format!("{}/state.json", book_dir(&base, book_id));
-    let mut state: RemoteState = match client.get_opt(&path)? {
-        Some(b) => serde_json::from_slice(&b).unwrap_or_default(),
-        None => RemoteState::default(),
+    let mut state_etag: Option<String> = None;
+    let mut state: RemoteState = match client.get_if_none_match(&path, None)? {
+        ConditionalGet::Found { bytes, etag } => {
+            state_etag = etag;
+            serde_json::from_slice(&bytes).unwrap_or_default()
+        }
+        ConditionalGet::NotFound | ConditionalGet::NotModified => RemoteState::default(),
     };
     if use_remote {
-        if let Some(r) = state.progress {
-            storage.upsert_progress(&r)?;
+        if let Some(ref r) = state.progress {
+            storage.upsert_progress(r)?;
         }
     } else {
         state.progress = storage.get_progress(book_id)?;
-        client.mkcol_all(&book_dir(&base, book_id))?;
-        client.put(&path, serde_json::to_vec(&state)?)?;
+        state_etag = client.put_with_etag(&path, serde_json::to_vec(&state)?)?;
+    }
+    if let Some(etag) = state_etag {
+        let local_sig = compute_local_state_sig(storage, cfg, book_id)?;
+        save_book_state_cache(
+            storage,
+            &scope,
+            book_id,
+            Some(&CachedStateEntry {
+                etag,
+                local_sig,
+                remote: Some(state),
+            }),
+        );
+    } else {
+        save_book_state_cache(storage, &scope, book_id, None);
     }
     Ok(())
 }
@@ -458,21 +696,88 @@ pub fn sync_all(
     data_dir: &Path,
 ) -> ReaderResult<SyncOutcome> {
     let client = RemoteClient::new(cfg)?;
+    sync_all_with_client(storage, cfg, &client, data_dir)
+}
+
+fn run_bounded<T, R, F>(items: &[T], max_workers: usize, f: F) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+    F: Fn(&T) -> R + Sync,
+{
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let workers = max_workers.max(1).min(items.len());
+    if workers == 1 {
+        return items.iter().map(f).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let mut results: Vec<Option<R>> = (0..items.len()).map(|_| None).collect();
+    std::thread::scope(|s| {
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            let next_ref = &next;
+            let f_ref = &f;
+            handles.push(s.spawn(move || {
+                let mut local = Vec::new();
+                loop {
+                    let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                    if idx >= items.len() {
+                        break;
+                    }
+                    local.push((idx, f_ref(&items[idx])));
+                }
+                local
+            }));
+        }
+        for h in handles {
+            if let Ok(chunk) = h.join() {
+                for (idx, val) in chunk {
+                    results[idx] = Some(val);
+                }
+            }
+        }
+    });
+    results
+        .into_iter()
+        .map(|r| r.expect("every item processed"))
+        .collect()
+}
+
+pub fn sync_all_with_client(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    data_dir: &Path,
+) -> ReaderResult<SyncOutcome> {
     let base = build_sync_base_path(cfg);
-    client.mkcol_all(&format!("{base}/books"))?;
+    let scope = cache_scope_id(cfg, &base);
+    let cached_index = load_index_cache(storage, &scope);
+    let had_cached_index = cached_index.is_some();
 
     let mut out = SyncOutcome::default();
     let index_path = format!("{base}/index.json");
-    let raw_index = client.get_opt(&index_path)?;
-    let had_remote_index = raw_index.is_some();
-    let mut index: RemoteIndex = match raw_index {
-        Some(b) => parse_remote_index(&b)?,
-        None => RemoteIndex::default(),
+    let mut index_was_not_modified = false;
+    let (had_remote_index, mut index, mut index_etag) = match client.get_if_none_match(
+        &index_path,
+        cached_index.as_ref().and_then(|c| c.etag.as_deref()),
+    )? {
+        ConditionalGet::NotModified => {
+            index_was_not_modified = true;
+            let cached = cached_index.expect("etag only sent when cache exists");
+            (true, cached.index, cached.etag)
+        }
+        ConditionalGet::Found { bytes, etag } => (true, parse_remote_index(&bytes)?, etag),
+        ConditionalGet::NotFound => {
+            client.mkcol_all(&format!("{base}/books"))?;
+            (false, RemoteIndex::default(), None)
+        }
     };
     let mut index_dirty = !had_remote_index;
     let mut pending_deletes: HashSet<String> =
         list_pending_cloud_deletes(storage)?.into_iter().collect();
-    let mut pending_state_resets: HashSet<String> = list_pending_cloud_state_resets(storage)?
+    let pending_state_resets: HashSet<String> = list_pending_cloud_state_resets(storage)?
         .into_iter()
         .collect();
 
@@ -482,6 +787,12 @@ pub fn sync_all(
     })?;
     let mut local_map: HashMap<String, Book> =
         locals.into_iter().map(|b| (b.book_id.clone(), b)).collect();
+
+    struct CoverDownloadTask {
+        book_id: String,
+        remote_cover_sha256: Option<String>,
+    }
+    let mut cover_tasks: Vec<CoverDownloadTask> = Vec::new();
 
     // ---- index merge ----
     let mut remote_pos: HashMap<String, usize> = index
@@ -499,7 +810,7 @@ pub fn sync_all(
                     if pending_deletes.remove(id) {
                         let _ = remove_pending_cloud_delete(storage, id);
                     }
-                    if pending_state_resets.remove(id) {
+                    if pending_state_resets.contains(id) {
                         let _ = remove_pending_cloud_state_reset(storage, id);
                     }
                     continue;
@@ -515,7 +826,7 @@ pub fn sync_all(
                 let remote = index.books[pos].clone();
                 if local.deleted_at.is_some() {
                     if pending_deletes.contains(id) {
-                        match delete_remote_book_files(&client, &base, id, Some(local.format)) {
+                        match delete_remote_book_files(client, &base, id, Some(local.format)) {
                             Ok(()) => {
                                 let mut updated = remote.clone();
                                 updated.deleted_at = local.deleted_at;
@@ -532,7 +843,7 @@ pub fn sync_all(
                                 out.result.metadata_updated += 1;
                                 pending_deletes.remove(id);
                                 let _ = remove_pending_cloud_delete(storage, id);
-                                if pending_state_resets.remove(id) {
+                                if pending_state_resets.contains(id) {
                                     let _ = remove_pending_cloud_state_reset(storage, id);
                                 }
                             }
@@ -645,16 +956,10 @@ pub fn sync_all(
                             && remote.meta_updated_at > local.meta_updated_at)
                             || missing_local_cover);
                     if should_download_cover {
-                        if let Ok(Some(bytes)) =
-                            client.get_opt(&format!("{}/cover.jpg", book_dir(&base, &b.book_id)))
-                        {
-                            if let Some(cp) = save_cover_to_disk(data_dir, &b.book_id, &bytes) {
-                                b.cover_path = Some(cp);
-                                b.cover_sha256 = remote.cover_sha256.clone();
-                                local_changed = true;
-                                out.result.covers_synced += 1;
-                            }
-                        }
+                        cover_tasks.push(CoverDownloadTask {
+                            book_id: b.book_id.clone(),
+                            remote_cover_sha256: remote.cover_sha256.clone(),
+                        });
                     }
                 }
 
@@ -682,27 +987,162 @@ pub fn sync_all(
     if cfg.sync_books {
         for e in index.books.clone() {
             if !local_map.contains_key(&e.book_id) && e.deleted_at.is_none() {
-                let mut b = book_from_entry(&e);
-                if e.has_file {
-                    if let Ok(Some(bytes)) =
-                        client.get_opt(&format!("{}/cover.jpg", book_dir(&base, &e.book_id)))
-                    {
-                        if let Some(cp) = save_cover_to_disk(data_dir, &e.book_id, &bytes) {
-                            b.cover_path = Some(cp);
-                            out.result.covers_synced += 1;
-                        }
-                    }
-                }
+                let b = book_from_entry(&e);
                 storage.upsert_book(&b)?;
                 local_map.insert(e.book_id.clone(), b);
                 out.result.books_added += 1;
+                if e.has_file {
+                    cover_tasks.push(CoverDownloadTask {
+                        book_id: e.book_id.clone(),
+                        remote_cover_sha256: e.cover_sha256.clone(),
+                    });
+                }
             }
         }
     }
 
-    // ---- file / cover upload ----
+    // ---- concurrent cover downloads ----
+    if !cover_tasks.is_empty() {
+        let downloaded_covers = run_bounded(&cover_tasks, MAX_COVER_WORKERS, |t| {
+            let bytes = client
+                .get_opt(&format!("{}/cover.jpg", book_dir(&base, &t.book_id)))
+                .ok()
+                .flatten();
+            (t.book_id.clone(), t.remote_cover_sha256.clone(), bytes)
+        });
+        for (book_id, remote_sha, maybe_bytes) in downloaded_covers {
+            let Some(bytes) = maybe_bytes else {
+                continue;
+            };
+            if let Some(cp) = save_cover_to_disk(data_dir, &book_id, &bytes) {
+                if let Some(b) = local_map.get_mut(&book_id) {
+                    b.cover_path = Some(cp);
+                    if let Some(sha) = remote_sha {
+                        b.cover_sha256 = Some(sha);
+                    }
+                    storage.upsert_book(b)?;
+                    out.result.covers_synced += 1;
+                }
+            }
+        }
+    }
+
+    // ---- priority per-book state sync (concurrent, before large file uploads) ----
+    let active_books: Vec<Book> = local_map
+        .values()
+        .filter(|b| b.deleted_at.is_none())
+        .cloned()
+        .collect();
+    if !active_books.is_empty()
+        && (cfg.sync_progress
+            || cfg.sync_notes
+            || cfg.sync_bookmarks
+            || !pending_state_resets.is_empty())
+    {
+        let state_results = run_bounded(&active_books, MAX_STATE_WORKERS, |b| {
+            let reset_remote_state = pending_state_resets.contains(&b.book_id);
+            let cached = load_book_state_cache(storage, &scope, &b.book_id);
+            if cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks {
+                let mut local_out = SyncOutcome::default();
+                let res = sync_state_cached(
+                    storage,
+                    cfg,
+                    client,
+                    &base,
+                    b,
+                    reset_remote_state,
+                    cached.as_ref(),
+                    &mut local_out,
+                );
+                (b.book_id.clone(), b.title.clone(), cached, local_out, res)
+            } else if reset_remote_state {
+                let state_path = format!("{}/state.json", book_dir(&base, &b.book_id));
+                let res = client.delete(&state_path).map(|()| {
+                    let _ = remove_pending_cloud_state_reset(storage, &b.book_id);
+                    None
+                });
+                (
+                    b.book_id.clone(),
+                    b.title.clone(),
+                    cached,
+                    SyncOutcome::default(),
+                    res,
+                )
+            } else {
+                let same = cached.clone();
+                (
+                    b.book_id.clone(),
+                    b.title.clone(),
+                    cached,
+                    SyncOutcome::default(),
+                    Ok(same),
+                )
+            }
+        });
+
+        for (book_id, title, old_entry, local_out, res) in state_results {
+            out.result.states_uploaded += local_out.result.states_uploaded;
+            out.result.states_downloaded += local_out.result.states_downloaded;
+            out.conflicts.extend(local_out.conflicts);
+            match res {
+                Ok(Some(new_entry)) => {
+                    let changed = old_entry
+                        .as_ref()
+                        .map(|old| {
+                            old.etag != new_entry.etag
+                                || old.local_sig != new_entry.local_sig
+                                || old.remote.is_none() != new_entry.remote.is_none()
+                        })
+                        .unwrap_or(true);
+                    if changed {
+                        save_book_state_cache(storage, &scope, &book_id, Some(&new_entry));
+                    }
+                }
+                Ok(None) => {
+                    if old_entry.is_some() {
+                        save_book_state_cache(storage, &scope, &book_id, None);
+                    }
+                }
+                Err(err) => out.result.failures.push(format!("{title}: {err}")),
+            }
+        }
+    }
+
+    // ---- concurrent streaming file / cover upload ----
     if cfg.sync_books {
-        for e in index.books.iter_mut() {
+        enum UploadKind {
+            FullBook {
+                index_pos: usize,
+                book_id: String,
+                title: String,
+                format: BookFormat,
+                file_path: PathBuf,
+                cover_path: Option<PathBuf>,
+                cover_sha256: Option<String>,
+            },
+            CoverOnly {
+                index_pos: usize,
+                book_id: String,
+                cover_path: PathBuf,
+                cover_sha256: String,
+            },
+        }
+        enum UploadOutcome {
+            FullBook {
+                index_pos: usize,
+                book_id: String,
+                title: String,
+                res: ReaderResult<Option<String>>,
+            },
+            CoverOnly {
+                index_pos: usize,
+                cover_sha256: String,
+                ok: bool,
+            },
+        }
+
+        let mut upload_tasks: Vec<UploadKind> = Vec::new();
+        for (pos, e) in index.books.iter().enumerate() {
             let Some(local) = local_map.get(&e.book_id) else {
                 continue;
             };
@@ -717,39 +1157,20 @@ pub fn sync_all(
                 if !fp.is_file() {
                     continue;
                 }
-                let res: ReaderResult<bool> = (|| {
-                    let dir = book_dir(&base, &e.book_id);
-                    client.mkcol_all(&dir)?;
-                    client.put(
-                        &format!("{dir}/{}.{}", e.book_id, ext_of(e.format)),
-                        std::fs::read(&fp)?,
-                    )?;
-                    let mut uploaded_cover = false;
-                    if let Some(cp) = local.cover_path.as_deref() {
-                        let cp = resolve_path(data_dir, cp);
-                        if cp.is_file() {
-                            client.put(&format!("{dir}/cover.jpg"), std::fs::read(cp)?)?;
-                            uploaded_cover = true;
-                        }
-                    }
-                    Ok(uploaded_cover)
-                })();
-                match res {
-                    Ok(uploaded_cover) => {
-                        e.has_file = true;
-                        if uploaded_cover {
-                            e.cover_sha256 = local.cover_sha256.clone();
-                            out.result.covers_synced += 1;
-                        }
-                        index_dirty = true;
-                        out.result.files_uploaded += 1;
-                        let mut b = local.clone();
-                        b.has_file_on_remote = true;
-                        storage.upsert_book(&b)?;
-                        local_map.insert(e.book_id.clone(), b);
-                    }
-                    Err(err) => out.result.failures.push(format!("{}: {err}", e.title)),
-                }
+                let cover_path = local
+                    .cover_path
+                    .as_deref()
+                    .map(|p| resolve_path(data_dir, p))
+                    .filter(|p| p.is_file());
+                upload_tasks.push(UploadKind::FullBook {
+                    index_pos: pos,
+                    book_id: e.book_id.clone(),
+                    title: e.title.clone(),
+                    format: e.format,
+                    file_path: fp,
+                    cover_path,
+                    cover_sha256: local.cover_sha256.clone(),
+                });
             } else if local.cover_sha256.is_some()
                 && local.cover_sha256 != e.cover_sha256
                 && local.meta_updated_at >= e.meta_updated_at
@@ -757,16 +1178,102 @@ pub fn sync_all(
                 if let Some(cp) = local.cover_path.as_deref() {
                     let cp = resolve_path(data_dir, cp);
                     if cp.is_file() {
-                        let dir = book_dir(&base, &e.book_id);
-                        if client.mkcol_all(&dir).is_ok()
-                            && std::fs::read(&cp)
-                                .ok()
-                                .and_then(|bytes| {
-                                    client.put(&format!("{dir}/cover.jpg"), bytes).ok()
-                                })
-                                .is_some()
-                        {
-                            e.cover_sha256 = local.cover_sha256.clone();
+                        if let Some(sha) = local.cover_sha256.clone() {
+                            upload_tasks.push(UploadKind::CoverOnly {
+                                index_pos: pos,
+                                book_id: e.book_id.clone(),
+                                cover_path: cp,
+                                cover_sha256: sha,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if !upload_tasks.is_empty() {
+            let upload_results =
+                run_bounded(&upload_tasks, MAX_UPLOAD_WORKERS, |task| match task {
+                    UploadKind::FullBook {
+                        index_pos,
+                        book_id,
+                        title,
+                        format,
+                        file_path,
+                        cover_path,
+                        cover_sha256,
+                    } => {
+                        let res: ReaderResult<Option<String>> = (|| {
+                            let dir = book_dir(&base, book_id);
+                            client.put_file(
+                                &format!("{dir}/{book_id}.{}", ext_of(*format)),
+                                file_path,
+                            )?;
+                            let mut uploaded_sha = None;
+                            if let Some(cp) = cover_path {
+                                client.put_file(&format!("{dir}/cover.jpg"), cp)?;
+                                uploaded_sha = cover_sha256.clone();
+                            }
+                            Ok(uploaded_sha)
+                        })();
+                        UploadOutcome::FullBook {
+                            index_pos: *index_pos,
+                            book_id: book_id.clone(),
+                            title: title.clone(),
+                            res,
+                        }
+                    }
+                    UploadKind::CoverOnly {
+                        index_pos,
+                        book_id,
+                        cover_path,
+                        cover_sha256,
+                    } => {
+                        let dir = book_dir(&base, book_id);
+                        let ok = client
+                            .put_file(&format!("{dir}/cover.jpg"), cover_path)
+                            .is_ok();
+                        UploadOutcome::CoverOnly {
+                            index_pos: *index_pos,
+                            cover_sha256: cover_sha256.clone(),
+                            ok,
+                        }
+                    }
+                });
+
+            for outcome in upload_results {
+                match outcome {
+                    UploadOutcome::FullBook {
+                        index_pos,
+                        book_id,
+                        title,
+                        res,
+                    } => match res {
+                        Ok(uploaded_sha) => {
+                            let e = &mut index.books[index_pos];
+                            e.has_file = true;
+                            if uploaded_sha.is_some() {
+                                e.cover_sha256 = uploaded_sha;
+                                out.result.covers_synced += 1;
+                            }
+                            index_dirty = true;
+                            out.result.files_uploaded += 1;
+                            if let Some(local) = local_map.get(&book_id) {
+                                let mut b = local.clone();
+                                b.has_file_on_remote = true;
+                                storage.upsert_book(&b)?;
+                                local_map.insert(book_id, b);
+                            }
+                        }
+                        Err(err) => out.result.failures.push(format!("{title}: {err}")),
+                    },
+                    UploadOutcome::CoverOnly {
+                        index_pos,
+                        cover_sha256,
+                        ok,
+                    } => {
+                        if ok {
+                            index.books[index_pos].cover_sha256 = Some(cover_sha256);
                             index_dirty = true;
                             out.result.covers_synced += 1;
                         }
@@ -780,38 +1287,15 @@ pub fn sync_all(
     // rather than synced across devices.
 
     if index_dirty {
-        client.put(&index_path, serde_json::to_vec_pretty(&index)?)?;
+        index_etag = client.put_with_etag(&index_path, serde_json::to_vec(&index)?)?;
+        save_index_cache(storage, &scope, index_etag, &index);
+    } else if !index_was_not_modified && (!had_cached_index || index_etag.is_some()) {
+        save_index_cache(storage, &scope, index_etag, &index);
     }
     out.result.total_books = local_map
         .values()
         .filter(|b| b.deleted_at.is_none())
         .count() as u32;
-
-    // ---- per-book state ----
-    for b in local_map.values().filter(|b| b.deleted_at.is_none()) {
-        let reset_remote_state = pending_state_resets.contains(&b.book_id);
-        if cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks {
-            if let Err(err) = sync_state(
-                storage,
-                cfg,
-                &client,
-                &base,
-                b,
-                reset_remote_state,
-                &mut out,
-            ) {
-                out.result.failures.push(format!("{}: {err}", b.title));
-            }
-        } else if reset_remote_state {
-            let state_path = format!("{}/state.json", book_dir(&base, &b.book_id));
-            match client.delete(&state_path) {
-                Ok(()) => {
-                    let _ = remove_pending_cloud_state_reset(storage, &b.book_id);
-                }
-                Err(err) => out.result.failures.push(format!("{}: {err}", b.title)),
-            }
-        }
-    }
 
     append_log(
         storage,
@@ -830,11 +1314,21 @@ pub fn sync_all(
 }
 
 /// Lightweight single-book state sync (`books/<book_id>/state.json` only).
-/// Used when opening a book so progress/notes/bookmarks catch up in 1 HTTP GET
+/// Used when opening/closing a book so progress/notes/bookmarks catch up in 1 HTTP GET
 /// without scanning `index.json` or other books.
 pub fn sync_book_state(
     storage: &Storage,
     cfg: &WebDavConfig,
+    book_id: &str,
+) -> ReaderResult<SyncOutcome> {
+    let client = RemoteClient::new(cfg)?;
+    sync_book_state_with_client(storage, cfg, &client, book_id)
+}
+
+pub fn sync_book_state_with_client(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
     book_id: &str,
 ) -> ReaderResult<SyncOutcome> {
     let mut out = SyncOutcome::default();
@@ -855,24 +1349,34 @@ pub fn sync_book_state(
         return Ok(out);
     }
 
-    let client = RemoteClient::new(cfg)?;
     let base = build_sync_base_path(cfg);
+    let scope = cache_scope_id(cfg, &base);
+    let cached = load_book_state_cache(storage, &scope, &book.book_id);
     out.result.total_books = 1;
 
     if cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks {
-        sync_state(
+        let new_entry = sync_state_cached(
             storage,
             cfg,
-            &client,
+            client,
             &base,
             &book,
             reset_remote_state,
+            cached.as_ref(),
             &mut out,
         )?;
+        match new_entry {
+            Some(entry) => save_book_state_cache(storage, &scope, &book.book_id, Some(&entry)),
+            None if cached.is_some() => save_book_state_cache(storage, &scope, &book.book_id, None),
+            None => {}
+        }
     } else if reset_remote_state {
         let state_path = format!("{}/state.json", book_dir(&base, &book.book_id));
         client.delete(&state_path)?;
         let _ = remove_pending_cloud_state_reset(storage, &book.book_id);
+        if cached.is_some() {
+            save_book_state_cache(storage, &scope, &book.book_id, None);
+        }
     }
 
     if out.result.states_uploaded > 0
@@ -893,28 +1397,52 @@ pub fn sync_book_state(
     Ok(out)
 }
 
-fn sync_state(
+#[allow(clippy::too_many_arguments)]
+fn sync_state_cached(
     storage: &Storage,
     cfg: &WebDavConfig,
     client: &RemoteClient,
     base: &str,
     book: &Book,
     reset_remote_state: bool,
+    cached: Option<&CachedStateEntry>,
     out: &mut SyncOutcome,
-) -> ReaderResult<()> {
+) -> ReaderResult<Option<CachedStateEntry>> {
     let dir = book_dir(base, &book.book_id);
     let path = format!("{dir}/state.json");
-    let remote: Option<RemoteState> = if reset_remote_state {
+    let local_sig_before = compute_local_state_sig(storage, cfg, &book.book_id)?;
+
+    let (remote_opt, mut remote_etag): (Option<RemoteState>, Option<String>) = if reset_remote_state
+    {
         client.delete(&path)?;
-        None
+        (None, None)
     } else {
-        match client.get_opt(&path)? {
-            Some(b) => Some(parse_remote_state(&book.book_id, &b)?),
-            None => None,
+        match client.get_if_none_match(&path, cached.map(|c| c.etag.as_str()))? {
+            ConditionalGet::NotModified => {
+                let c = cached.expect("etag only sent when cached entry exists");
+                if local_sig_before == c.local_sig {
+                    return Ok(Some(c.clone()));
+                }
+                if let Some(cached_remote) = c.remote.clone() {
+                    (Some(cached_remote), Some(c.etag.clone()))
+                } else {
+                    match client.get_if_none_match(&path, None)? {
+                        ConditionalGet::Found { bytes, etag } => {
+                            (Some(parse_remote_state(&book.book_id, &bytes)?), etag)
+                        }
+                        ConditionalGet::NotFound | ConditionalGet::NotModified => (None, None),
+                    }
+                }
+            }
+            ConditionalGet::Found { bytes, etag } => {
+                (Some(parse_remote_state(&book.book_id, &bytes)?), etag)
+            }
+            ConditionalGet::NotFound => (None, None),
         }
     };
-    let had_remote = remote.is_some();
-    let remote = remote.unwrap_or_default();
+
+    let had_remote = remote_opt.is_some();
+    let remote = remote_opt.unwrap_or_default();
     let mut upload = false;
     let mut downloaded = false;
 
@@ -947,8 +1475,8 @@ fn sync_state(
                                     remote: r.clone(),
                                 });
                                 progress_for_remote = Some(r.clone());
-                                // leave both sides untouched
-                                return finish_notes(
+                                // leave both sides untouched and do not cache 304 fast-path until resolved
+                                let _ = finish_notes(
                                     storage,
                                     cfg,
                                     client,
@@ -961,7 +1489,8 @@ fn sync_state(
                                     downloaded,
                                     reset_remote_state,
                                     out,
-                                );
+                                )?;
+                                return Ok(None);
                             }
                             if r.updated_at != l.updated_at {
                                 r.updated_at > l.updated_at
@@ -990,7 +1519,8 @@ fn sync_state(
             (None, None) => {}
         }
     }
-    finish_notes(
+    let remote_for_cache = remote.clone();
+    let (put_etag, uploaded_state) = finish_notes(
         storage,
         cfg,
         client,
@@ -1003,7 +1533,27 @@ fn sync_state(
         downloaded,
         reset_remote_state,
         out,
-    )
+    )?;
+    if put_etag.is_some() {
+        remote_etag = put_etag;
+    } else if upload {
+        remote_etag = None;
+    }
+    let final_remote = uploaded_state.or(if had_remote {
+        Some(remote_for_cache)
+    } else {
+        None
+    });
+    let local_sig_after = if downloaded {
+        compute_local_state_sig(storage, cfg, &book.book_id)?
+    } else {
+        local_sig_before
+    };
+    Ok(remote_etag.map(|etag| CachedStateEntry {
+        etag,
+        local_sig: local_sig_after,
+        remote: final_remote,
+    }))
 }
 
 fn partition_notes(notes: Vec<BookNote>) -> (Vec<BookNote>, Vec<BookNote>) {
@@ -1088,7 +1638,7 @@ fn finish_notes(
     mut downloaded: bool,
     reset_remote_state: bool,
     out: &mut SyncOutcome,
-) -> ReaderResult<()> {
+) -> ReaderResult<(Option<String>, Option<RemoteState>)> {
     let (local_bookmarks, local_other) = if cfg.sync_bookmarks || cfg.sync_notes {
         partition_notes(storage.list_notes(&book.book_id, true)?)
     } else {
@@ -1131,18 +1681,19 @@ fn finish_notes(
     if downloaded {
         out.result.states_downloaded += 1;
     }
+    let mut uploaded_etag = None;
+    let mut uploaded_state = None;
     if upload {
-        let dir = path.trim_end_matches("/state.json");
-        client.mkcol_all(dir)?;
         let state = RemoteState {
             progress: progress_for_remote,
             notes: notes_for_remote,
         };
-        client.put(path, serde_json::to_vec(&state)?)?;
+        uploaded_etag = client.put_with_etag(path, serde_json::to_vec(&state)?)?;
+        uploaded_state = Some(state);
         out.result.states_uploaded += 1;
     }
     if reset_remote_state {
         let _ = remove_pending_cloud_state_reset(storage, &book.book_id);
     }
-    Ok(())
+    Ok((uploaded_etag, uploaded_state))
 }

@@ -392,20 +392,34 @@ struct FlowWrapLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var currentX = bounds.minX
-        var currentY = bounds.minY
-        var rowHeight: CGFloat = 0
+        var rows: [[(view: LayoutSubview, size: CGSize)]] = []
+        var currentRow: [(view: LayoutSubview, size: CGSize)] = []
+        var currentX: CGFloat = 0
 
         for view in subviews {
             let size = view.sizeThatFits(.unspecified)
-            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
-                currentX = bounds.minX
-                currentY += rowHeight + spacing
-                rowHeight = 0
+            if currentX > 0 && currentX + size.width > bounds.width {
+                rows.append(currentRow)
+                currentRow = []
+                currentX = 0
             }
-            view.place(at: CGPoint(x: currentX, y: currentY), proposal: ProposedViewSize(size))
+            currentRow.append((view, size))
             currentX += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
+        }
+        if !currentRow.isEmpty {
+            rows.append(currentRow)
+        }
+
+        var currentY = bounds.minY
+        for row in rows {
+            let rowHeight = row.map { $0.size.height }.max() ?? 0
+            var x = bounds.minX
+            for item in row {
+                let y = currentY + (rowHeight - item.size.height) / 2
+                item.view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(item.size))
+                x += item.size.width + spacing
+            }
+            currentY += rowHeight + spacing
         }
     }
 }

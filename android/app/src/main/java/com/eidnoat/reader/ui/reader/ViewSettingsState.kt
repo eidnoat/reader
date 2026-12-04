@@ -68,7 +68,6 @@ data class ViewSettingsState(
     val pageTurnAnimation: String = "push",
     val columnMode: String = "single",
     val columnGapDp: Int = 24,
-    val maxLineWidthDp: Int = 680,
     val writingMode: String = "auto",
     val showHeader: Boolean = true,
     val showFooter: Boolean = true,
@@ -78,7 +77,6 @@ data class ViewSettingsState(
     val headerFooterFontSizeSp: Float = 12f,
     val tapZoneMode: String = "threezone",
     val volumeKeysToFlip: Boolean = false,
-    val leftEdgeBrightnessGesture: Boolean = true,
     val keepScreenOn: Boolean = false,
     val orientationLock: String = "auto",
 ) {
@@ -132,7 +130,6 @@ data class ViewSettingsState(
         appendField(sb, "pageTurnAnimation", pageTurnAnimation)
         appendField(sb, "columnMode", columnMode)
         appendNumberField(sb, "columnGapDp", columnGapDp)
-        appendNumberField(sb, "maxLineWidthDp", maxLineWidthDp)
         appendField(sb, "writingMode", writingMode)
         appendBoolField(sb, "showHeader", showHeader)
         appendBoolField(sb, "showFooter", showFooter)
@@ -142,7 +139,6 @@ data class ViewSettingsState(
         appendNumberField(sb, "headerFooterFontSizeSp", headerFooterFontSizeSp)
         appendField(sb, "tapZoneMode", tapZoneMode)
         appendBoolField(sb, "volumeKeysToFlip", volumeKeysToFlip)
-        appendBoolField(sb, "leftEdgeBrightnessGesture", leftEdgeBrightnessGesture)
         appendBoolField(sb, "keepScreenOn", keepScreenOn)
         appendField(sb, "orientationLock", orientationLock)
         sb.append('}')
@@ -158,7 +154,6 @@ data class ViewSettingsState(
             marginRightDp = 28,
             columnMode = "auto",
             columnGapDp = 44,
-            maxLineWidthDp = 680,
         )
 
         fun fromJson(raw: String): ViewSettingsState {
@@ -245,7 +240,6 @@ data class ViewSettingsState(
                 pageTurnAnimation = map.str("pageTurnAnimation", "push"),
                 columnMode = map.str("columnMode", "single"),
                 columnGapDp = map.int("columnGapDp", 24),
-                maxLineWidthDp = map.int("maxLineWidthDp", 680),
                 writingMode = map.str("writingMode", "auto"),
                 showHeader = map.bool("showHeader", true),
                 showFooter = map.bool("showFooter", true),
@@ -255,7 +249,6 @@ data class ViewSettingsState(
                 headerFooterFontSizeSp = map.flt("headerFooterFontSizeSp", 12f),
                 tapZoneMode = map.str("tapZoneMode", "threezone"),
                 volumeKeysToFlip = map.bool("volumeKeysToFlip", false),
-                leftEdgeBrightnessGesture = map.bool("leftEdgeBrightnessGesture", true),
                 keepScreenOn = map.bool("keepScreenOn", false),
                 orientationLock = map.str("orientationLock", "auto"),
             )
@@ -397,7 +390,6 @@ private val PAGINATION_LAYOUT_CONFIG_KEYS = listOf(
     "marginLeftDp",
     "marginRightDp",
     "marginTopDp",
-    "maxLineWidthDp",
     "overrideBookFont",
     "overrideBookLayout",
     "paragraphSpacingEm",
