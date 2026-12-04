@@ -51,12 +51,12 @@ struct MacLibraryView: View {
     /// Computes a fixed column count from the settled target width so sidebar toggling
     /// performs ONE single smooth layout pass rather than 30 intermediate column-count jumps.
     private func gridColumns(for availableWidth: CGFloat) -> [GridItem] {
-        let horizontalPadding: CGFloat = 56
-        let spacing: CGFloat = 24
-        let idealCardWidth: CGFloat = 172
+        let horizontalPadding: CGFloat = 64
+        let spacing: CGFloat = 32
+        let idealCardWidth: CGFloat = 148
         let usable = max(idealCardWidth, availableWidth - horizontalPadding)
         let count = max(2, Int(((usable + spacing) / (idealCardWidth + spacing)).rounded(.down)))
-        return Array(repeating: GridItem(.flexible(minimum: 136, maximum: 200), spacing: spacing, alignment: .top), count: count)
+        return Array(repeating: GridItem(.flexible(minimum: 120, maximum: 172), spacing: spacing, alignment: .top), count: count)
     }
 
     var body: some View {
@@ -371,7 +371,7 @@ struct MacLibraryView: View {
 
     private func gridBooksView(availableWidth: CGFloat) -> some View {
         ScrollView {
-            LazyVGrid(columns: gridColumns(for: availableWidth), spacing: 28) {
+            LazyVGrid(columns: gridColumns(for: availableWidth), spacing: 32) {
                 ForEach(vm.books, id: \.bookId) { book in
                     MacBookGridCard(
                         book: book,
@@ -384,8 +384,8 @@ struct MacLibraryView: View {
                 }
             }
             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: vm.books.map(\.bookId))
-            .padding(.horizontal, 28)
-            .padding(.top, 20)
+            .padding(.horizontal, 32)
+            .padding(.top, 22)
             .padding(.bottom, 32)
         }
     }

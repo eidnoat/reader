@@ -300,12 +300,13 @@ fun LibraryScreen(
                                 visibilityThreshold = IntOffset.VisibilityThreshold,
                             )
                         }
+                        val isTabletGrid = layoutClass != com.eidnoat.reader.ui.adaptive.DeviceLayoutClass.PhoneCompact
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
-                            contentPadding = PaddingValues(bottom = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 24.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTabletGrid) 22.dp else 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (isTabletGrid) 26.dp else 20.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             // Fixed top anchor prevents LazyGridState from scroll-anchoring onto a

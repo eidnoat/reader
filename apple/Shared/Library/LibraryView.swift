@@ -44,8 +44,8 @@ struct LibraryView: View {
 
     private var gridColumns: [GridItem] {
         let isTablet = ReaderEngineHolder.isTabletLike
-        let minCell: CGFloat = isTablet ? 150 : 104
-        let spacing: CGFloat = isTablet ? 20 : 16
+        let minCell: CGFloat = isTablet ? 132 : 94
+        let spacing: CGFloat = isTablet ? 26 : 20
         return [GridItem(.adaptive(minimum: minCell), spacing: spacing, alignment: .top)]
     }
 
@@ -244,7 +244,7 @@ struct LibraryView: View {
                         }
                     } else {
                         ScrollView {
-                            LazyVGrid(columns: gridColumns, spacing: 22) {
+                            LazyVGrid(columns: gridColumns, spacing: ReaderEngineHolder.isTabletLike ? 28 : 24) {
                                 ForEach(vm.books, id: \.bookId) { book in
                                     BookGridCell(
                                         book: book,
@@ -262,7 +262,8 @@ struct LibraryView: View {
                                 }
                             }
                             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: vm.books.map(\.bookId))
-                            .padding(.top, isMacOS ? 4 : 8)
+                            .padding(.horizontal, 4)
+                            .padding(.top, isMacOS ? 6 : 10)
                             .padding(.bottom, 24)
                         }
                         .clipped()

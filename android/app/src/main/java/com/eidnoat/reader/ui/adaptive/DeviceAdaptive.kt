@@ -31,9 +31,9 @@ fun classifyWidthDp(widthDp: Int): DeviceLayoutClass = when {
 fun DeviceLayoutClass.isTabletLike(): Boolean = this != DeviceLayoutClass.PhoneCompact
 
 fun DeviceLayoutClass.libraryGridMinCellDp(): Int = when (this) {
-    DeviceLayoutClass.PhoneCompact -> 112
-    DeviceLayoutClass.TabletMedium -> 132
-    DeviceLayoutClass.TabletExpanded -> 144
+    DeviceLayoutClass.PhoneCompact -> 96
+    DeviceLayoutClass.TabletMedium -> 116
+    DeviceLayoutClass.TabletExpanded -> 128
 }
 
 fun Context.findActivity(): Activity? {
