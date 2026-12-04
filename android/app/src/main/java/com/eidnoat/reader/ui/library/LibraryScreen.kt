@@ -864,31 +864,30 @@ private fun BookActionsMenu(
         expanded = expanded,
         onDismissRequest = { onExpandedChange(false) },
     ) {
-            DropdownMenuItem(
-                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null) },
-                text = { Text(stringResource(R.string.library_action_details)) },
-                onClick = {
-                    onExpandedChange(false)
-                    onDetails()
-                },
-            )
-            DropdownMenuItem(
-                leadingIcon = { Icon(Icons.Outlined.SaveAlt, contentDescription = null) },
-                text = { Text(stringResource(R.string.library_action_export)) },
-                onClick = {
-                    onExpandedChange(false)
-                    onExport()
-                },
-            )
-            DropdownMenuItem(
-                leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
-                text = { Text(stringResource(R.string.library_action_delete)) },
-                onClick = {
-                    onExpandedChange(false)
-                    onDelete()
-                },
-            )
-        }
+        DropdownMenuItem(
+            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null) },
+            text = { Text(stringResource(R.string.library_action_details)) },
+            onClick = {
+                onExpandedChange(false)
+                onDetails()
+            },
+        )
+        DropdownMenuItem(
+            leadingIcon = { Icon(Icons.Outlined.SaveAlt, contentDescription = null) },
+            text = { Text(stringResource(R.string.library_action_export)) },
+            onClick = {
+                onExpandedChange(false)
+                onExport()
+            },
+        )
+        DropdownMenuItem(
+            leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+            text = { Text(stringResource(R.string.library_action_delete)) },
+            onClick = {
+                onExpandedChange(false)
+                onDelete()
+            },
+        )
     }
 }
 
