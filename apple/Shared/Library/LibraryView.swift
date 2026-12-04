@@ -693,28 +693,10 @@ private struct BookGridCell: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            coverView
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                            colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08),
-                            lineWidth: 0.5
-                        )
-                )
-                .shadow(
-                    color: Color.black.opacity(colorScheme == .dark ? 0.48 : 0.22),
-                    radius: 12,
-                    x: 0,
-                    y: 7
-                )
-                .shadow(
-                    color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.10),
-                    radius: 3,
-                    x: 0,
-                    y: 2
-                )
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onOpen)
+            Button(action: onOpen) {
+                coverView
+            }
+            .buttonStyle(BookCover3DPressStyle(isDark: colorScheme == .dark))
 
             bookMenu
                 .padding(6)
@@ -768,6 +750,35 @@ private struct BookGridCell: View {
         Button(L10n.string("library_action_export"), action: onExport)
         Divider()
         Button(L10n.string("library_action_delete"), role: .destructive, action: onDelete)
+    }
+}
+
+private struct BookCover3DPressStyle: ButtonStyle {
+    let isDark: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        configuration.label
+            .shadow(
+                color: Color.black.opacity(isDark ? (pressed ? 0.36 : 0.48) : (pressed ? 0.16 : 0.22)),
+                radius: pressed ? 7 : 12,
+                x: pressed ? 2 : 0,
+                y: pressed ? 4 : 7
+            )
+            .shadow(
+                color: Color.black.opacity(isDark ? 0.28 : 0.10),
+                radius: 3,
+                x: 0,
+                y: 2
+            )
+            .scaleEffect(pressed ? 0.97 : 1.0)
+            .rotation3DEffect(
+                .degrees(pressed ? -7.0 : 0.0),
+                axis: (x: 0, y: 1, z: 0),
+                anchor: .leading,
+                perspective: 0.45
+            )
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: pressed)
     }
 }
 

@@ -170,6 +170,7 @@ private struct FallbackCoverArtView: View {
 }
 
 struct BookCoverView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let book: BookSummaryDto
     @State private var loadedImage: Image?
 
@@ -178,32 +179,123 @@ struct BookCoverView: View {
         self._loadedImage = State(initialValue: BookCoverImageCache.shared.cachedImage(forPath: book.coverPath))
     }
 
+    private var pageEdgeThickness: CGFloat {
+        if let pages = book.pageCount {
+            switch pages {
+            case 0..<80: return 2.5
+            case 80..<250: return 3.5
+            default: return 4.5
+            }
+        }
+        let mb = Double(book.fileSize) / (1024.0 * 1024.0)
+        if mb < 0.8 { return 2.5 }
+        if mb < 5.0 { return 3.5 }
+        return 4.5
+    }
+
     var body: some View {
-        Color.clear
-            .aspectRatio(coverAspectRatio, contentMode: .fit)
-            .overlay {
-                if let loadedImage {
-                    loadedImage
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    FallbackCoverArtView(book: book)
+        let isDark = colorScheme == .dark
+        let edgeWidth = pageEdgeThickness
+
+        ZStack(alignment: .trailing) {
+            // Physical page-stack block peeking out on the right edge behind the front cover
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: isDark
+                            ? [Color(hex: "#3E3A35"), Color(hex: "#2B2824"), Color(hex: "#1F1D1A")]
+                            : [Color(hex: "#FAF7F0"), Color(hex: "#EAE3D5"), Color(hex: "#D7CFC0")],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .overlay(alignment: .trailing) {
+                    HStack(spacing: 1) {
+                        Rectangle()
+                            .fill((isDark ? Color.white : Color.black).opacity(0.08))
+                            .frame(width: 0.5)
+                        Rectangle()
+                            .fill((isDark ? Color.white : Color.black).opacity(0.06))
+                            .frame(width: 0.5)
+                    }
+                    .padding(.trailing, 1.5)
                 }
-            }
-            .overlay(alignment: .topLeading) {
-                if book.hasFileOnRemote {
-                    CloudStatusBadge(remoteOnly: !book.hasLocalFile)
-                        .padding(6)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(
+                            isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.10),
+                            lineWidth: 0.5
+                        )
+                )
+                .padding(.vertical, 1.5)
+                .padding(.leading, 3)
+
+            // Front cover
+            Color.clear
+                .aspectRatio(coverAspectRatio, contentMode: .fit)
+                .overlay {
+                    if let loadedImage {
+                        loadedImage
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        FallbackCoverArtView(book: book)
+                    }
                 }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-            )
-            .task(id: book.coverPath) {
-                await loadCoverIfNeeded()
-            }
+                // Spine crease + subtle diagonal cover sheen
+                .overlay(alignment: .leading) {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.22), location: 0.0),
+                            .init(color: .white.opacity(isDark ? 0.16 : 0.28), location: 0.28),
+                            .init(color: .black.opacity(0.22), location: 0.55),
+                            .init(color: .white.opacity(isDark ? 0.08 : 0.12), location: 0.78),
+                            .init(color: .clear, location: 1.0),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 8)
+                    .allowsHitTesting(false)
+                }
+                .overlay {
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isDark ? 0.07 : 0.12),
+                            Color.white.opacity(0.01),
+                            Color.black.opacity(isDark ? 0.14 : 0.06),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .allowsHitTesting(false)
+                }
+                .overlay(alignment: .topLeading) {
+                    if book.hasFileOnRemote {
+                        CloudStatusBadge(remoteOnly: !book.hasLocalFile)
+                            .padding(6)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.08),
+                            lineWidth: 0.5
+                        )
+                )
+                .shadow(
+                    color: Color.black.opacity(isDark ? 0.35 : 0.16),
+                    radius: 2,
+                    x: 1,
+                    y: 0
+                )
+                .padding(.trailing, edgeWidth)
+        }
+        .aspectRatio(coverAspectRatio, contentMode: .fit)
+        .task(id: book.coverPath) {
+            await loadCoverIfNeeded()
+        }
     }
 
     private func loadCoverIfNeeded() async {

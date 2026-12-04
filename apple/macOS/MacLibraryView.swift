@@ -633,10 +633,10 @@ private struct MacBookGridCard: View {
                             )
                     )
                     .shadow(
-                        color: Color.black.opacity(colorScheme == .dark ? 0.48 : 0.22),
-                        radius: 12,
-                        x: 0,
-                        y: 7
+                        color: Color.black.opacity(colorScheme == .dark ? (isHovering ? 0.56 : 0.48) : (isHovering ? 0.28 : 0.22)),
+                        radius: isHovering ? 15 : 12,
+                        x: isHovering ? 3 : 0,
+                        y: isHovering ? 9 : 7
                     )
                     .shadow(
                         color: Color.black.opacity(colorScheme == .dark ? 0.26 : 0.10),
@@ -644,8 +644,14 @@ private struct MacBookGridCard: View {
                         x: 0,
                         y: 2
                     )
-                    .scaleEffect(isHovering ? 1.02 : 1.0)
-                    .animation(.easeOut(duration: 0.14), value: isHovering)
+                    .scaleEffect(isHovering ? 1.025 : 1.0)
+                    .rotation3DEffect(
+                        .degrees(isHovering ? -6.5 : 0.0),
+                        axis: (x: 0, y: 1, z: 0),
+                        anchor: .leading,
+                        perspective: 0.45
+                    )
+                    .animation(.spring(response: 0.26, dampingFraction: 0.8), value: isHovering)
                     .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .onTapGesture(perform: onOpen)
 
