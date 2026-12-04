@@ -887,7 +887,7 @@ struct ReaderView: View {
                 isSearching: vm.isSearching,
                 isPdf: isPdf,
                 toc: vm.toc,
-                format: vm.book?.format ?? book.format,
+                format: vm.book?.format ?? initialBook.format,
                 epubSpine: vm.epubSpine,
                 onQueryChange: { vm.runSearch($0) },
                 onSelectHit: {
@@ -902,7 +902,7 @@ struct ReaderView: View {
                 notes: vm.notes,
                 toc: vm.toc,
                 isPdf: isPdf,
-                format: vm.book?.format ?? book.format,
+                format: vm.book?.format ?? initialBook.format,
                 epubSpine: vm.epubSpine,
                 exportedMarkdown: $vm.exportedMarkdown,
                 onJump: {
