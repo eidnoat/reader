@@ -345,7 +345,8 @@ struct MacLibraryView: View {
 
     private func detailCanvas(availableWidth: CGFloat) -> some View {
         ZStack {
-            BookshelfBackdropView(firstBook: vm.books.first)
+            Color(nsColor: .windowBackgroundColor)
+                .ignoresSafeArea()
 
             if vm.books.isEmpty && !vm.isLoading {
                 emptyStateView
