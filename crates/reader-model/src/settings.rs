@@ -199,7 +199,6 @@ pub struct ViewSettings {
     pub page_turn_animation: PageTurnAnimation,
     pub column_mode: ColumnMode,
     pub column_gap_dp: u16,
-    pub max_line_width_dp: u16,
     pub writing_mode: WritingMode,
 
     // Header / Footer Chrome
@@ -264,7 +263,6 @@ impl ViewSettings {
             page_turn_animation: PageTurnAnimation::Push,
             column_mode: ColumnMode::Single,
             column_gap_dp: 24,
-            max_line_width_dp: 680,
             writing_mode: WritingMode::Auto,
 
             show_header: true,
@@ -290,7 +288,6 @@ impl ViewSettings {
         s.margin_right_dp = 28;
         s.column_mode = ColumnMode::Auto;
         s.column_gap_dp = 44;
-        s.max_line_width_dp = 680;
         s
     }
 }

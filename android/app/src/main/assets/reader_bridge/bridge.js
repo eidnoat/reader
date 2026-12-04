@@ -1159,7 +1159,6 @@
     const mBottom = Math.max(0, Math.round(currentCfg.marginBottomDp ?? 12));
     const mLeftBase = Math.max(8, Math.round(currentCfg.marginLeftDp ?? 18));
     const mRightBase = Math.max(8, Math.round(currentCfg.marginRightDp ?? 18));
-    const maxW = Math.max(320, Math.round(currentCfg.maxLineWidthDp || 680));
     const hingeGap = Math.max(0, Math.round(currentCfg.hingeGapDp || 0));
     const isVertical = currentCfg.writingMode === "vertical-rl";
     const paginated = currentCfg.readingFlow === "paginated" && !isVertical;
@@ -1168,9 +1167,7 @@
       activeCols = currentCfg.effectiveColumns === 2 ? 2 : 1;
       const rawAvailW = Math.max(160, winW - mLeftBase - mRightBase);
       const baseGap = Math.max(20, Math.round(currentCfg.columnGapDp || 40), hingeGap);
-      const targetMaxW = activeCols === 2
-        ? Math.min(rawAvailW, maxW * 2 + Math.min(baseGap, Math.floor(rawAvailW * 0.35)))
-        : Math.min(rawAvailW, maxW);
+      const targetMaxW = rawAvailW;
 
       let exactClipW;
       if (activeCols === 1) {
@@ -1315,7 +1312,7 @@
       contentEl.style.columnGap = "normal";
       contentEl.style.transform = "none";
       currentContentTx = 0;
-      contentEl.style.setProperty("max-width", isVertical ? "none" : maxW + "px", "important");
+      contentEl.style.setProperty("max-width", "none", "important");
       contentEl.style.setProperty("padding", mTop + "px " + mRightBase + "px " + mBottom + "px " + mLeftBase + "px", "important");
       document.documentElement.style.setProperty("--reader-col-width", Math.max(200, winW - mLeftBase - mRightBase) + "px");
       document.documentElement.style.setProperty("--reader-col-height", Math.max(160, winH - mTop - mBottom) + "px");
@@ -1456,10 +1453,24 @@
     body.classList.toggle("mode-scrolled", cfg.readingFlow !== "paginated" || cfg.writingMode === "vertical-rl");
     body.classList.toggle("writing-vertical-rl", cfg.writingMode === "vertical-rl");
     body.classList.toggle("override-font", !!cfg.overrideBookFont || !!cfg.isTxt);
-    body.classList.toggle("override-layout", !!cfg.overrideBookLayout || !!cfg.isTxt);
+    const overrideLayout = !!cfg.overrideBookLayout || !!cfg.isTxt;
+    body.classList.toggle("override-layout", overrideLayout);
     body.classList.toggle("override-color", !!cfg.overrideBookColor || !!cfg.isTxt || !!cfg.isDark);
     body.classList.toggle("dark-dim-images", !!cfg.isDark && !!cfg.dimImagesInDark);
     body.classList.toggle("dark-invert-images", !!cfg.isDark && !!cfg.invertTransparentImagesInDark);
+
+    if (overrideLayout && contentEl) {
+      const styled = contentEl.querySelectorAll("[style]");
+      for (let i = 0; i < styled.length; i++) {
+        const el = styled[i];
+        if (el.matches("sup, sub, .reader-footnote-ref, .reader-footnote-ref *, h1, h2, h3, h4, h5, h6, pre, code")) {
+          continue;
+        }
+        if (el.style.lineHeight) {
+          el.style.removeProperty("line-height");
+        }
+      }
+    }
 
     recalcLayout(preserveOffset, silent);
     if (pendingNotes.length > 0) renderHighlightsInternal(pendingNotes);

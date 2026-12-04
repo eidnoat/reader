@@ -484,7 +484,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             put("scrollPrevHint", str(R.string.reader_scroll_prev_chapter_hint))
             put("effectiveColumns", effCols)
             put("columnGapDp", s.columnGapDp)
-            put("maxLineWidthDp", s.maxLineWidthDp)
             put("writingMode", s.writingMode)
             put("hingeGapDp", hingeGapDp)
         }.toString()

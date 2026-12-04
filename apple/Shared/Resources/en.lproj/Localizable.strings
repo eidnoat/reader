@@ -269,7 +269,6 @@
 "settings_write_htb" = "Force Horizontal";
 "settings_write_vrl" = "Vertical";
 "settings_col_gap" = "Column Gap";
-"settings_max_line_width" = "Max Line Width";
 "settings_margins" = "Page Margins (T/B/L/R)";
 "settings_margin_compact" = "Compact";
 "settings_margin_standard" = "Standard";

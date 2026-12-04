@@ -63,7 +63,6 @@ struct ViewSettingsState: Codable, Equatable {
     var pageTurnAnimation: String = "push"
     var columnMode: String = "single"
     var columnGapDp: Int = 24
-    var maxLineWidthDp: Int = 680
     var writingMode: String = "auto"
     var showHeader: Bool = true
     var showFooter: Bool = true
@@ -84,7 +83,6 @@ struct ViewSettingsState: Codable, Equatable {
         s.marginLeftDp = 28
         s.marginRightDp = 28
         s.columnGapDp = 44
-        s.maxLineWidthDp = 680
         return s
     }
 
@@ -163,7 +161,6 @@ struct ViewSettingsState: Codable, Equatable {
         pageTurnAnimation = (try c.decodeIfPresent(String.self, forKey: .pageTurnAnimation) == "none") ? "none" : "push"
         columnMode = try c.decodeIfPresent(String.self, forKey: .columnMode) ?? d.columnMode
         columnGapDp = try c.decodeIfPresent(Int.self, forKey: .columnGapDp) ?? d.columnGapDp
-        maxLineWidthDp = try c.decodeIfPresent(Int.self, forKey: .maxLineWidthDp) ?? d.maxLineWidthDp
         writingMode = try c.decodeIfPresent(String.self, forKey: .writingMode) ?? d.writingMode
         showHeader = try c.decodeIfPresent(Bool.self, forKey: .showHeader) ?? d.showHeader
         showFooter = try c.decodeIfPresent(Bool.self, forKey: .showFooter) ?? d.showFooter

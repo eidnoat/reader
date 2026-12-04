@@ -275,7 +275,6 @@
     <string name="settings_write_htb">Force Horizontal</string>
     <string name="settings_write_vrl">Vertical</string>
     <string name="settings_col_gap">Column Gap</string>
-    <string name="settings_max_line_width">Max Line Width</string>
     <string name="settings_margins">Page Margins (T/B/L/R)</string>
     <string name="settings_margin_compact">Compact</string>
     <string name="settings_margin_standard">Standard</string>

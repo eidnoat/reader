@@ -102,6 +102,5 @@ final class ViewSettingsStateTests: XCTestCase {
         XCTAssertEqual(t.marginLeftDp, 28)
         XCTAssertEqual(t.marginRightDp, 28)
         XCTAssertEqual(t.columnGapDp, 44)
-        XCTAssertEqual(t.maxLineWidthDp, 680)
     }
 }

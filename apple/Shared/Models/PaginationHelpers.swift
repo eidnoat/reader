@@ -119,7 +119,6 @@ private let paginationLayoutConfigKeys: [String] = [
     "marginLeftDp",
     "marginRightDp",
     "marginTopDp",
-    "maxLineWidthDp",
     "overrideBookFont",
     "overrideBookLayout",
     "paragraphSpacingEm",

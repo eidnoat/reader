@@ -211,7 +211,7 @@
     <string name="settings_font_size">字号</string>
     <string name="settings_font_weight">字重</string>
     <string name="settings_line_height">行高</string>
-    <string name="settings_para_spacing">段距</string>
+    <string name="settings_para_spacing">段间距</string>
     <string name="settings_letter_spacing">字间距</string>
     <string name="settings_first_indent">首行缩进</string>
     <string name="settings_align_justify">两端对齐</string>
@@ -275,7 +275,6 @@
     <string name="settings_write_htb">强制横排</string>
     <string name="settings_write_vrl">传统竖排</string>
     <string name="settings_col_gap">中栏间距</string>
-    <string name="settings_max_line_width">最大行宽</string>
     <string name="settings_margins">页边距 (上/下/左/右)</string>
     <string name="settings_margin_compact">紧凑</string>
     <string name="settings_margin_standard">标准</string>

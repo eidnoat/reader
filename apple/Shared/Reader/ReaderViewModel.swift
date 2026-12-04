@@ -346,7 +346,6 @@ final class ReaderViewModel: ObservableObject {
             "scrollPrevHint": L10n.string("reader_scroll_prev_chapter_hint"),
             "effectiveColumns": effCols,
             "columnGapDp": settings.columnGapDp,
-            "maxLineWidthDp": settings.maxLineWidthDp,
             "writingMode": settings.writingMode,
             "hingeGapDp": 0,
         ]
