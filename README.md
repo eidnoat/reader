@@ -81,8 +81,6 @@ Requires macOS, Xcode, and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ## CI/CD
 
-- **Forgejo Actions** (`.forgejo/workflows/`): Runs Rust checks and Android builds on pushes/PRs (`ci.yml`), publishes signed Android release APKs on `v*.*.*` tags (`release.yml`), and provides a manual Edge TTS smoke test (`tts-smoke.yml`).
-  - For signed Android releases, run `./scripts/init-keystore.sh --print-ci-env` and configure `READER_KEYSTORE_BASE64`, `READER_KEYSTORE_PASSWORD`, `READER_KEY_ALIAS`, `READER_KEY_PASSWORD` as repository secrets (plus optional `READER_SIGNING_CERT_SHA256` as a variable).
 - **GitHub Actions** (`.github/workflows/`):
   - `build-and-test.yml`: Runs a unified `rust-check` gate followed by parallel Android (`arm64-v8a` APK) and Apple (macOS `.dmg` + unsigned iOS `.ipa`) build/test jobs.
   - `release.yml`: Triggered by `v*.*.*` tags (or manual dispatch) to build signed Android APKs (`arm64-v8a` & `universal`), universal macOS `.dmg`, and unsigned iOS `.ipa`, publishing all assets with a unified `SHA256SUMS.txt` to GitHub Releases.
