@@ -618,3 +618,195 @@ func computeZoomedPanAndOverscroll(
         overflowX: overflowX
     )
 }
+
+private let htmlVoidElements: Set<String> = [
+    "area", "base", "br", "col", "embed", "hr", "img",
+    "input", "link", "meta", "param", "source", "track", "wbr"
+]
+
+private let htmlRawTextElements: Set<String> = [
+    "script", "style", "title", "textarea"
+]
+
+private func isAsciiTagNameByte(_ b: UInt8) -> Bool {
+    (b >= 0x41 && b <= 0x5A) // A-Z
+        || (b >= 0x61 && b <= 0x7A) // a-z
+        || (b >= 0x30 && b <= 0x39) // 0-9
+        || b == 0x3A // :
+        || b == 0x5F // _
+        || b == 0x2D // -
+}
+
+/// Expands self-closing XHTML tags (e.g. `<title/>`, `<script .../>`, `<div/>`) into explicit
+/// start/end tags before serving XHTML documents as `text/html` to WebKit.
+/// Preserves HTML void elements and foreign-content tags inside `<svg>` / `<math>`.
+func expandSelfClosingXhtmlTags(_ rawHtml: String) -> String {
+    guard rawHtml.contains("/>") else { return rawHtml }
+    let bytes = Array(rawHtml.utf8)
+    let n = bytes.count
+    var out = [UInt8]()
+    out.reserveCapacity(n + 64)
+
+    var i = 0
+    var svgDepth = 0
+    var mathDepth = 0
+
+    while i < n {
+        if bytes[i] != 0x3C { // '<'
+            out.append(bytes[i])
+            i += 1
+            continue
+        }
+
+        // HTML comment <!-- ... -->
+        if i + 3 < n && bytes[i + 1] == 0x21 && bytes[i + 2] == 0x2D && bytes[i + 3] == 0x2D {
+            var end = i + 4
+            var found = false
+            while end + 2 < n {
+                if bytes[end] == 0x2D && bytes[end + 1] == 0x2D && bytes[end + 2] == 0x3E {
+                    out.append(contentsOf: bytes[i..<(end + 3)])
+                    i = end + 3
+                    found = true
+                    break
+                }
+                end += 1
+            }
+            if !found {
+                out.append(contentsOf: bytes[i..<n])
+                break
+            }
+            continue
+        }
+
+        // Declaration <!...> or processing instruction <?...>
+        if i + 1 < n && (bytes[i + 1] == 0x21 || bytes[i + 1] == 0x3F) {
+            out.append(bytes[i])
+            out.append(bytes[i + 1])
+            i += 2
+            continue
+        }
+
+        // Closing tag </...>
+        if i + 1 < n && bytes[i + 1] == 0x2F {
+            var nameEnd = i + 2
+            while nameEnd < n && isAsciiTagNameByte(bytes[nameEnd]) {
+                nameEnd += 1
+            }
+            let tagLower = String(decoding: bytes[(i + 2)..<nameEnd], as: UTF8.self).lowercased()
+            var closeIdx = nameEnd
+            while closeIdx < n && bytes[closeIdx] != 0x3E {
+                closeIdx += 1
+            }
+            if closeIdx >= n {
+                out.append(contentsOf: bytes[i..<n])
+                break
+            }
+            if tagLower == "svg" && svgDepth > 0 {
+                svgDepth -= 1
+            } else if tagLower == "math" && mathDepth > 0 {
+                mathDepth -= 1
+            }
+            out.append(contentsOf: bytes[i...closeIdx])
+            i = closeIdx + 1
+            continue
+        }
+
+        // Opening tag <tagName ...>
+        var nameEnd = i + 1
+        while nameEnd < n && isAsciiTagNameByte(bytes[nameEnd]) {
+            nameEnd += 1
+        }
+        if nameEnd == i + 1 {
+            out.append(bytes[i])
+            i += 1
+            continue
+        }
+
+        let tagNameBytes = bytes[(i + 1)..<nameEnd]
+        let tagName = String(decoding: tagNameBytes, as: UTF8.self)
+        let tagLower = tagName.lowercased()
+
+        var j = nameEnd
+        var quote: UInt8 = 0
+        var tagEnd = -1
+        while j < n {
+            let b = bytes[j]
+            if quote == 0 {
+                if b == 0x22 || b == 0x27 { // " or '
+                    quote = b
+                } else if b == 0x3E { // '>'
+                    tagEnd = j
+                    break
+                }
+            } else if b == quote {
+                quote = 0
+            }
+            j += 1
+        }
+
+        if tagEnd < 0 {
+            out.append(contentsOf: bytes[i..<n])
+            break
+        }
+
+        let isSelfClosing = tagEnd > i + 1 && bytes[tagEnd - 1] == 0x2F
+        if isSelfClosing {
+            if !htmlVoidElements.contains(tagLower) && svgDepth == 0 && mathDepth == 0 {
+                out.append(contentsOf: bytes[i..<(tagEnd - 1)])
+                out.append(0x3E) // '>'
+                out.append(0x3C) // '<'
+                out.append(0x2F) // '/'
+                out.append(contentsOf: tagNameBytes)
+                out.append(0x3E) // '>'
+            } else {
+                out.append(contentsOf: bytes[i...tagEnd])
+            }
+            i = tagEnd + 1
+            continue
+        }
+
+        out.append(contentsOf: bytes[i...tagEnd])
+        i = tagEnd + 1
+
+        if tagLower == "svg" {
+            svgDepth += 1
+        } else if tagLower == "math" {
+            mathDepth += 1
+        } else if htmlRawTextElements.contains(tagLower) && svgDepth == 0 && mathDepth == 0 {
+            // Skip raw text / RCDATA content until matching </tagLower>
+            let targetBytes = Array(tagLower.utf8)
+            var k = i
+            var matched = false
+            while k + 2 + targetBytes.count < n {
+                if bytes[k] == 0x3C && bytes[k + 1] == 0x2F {
+                    var m = 0
+                    while m < targetBytes.count {
+                        let b = bytes[k + 2 + m]
+                        let lowerB = (b >= 0x41 && b <= 0x5A) ? (b + 32) : b
+                        if lowerB != targetBytes[m] { break }
+                        m += 1
+                    }
+                    if m == targetBytes.count {
+                        var closeEnd = k + 2 + m
+                        while closeEnd < n && (bytes[closeEnd] == 0x20 || bytes[closeEnd] == 0x09 || bytes[closeEnd] == 0x0A || bytes[closeEnd] == 0x0D) {
+                            closeEnd += 1
+                        }
+                        if closeEnd < n && bytes[closeEnd] == 0x3E {
+                            out.append(contentsOf: bytes[i...closeEnd])
+                            i = closeEnd + 1
+                            matched = true
+                            break
+                        }
+                    }
+                }
+                k += 1
+            }
+            if !matched {
+                out.append(contentsOf: bytes[i..<n])
+                break
+            }
+        }
+    }
+
+    return String(decoding: out, as: UTF8.self)
+}

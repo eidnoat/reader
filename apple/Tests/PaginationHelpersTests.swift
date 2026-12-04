@@ -272,4 +272,32 @@ final class PaginationHelpersTests: XCTestCase {
         XCTAssertEqual(overscrollRight.offset.width, 400, accuracy: 0.01)
         XCTAssertEqual(overscrollRight.overflowX, 75, accuracy: 0.01)
     }
+
+    func testExpandSelfClosingXhtmlTagsExpandsNonVoidAndPreservesVoidAndSvg() {
+        let input = """
+        <html xmlns="http://www.w3.org/1999/xhtml">
+        <head>
+        <meta charset="UTF-8"/>
+        <title/>
+        <link href="../Styles/Titlepage.css" rel="stylesheet"/>
+        <script src="../../js/kobo.js" type="text/javascript"/>
+        </head>
+        <body>
+        <div class="spacer"/>
+        <p>Hello<br/>World</p>
+        <svg viewBox="0 0 100 100"><image xlink:href="../Images/Cover.jpg"/></svg>
+        <script>const s = "<div/>";</script>
+        </body>
+        </html>
+        """
+        let expanded = expandSelfClosingXhtmlTags(input)
+        XCTAssertTrue(expanded.contains("<title></title>"))
+        XCTAssertTrue(expanded.contains("<script src=\"../../js/kobo.js\" type=\"text/javascript\"></script>"))
+        XCTAssertTrue(expanded.contains("<div class=\"spacer\"></div>"))
+        XCTAssertTrue(expanded.contains("<meta charset=\"UTF-8\"/>"))
+        XCTAssertTrue(expanded.contains("<link href=\"../Styles/Titlepage.css\" rel=\"stylesheet\"/>"))
+        XCTAssertTrue(expanded.contains("<br/>"))
+        XCTAssertTrue(expanded.contains("<image xlink:href=\"../Images/Cover.jpg\"/>"))
+        XCTAssertTrue(expanded.contains("const s = \"<div/>\";"))
+    }
 }

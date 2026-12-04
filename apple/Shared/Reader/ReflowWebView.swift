@@ -476,7 +476,7 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
     private static func injectBridgeIntoEpubHtml(_ rawHtml: String, bgHex: String, fgHex: String) -> String {
         let headInject = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\"/><link rel=\"stylesheet\" href=\"\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.css\"/>\(bootStyleTag(bgHex: bgHex, fgHex: fgHex))"
         let jsTag = "<script src=\"\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.js\"></script>"
-        var html = rawHtml.replacingOccurrences(
+        var html = expandSelfClosingXhtmlTags(rawHtml).replacingOccurrences(
             of: "(?i)<meta\\b[^>]*name\\s*=\\s*[\"']viewport[\"'][^>]*>",
             with: "",
             options: .regularExpression
