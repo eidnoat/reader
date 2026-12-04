@@ -699,7 +699,7 @@ private struct BookGridCell: View {
     var onDelete: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        ZStack(alignment: .bottomTrailing) {
             coverView
                 .shadow(
                     color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.14),
@@ -710,40 +710,8 @@ private struct BookGridCell: View {
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onOpen)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .top, spacing: 2) {
-                    Text(book.title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(.primary)
-                        .lineLimit(2, reservesSpace: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: onOpen)
-
-                    bookMenu
-                }
-
-                Text(book.author.isEmpty ? " " : book.author)
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1, reservesSpace: true)
-
-                let hasProgress = book.progressFraction > 0.001
-                let frac = min(1.0, max(0.0, book.progressFraction))
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule(style: .continuous)
-                            .fill(Color.primary.opacity(0.10))
-                        Capsule(style: .continuous)
-                            .fill(Color.primary.opacity(0.62))
-                            .frame(width: max(3, geo.size.width * CGFloat(frac)))
-                    }
-                }
-                .frame(height: 3)
-                .padding(.top, 2)
-                .opacity(hasProgress ? 1 : 0)
-            }
-            .padding(.horizontal, 2)
+            bookMenu
+                .padding(6)
         }
         .contextMenu { menuItems }
     }
@@ -775,9 +743,15 @@ private struct BookGridCell: View {
             menuItems
         } label: {
             Image(systemName: "ellipsis")
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(.secondary)
-                .frame(width: 22, height: 20)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 26, height: 26)
+                .background(
+                    Circle()
+                        .fill(.ultraThinMaterial)
+                        .overlay(Circle().fill(Color.black.opacity(0.45)))
+                )
+        }
                 .contentShape(Rectangle())
         }
         .readerToolbarMenuStyle()

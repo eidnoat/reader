@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -63,6 +64,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -705,7 +707,7 @@ private fun BookGridItem(
                     },
                 ),
         ) {
-            Column(modifier = Modifier.padding(8.dp)) {
+            Box(modifier = Modifier.fillMaxWidth()) {
                 BookCoverCard(
                     book = book,
                     modifier = Modifier
@@ -714,40 +716,22 @@ private fun BookGridItem(
                             coverBounds = coords.boundsInRoot()
                         },
                 )
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = book.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = book.author,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                     BookActionsMenu(
                         expanded = menuExpanded,
                         onExpandedChange = { menuExpanded = it },
                         onDetails = onDetails,
                         onExport = onExport,
                         onDelete = onDelete,
-                    )
-                }
-                if (book.progressFraction > 0.0) {
-                    Spacer(Modifier.height(4.dp))
-                    LinearProgressIndicator(
-                        progress = { book.progressFraction.toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
+                        iconTint = Color.White,
                     )
                 }
             }
@@ -762,16 +746,18 @@ private fun BookActionsMenu(
     onDetails: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
+    iconTint: Color = LocalContentColor.current,
 ) {
     Box {
         IconButton(
             onClick = { onExpandedChange(true) },
-            modifier = Modifier.size(32.dp),
+            modifier = Modifier.size(26.dp),
         ) {
             Icon(
                 Icons.Outlined.MoreVert,
                 contentDescription = stringResource(R.string.library_more_actions),
-                modifier = Modifier.size(18.dp),
+                tint = iconTint,
+                modifier = Modifier.size(16.dp),
             )
         }
         DropdownMenu(

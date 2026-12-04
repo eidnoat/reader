@@ -663,28 +663,6 @@ private struct MacBookGridCard: View {
                     .transition(.opacity)
                 }
             }
-
-            // Strictly fixed-height metadata block so every book in the same row aligns identically.
-            VStack(alignment: .leading, spacing: 3) {
-                Text(book.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2, reservesSpace: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: onOpen)
-
-                Text(book.author.isEmpty ? " " : book.author)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1, reservesSpace: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                progressFooter
-                    .frame(height: 14)
-                    .padding(.top, 2)
-            }
-            .padding(.horizontal, 2)
         }
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.12)) {
@@ -693,33 +671,6 @@ private struct MacBookGridCard: View {
         }
         .contextMenu {
             contextMenuItems
-        }
-    }
-
-    @ViewBuilder
-    private var progressFooter: some View {
-        let hasProgress = book.progressFraction > 0.001
-        let frac = min(1.0, max(0.0, book.progressFraction))
-        if hasProgress {
-            HStack(spacing: 6) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule(style: .continuous)
-                            .fill(Color.primary.opacity(0.10))
-                        Capsule(style: .continuous)
-                            .fill(Color.accentColor.opacity(0.85))
-                            .frame(width: max(4, geo.size.width * CGFloat(frac)))
-                    }
-                }
-                .frame(height: 3.5)
-
-                Text("\(Int((frac * 100).rounded()))%")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-        } else {
-            Color.clear
         }
     }
 
