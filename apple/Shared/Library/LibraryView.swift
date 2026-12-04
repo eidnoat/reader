@@ -703,10 +703,16 @@ private struct BookGridCell: View {
         ZStack(alignment: .bottomTrailing) {
             coverView
                 .shadow(
-                    color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.14),
-                    radius: 7,
+                    color: Color.black.opacity(colorScheme == .dark ? 0.48 : 0.22),
+                    radius: 12,
                     x: 0,
-                    y: 4
+                    y: 7
+                )
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.10),
+                    radius: 3,
+                    x: 0,
+                    y: 2
                 )
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onOpen)

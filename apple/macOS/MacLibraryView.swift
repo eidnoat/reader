@@ -632,10 +632,16 @@ private struct MacBookGridCard: View {
                             )
                     )
                     .shadow(
-                        color: Color.black.opacity(colorScheme == .dark ? 0.34 : 0.13),
-                        radius: 6,
+                        color: Color.black.opacity(colorScheme == .dark ? 0.48 : 0.22),
+                        radius: 12,
                         x: 0,
-                        y: 3
+                        y: 7
+                    )
+                    .shadow(
+                        color: Color.black.opacity(colorScheme == .dark ? 0.26 : 0.10),
+                        radius: 3,
+                        x: 0,
+                        y: 2
                     )
                     .scaleEffect(isHovering ? 1.02 : 1.0)
                     .animation(.easeOut(duration: 0.14), value: isHovering)

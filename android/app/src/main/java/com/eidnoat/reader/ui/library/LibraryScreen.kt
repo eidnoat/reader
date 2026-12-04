@@ -93,6 +93,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -692,12 +693,19 @@ private fun BookGridItem(
 
     CompositionLocalProvider(LocalViewConfiguration provides longPressConfig) {
         Card(
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             modifier = modifier
                 .fillMaxWidth()
                 .graphicsLayer {
                     scaleX = pressScale
                     scaleY = pressScale
                 }
+                .shadow(
+                    elevation = if (isPressed) 5.dp else 10.dp,
+                    shape = CardDefaults.shape,
+                    ambientColor = Color.Black.copy(alpha = 0.28f),
+                    spotColor = Color.Black.copy(alpha = 0.36f),
+                )
                 .clip(CardDefaults.shape)
                 .combinedClickable(
                     interactionSource = interactionSource,
