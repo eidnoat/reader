@@ -1291,11 +1291,26 @@ struct ReaderView: View {
             return event
         }
 
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let isEditingText: Bool = {
+            if let tv = targetWin.firstResponder as? NSTextView, tv.isEditable { return true }
+            if let tv = hostWin.firstResponder as? NSTextView, tv.isEditable { return true }
+            return false
+        }()
 
         // macOS standard reader shortcuts with Command modifier
         if mods == .command {
+            if (chars == "c" || event.keyCode == 8),
+               !isEditingText,
+               isPdf,
+               let sel = pdfSelection,
+               !sel.text.isEmpty
+            {
+                copyToPlatformClipboard(sel.text)
+                vm.snackbarMessage = L10n.string("notes_export_copied")
+                return nil
+            }
             if chars == "w" {
                 requestMacCloseReaderWindow()
                 return nil
@@ -1328,26 +1343,12 @@ struct ReaderView: View {
             return event
         }
 
-        let isEditingText: Bool = {
-            if let tv = targetWin.firstResponder as? NSTextView, tv.isEditable { return true }
-            if let tv = hostWin.firstResponder as? NSTextView, tv.isEditable { return true }
-            return false
-        }()
         if isEditingText {
             if event.keyCode == 53 && showMacSearch {
                 showMacSearch = false
                 return nil
             }
             return event
-        }
-
-        if isPdf,
-           let sel = pdfSelection,
-           mods == .command,
-           chars == "c"
-        {
-            copyToPlatformClipboard(sel.text)
-            return nil
         }
 
         if mods.contains(.command) || mods.contains(.control) || mods.contains(.option) {

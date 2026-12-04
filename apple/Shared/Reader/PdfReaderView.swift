@@ -1410,7 +1410,6 @@ private struct PdfSinglePageView: View {
             }
         }
         .aspectRatio(aspect, contentMode: fitWidth ? .fit : .fit)
-        .frame(maxWidth: fitWidth ? .infinity : nil)
         .background(
             GeometryReader { pageGeo in
                 let frame = pageGeo.frame(in: .named("pdfReaderViewport"))
@@ -1448,7 +1447,6 @@ private struct PdfSinglePageView: View {
                     }
             }
         )
-        .coordinateSpace(name: "pdfPageLocal_\(pageIndex)")
         #if os(iOS)
         .overlay(
             IosPdfLongPressBridge(
@@ -1498,7 +1496,7 @@ private struct PdfSinglePageView: View {
         )
         #endif
         #if os(macOS)
-        .onContinuousHover(coordinateSpace: .named("pdfPageLocal_\(pageIndex)")) { phase in
+        .onContinuousHover(coordinateSpace: .local) { phase in
             switch phase {
             case .active(let loc):
                 macHoverLocation = loc
@@ -1540,7 +1538,7 @@ private struct PdfSinglePageView: View {
         }
         .gesture(
             LongPressGesture(minimumDuration: 0.35, maximumDistance: 12)
-                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("pdfPageLocal_\(pageIndex)")))
+                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
                 .onChanged { value in
                     guard isInteractive, displayImage != nil else { return }
                     switch value {
@@ -1587,7 +1585,7 @@ private struct PdfSinglePageView: View {
                 }
         )
         .simultaneousGesture(
-            DragGesture(minimumDistance: 4, coordinateSpace: .named("pdfPageLocal_\(pageIndex)"))
+            DragGesture(minimumDistance: 4, coordinateSpace: .local)
                 .onChanged { drag in
                     guard isInteractive, displayImage != nil else { return }
                     if !isMacDirectDragging {
@@ -1639,6 +1637,8 @@ private struct PdfSinglePageView: View {
                 }
         )
         #endif
+        .coordinateSpace(name: "pdfPageLocal_\(pageIndex)")
+        .frame(maxWidth: fitWidth ? .infinity : nil)
         .task(id: renderKey) {
             if let cached = PdfBitmapCache.shared.get(key: renderKey) {
                 image = cached
