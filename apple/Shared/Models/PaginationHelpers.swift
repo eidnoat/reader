@@ -62,9 +62,13 @@ func findCurrentTocIndex(
     guard !toc.isEmpty else { return -1 }
     if format.caseInsensitiveCompare("PDF") == .orderedSame {
         var best = -1
+        var bestPage = -1
         for i in toc.indices {
             guard let p = toc[i].page else { continue }
-            if p <= pdfPageIndex { best = i }
+            if p <= pdfPageIndex && p >= bestPage {
+                best = i
+                bestPage = p
+            }
         }
         return best
     }
@@ -100,6 +104,39 @@ func findCurrentTocIndex(
         if sec <= sectionIndex { best = i }
     }
     return best
+}
+
+func formatPdfSectionTitle(pageLabel: String, chapterTitle: String?) -> String {
+    let trimmed = chapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return trimmed.isEmpty ? pageLabel : "\(pageLabel) · \(trimmed)"
+}
+
+func snapPdfRenderWidthBucket(desiredPx: Int, maxWidthPx: Int) -> Int {
+    let cap = max(960, maxWidthPx)
+    let buckets = [960, 1280, 1600, 1920, 2400, 2880, 3456, 3840]
+    for b in buckets where b <= cap {
+        if desiredPx <= b {
+            return b
+        }
+    }
+    return cap
+}
+
+func computePdfRenderWidthBucket(
+    viewportWidthPt: Double,
+    twoPageSpread: Bool,
+    displayScale: Double,
+    zoomScale: Double,
+    visibleWidthFraction: Double,
+    maxWidthPx: Int
+) -> Int {
+    let safeViewport = max(320.0, viewportWidthPt)
+    let perPagePt = twoPageSpread ? max(240.0, (safeViewport - 20.0) / 2.0) : safeViewport
+    let effectiveScale = max(1.5, displayScale)
+    let effectiveZoom = max(1.25, zoomScale)
+    let cropBoost = 1.0 / max(0.35, visibleWidthFraction)
+    let desiredPx = Int((perPagePt * effectiveScale * effectiveZoom * cropBoost).rounded(.up))
+    return snapPdfRenderWidthBucket(desiredPx: desiredPx, maxWidthPx: maxWidthPx)
 }
 
 private let paginationLayoutConfigKeys: [String] = [

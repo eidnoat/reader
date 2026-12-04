@@ -1163,9 +1163,16 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun defaultPdfPageNoteTitle(pageIndex: Int): String {
         val pageLabel = str(R.string.search_page_label_fmt, pageIndex + 1)
-        val chapter = _uiState.value.toc.lastOrNull { it.index.toInt() <= pageIndex }
-        val chapTitle = chapter?.title?.trim().orEmpty()
-        return if (chapTitle.isNotEmpty()) "$pageLabel · $chapTitle" else pageLabel
+        val toc = _uiState.value.toc
+        val tocRefs = toc.map { TocRef(it.index.toInt(), it.href, it.page?.toInt()) }
+        val matchedIdx = findCurrentTocIndex(
+            format = "PDF",
+            sectionIndex = pageIndex,
+            pdfPageIndex = pageIndex,
+            epubSpine = emptyList(),
+            toc = tocRefs,
+        )
+        return formatPdfSectionTitle(pageLabel, toc.getOrNull(matchedIdx)?.title)
     }
 
     fun openPdfPageNoteEditor() {

@@ -12,10 +12,12 @@ import com.eidnoat.reader.ui.reader.computePaginationLayoutKey
 import com.eidnoat.reader.ui.reader.computeSelectionPillOffset
 import com.eidnoat.reader.ui.reader.estimateWholeBookPagination
 import com.eidnoat.reader.ui.reader.findCurrentTocIndex
+import com.eidnoat.reader.ui.reader.formatPdfSectionTitle
 import com.eidnoat.reader.ui.reader.mapOverallFractionToSection
 import com.eidnoat.reader.ui.reader.buildPdfNightInvertMatrixValues
 import com.eidnoat.reader.ui.reader.resolveEffectiveColumnCount
 import com.eidnoat.reader.ui.reader.resolveReaderPalette
+import com.eidnoat.reader.ui.reader.snapRenderWidthBucket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -464,5 +466,34 @@ class ViewSettingsStateTest {
         assertEquals(31f, lowContrast[6] * 255f + lowContrast[9], 1e-3f)
         assertEquals(33f, lowContrast[12] * 255f + lowContrast[14], 1e-3f)
         assertTrue(lowContrast[4] > 180f && lowContrast[9] > 180f && lowContrast[14] > 180f)
+    }
+
+    @Test
+    fun pdfSectionTitleAndOutOfOrderTocBehavior() {
+        val toc = listOf(
+            TocRef(0, "page:5", 5),
+            TocRef(1, "page:30", 30),
+            TocRef(2, "page:0", 0),
+        )
+        assertEquals(-1, findCurrentTocIndex("PDF", 0, 2, emptyList(), toc.take(2)))
+        assertEquals(1, findCurrentTocIndex("PDF", 0, 40, emptyList(), toc))
+
+        assertEquals(
+            "第 40 页 · Inputs to Intrinsic Valuation",
+            formatPdfSectionTitle("第 40 页", "Inputs to Intrinsic Valuation"),
+        )
+        assertEquals("Page 40", formatPdfSectionTitle("Page 40", "   "))
+        assertEquals("Page 40", formatPdfSectionTitle("Page 40", null))
+    }
+
+    @Test
+    fun snapRenderWidthBucketSupersamplesCleanly() {
+        assertEquals(960, snapRenderWidthBucket(600))
+        assertEquals(960, snapRenderWidthBucket(960))
+        assertEquals(1280, snapRenderWidthBucket(1080))
+        assertEquals(1600, snapRenderWidthBucket(1400))
+        assertEquals(1920, snapRenderWidthBucket(1800))
+        assertEquals(2400, snapRenderWidthBucket(2200))
+        assertEquals(3072, snapRenderWidthBucket(3500))
     }
 }

@@ -52,6 +52,7 @@ struct PdfReaderView: View {
     var onTap: (_ normX: Float, _ normY: Float) -> Void
     var onHighlightTap: ((String) -> Void)? = nil
 
+    @Environment(\.displayScale) private var displayScale
     @State private var zoomScale: CGFloat = 1.0
     @State private var lastScrollReportedPage: Int = -1
     @State private var hasCompletedInitialScroll: Bool = false
@@ -85,10 +86,27 @@ struct PdfReaderView: View {
         let backdropColor = Color(hex: darkBgHex)
 
         GeometryReader { geo in
-            let safeW = max(320, Int(geo.size.width.rounded()))
-            let perPageW = twoPageSpread ? max(320, safeW / 2) : safeW
-            let cropBoost = 1.0 / max(0.35, cropInsets.visibleWidthFraction)
-            let renderBucket = min(2800, max(720, Int((Double(perPageW) * cropBoost).rounded())))
+            #if os(macOS)
+            let maxRenderPx = 3840
+            #else
+            let maxRenderPx = 3072
+            #endif
+            let baseRenderBucket = computePdfRenderWidthBucket(
+                viewportWidthPt: Double(geo.size.width),
+                twoPageSpread: twoPageSpread,
+                displayScale: Double(displayScale),
+                zoomScale: 1.0,
+                visibleWidthFraction: cropInsets.visibleWidthFraction,
+                maxWidthPx: maxRenderPx
+            )
+            let activeRenderBucket = computePdfRenderWidthBucket(
+                viewportWidthPt: Double(geo.size.width),
+                twoPageSpread: twoPageSpread,
+                displayScale: Double(displayScale),
+                zoomScale: Double(zoomScale),
+                visibleWidthFraction: cropInsets.visibleWidthFraction,
+                maxWidthPx: maxRenderPx
+            )
 
             ZStack {
                 backdropColor.ignoresSafeArea()
@@ -105,7 +123,7 @@ struct PdfReaderView: View {
                         ForEach(Array(spreads.enumerated()), id: \.offset) { idx, sp in
                             pdfSpreadContent(
                                 spread: sp,
-                                renderBucket: renderBucket,
+                                renderBucket: idx == selectedSpreadIdx ? activeRenderBucket : baseRenderBucket,
                                 viewportSize: geo.size,
                                 isInteractive: idx == selectedSpreadIdx
                             )
@@ -241,7 +259,7 @@ struct PdfReaderView: View {
                                 await loadOrRenderPdfPage(
                                     bookId: bookId,
                                     pageIndex: prefetch,
-                                    widthPx: renderBucket,
+                                    widthPx: baseRenderBucket,
                                     isDarkTheme: dark,
                                     darkBgHex: bg,
                                     darkFgHex: fg
@@ -272,7 +290,7 @@ struct PdfReaderView: View {
                            outIdx != curIdx {
                             pdfSpreadContent(
                                 spread: spreads[outIdx],
-                                renderBucket: renderBucket,
+                                renderBucket: baseRenderBucket,
                                 viewportSize: geo.size,
                                 isInteractive: false
                             )
@@ -285,7 +303,7 @@ struct PdfReaderView: View {
                             let adjBaseX: CGFloat = macDragOffset < 0 ? containerW : -containerW
                             pdfSpreadContent(
                                 spread: spreads[adjIdx],
-                                renderBucket: renderBucket,
+                                renderBucket: baseRenderBucket,
                                 viewportSize: geo.size,
                                 isInteractive: false
                             )
@@ -296,7 +314,7 @@ struct PdfReaderView: View {
 
                         pdfSpreadContent(
                             spread: activeSpread,
-                            renderBucket: renderBucket,
+                            renderBucket: activeRenderBucket,
                             viewportSize: geo.size,
                             isInteractive: true,
                             isZoomed: zoomScale > 1.05
@@ -556,7 +574,7 @@ struct PdfReaderView: View {
                                 await loadOrRenderPdfPage(
                                     bookId: bookId,
                                     pageIndex: prefetch,
-                                    widthPx: renderBucket,
+                                    widthPx: baseRenderBucket,
                                     isDarkTheme: dark,
                                     darkBgHex: bg,
                                     darkFgHex: fg
@@ -880,6 +898,7 @@ private struct PdfSinglePageView: View {
     var onHighlightsLoaded: (Int, [PdfRenderedHighlight]) -> Void = { _, _ in }
 
     @State private var image: CGImage?
+    @State private var loadedPageKey: String
     @State private var showLoadingIndicator = false
     @State private var searchSegments: [PdfTextSegmentDto] = []
     @State private var renderedHighlights: [PdfRenderedHighlight] = []
@@ -939,7 +958,9 @@ private struct PdfSinglePageView: View {
         self.onPageFrameChanged = onPageFrameChanged
         self.onHighlightsLoaded = onHighlightsLoaded
         let key = "\(bookId):\(pageIndex)@\(renderWidthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
-        self._image = State(initialValue: PdfBitmapCache.shared.get(key: key))
+        let initialImg = PdfBitmapCache.shared.get(key: key)
+        self._image = State(initialValue: initialImg)
+        self._loadedPageKey = State(initialValue: initialImg != nil ? "\(bookId):\(pageIndex)" : "")
     }
 
     private func croppedImage(from source: CGImage, crop: PdfCropInsets, renderKey: String) -> CGImage {
@@ -1375,6 +1396,7 @@ private struct PdfSinglePageView: View {
         ZStack {
             if let displayImage {
                 Image(decorative: displayImage, scale: 1.0)
+                    .interpolation(.high)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
 
@@ -1640,16 +1662,29 @@ private struct PdfSinglePageView: View {
         .coordinateSpace(name: "pdfPageLocal_\(pageIndex)")
         .frame(maxWidth: fitWidth ? .infinity : nil)
         .task(id: renderKey) {
+            let pageKey = "\(bookId):\(pageIndex)"
             if let cached = PdfBitmapCache.shared.get(key: renderKey) {
                 image = cached
+                loadedPageKey = pageKey
                 showLoadingIndicator = false
                 return
+            }
+            let isUpgradingSamePage = (image != nil && loadedPageKey == pageKey)
+            if !isUpgradingSamePage {
+                image = nil
             }
             showLoadingIndicator = false
             let delayTask = Task {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 if !Task.isCancelled && image == nil {
                     showLoadingIndicator = true
+                }
+            }
+            if isUpgradingSamePage {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                if Task.isCancelled {
+                    delayTask.cancel()
+                    return
                 }
             }
             let rendered = await loadOrRenderPdfPage(
@@ -1661,7 +1696,10 @@ private struct PdfSinglePageView: View {
                 darkFgHex: darkFgHex
             )
             delayTask.cancel()
-            image = rendered
+            if !Task.isCancelled, let rendered {
+                image = rendered
+                loadedPageKey = pageKey
+            }
             showLoadingIndicator = false
         }
         .task(id: "\(bookId):\(pageIndex):\(highlightQuery ?? "")") {
@@ -1717,21 +1755,27 @@ private func applyPdfNightInvertRgba(_ rgba: Data, bgHex: String, fgHex: String)
         bgR: bg.r, bgG: bg.g, bgB: bg.b,
         fgR: fg.r, fgG: fg.g, fgB: fg.b
     )
+    var lutR = [UInt8](repeating: 0, count: 256)
+    var lutG = [UInt8](repeating: 0, count: 256)
+    var lutB = [UInt8](repeating: 0, count: 256)
+    for v in 0..<256 {
+        let f = Float(v) / 255.0
+        let nr = min(1.0, max(0.0, xform.scaleR * f + xform.biasR))
+        let ng = min(1.0, max(0.0, xform.scaleG * f + xform.biasG))
+        let nb = min(1.0, max(0.0, xform.scaleB * f + xform.biasB))
+        lutR[v] = UInt8((nr * 255.0).rounded())
+        lutG[v] = UInt8((ng * 255.0).rounded())
+        lutB[v] = UInt8((nb * 255.0).rounded())
+    }
     var out = rgba
     out.withUnsafeMutableBytes { rawBuf in
         guard let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return }
         let count = rawBuf.count
         var i = 0
         while i + 3 < count {
-            let r = Float(ptr[i]) / 255.0
-            let g = Float(ptr[i + 1]) / 255.0
-            let b = Float(ptr[i + 2]) / 255.0
-            let nr = min(1.0, max(0.0, xform.scaleR * r + xform.biasR))
-            let ng = min(1.0, max(0.0, xform.scaleG * g + xform.biasG))
-            let nb = min(1.0, max(0.0, xform.scaleB * b + xform.biasB))
-            ptr[i] = UInt8((nr * 255.0).rounded())
-            ptr[i + 1] = UInt8((ng * 255.0).rounded())
-            ptr[i + 2] = UInt8((nb * 255.0).rounded())
+            ptr[i] = lutR[Int(ptr[i])]
+            ptr[i + 1] = lutG[Int(ptr[i + 1])]
+            ptr[i + 2] = lutB[Int(ptr[i + 2])]
             i += 4
         }
     }
@@ -2369,6 +2413,7 @@ struct PdfCropEditorSheet: View {
                     ZStack {
                         if let previewImage {
                             Image(decorative: previewImage, scale: 1.0)
+                                .interpolation(.high)
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
                         } else {
@@ -2423,7 +2468,7 @@ struct PdfCropEditorSheet: View {
             previewImage = await loadOrRenderPdfPage(
                 bookId: bookId,
                 pageIndex: pageIndex,
-                widthPx: 1200,
+                widthPx: 1600,
                 isDarkTheme: isDarkTheme,
                 darkBgHex: darkBgHex,
                 darkFgHex: darkFgHex

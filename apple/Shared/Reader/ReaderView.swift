@@ -94,8 +94,10 @@ struct ReaderView: View {
 
     private var currentSectionTitle: String {
         if isPdf {
-            let base = (currentTocIdx >= 0 && currentTocIdx < vm.toc.count) ? vm.toc[currentTocIdx].title : nil
-            if let base {
+            let base = (currentTocIdx >= 0 && currentTocIdx < vm.toc.count)
+                ? vm.toc[currentTocIdx].title.trimmingCharacters(in: .whitespacesAndNewlines)
+                : ""
+            if !base.isEmpty {
                 return "\(base) · \(vm.pdfPageIndex + 1)/\(vm.pdfPageCount)"
             }
             return L10n.format("reader_pdf_page_of_fmt", vm.pdfPageIndex + 1, vm.pdfPageCount)

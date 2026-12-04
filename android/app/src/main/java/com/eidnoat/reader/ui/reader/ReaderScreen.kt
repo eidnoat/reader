@@ -1580,8 +1580,8 @@ private fun ReaderHudOverlay(
 private fun currentSectionTitle(state: ReaderUiState, currentTocIdx: Int): String {
     val book = state.book ?: return ""
     if (book.format.equals("PDF", ignoreCase = true)) {
-        val tocTitle = if (currentTocIdx in state.toc.indices) state.toc[currentTocIdx].title else null
-        return if (tocTitle != null) {
+        val tocTitle = state.toc.getOrNull(currentTocIdx)?.title?.trim().orEmpty()
+        return if (tocTitle.isNotEmpty()) {
             "$tocTitle · ${state.pdfPageIndex + 1}/${state.pdfPageCount}"
         } else {
             stringResource(R.string.reader_pdf_page_of_fmt, state.pdfPageIndex + 1, state.pdfPageCount)

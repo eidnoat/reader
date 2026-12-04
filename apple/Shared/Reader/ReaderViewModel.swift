@@ -950,12 +950,16 @@ final class ReaderViewModel: ObservableObject {
 
     func defaultPdfPageNoteTitle(pageIndex: Int) -> String {
         let pageLabel = L10n.format("search_page_label_fmt", pageIndex + 1)
-        if let chapter = toc.last(where: { Int($0.index) <= pageIndex }),
-           !chapter.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        {
-            return "\(pageLabel) · \(chapter.title)"
-        }
-        return pageLabel
+        let tocRefs = toc.map { TocRef(index: Int($0.index), href: $0.href, page: $0.page.map { Int($0) }) }
+        let matchedIdx = findCurrentTocIndex(
+            format: "PDF",
+            sectionIndex: pageIndex,
+            pdfPageIndex: pageIndex,
+            epubSpine: [],
+            toc: tocRefs
+        )
+        let chapterTitle = (matchedIdx >= 0 && matchedIdx < toc.count) ? toc[matchedIdx].title : nil
+        return formatPdfSectionTitle(pageLabel: pageLabel, chapterTitle: chapterTitle)
     }
 
     func openPdfPageNoteEditor() {

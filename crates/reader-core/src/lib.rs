@@ -216,17 +216,26 @@ fn resolve_note_section_title(
 ) -> String {
     match format {
         BookFormat::Pdf => {
-            if let Some(item) = toc
-                .iter()
-                .rev()
-                .find(|t| t.page.is_some_and(|p| p <= section_index))
-            {
+            let mut best_title: Option<&str> = None;
+            let mut best_page: u32 = 0;
+            let mut has_best = false;
+            for item in toc {
+                let Some(p) = item.page else { continue };
                 let trimmed = item.title.trim();
-                if !trimmed.is_empty() {
-                    return format!("第 {} 页 · {trimmed}", section_index + 1);
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if p <= section_index && (!has_best || p >= best_page) {
+                    best_page = p;
+                    best_title = Some(trimmed);
+                    has_best = true;
                 }
             }
-            format!("第 {} 页", section_index + 1)
+            if let Some(title) = best_title {
+                format!("第 {} 页 · {title}", section_index + 1)
+            } else {
+                format!("第 {} 页", section_index + 1)
+            }
         }
         BookFormat::Epub => {
             if let Some(active_href) = epub_spine.get(section_index as usize) {
@@ -2420,6 +2429,46 @@ mod tests {
         assert_eq!(
             resolve_note_section_title(BookFormat::Epub, 4, &spine, &toc),
             "第六章 基因的自私算盤"
+        );
+    }
+
+    #[test]
+    fn resolve_note_section_title_formats_pdf_chapter_and_fallbacks() {
+        let toc = vec![
+            TocItem {
+                index: 0,
+                title: "Chapter 1".to_string(),
+                href: "page:5".to_string(),
+                level: 0,
+                page: Some(5),
+            },
+            TocItem {
+                index: 1,
+                title: "Inputs to Intrinsic Valuation".to_string(),
+                href: "page:30".to_string(),
+                level: 0,
+                page: Some(30),
+            },
+            TocItem {
+                index: 2,
+                title: "Cover Link".to_string(),
+                href: "page:0".to_string(),
+                level: 0,
+                page: Some(0),
+            },
+        ];
+
+        assert_eq!(
+            resolve_note_section_title(BookFormat::Pdf, 39, &[], &toc),
+            "第 40 页 · Inputs to Intrinsic Valuation"
+        );
+        assert_eq!(
+            resolve_note_section_title(BookFormat::Pdf, 0, &[], &toc[..2]),
+            "第 1 页"
+        );
+        assert_eq!(
+            resolve_note_section_title(BookFormat::Pdf, 39, &[], &[]),
+            "第 40 页"
         );
     }
 }

@@ -359,4 +359,92 @@ final class PaginationHelpersTests: XCTestCase {
         XCTAssertEqual(findCurrentTocIndex(format: "EPUB", sectionIndex: 3, pdfPageIndex: 0, epubSpine: spine, toc: toc), 0)
         XCTAssertEqual(findCurrentTocIndex(format: "EPUB", sectionIndex: 5, pdfPageIndex: 0, epubSpine: spine, toc: toc), 2)
     }
+
+    func testFindCurrentTocIndexPdfHandlesFrontMatterAndOutOfOrderEntries() {
+        let toc = [
+            TocRef(index: 0, href: "page:5", page: 5),
+            TocRef(index: 1, href: "page:30", page: 30),
+            TocRef(index: 2, href: "page:0", page: 0),
+        ]
+        XCTAssertEqual(findCurrentTocIndex(format: "PDF", sectionIndex: 0, pdfPageIndex: 2, epubSpine: [], toc: Array(toc.prefix(2))), -1)
+        XCTAssertEqual(findCurrentTocIndex(format: "PDF", sectionIndex: 0, pdfPageIndex: 40, epubSpine: [], toc: toc), 1)
+    }
+
+    func testFormatPdfSectionTitleCombinesPageAndChapterOrFallsBackToPage() {
+        XCTAssertEqual(
+            formatPdfSectionTitle(pageLabel: "Page 40", chapterTitle: "Inputs to Intrinsic Valuation"),
+            "Page 40 · Inputs to Intrinsic Valuation"
+        )
+        XCTAssertEqual(formatPdfSectionTitle(pageLabel: "Page 40", chapterTitle: nil), "Page 40")
+        XCTAssertEqual(formatPdfSectionTitle(pageLabel: "Page 40", chapterTitle: "   "), "Page 40")
+    }
+
+    func testComputePdfRenderWidthBucketRespectsDisplayScaleZoomCropAndCap() {
+        XCTAssertEqual(
+            computePdfRenderWidthBucket(
+                viewportWidthPt: 1280,
+                twoPageSpread: true,
+                displayScale: 2.0,
+                zoomScale: 1.0,
+                visibleWidthFraction: 1.0,
+                maxWidthPx: 3840
+            ),
+            1600
+        )
+        XCTAssertEqual(
+            computePdfRenderWidthBucket(
+                viewportWidthPt: 1280,
+                twoPageSpread: true,
+                displayScale: 2.0,
+                zoomScale: 2.0,
+                visibleWidthFraction: 1.0,
+                maxWidthPx: 3840
+            ),
+            2880
+        )
+        XCTAssertEqual(
+            computePdfRenderWidthBucket(
+                viewportWidthPt: 640,
+                twoPageSpread: false,
+                displayScale: 1.0,
+                zoomScale: 1.0,
+                visibleWidthFraction: 1.0,
+                maxWidthPx: 3840
+            ),
+            1280
+        )
+        XCTAssertEqual(
+            computePdfRenderWidthBucket(
+                viewportWidthPt: 393,
+                twoPageSpread: false,
+                displayScale: 3.0,
+                zoomScale: 1.0,
+                visibleWidthFraction: 1.0,
+                maxWidthPx: 3072
+            ),
+            1600
+        )
+        XCTAssertEqual(
+            computePdfRenderWidthBucket(
+                viewportWidthPt: 1400,
+                twoPageSpread: false,
+                displayScale: 2.0,
+                zoomScale: 3.0,
+                visibleWidthFraction: 0.5,
+                maxWidthPx: 3072
+            ),
+            3072
+        )
+        XCTAssertEqual(
+            computePdfRenderWidthBucket(
+                viewportWidthPt: 1400,
+                twoPageSpread: false,
+                displayScale: 2.0,
+                zoomScale: 3.0,
+                visibleWidthFraction: 0.5,
+                maxWidthPx: 3840
+            ),
+            3840
+        )
+    }
 }

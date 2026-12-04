@@ -273,6 +273,14 @@ fn walk_bookmarks<'a>(first: Option<PdfBookmark<'a>>, level: u8, out: &mut Vec<T
         let page = bm
             .destination()
             .and_then(|d| d.page_index().ok())
+            .or_else(|| {
+                bm.action().and_then(|action| {
+                    action
+                        .as_local_destination_action()
+                        .and_then(|local| local.destination().ok())
+                        .and_then(|d| d.page_index().ok())
+                })
+            })
             .and_then(|p| u32::try_from(p).ok());
         if !title.is_empty() {
             let idx = out.len() as u32;
@@ -312,6 +320,7 @@ fn render_doc_page(
     let clamped_w = i32::try_from(target_width_px.clamp(64, 4096)).unwrap_or(1080);
     let config = PdfRenderConfig::new()
         .set_target_width(clamped_w)
+        .set_maximum_height(6144)
         .set_format(PdfBitmapFormat::BGRA)
         .clear_before_rendering(true)
         .set_clear_color(PdfColor::WHITE)

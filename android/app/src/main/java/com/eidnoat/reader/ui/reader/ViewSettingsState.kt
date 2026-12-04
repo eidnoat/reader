@@ -320,9 +320,13 @@ fun findCurrentTocIndex(
     if (toc.isEmpty()) return -1
     if (format.equals("PDF", ignoreCase = true)) {
         var best = -1
+        var bestPage = -1
         for (i in toc.indices) {
             val p = toc[i].page ?: continue
-            if (p <= pdfPageIndex) best = i
+            if (p <= pdfPageIndex && p >= bestPage) {
+                best = i
+                bestPage = p
+            }
         }
         return best
     }
@@ -350,6 +354,11 @@ fun findCurrentTocIndex(
         if (sec <= sectionIndex) best = i
     }
     return best
+}
+
+fun formatPdfSectionTitle(pageLabel: String, chapterTitle: String?): String {
+    val trimmed = chapterTitle?.trim().orEmpty()
+    return if (trimmed.isNotEmpty()) "$pageLabel · $trimmed" else pageLabel
 }
 
 fun resolveEffectiveColumnCount(

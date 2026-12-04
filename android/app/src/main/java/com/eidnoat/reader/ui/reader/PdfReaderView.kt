@@ -68,6 +68,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -91,6 +92,7 @@ import com.eidnoat.reader.core.ReaderCoreHolder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -164,10 +166,12 @@ fun buildPdfSpreads(pageCount: Int, twoPage: Boolean, keepCoverSolo: Boolean): L
 }
 
 fun snapRenderWidthBucket(desiredWidthPx: Int): Int = when {
-    desiredWidthPx <= 720 -> 720
-    desiredWidthPx <= 1150 -> 1080
-    desiredWidthPx <= 1650 -> 1600
-    else -> 2200
+    desiredWidthPx <= 960 -> 960
+    desiredWidthPx <= 1280 -> 1280
+    desiredWidthPx <= 1600 -> 1600
+    desiredWidthPx <= 1920 -> 1920
+    desiredWidthPx <= 2400 -> 2400
+    else -> 3072
 }
 
 data class PdfCropInsets(
@@ -430,7 +434,13 @@ fun PdfReaderView(
     onTap: (Float, Float) -> Unit,
 ) {
     val bitmapCache = remember(bookId) {
-        object : LruCache<String, Bitmap>(10) {}
+        val maxKb = (Runtime.getRuntime().maxMemory() / 1024L / 5L)
+            .toInt()
+            .coerceIn(32 * 1024, 128 * 1024)
+        object : LruCache<String, Bitmap>(maxKb) {
+            override fun sizeOf(key: String, value: Bitmap): Int =
+                (value.allocationByteCount / 1024).coerceAtLeast(1)
+        }
     }
 
     var scale by remember(bookId) { mutableFloatStateOf(1f) }
@@ -480,7 +490,8 @@ fun PdfReaderView(
         val viewportWidthPx = with(density) { maxWidth.roundToPx() }.coerceAtLeast(360)
         val perPageWidthPx = if (isTwoPageSpread) viewportWidthPx / 2 else viewportWidthPx
         val cropBoost = 1f / cropInsets.visibleWidthFraction.coerceAtLeast(0.35f)
-        val renderBucketPx = snapRenderWidthBucket((perPageWidthPx * scale * cropBoost).roundToInt())
+        val baseRenderBucketPx = snapRenderWidthBucket((perPageWidthPx * 1.25f * cropBoost).roundToInt())
+        val activeRenderBucketPx = snapRenderWidthBucket((perPageWidthPx * maxOf(scale, 1.25f) * cropBoost).roundToInt())
 
         if (true) {
             val spreads = remember(pageCount, isTwoPageSpread, keepCoverSolo) {
@@ -526,13 +537,13 @@ fun PdfReaderView(
                     }
             }
 
-            LaunchedEffect(spreadIndex, renderBucketPx, spreads) {
+            LaunchedEffect(spreadIndex, baseRenderBucketPx, spreads) {
                 val active = spreads.getOrNull(spreadIndex) ?: return@LaunchedEffect
                 val nextPage = (active.rightPage ?: active.leftPage) + 1
                 val prevPage = active.leftPage - 1
                 listOf(nextPage, prevPage).filter { it in 0 until pageCount }.forEach { prefetchIdx ->
                     launch(Dispatchers.IO) {
-                        loadOrRenderPdfBitmap(bookId, prefetchIdx, renderBucketPx, bitmapCache)
+                        loadOrRenderPdfBitmap(bookId, prefetchIdx, baseRenderBucketPx, bitmapCache)
                     }
                 }
             }
@@ -676,6 +687,7 @@ fun PdfReaderView(
                         val isActiveSpread = pageIdx == pagerState.currentPage
                         val activeZoom = if (isActiveSpread) scale else 1f
                         val activePan = if (isActiveSpread) offset else Offset.Zero
+                        val activeBucketPx = if (isActiveSpread) activeRenderBucketPx else baseRenderBucketPx
                         Row(
                             modifier = Modifier.fillMaxSize(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -684,7 +696,7 @@ fun PdfReaderView(
                             PdfSinglePageCanvas(
                                 bookId = bookId,
                                 pageIndex = pageSpread.leftPage,
-                                renderWidthPx = renderBucketPx,
+                                renderWidthPx = activeBucketPx,
                                 bitmapCache = bitmapCache,
                                 fitWidth = fitWidth,
                                 colorFilter = colorFilter,
@@ -708,7 +720,7 @@ fun PdfReaderView(
                             PdfSinglePageCanvas(
                                 bookId = bookId,
                                 pageIndex = pageSpread.rightPage,
-                                renderWidthPx = renderBucketPx,
+                                renderWidthPx = activeBucketPx,
                                 bitmapCache = bitmapCache,
                                 fitWidth = fitWidth,
                                 colorFilter = colorFilter,
@@ -732,10 +744,11 @@ fun PdfReaderView(
                         }
                     } else {
                         val isActiveSpread = pageIdx == pagerState.currentPage
+                        val activeBucketPx = if (isActiveSpread) activeRenderBucketPx else baseRenderBucketPx
                         PdfSinglePageCanvas(
                             bookId = bookId,
                             pageIndex = pageSpread.leftPage,
-                            renderWidthPx = renderBucketPx,
+                            renderWidthPx = activeBucketPx,
                             bitmapCache = bitmapCache,
                             fitWidth = fitWidth,
                             colorFilter = colorFilter,
@@ -784,8 +797,22 @@ private fun PdfSinglePageCanvas(
     onHighlightsLoaded: (Int, List<PdfRenderedHighlight>) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
-    val bitmap by produceState<Bitmap?>(initialValue = bitmapCache.get("$pageIndex@$renderWidthPx"), bookId, pageIndex, renderWidthPx) {
-        value = loadOrRenderPdfBitmap(bookId, pageIndex, renderWidthPx, bitmapCache)
+    var bitmap by remember(bookId, pageIndex) {
+        mutableStateOf(bitmapCache.get("$pageIndex@$renderWidthPx"))
+    }
+    LaunchedEffect(bookId, pageIndex, renderWidthPx) {
+        val cached = bitmapCache.get("$pageIndex@$renderWidthPx")
+        if (cached != null) {
+            bitmap = cached
+            return@LaunchedEffect
+        }
+        if (bitmap != null) {
+            delay(120L)
+        }
+        val rendered = loadOrRenderPdfBitmap(bookId, pageIndex, renderWidthPx, bitmapCache)
+        if (rendered != null) {
+            bitmap = rendered
+        }
     }
     val displayBitmap = remember(bitmap, cropInsets) {
         bitmap?.let { cropPdfBitmap(it, cropInsets) }
@@ -1070,6 +1097,7 @@ private fun PdfSinglePageCanvas(
                     bitmap = bmp.asImageBitmap(),
                     contentDescription = stringResource(R.string.reader_pdf_page_cd_fmt, pageIndex + 1),
                     contentScale = ContentScale.Fit,
+                    filterQuality = FilterQuality.High,
                     colorFilter = colorFilter,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -1430,6 +1458,7 @@ fun PdfCropEditorDialog(
                                 bitmap = bmp.asImageBitmap(),
                                 contentDescription = null,
                                 contentScale = ContentScale.Fit,
+                                filterQuality = FilterQuality.High,
                                 colorFilter = colorFilter,
                                 modifier = Modifier.fillMaxSize(),
                             )

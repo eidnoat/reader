@@ -198,18 +198,22 @@ private fun resolveOverlaySectionTitle(
     toc: List<TocItemDto>,
     tocRefs: List<TocRef>,
 ): String {
-    if (isPdf) {
-        return stringResource(R.string.search_page_label_fmt, sectionIndex + 1)
-    }
     val matchedIdx = findCurrentTocIndex(
-        format = format,
+        format = if (isPdf) "PDF" else format,
         sectionIndex = sectionIndex,
         pdfPageIndex = sectionIndex,
         epubSpine = epubSpine,
         toc = tocRefs,
     )
-    return toc.getOrNull(matchedIdx)?.title
-        ?: stringResource(R.string.search_section_label_fmt, sectionIndex + 1)
+    val matchedTitle = toc.getOrNull(matchedIdx)?.title
+    if (isPdf) {
+        val pageLabel = stringResource(R.string.search_page_label_fmt, sectionIndex + 1)
+        return formatPdfSectionTitle(pageLabel, matchedTitle)
+    }
+    val trimmed = matchedTitle?.trim().orEmpty()
+    return trimmed.ifEmpty {
+        stringResource(R.string.search_section_label_fmt, sectionIndex + 1)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

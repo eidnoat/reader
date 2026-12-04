@@ -82,18 +82,21 @@ func resolveReaderSectionTitle(
     tocRefs: [TocRef]
 ) -> String {
     let secIdx = Int(sectionIndex)
-    if isPdf {
-        return L10n.format("search_page_label_fmt", secIdx + 1)
-    }
     let matchedIdx = findCurrentTocIndex(
-        format: format,
+        format: isPdf ? "PDF" : format,
         sectionIndex: secIdx,
         pdfPageIndex: secIdx,
         epubSpine: epubSpine,
         toc: tocRefs
     )
-    if matchedIdx >= 0 && matchedIdx < toc.count {
-        return toc[matchedIdx].title
+    let matchedTitle: String? = (matchedIdx >= 0 && matchedIdx < toc.count) ? toc[matchedIdx].title : nil
+    if isPdf {
+        let pageLabel = L10n.format("search_page_label_fmt", secIdx + 1)
+        return formatPdfSectionTitle(pageLabel: pageLabel, chapterTitle: matchedTitle)
+    }
+    let trimmed = matchedTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if !trimmed.isEmpty {
+        return trimmed
     }
     return L10n.format("search_section_label_fmt", secIdx + 1)
 }
