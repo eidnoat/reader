@@ -14,6 +14,7 @@ struct SelectionPayload: Equatable {
     let startChar: Int
     let endChar: Int
     let readSnippet: String
+    var sectionIndex: Int? = nil
 }
 
 @MainActor

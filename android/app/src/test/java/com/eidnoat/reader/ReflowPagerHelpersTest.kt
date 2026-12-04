@@ -1,10 +1,18 @@
 package com.eidnoat.reader
 
+import com.eidnoat.reader.ui.reader.PdfCropInsets
+import com.eidnoat.reader.ui.reader.PdfNormRect
+import com.eidnoat.reader.ui.reader.PdfRenderedHighlight
 import com.eidnoat.reader.ui.reader.buildChapterUrl
 import com.eidnoat.reader.ui.reader.computeCrossChapterDragTranslation
 import com.eidnoat.reader.ui.reader.computePageTurnDurationMs
+import com.eidnoat.reader.ui.reader.computePdfSelectionViewportAnchor
 import com.eidnoat.reader.ui.reader.expandSelfClosingXhtmlTags
+import com.eidnoat.reader.ui.reader.mapCroppedViewPointToPdfNorm
+import com.eidnoat.reader.ui.reader.mapPdfRectToCroppedView
+import com.eidnoat.reader.ui.reader.parseNoteCharRange
 import com.eidnoat.reader.ui.reader.patchBridgeConfigChapterFlags
+import com.eidnoat.reader.ui.reader.pdfHighlightHitTest
 import com.eidnoat.reader.ui.reader.shouldCommitHorizontalPageTurn
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -171,5 +179,50 @@ class ReflowPagerHelpersTest {
         assertTrue(expanded.contains("<br/>"))
         assertTrue(expanded.contains("""<image xlink:href="../Images/Cover.jpg"/>"""))
         assertTrue(expanded.contains("""const s = "<div/>";"""))
+    }
+
+    @Test
+    fun pdfSelectionCoordinateMappingAnchorAndHighlightHitTest() {
+        assertEquals(12 to 34, parseNoteCharRange("range:12:34"))
+        assertNull(parseNoteCharRange("range:34:12"))
+        assertNull(parseNoteCharRange("page:3"))
+
+        val crop = PdfCropInsets(top = 0.1f, bottom = 0.1f, left = 0.1f, right = 0.1f)
+        val (nx, ny) = mapCroppedViewPointToPdfNorm(200f, 400f, 400f, 800f, crop)
+        assertEquals(0.5f, nx, 0.001f)
+        assertEquals(0.5f, ny, 0.001f)
+
+        val rawRect = PdfNormRect(0.1f, 0.1f, 0.5f, 0.5f)
+        val croppedRect = mapPdfRectToCroppedView(rawRect, crop)!!
+        assertEquals(0.0f, croppedRect.left, 0.001f)
+        assertEquals(0.0f, croppedRect.top, 0.001f)
+        assertEquals(0.5f, croppedRect.right, 0.001f)
+        assertEquals(0.5f, croppedRect.bottom, 0.001f)
+
+        assertNull(mapPdfRectToCroppedView(PdfNormRect(0.01f, 0.2f, 0.08f, 0.3f), crop))
+
+        val (anchorX, topY, bottomY) = computePdfSelectionViewportAnchor(
+            rects = listOf(rawRect),
+            crop = crop,
+            pageLeft = 100f,
+            pageTop = 100f,
+            pageW = 400f,
+            pageH = 800f,
+            viewportLeft = 0f,
+            viewportTop = 0f,
+            viewportW = 800f,
+            viewportH = 1000f,
+        )
+        assertEquals(200f / 800f, anchorX, 0.001f)
+        assertEquals(100f / 1000f, topY, 0.001f)
+        assertEquals(500f / 1000f, bottomY, 0.001f)
+
+        val highlights = listOf(
+            PdfRenderedHighlight("n1", "yellow", "highlight", listOf(rawRect)),
+            PdfRenderedHighlight("n2", "blue", "underline", listOf(PdfNormRect(0.3f, 0.2f, 0.5f, 0.3f))),
+        )
+        assertEquals("n1", pdfHighlightHitTest(40f, 40f, 400f, 800f, crop, highlights))
+        assertEquals("n2", pdfHighlightHitTest(150f, 150f, 400f, 800f, crop, highlights))
+        assertNull(pdfHighlightHitTest(350f, 700f, 400f, 800f, crop, highlights))
     }
 }

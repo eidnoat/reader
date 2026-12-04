@@ -300,4 +300,52 @@ final class PaginationHelpersTests: XCTestCase {
         XCTAssertTrue(expanded.contains("<image xlink:href=\"../Images/Cover.jpg\"/>"))
         XCTAssertTrue(expanded.contains("const s = \"<div/>\";"))
     }
+
+    func testPdfSelectionCoordinateMappingAnchorAndHighlightHitTest() {
+        XCTAssertEqual(parseNoteCharRange("range:12:34")?.start, 12)
+        XCTAssertEqual(parseNoteCharRange("range:12:34")?.end, 34)
+        XCTAssertNil(parseNoteCharRange("range:34:12"))
+        XCTAssertNil(parseNoteCharRange("page:3"))
+
+        let crop = PdfCropInsets(top: 0.1, bottom: 0.1, left: 0.1, right: 0.1)
+        let mappedPt = mapCroppedViewPointToPdfNorm(viewX: 200, viewY: 400, viewW: 400, viewH: 800, crop: crop)
+        XCTAssertEqual(mappedPt.normX, 0.5, accuracy: 0.001)
+        XCTAssertEqual(mappedPt.normY, 0.5, accuracy: 0.001)
+
+        let rawRect = PdfNormRect(left: 0.1, top: 0.1, right: 0.5, bottom: 0.5)
+        let croppedRect = mapPdfRectToCroppedView(rawRect, crop: crop)!
+        XCTAssertEqual(croppedRect.left, 0.0, accuracy: 0.001)
+        XCTAssertEqual(croppedRect.top, 0.0, accuracy: 0.001)
+        XCTAssertEqual(croppedRect.right, 0.5, accuracy: 0.001)
+        XCTAssertEqual(croppedRect.bottom, 0.5, accuracy: 0.001)
+
+        // Rect completely inside left cropped margin should return nil
+        XCTAssertNil(mapPdfRectToCroppedView(PdfNormRect(left: 0.01, top: 0.2, right: 0.08, bottom: 0.3), crop: crop))
+
+        let anchor = computePdfSelectionViewportAnchor(
+            rects: [rawRect],
+            crop: crop,
+            pageFrame: CGRect(x: 100, y: 100, width: 400, height: 800),
+            viewportSize: CGSize(width: 800, height: 1000)
+        )
+        XCTAssertEqual(anchor.anchorX, 200.0 / 800.0, accuracy: 0.001)
+        XCTAssertEqual(anchor.topY, 100.0 / 1000.0, accuracy: 0.001)
+        XCTAssertEqual(anchor.bottomY, 500.0 / 1000.0, accuracy: 0.001)
+
+        let highlights = [
+            PdfRenderedHighlight(noteId: "n1", color: "yellow", style: "highlight", rects: [rawRect]),
+            PdfRenderedHighlight(noteId: "n2", color: "blue", style: "underline", rects: [PdfNormRect(left: 0.3, top: 0.2, right: 0.5, bottom: 0.3)]),
+        ]
+        XCTAssertEqual(
+            pdfHighlightHitTest(pointInPage: CGPoint(x: 40, y: 40), pageSize: CGSize(width: 400, height: 800), crop: crop, highlights: highlights),
+            "n1"
+        )
+        XCTAssertEqual(
+            pdfHighlightHitTest(pointInPage: CGPoint(x: 150, y: 150), pageSize: CGSize(width: 400, height: 800), crop: crop, highlights: highlights),
+            "n2"
+        )
+        XCTAssertNil(
+            pdfHighlightHitTest(pointInPage: CGPoint(x: 350, y: 700), pageSize: CGSize(width: 400, height: 800), crop: crop, highlights: highlights)
+        )
+    }
 }

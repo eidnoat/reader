@@ -4,7 +4,13 @@ use reader_formats::epub::{
 };
 use reader_formats::pdf::{
     extract_pdf_page_plain_text, extract_pdf_page_text, inspect_pdf, inspect_pdf_without_cover,
-    is_valid_pdf_header, render_pdf_page, set_pdfium_search_dir, PdfPageTextData, PdfRenderedPage,
+    is_valid_pdf_header, pdf_highlight_rects, pdf_hit_test_char, pdf_selection_info,
+    pdf_word_range_at, render_pdf_page, set_pdfium_search_dir, PdfHighlightRangeRects,
+    PdfPageTextData, PdfRenderedPage, PdfTextSelection,
+};
+pub use reader_formats::pdf::{
+    PdfHighlightRangeRects as CorePdfHighlightRangeRects,
+    PdfNormalizedRect as CorePdfNormalizedRect, PdfTextSelection as CorePdfTextSelection,
 };
 use reader_formats::txt::{
     decode_txt_slice, index_txt_file, index_txt_file_with_encoding, is_valid_encoding_label,
@@ -867,18 +873,23 @@ impl AppCore {
         Ok((bytes, mime))
     }
 
-    pub fn render_pdf_page(
-        &self,
-        book_id: &str,
-        page_index: u32,
-        target_width_px: u32,
-    ) -> ReaderResult<PdfRenderedPage> {
+    fn require_local_pdf(&self, book_id: &str) -> ReaderResult<PathBuf> {
         let (book, path) = self.require_local_book(book_id)?;
         if book.format != BookFormat::Pdf {
             return Err(ReaderError::InvalidFormat(
                 "book is not PDF format".to_string(),
             ));
         }
+        Ok(path)
+    }
+
+    pub fn render_pdf_page(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        target_width_px: u32,
+    ) -> ReaderResult<PdfRenderedPage> {
+        let path = self.require_local_pdf(book_id)?;
         render_pdf_page(&path, page_index, target_width_px)
     }
 
@@ -887,13 +898,51 @@ impl AppCore {
         book_id: &str,
         page_index: u32,
     ) -> ReaderResult<PdfPageTextData> {
-        let (book, path) = self.require_local_book(book_id)?;
-        if book.format != BookFormat::Pdf {
-            return Err(ReaderError::InvalidFormat(
-                "book is not PDF format".to_string(),
-            ));
-        }
+        let path = self.require_local_pdf(book_id)?;
         extract_pdf_page_text(&path, page_index)
+    }
+
+    pub fn pdf_hit_test_char(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+    ) -> ReaderResult<Option<u32>> {
+        let path = self.require_local_pdf(book_id)?;
+        pdf_hit_test_char(&path, page_index, norm_x, norm_y)
+    }
+
+    pub fn pdf_word_range_at(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+    ) -> ReaderResult<Option<PdfTextSelection>> {
+        let path = self.require_local_pdf(book_id)?;
+        pdf_word_range_at(&path, page_index, norm_x, norm_y)
+    }
+
+    pub fn pdf_selection_info(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        start_char: u32,
+        end_char: u32,
+    ) -> ReaderResult<PdfTextSelection> {
+        let path = self.require_local_pdf(book_id)?;
+        pdf_selection_info(&path, page_index, start_char, end_char)
+    }
+
+    pub fn pdf_highlight_rects(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        ranges: Vec<(u32, u32)>,
+    ) -> ReaderResult<Vec<PdfHighlightRangeRects>> {
+        let path = self.require_local_pdf(book_id)?;
+        pdf_highlight_rects(&path, page_index, ranges)
     }
 
     pub fn search_book(&self, book_id: &str, query: &str) -> ReaderResult<Vec<SearchHit>> {
@@ -1872,6 +1921,10 @@ mod tests {
                 .len(),
             1
         );
+        assert!(matches!(
+            core.pdf_hit_test_char(&epub_book.book_id, 0, 0.5, 0.5),
+            Err(ReaderError::InvalidFormat(_))
+        ));
 
         let updated = core
             .update_book_meta(

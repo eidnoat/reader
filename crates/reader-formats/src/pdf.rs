@@ -48,6 +48,32 @@ pub struct PdfPageTextData {
     pub segments: Vec<PdfTextSegment>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfNormalizedRect {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfTextSelection {
+    pub start_char: u32,
+    pub end_char: u32,
+    pub text: String,
+    pub rects: Vec<PdfNormalizedRect>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfHighlightRangeRects {
+    pub start_char: u32,
+    pub end_char: u32,
+    pub rects: Vec<PdfNormalizedRect>,
+}
+
 enum PdfCommand {
     Inspect {
         path: PathBuf,
@@ -70,6 +96,33 @@ enum PdfCommand {
         path: PathBuf,
         page_index: u32,
         reply: mpsc::SyncSender<ReaderResult<(f32, f32)>>,
+    },
+    HitTestChar {
+        path: PathBuf,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+        reply: mpsc::SyncSender<ReaderResult<Option<u32>>>,
+    },
+    WordRangeAt {
+        path: PathBuf,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+        reply: mpsc::SyncSender<ReaderResult<Option<PdfTextSelection>>>,
+    },
+    SelectionInfo {
+        path: PathBuf,
+        page_index: u32,
+        start_char: u32,
+        end_char: u32,
+        reply: mpsc::SyncSender<ReaderResult<PdfTextSelection>>,
+    },
+    HighlightRects {
+        path: PathBuf,
+        page_index: u32,
+        ranges: Vec<(u32, u32)>,
+        reply: mpsc::SyncSender<ReaderResult<Vec<PdfHighlightRangeRects>>>,
     },
 }
 
@@ -269,6 +322,268 @@ fn render_doc_page(
     })
 }
 
+fn norm_to_pdf_point(norm_x: f32, norm_y: f32, page_w: f32, page_h: f32) -> (f32, f32) {
+    let x = norm_x.clamp(0.0, 1.0) * page_w.max(1.0);
+    let y = (1.0 - norm_y.clamp(0.0, 1.0)) * page_h.max(1.0);
+    (x, y)
+}
+
+fn pdf_rect_to_norm(
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    page_w: f32,
+    page_h: f32,
+) -> Option<PdfNormalizedRect> {
+    let w = page_w.max(1.0);
+    let h = page_h.max(1.0);
+    let nl = (left / w).clamp(0.0, 1.0);
+    let nr = (right / w).clamp(0.0, 1.0);
+    let nt = (1.0 - (top / h)).clamp(0.0, 1.0);
+    let nb = (1.0 - (bottom / h)).clamp(0.0, 1.0);
+    let l = nl.min(nr);
+    let r = nl.max(nr);
+    let t = nt.min(nb);
+    let b = nt.max(nb);
+    if r <= l + 1e-5 || b <= t + 1e-5 {
+        return None;
+    }
+    Some(PdfNormalizedRect {
+        left: l,
+        top: t,
+        right: r,
+        bottom: b,
+    })
+}
+
+fn merge_line_rects(rects: Vec<PdfNormalizedRect>) -> Vec<PdfNormalizedRect> {
+    let mut out: Vec<PdfNormalizedRect> = Vec::with_capacity(rects.len());
+    for r in rects {
+        if r.right <= r.left + 1e-5 || r.bottom <= r.top + 1e-5 {
+            continue;
+        }
+        if let Some(prev) = out.last_mut() {
+            let prev_h = (prev.bottom - prev.top).max(1e-5);
+            let cur_h = (r.bottom - r.top).max(1e-5);
+            let v_overlap = prev.bottom.min(r.bottom) - prev.top.max(r.top);
+            let h_gap = prev.left.max(r.left) - prev.right.min(r.right);
+            if v_overlap >= 0.65 * prev_h.min(cur_h) && h_gap <= 0.015 {
+                prev.left = prev.left.min(r.left);
+                prev.top = prev.top.min(r.top);
+                prev.right = prev.right.max(r.right);
+                prev.bottom = prev.bottom.max(r.bottom);
+                continue;
+            }
+        }
+        out.push(r);
+    }
+    out
+}
+
+fn clean_pdf_selection_text(chars: &[char]) -> String {
+    let mut out = String::with_capacity(chars.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\0' || c == '\u{FFFE}' || c == '\u{FFFF}' {
+            i += 1;
+            continue;
+        }
+        if c == '\r' {
+            out.push('\n');
+            if chars.get(i + 1) == Some(&'\n') {
+                i += 2;
+                continue;
+            }
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
+}
+
+fn is_cjk_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3040..=0x30FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+    )
+}
+
+fn is_latin_word_core(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || (c.is_alphabetic() && !is_cjk_char(c))
+}
+
+fn is_latin_word_connector(c: char) -> bool {
+    c == '\'' || c == '-' || c == '\u{2019}'
+}
+
+fn expand_initial_char_range(chars: &[Option<char>], hit_idx: usize) -> (u32, u32) {
+    if hit_idx >= chars.len() {
+        return (hit_idx as u32, hit_idx as u32);
+    }
+    let Some(hit) = chars[hit_idx] else {
+        return (hit_idx as u32, (hit_idx + 1) as u32);
+    };
+
+    if is_latin_word_core(hit) {
+        let min_s = hit_idx.saturating_sub(48);
+        let max_e = (hit_idx + 48).min(chars.len().saturating_sub(1));
+        let mut s = hit_idx;
+        let mut e = hit_idx;
+
+        while s > min_s {
+            if chars[s - 1].is_some_and(is_latin_word_core) {
+                s -= 1;
+            } else if s >= min_s + 2
+                && chars[s - 1].is_some_and(is_latin_word_connector)
+                && chars[s - 2].is_some_and(is_latin_word_core)
+            {
+                s -= 2;
+            } else {
+                break;
+            }
+        }
+
+        while e < max_e {
+            if chars[e + 1].is_some_and(is_latin_word_core) {
+                e += 1;
+            } else if e + 2 <= max_e
+                && chars[e + 1].is_some_and(is_latin_word_connector)
+                && chars[e + 2].is_some_and(is_latin_word_core)
+            {
+                e += 2;
+            } else {
+                break;
+            }
+        }
+
+        return (s as u32, (e + 1) as u32);
+    }
+
+    if is_cjk_char(hit) {
+        if hit_idx + 1 < chars.len() && chars[hit_idx + 1].is_some_and(is_cjk_char) {
+            return (hit_idx as u32, (hit_idx + 2) as u32);
+        }
+        return (hit_idx as u32, (hit_idx + 1) as u32);
+    }
+
+    (hit_idx as u32, (hit_idx + 1) as u32)
+}
+
+fn load_page_for_text<'a>(
+    doc: &'a PdfDocument<'static>,
+    page_index: u32,
+) -> ReaderResult<(PdfPage<'a>, f32, f32)> {
+    let total = u32::try_from(doc.pages().len()).unwrap_or(0);
+    if page_index >= total {
+        return Err(ReaderError::NotFound(format!(
+            "PDF page {page_index} out of bounds"
+        )));
+    }
+    let idx = PdfPageIndex::try_from(page_index)
+        .map_err(|_| ReaderError::NotFound("PDF page overflow".to_string()))?;
+    let page = doc
+        .pages()
+        .get(idx)
+        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
+    let w = page.width().value.max(1.0);
+    let h = page.height().value.max(1.0);
+    Ok((page, w, h))
+}
+
+fn extract_range_rects(
+    text_obj: &PdfPageText<'_>,
+    start: usize,
+    end: usize,
+    w: f32,
+    h: f32,
+) -> Vec<PdfNormalizedRect> {
+    if start >= end {
+        return Vec::new();
+    }
+    let seg_rects: Vec<PdfNormalizedRect> = text_obj
+        .segments_subset(start, end - start)
+        .iter()
+        .filter_map(|seg| {
+            let b = seg.bounds();
+            pdf_rect_to_norm(
+                b.left().value,
+                b.top().value,
+                b.right().value,
+                b.bottom().value,
+                w,
+                h,
+            )
+        })
+        .collect();
+    let merged = merge_line_rects(seg_rects);
+    if !merged.is_empty() {
+        return merged;
+    }
+
+    let chars = text_obj.chars();
+    let char_rects: Vec<PdfNormalizedRect> = (start..end)
+        .filter_map(|idx| {
+            let ch = chars.get(idx).ok()?;
+            let b = ch.loose_bounds().or_else(|_| ch.tight_bounds()).ok()?;
+            pdf_rect_to_norm(
+                b.left().value,
+                b.top().value,
+                b.right().value,
+                b.bottom().value,
+                w,
+                h,
+            )
+        })
+        .collect();
+    merge_line_rects(char_rects)
+}
+
+fn extract_range_selection(
+    text_obj: &PdfPageText<'_>,
+    start_char: u32,
+    end_char: u32,
+    w: f32,
+    h: f32,
+) -> PdfTextSelection {
+    let total = usize::try_from(text_obj.len().max(0)).unwrap_or(0);
+    let (raw_s, raw_e) = if start_char <= end_char {
+        (start_char as usize, end_char as usize)
+    } else {
+        (end_char as usize, start_char as usize)
+    };
+    let s = raw_s.min(total);
+    let e = raw_e.min(total);
+    if s >= e {
+        return PdfTextSelection {
+            start_char: s as u32,
+            end_char: e as u32,
+            text: String::new(),
+            rects: Vec::new(),
+        };
+    }
+
+    let chars_coll = text_obj.chars();
+    let collected: Vec<char> = (s..e)
+        .filter_map(|idx| chars_coll.get(idx).ok().and_then(|c| c.unicode_char()))
+        .collect();
+    let text = clean_pdf_selection_text(&collected);
+    let rects = extract_range_rects(text_obj, s, e, w, h);
+
+    PdfTextSelection {
+        start_char: s as u32,
+        end_char: e as u32,
+        text,
+        rects,
+    }
+}
+
 fn next_pdf_command(queue: &(Mutex<PdfQueues>, Condvar)) -> Option<PdfCommand> {
     let (lock, cv) = queue;
     let mut guard = lock.lock().ok()?;
@@ -354,20 +669,7 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
             } => {
                 let res = (|| {
                     let doc = open_cached_doc(pdfium, &mut cache, &path)?;
-                    let total = u32::try_from(doc.pages().len()).unwrap_or(0);
-                    if page_index >= total {
-                        return Err(ReaderError::NotFound(format!(
-                            "PDF page {page_index} out of bounds"
-                        )));
-                    }
-                    let idx = PdfPageIndex::try_from(page_index)
-                        .map_err(|_| ReaderError::NotFound("PDF page overflow".to_string()))?;
-                    let page = doc
-                        .pages()
-                        .get(idx)
-                        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
-                    let w = page.width().value.max(1.0);
-                    let h = page.height().value.max(1.0);
+                    let (page, w, h) = load_page_for_text(doc, page_index)?;
                     let text_obj = page
                         .text()
                         .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
@@ -408,13 +710,154 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
             } => {
                 let res = (|| {
                     let doc = open_cached_doc(pdfium, &mut cache, &path)?;
-                    let idx = PdfPageIndex::try_from(page_index)
-                        .map_err(|_| ReaderError::NotFound("PDF page overflow".to_string()))?;
-                    let page = doc
-                        .pages()
-                        .get(idx)
+                    let (_, w, h) = load_page_for_text(doc, page_index)?;
+                    Ok((w, h))
+                })();
+                let _ = reply.send(res);
+            }
+            PdfCommand::HitTestChar {
+                path,
+                page_index,
+                norm_x,
+                norm_y,
+                reply,
+            } => {
+                let res = (|| {
+                    let doc = open_cached_doc(pdfium, &mut cache, &path)?;
+                    let (page, w, h) = load_page_for_text(doc, page_index)?;
+                    let text_obj = page
+                        .text()
                         .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
-                    Ok((page.width().value, page.height().value))
+                    let (px, py) = norm_to_pdf_point(norm_x, norm_y, w, h);
+                    let chars = text_obj.chars();
+                    let hit = chars
+                        .get_char_near_point(
+                            PdfPoints::new(px),
+                            PdfPoints::new(12.0),
+                            PdfPoints::new(py),
+                            PdfPoints::new(10.0),
+                        )
+                        .or_else(|| {
+                            chars.get_char_near_point(
+                                PdfPoints::new(px),
+                                PdfPoints::new(32.0),
+                                PdfPoints::new(py),
+                                PdfPoints::new(22.0),
+                            )
+                        });
+                    Ok(hit.map(|c| c.index() as u32))
+                })();
+                let _ = reply.send(res);
+            }
+            PdfCommand::WordRangeAt {
+                path,
+                page_index,
+                norm_x,
+                norm_y,
+                reply,
+            } => {
+                let res = (|| {
+                    let doc = open_cached_doc(pdfium, &mut cache, &path)?;
+                    let (page, w, h) = load_page_for_text(doc, page_index)?;
+                    let text_obj = page
+                        .text()
+                        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
+                    let (px, py) = norm_to_pdf_point(norm_x, norm_y, w, h);
+                    let chars = text_obj.chars();
+                    let hit = chars
+                        .get_char_near_point(
+                            PdfPoints::new(px),
+                            PdfPoints::new(10.0),
+                            PdfPoints::new(py),
+                            PdfPoints::new(10.0),
+                        )
+                        .or_else(|| {
+                            chars.get_char_near_point(
+                                PdfPoints::new(px),
+                                PdfPoints::new(16.0),
+                                PdfPoints::new(py),
+                                PdfPoints::new(14.0),
+                            )
+                        });
+                    let Some(hit_char) = hit else {
+                        return Ok(None);
+                    };
+                    let hit_idx = hit_char.index();
+                    let total = usize::try_from(text_obj.len().max(0)).unwrap_or(0);
+                    if hit_idx >= total {
+                        return Ok(None);
+                    }
+                    let win_start = hit_idx.saturating_sub(64);
+                    let win_end = (hit_idx + 65).min(total);
+                    let window: Vec<Option<char>> = (win_start..win_end)
+                        .map(|i| chars.get(i).ok().and_then(|c| c.unicode_char()))
+                        .collect();
+                    let (rel_s, rel_e) = expand_initial_char_range(&window, hit_idx - win_start);
+                    let s = (win_start + rel_s as usize) as u32;
+                    let e = (win_start + rel_e as usize) as u32;
+                    let sel = extract_range_selection(&text_obj, s, e, w, h);
+                    if sel.rects.is_empty() {
+                        Ok(None)
+                    } else {
+                        Ok(Some(sel))
+                    }
+                })();
+                let _ = reply.send(res);
+            }
+            PdfCommand::SelectionInfo {
+                path,
+                page_index,
+                start_char,
+                end_char,
+                reply,
+            } => {
+                let res = (|| {
+                    let doc = open_cached_doc(pdfium, &mut cache, &path)?;
+                    let (page, w, h) = load_page_for_text(doc, page_index)?;
+                    let text_obj = page
+                        .text()
+                        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
+                    Ok(extract_range_selection(
+                        &text_obj, start_char, end_char, w, h,
+                    ))
+                })();
+                let _ = reply.send(res);
+            }
+            PdfCommand::HighlightRects {
+                path,
+                page_index,
+                ranges,
+                reply,
+            } => {
+                let res = (|| {
+                    if ranges.is_empty() {
+                        return Ok(Vec::new());
+                    }
+                    let doc = open_cached_doc(pdfium, &mut cache, &path)?;
+                    let (page, w, h) = load_page_for_text(doc, page_index)?;
+                    let text_obj = page
+                        .text()
+                        .map_err(|e| ReaderError::InvalidFormat(e.to_string()))?;
+                    let total = usize::try_from(text_obj.len().max(0)).unwrap_or(0);
+                    let out = ranges
+                        .into_iter()
+                        .map(|(start_char, end_char)| {
+                            let (raw_s, raw_e) = if start_char <= end_char {
+                                (start_char as usize, end_char as usize)
+                            } else {
+                                (end_char as usize, start_char as usize)
+                            };
+                            let s = raw_s.min(total);
+                            let e = raw_e.min(total);
+                            let rects = extract_range_rects(&text_obj, s, e, w, h);
+                            PdfHighlightRangeRects {
+                                start_char: s as u32,
+                                end_char: e as u32,
+                                rects,
+                            }
+                        })
+                        .collect();
+                    Ok(out)
                 })();
                 let _ = reply.send(res);
             }
@@ -507,6 +950,71 @@ pub fn pdf_page_size(path: &Path, page_index: u32) -> ReaderResult<(f32, f32)> {
     })
 }
 
+pub fn pdf_hit_test_char(
+    path: &Path,
+    page_index: u32,
+    norm_x: f32,
+    norm_y: f32,
+) -> ReaderResult<Option<u32>> {
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::HitTestChar {
+        path: p,
+        page_index,
+        norm_x,
+        norm_y,
+        reply,
+    })
+}
+
+pub fn pdf_word_range_at(
+    path: &Path,
+    page_index: u32,
+    norm_x: f32,
+    norm_y: f32,
+) -> ReaderResult<Option<PdfTextSelection>> {
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::WordRangeAt {
+        path: p,
+        page_index,
+        norm_x,
+        norm_y,
+        reply,
+    })
+}
+
+pub fn pdf_selection_info(
+    path: &Path,
+    page_index: u32,
+    start_char: u32,
+    end_char: u32,
+) -> ReaderResult<PdfTextSelection> {
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::SelectionInfo {
+        path: p,
+        page_index,
+        start_char,
+        end_char,
+        reply,
+    })
+}
+
+pub fn pdf_highlight_rects(
+    path: &Path,
+    page_index: u32,
+    ranges: Vec<(u32, u32)>,
+) -> ReaderResult<Vec<PdfHighlightRangeRects>> {
+    if ranges.is_empty() {
+        return Ok(Vec::new());
+    }
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::HighlightRects {
+        path: p,
+        page_index,
+        ranges,
+        reply,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,5 +1028,66 @@ mod tests {
         std::fs::write(&path, b"NOT A PDF").unwrap();
         assert!(!is_valid_pdf_header(&path).unwrap());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn norm_and_rect_conversions_roundtrip_and_reject_degenerate_rects() {
+        let (px, py) = norm_to_pdf_point(0.25, 0.2, 600.0, 800.0);
+        assert!((px - 150.0).abs() < 1e-4);
+        assert!((py - 640.0).abs() < 1e-4);
+
+        let rect = pdf_rect_to_norm(150.0, 640.0, 300.0, 600.0, 600.0, 800.0).unwrap();
+        assert!((rect.left - 0.25).abs() < 1e-4);
+        assert!((rect.top - 0.20).abs() < 1e-4);
+        assert!((rect.right - 0.50).abs() < 1e-4);
+        assert!((rect.bottom - 0.25).abs() < 1e-4);
+
+        assert!(pdf_rect_to_norm(100.0, 500.0, 100.0, 480.0, 600.0, 800.0).is_none());
+    }
+
+    #[test]
+    fn merge_line_rects_combines_same_line_and_splits_different_lines() {
+        let input = vec![
+            PdfNormalizedRect {
+                left: 0.10,
+                top: 0.20,
+                right: 0.25,
+                bottom: 0.23,
+            },
+            PdfNormalizedRect {
+                left: 0.26,
+                top: 0.201,
+                right: 0.45,
+                bottom: 0.231,
+            },
+            PdfNormalizedRect {
+                left: 0.10,
+                top: 0.26,
+                right: 0.40,
+                bottom: 0.29,
+            },
+        ];
+        let merged = merge_line_rects(input);
+        assert_eq!(merged.len(), 2);
+        assert!((merged[0].left - 0.10).abs() < 1e-5);
+        assert!((merged[0].right - 0.45).abs() < 1e-5);
+        assert!((merged[1].top - 0.26).abs() < 1e-5);
+    }
+
+    #[test]
+    fn clean_text_and_expand_initial_char_range_handle_latin_and_cjk() {
+        assert_eq!(
+            clean_pdf_selection_text(&['a', '\0', '\r', '\n', 'b', '\u{FFFE}', '\r', 'c']),
+            "a\nb\nc"
+        );
+
+        let latin: Vec<Option<char>> = "Hello don't-stop.".chars().map(Some).collect();
+        assert_eq!(expand_initial_char_range(&latin, 1), (0, 5)); // "Hello"
+        assert_eq!(expand_initial_char_range(&latin, 7), (6, 16)); // "don't-stop"
+        assert_eq!(expand_initial_char_range(&latin, 16), (16, 17)); // "."
+
+        let cjk: Vec<Option<char>> = "自私的基因".chars().map(Some).collect();
+        assert_eq!(expand_initial_char_range(&cjk, 0), (0, 2));
+        assert_eq!(expand_initial_char_range(&cjk, 4), (4, 5));
     }
 }

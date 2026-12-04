@@ -1128,11 +1128,13 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         val state = _uiState.value
         val book = state.book ?: return
+        val targetSection = payload.sectionIndex
+            ?: if (book.format.equals("PDF", ignoreCase = true)) state.pdfPageIndex else state.sectionIndex
         val dto = BookNoteDto(
             noteId = "",
             bookId = book.bookId,
             noteType = if (noteText.isNullOrBlank()) "highlight" else "note",
-            sectionIndex = state.sectionIndex.toUInt(),
+            sectionIndex = targetSection.toUInt(),
             locator = "range:${payload.startChar}:${payload.endChar}",
             quoteText = payload.quote,
             noteText = noteText?.trim()?.ifEmpty { null },
@@ -1236,17 +1238,22 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun findOverlappingNotes(startChar: Int, endChar: Int): List<BookNoteDto> {
+    fun findOverlappingNotes(
+        startChar: Int,
+        endChar: Int,
+        sectionIndex: Int? = null,
+    ): List<BookNoteDto> {
         val state = _uiState.value
-        val sec = state.sectionIndex.toUInt()
+        val sec = (
+            sectionIndex
+                ?: if (state.book?.format.equals("PDF", ignoreCase = true)) state.pdfPageIndex else state.sectionIndex
+            ).toUInt()
         val selStart = minOf(startChar, endChar)
         val selEnd = maxOf(startChar, endChar)
         return state.notes.filter { note ->
-            if (note.sectionIndex != sec || !note.locator.startsWith("range:")) return@filter false
-            val parts = note.locator.removePrefix("range:").split(':')
-            val s = parts.getOrNull(0)?.toIntOrNull() ?: return@filter false
-            val e = parts.getOrNull(1)?.toIntOrNull() ?: return@filter false
-            s < selEnd && e > selStart
+            if (note.sectionIndex != sec) return@filter false
+            val range = parseNoteCharRange(note.locator) ?: return@filter false
+            range.first < selEnd && range.second > selStart
         }
     }
 

@@ -1,4 +1,6 @@
-use reader_core::{AppCore, LibraryQuery, LibrarySort};
+use reader_core::{
+    AppCore, CorePdfNormalizedRect, CorePdfTextSelection, LibraryQuery, LibrarySort,
+};
 use reader_model::{
     AssetKind, Book, BookFormat, BookNote, BookProgress, ChineseConversionMode, CustomAsset,
     DeviceFormFactor, HighlightStyle, NoteType, ReaderError, ReaderResult, ReadingStatus,
@@ -149,6 +151,57 @@ pub struct PdfTextSegmentDto {
 pub struct PdfPageTextDto {
     pub full_text: String,
     pub segments: Vec<PdfTextSegmentDto>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfNormalizedRectDto {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl From<CorePdfNormalizedRect> for PdfNormalizedRectDto {
+    fn from(r: CorePdfNormalizedRect) -> Self {
+        Self {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfTextSelectionDto {
+    pub start_char: u32,
+    pub end_char: u32,
+    pub text: String,
+    pub rects: Vec<PdfNormalizedRectDto>,
+}
+
+impl From<CorePdfTextSelection> for PdfTextSelectionDto {
+    fn from(s: CorePdfTextSelection) -> Self {
+        Self {
+            start_char: s.start_char,
+            end_char: s.end_char,
+            text: s.text,
+            rects: s.rects.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfCharRangeDto {
+    pub start_char: u32,
+    pub end_char: u32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfHighlightRangeRectsDto {
+    pub start_char: u32,
+    pub end_char: u32,
+    pub rects: Vec<PdfNormalizedRectDto>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -559,6 +612,68 @@ impl ReaderEngine {
                 })
                 .collect(),
         })
+    }
+
+    pub async fn pdf_hit_test_char(
+        &self,
+        book_id: String,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+    ) -> Result<Option<u32>, FfiError> {
+        self.blocking(move |core| core.pdf_hit_test_char(&book_id, page_index, norm_x, norm_y))
+            .await
+    }
+
+    pub async fn pdf_word_range_at(
+        &self,
+        book_id: String,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+    ) -> Result<Option<PdfTextSelectionDto>, FfiError> {
+        let sel = self
+            .blocking(move |core| core.pdf_word_range_at(&book_id, page_index, norm_x, norm_y))
+            .await?;
+        Ok(sel.map(Into::into))
+    }
+
+    pub async fn pdf_selection_info(
+        &self,
+        book_id: String,
+        page_index: u32,
+        start_char: u32,
+        end_char: u32,
+    ) -> Result<PdfTextSelectionDto, FfiError> {
+        let sel = self
+            .blocking(move |core| {
+                core.pdf_selection_info(&book_id, page_index, start_char, end_char)
+            })
+            .await?;
+        Ok(sel.into())
+    }
+
+    pub async fn pdf_highlight_rects(
+        &self,
+        book_id: String,
+        page_index: u32,
+        ranges: Vec<PdfCharRangeDto>,
+    ) -> Result<Vec<PdfHighlightRangeRectsDto>, FfiError> {
+        let pairs: Vec<(u32, u32)> = ranges
+            .into_iter()
+            .map(|r| (r.start_char, r.end_char))
+            .collect();
+        let items = self
+            .blocking(move |core| core.pdf_highlight_rects(&book_id, page_index, pairs))
+            .await?;
+        Ok(items
+            .into_iter()
+            .map(|item| PdfHighlightRangeRectsDto {
+                start_char: item.start_char,
+                end_char: item.end_char,
+                rects: item.rects.into_iter().map(Into::into).collect(),
+            })
+            .collect())
     }
 
     pub async fn search_book(

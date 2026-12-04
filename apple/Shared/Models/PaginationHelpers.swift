@@ -810,3 +810,141 @@ func expandSelfClosingXhtmlTags(_ rawHtml: String) -> String {
 
     return String(decoding: out, as: UTF8.self)
 }
+
+struct PdfNormRect: Equatable {
+    let left: Float
+    let top: Float
+    let right: Float
+    let bottom: Float
+}
+
+struct PdfActiveSelection: Equatable {
+    let pageIndex: Int
+    let startChar: Int
+    let endChar: Int
+    let text: String
+    let rects: [PdfNormRect]
+    let anchorNormX: Float
+    let topNormY: Float
+    let bottomNormY: Float
+
+    func toSelectionPayload() -> SelectionPayload {
+        SelectionPayload(
+            quote: text,
+            startChar: startChar,
+            endChar: endChar,
+            readSnippet: text,
+            sectionIndex: pageIndex
+        )
+    }
+}
+
+struct PdfRenderedHighlight: Equatable {
+    let noteId: String
+    let color: String
+    let style: String
+    let rects: [PdfNormRect]
+}
+
+func parseNoteCharRange(_ locator: String) -> (start: Int, end: Int)? {
+    guard locator.hasPrefix("range:") else { return nil }
+    let parts = locator.dropFirst(6).split(separator: ":")
+    guard parts.count >= 2,
+          let s = Int(parts[0]),
+          let e = Int(parts[1]),
+          s >= 0,
+          e > s
+    else {
+        return nil
+    }
+    return (s, e)
+}
+
+func mapCroppedViewPointToPdfNorm(
+    viewX: CGFloat,
+    viewY: CGFloat,
+    viewW: CGFloat,
+    viewH: CGFloat,
+    crop: PdfCropInsets
+) -> (normX: Float, normY: Float) {
+    let c = crop.clamped()
+    let vx = min(1.0, max(0.0, Double(viewX / max(1.0, viewW))))
+    let vy = min(1.0, max(0.0, Double(viewY / max(1.0, viewH))))
+    let visW = max(PdfCropInsets.minVisibleFraction, c.visibleWidthFraction)
+    let visH = max(PdfCropInsets.minVisibleFraction, c.visibleHeightFraction)
+    let nx = Float(min(1.0, max(0.0, c.left + vx * visW)))
+    let ny = Float(min(1.0, max(0.0, c.top + vy * visH)))
+    return (nx, ny)
+}
+
+func mapPdfRectToCroppedView(_ rect: PdfNormRect, crop: PdfCropInsets) -> PdfNormRect? {
+    let c = crop.clamped()
+    let visW = max(PdfCropInsets.minVisibleFraction, c.visibleWidthFraction)
+    let visH = max(PdfCropInsets.minVisibleFraction, c.visibleHeightFraction)
+    let nl = Float(min(1.0, max(0.0, (Double(rect.left) - c.left) / visW)))
+    let nt = Float(min(1.0, max(0.0, (Double(rect.top) - c.top) / visH)))
+    let nr = Float(min(1.0, max(0.0, (Double(rect.right) - c.left) / visW)))
+    let nb = Float(min(1.0, max(0.0, (Double(rect.bottom) - c.top) / visH)))
+    guard nr > nl && nb > nt else { return nil }
+    return PdfNormRect(left: nl, top: nt, right: nr, bottom: nb)
+}
+
+func computePdfSelectionViewportAnchor(
+    rects: [PdfNormRect],
+    crop: PdfCropInsets,
+    pageFrame: CGRect,
+    viewportSize: CGSize
+) -> (anchorX: Float, topY: Float, bottomY: Float) {
+    let mapped = rects.compactMap { mapPdfRectToCroppedView($0, crop: crop) }
+    guard let first = mapped.first else {
+        return (0.5, 0.4, 0.5)
+    }
+    var minL = first.left
+    var minT = first.top
+    var maxR = first.right
+    var maxB = first.bottom
+    for r in mapped.dropFirst() {
+        minL = min(minL, r.left)
+        minT = min(minT, r.top)
+        maxR = max(maxR, r.right)
+        maxB = max(maxB, r.bottom)
+    }
+    let vw = max(1.0, viewportSize.width)
+    let vh = max(1.0, viewportSize.height)
+    let pw = max(1.0, pageFrame.width)
+    let ph = max(1.0, pageFrame.height)
+    let midX = pageFrame.minX + CGFloat((minL + maxR) * 0.5) * pw
+    let topPx = pageFrame.minY + CGFloat(minT) * ph
+    let botPx = pageFrame.minY + CGFloat(maxB) * ph
+    return (
+        Float(min(1.0, max(0.0, midX / vw))),
+        Float(min(1.0, max(0.0, topPx / vh))),
+        Float(min(1.0, max(0.0, botPx / vh)))
+    )
+}
+
+func pdfHighlightHitTest(
+    pointInPage: CGPoint,
+    pageSize: CGSize,
+    crop: PdfCropInsets,
+    highlights: [PdfRenderedHighlight],
+    verticalPadNorm: Float = 0.008
+) -> String? {
+    let pw = max(1.0, pageSize.width)
+    let ph = max(1.0, pageSize.height)
+    let vx = Float(pointInPage.x / pw)
+    let vy = Float(pointInPage.y / ph)
+    guard vx >= -0.01 && vx <= 1.01 && vy >= -0.01 && vy <= 1.01 else { return nil }
+    let hPad: Float = 0.008
+    for hl in highlights.reversed() {
+        for r in hl.rects {
+            guard let mapped = mapPdfRectToCroppedView(r, crop: crop) else { continue }
+            if vx >= mapped.left - hPad && vx <= mapped.right + hPad
+                && vy >= mapped.top - verticalPadNorm && vy <= mapped.bottom + verticalPadNorm
+            {
+                return hl.noteId
+            }
+        }
+    }
+    return nil
+}

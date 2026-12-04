@@ -162,6 +162,7 @@ fun ReaderScreen(
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var pillSize by remember { mutableStateOf(IntSize.Zero) }
+    var pdfSelection by remember(book.bookId, book.createdAt) { mutableStateOf<PdfActiveSelection?>(null) }
     val density = LocalDensity.current
 
     val isTablet = layoutClass.isTabletLike()
@@ -482,13 +483,52 @@ fun ReaderScreen(
         }
     }
 
+    val extractActiveSelection: ((SelectionPayload?) -> Unit) -> Unit = { callback ->
+        if (isPdf) {
+            callback(pdfSelection?.toSelectionPayload())
+        } else {
+            webController.extractSelection(callback)
+        }
+    }
+    val clearActiveSelection: () -> Unit = {
+        if (isPdf) {
+            pdfSelection = null
+            viewModel.onSelectionChanged(false)
+        } else {
+            webController.clearSelection()
+        }
+    }
+
+    LaunchedEffect(isPdf, pdfSelection) {
+        if (!isPdf) return@LaunchedEffect
+        val sel = pdfSelection
+        if (sel != null) {
+            viewModel.onSelectionChanged(
+                hasSelection = true,
+                normX = sel.anchorNormX,
+                normTop = sel.topNormY,
+                normBottom = sel.bottomNormY,
+            )
+        } else {
+            viewModel.onSelectionChanged(hasSelection = false)
+        }
+    }
+
+    val activePdfCropForEffects = if (state.settings.readingFlow == "scrolled") state.pdfCropScrolled else state.pdfCropPaginated
+    LaunchedEffect(isPdf, state.pdfPageIndex, activePdfCropForEffects) {
+        if (isPdf && pdfSelection != null) {
+            pdfSelection = null
+            viewModel.onSelectionChanged(false)
+        }
+    }
+
     BackHandler {
         when {
             showTtsExitConfirm -> showTtsExitConfirm = false
             state.fullscreenImageUrl != null -> viewModel.dismissFullscreenImage()
             state.footnotePopup != null -> viewModel.dismissFootnote()
             state.pendingNoteEdit != null -> viewModel.dismissNoteEditor()
-            state.hasTextSelection -> webController.clearSelection()
+            state.hasTextSelection -> clearActiveSelection()
             state.showSettings -> viewModel.setShowSettings(false)
             state.showToc -> viewModel.setShowToc(false)
             state.showSearch -> viewModel.setShowSearch(false)
@@ -516,7 +556,7 @@ fun ReaderScreen(
 
     val handleTapZone: (Float, Float) -> Unit = { nx, ny ->
         if (state.hasTextSelection) {
-            webController.clearSelection()
+            clearActiveSelection()
         } else {
             val step = if (pdfTwoPage) 2 else 1
             val goNext = {
@@ -634,6 +674,10 @@ fun ReaderScreen(
                                 darkFgColor = fgColor,
                                 highlightQuery = state.pendingSearchQuery,
                                 cropInsets = activePdfCrop,
+                                notes = state.notes,
+                                activeSelection = pdfSelection,
+                                onSelectionChanged = { pdfSelection = it },
+                                onHighlightTap = viewModel::onHighlightTap,
                                 onPageSelected = { page ->
                                     val liveTts = TtsPlayer.state.value
                                     if (liveTts.active && liveTts.bookId == book.bookId && page != liveTts.section) {
@@ -719,8 +763,15 @@ fun ReaderScreen(
                             state.selectionBottomY,
                             state.notes,
                             state.sectionIndex,
+                            pdfSelection,
                         ) {
-                            if (state.hasTextSelection && !isPdf) {
+                            if (!state.hasTextSelection) {
+                                overlappingSelectionNotes = emptyList()
+                            } else if (isPdf) {
+                                overlappingSelectionNotes = pdfSelection?.let { sel ->
+                                    viewModel.findOverlappingNotes(sel.startChar, sel.endChar, sel.pageIndex)
+                                }.orEmpty()
+                            } else {
                                 webController.extractSelection { payload ->
                                     overlappingSelectionNotes = if (payload != null) {
                                         viewModel.findOverlappingNotes(payload.startChar, payload.endChar)
@@ -728,12 +779,10 @@ fun ReaderScreen(
                                         emptyList()
                                     }
                                 }
-                            } else {
-                                overlappingSelectionNotes = emptyList()
                             }
                         }
 
-                        if (state.hasTextSelection && !isPdf) {
+                        if (state.hasTextSelection) {
                             val gapPx = with(density) { 14.dp.roundToPx() }
                             val handleClearancePx = with(density) { 36.dp.roundToPx() }
                             val marginPx = with(density) { 8.dp.roundToPx() }
@@ -760,32 +809,34 @@ fun ReaderScreen(
                                     contentColor = fgColor,
                                     hasOverlappingHighlight = overlappingSelectionNotes.isNotEmpty(),
                                     onHighlightColor = { color, style ->
-                                        webController.extractSelection { payload ->
+                                        extractActiveSelection { payload ->
                                             if (payload != null) {
                                                 viewModel.saveSelectionHighlight(payload, color, style, null)
-                                                webController.clearSelection()
+                                                clearActiveSelection()
                                             }
                                         }
                                     },
                                     onAddNote = {
-                                        webController.extractSelection { payload ->
+                                        extractActiveSelection { payload ->
                                             if (payload != null) {
                                                 viewModel.openNoteCreator(payload)
-                                                webController.clearSelection()
+                                                clearActiveSelection()
                                             }
                                         }
                                     },
                                     onReadFromHere = {
-                                        webController.extractSelection { payload ->
+                                        extractActiveSelection { payload ->
                                             if (payload != null) {
                                                 val ttsSettings = TtsPlayer.loadSettings(context)
                                                 val snippet = payload.readSnippet.ifBlank { payload.quote }
-                                                webController.clearSelection()
+                                                val targetSection = payload.sectionIndex
+                                                    ?: if (isPdf) state.pdfPageIndex else state.sectionIndex
+                                                clearActiveSelection()
                                                 TtsPlayer.start(
                                                     context,
                                                     book.bookId,
                                                     book.title,
-                                                    state.sectionIndex,
+                                                    targetSection,
                                                     ttsSettings,
                                                     snippet,
                                                 )
@@ -793,20 +844,20 @@ fun ReaderScreen(
                                         }
                                     },
                                     onCopy = {
-                                        webController.extractSelection { payload ->
+                                        extractActiveSelection { payload ->
                                             if (payload != null) {
                                                 copyToClipboard(context, payload.quote)
-                                                webController.clearSelection()
+                                                clearActiveSelection()
                                             }
                                         }
                                     },
                                     onDeleteHighlight = {
                                         if (overlappingSelectionNotes.isNotEmpty()) {
                                             viewModel.deleteNotes(overlappingSelectionNotes)
-                                            webController.clearSelection()
+                                            clearActiveSelection()
                                         }
                                     },
-                                    onDismiss = { webController.clearSelection() },
+                                    onDismiss = { clearActiveSelection() },
                                 )
                             }
                         }

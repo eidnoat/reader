@@ -892,13 +892,15 @@ final class ReaderViewModel: ObservableObject {
 
     func saveSelectionHighlight(payload: SelectionPayload, color: String, style: String, noteText: String?) {
         guard let bookId = book?.bookId else { return }
+        let isPdf = book?.format.caseInsensitiveCompare("PDF") == .orderedSame
+        let targetSec = payload.sectionIndex ?? (isPdf ? pdfPageIndex : sectionIndex)
         let cleanedNote = noteText?.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalNote = (cleanedNote?.isEmpty == false) ? cleanedNote : nil
         let dto = BookNoteDto(
             noteId: "",
             bookId: bookId,
             noteType: finalNote == nil ? "highlight" : "note",
-            sectionIndex: UInt32(max(0, sectionIndex)),
+            sectionIndex: UInt32(max(0, targetSec)),
             locator: "range:\(payload.startChar):\(payload.endChar)",
             quoteText: payload.quote,
             noteText: finalNote,
@@ -919,18 +921,14 @@ final class ReaderViewModel: ObservableObject {
         }
     }
 
-    func findOverlappingNotes(startChar: Int, endChar: Int) -> [BookNoteDto] {
-        let sec = UInt32(max(0, sectionIndex))
+    func findOverlappingNotes(startChar: Int, endChar: Int, sectionIndex overrideSection: Int? = nil) -> [BookNoteDto] {
+        let isPdf = book?.format.caseInsensitiveCompare("PDF") == .orderedSame
+        let sec = UInt32(max(0, overrideSection ?? (isPdf ? pdfPageIndex : sectionIndex)))
         let selStart = min(startChar, endChar)
         let selEnd = max(startChar, endChar)
         return notes.filter { note in
-            guard note.sectionIndex == sec, note.locator.hasPrefix("range:") else { return false }
-            let parts = note.locator.dropFirst(6).split(separator: ":")
-            guard parts.count >= 2,
-                  let s = Int(parts[0]),
-                  let e = Int(parts[1])
-            else { return false }
-            return s < selEnd && e > selStart
+            guard note.sectionIndex == sec, let range = parseNoteCharRange(note.locator) else { return false }
+            return range.start < selEnd && range.end > selStart
         }
     }
 

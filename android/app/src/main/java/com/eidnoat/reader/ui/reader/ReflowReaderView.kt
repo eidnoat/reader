@@ -172,6 +172,7 @@ data class SelectionPayload(
     val startChar: Int,
     val endChar: Int,
     val readSnippet: String = quote,
+    val sectionIndex: Int? = null,
 )
 
 class ReflowWebController {
