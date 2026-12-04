@@ -751,8 +751,7 @@ private struct BookGridCell: View {
                         .fill(.ultraThinMaterial)
                         .overlay(Circle().fill(Color.black.opacity(0.45)))
                 )
-        }
-                .contentShape(Rectangle())
+                .contentShape(Circle())
         }
         .readerToolbarMenuStyle()
     }
