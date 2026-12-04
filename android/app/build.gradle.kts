@@ -53,7 +53,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (project.findProperty("readerVersionCode") as String?)?.toIntOrNull() ?: 1
-        versionName = (project.findProperty("readerVersionName") as String?) ?: "0.1.0-dev"
+        versionName = (project.findProperty("readerVersionName") as String?) ?: "0.5.2-dev"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

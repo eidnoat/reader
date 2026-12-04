@@ -198,12 +198,12 @@ fun BookCoverCard(
     val pageEdgeDp = remember(book.pageCount, book.fileSize) {
         val pages = book.pageCount?.toInt()
         when {
-            pages != null && pages < 80 -> 2.5.dp
-            pages != null && pages < 250 -> 3.5.dp
-            pages != null -> 4.5.dp
-            book.fileSize.toDouble() / (1024.0 * 1024.0) < 0.8 -> 2.5.dp
-            book.fileSize.toDouble() / (1024.0 * 1024.0) < 5.0 -> 3.5.dp
-            else -> 4.5.dp
+            pages != null && pages < 80 -> 3.5.dp
+            pages != null && pages < 250 -> 4.5.dp
+            pages != null -> 5.5.dp
+            book.fileSize.toDouble() / (1024.0 * 1024.0) < 0.8 -> 3.5.dp
+            book.fileSize.toDouble() / (1024.0 * 1024.0) < 5.0 -> 4.5.dp
+            else -> 5.5.dp
         }
     }
     val pageEdgeShape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 9.dp, bottomEnd = 9.dp)
@@ -221,7 +221,7 @@ fun BookCoverCard(
                 .background(
                     Brush.horizontalGradient(
                         colors = if (isDark) {
-                            listOf(Color(0xFF3E3A35), Color(0xFF2B2824), Color(0xFF1F1D1A))
+                            listOf(Color(0xFFB5ACA0), Color(0xFF8E8579), Color(0xFF675F56))
                         } else {
                             listOf(Color(0xFFFAF7F0), Color(0xFFEAE3D5), Color(0xFFD7CFC0))
                         },
@@ -229,7 +229,7 @@ fun BookCoverCard(
                 )
                 .border(
                     width = 0.5.dp,
-                    color = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.10f),
+                    color = if (isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.10f),
                     shape = pageEdgeShape,
                 ),
         ) {
@@ -240,9 +240,10 @@ fun BookCoverCard(
                     .padding(end = 1.5.dp),
                 horizontalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                val grainColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
-                Box(modifier = Modifier.width(0.5.dp).fillMaxHeight().background(grainColor))
-                Box(modifier = Modifier.width(0.5.dp).fillMaxHeight().background(grainColor.copy(alpha = 0.06f)))
+                val grainAlpha1 = if (isDark) 0.28f else 0.08f
+                val grainAlpha2 = if (isDark) 0.22f else 0.06f
+                Box(modifier = Modifier.width(0.5.dp).fillMaxHeight().background(Color.Black.copy(alpha = grainAlpha1)))
+                Box(modifier = Modifier.width(0.5.dp).fillMaxHeight().background(Color.Black.copy(alpha = grainAlpha2)))
             }
         }
 
@@ -252,16 +253,30 @@ fun BookCoverCard(
                 .fillMaxSize()
                 .padding(end = pageEdgeDp)
                 .shadow(
-                    elevation = 2.dp,
+                    elevation = if (isDark) 3.dp else 2.dp,
                     shape = coverShape,
-                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.35f else 0.16f),
-                    spotColor = Color.Black.copy(alpha = if (isDark) 0.35f else 0.16f),
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.62f else 0.18f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.62f else 0.18f),
                 )
                 .clip(coverShape)
                 .border(
                     BorderStroke(
-                        0.5.dp,
-                        if (isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.08f),
+                        if (isDark) 0.75.dp else 0.5.dp,
+                        if (isDark) {
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.28f),
+                                    Color.White.copy(alpha = 0.10f),
+                                ),
+                            )
+                        } else {
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.08f),
+                                    Color.Black.copy(alpha = 0.08f),
+                                ),
+                            )
+                        },
                     ),
                     shape = coverShape,
                 ),
@@ -285,10 +300,10 @@ fun BookCoverCard(
                     .width(8.dp)
                     .background(
                         Brush.horizontalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.22f),
-                            0.28f to Color.White.copy(alpha = if (isDark) 0.16f else 0.28f),
-                            0.55f to Color.Black.copy(alpha = 0.22f),
-                            0.78f to Color.White.copy(alpha = if (isDark) 0.08f else 0.12f),
+                            0.0f to Color.Black.copy(alpha = if (isDark) 0.36f else 0.22f),
+                            0.28f to Color.White.copy(alpha = if (isDark) 0.26f else 0.28f),
+                            0.55f to Color.Black.copy(alpha = if (isDark) 0.36f else 0.22f),
+                            0.78f to Color.White.copy(alpha = if (isDark) 0.14f else 0.12f),
                             1.0f to Color.Transparent,
                         ),
                     ),
@@ -301,9 +316,9 @@ fun BookCoverCard(
                     .background(
                         Brush.linearGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = if (isDark) 0.07f else 0.12f),
+                                Color.White.copy(alpha = if (isDark) 0.11f else 0.12f),
                                 Color.White.copy(alpha = 0.01f),
-                                Color.Black.copy(alpha = if (isDark) 0.14f else 0.06f),
+                                Color.Black.copy(alpha = if (isDark) 0.18f else 0.06f),
                             ),
                             start = Offset.Zero,
                             end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
