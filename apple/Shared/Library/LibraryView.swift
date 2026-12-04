@@ -411,7 +411,7 @@ struct LibraryView: View {
             #endif
         }
         .readerToast(message: $vm.snackbarMessage, duration: 2.6, bottomPadding: 16)
-        .background(libraryBackgroundColor.ignoresSafeArea())
+        .background(BookshelfBackdropView(firstBook: vm.books.first))
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
         }
@@ -495,14 +495,6 @@ struct LibraryView: View {
                 vm.finishIosExport(file: exported, completed: completed)
             }
         }
-        #endif
-    }
-
-    private var libraryBackgroundColor: Color {
-        #if os(iOS)
-        return Color(uiColor: .systemBackground)
-        #else
-        return AppTheme.background(colorScheme)
         #endif
     }
 
@@ -702,6 +694,13 @@ private struct BookGridCell: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             coverView
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08),
+                            lineWidth: 0.5
+                        )
+                )
                 .shadow(
                     color: Color.black.opacity(colorScheme == .dark ? 0.48 : 0.22),
                     radius: 12,

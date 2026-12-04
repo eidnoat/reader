@@ -318,11 +318,10 @@ fun ReaderRoot(
                     translationX = -fullW * 0.22f * settingsP
                 },
         ) {
-            Scaffold { innerPadding ->
+            Scaffold(containerColor = Color.Transparent) { innerPadding ->
                 LibraryScreen(
-                    modifier = Modifier
-                        .padding(innerPadding)
-                        .consumeWindowInsets(innerPadding),
+                    modifier = Modifier.consumeWindowInsets(innerPadding),
+                    contentPadding = innerPadding,
                     layoutClass = layoutClass,
                     incomingUri = incomingUri,
                     onIncomingUriConsumed = onIncomingUriConsumed,

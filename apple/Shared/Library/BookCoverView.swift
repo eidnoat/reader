@@ -285,3 +285,120 @@ func decodePlatformImage(data: Data) -> Image? {
     return nil
     #endif
 }
+
+private final class CoverGlowColorCache: @unchecked Sendable {
+    static let shared = CoverGlowColorCache()
+    private let lock = NSLock()
+    private var cache: [String: (r: Double, g: Double, b: Double)] = [:]
+
+    func rgb(forPath path: String) -> (r: Double, g: Double, b: Double)? {
+        lock.lock()
+        let hit = cache[path]
+        lock.unlock()
+        if let hit { return hit }
+
+        let url = URL(fileURLWithPath: path)
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let thumb = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 24,
+                  kCGImageSourceShouldCacheImmediately: true,
+              ] as CFDictionary)
+        else { return nil }
+
+        var pixel: [UInt8] = [0, 0, 0, 0]
+        guard let ctx = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        ctx.interpolationQuality = .medium
+        ctx.draw(thumb, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+
+        let rgb = (Double(pixel[0]) / 255.0, Double(pixel[1]) / 255.0, Double(pixel[2]) / 255.0)
+        lock.lock()
+        cache[path] = rgb
+        lock.unlock()
+        return rgb
+    }
+}
+
+struct BookshelfBackdropView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let firstBook: BookSummaryDto?
+
+    @State private var glowRgb: (r: Double, g: Double, b: Double)? = nil
+
+    private var defaultGlowColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.44, green: 0.50, blue: 0.58)
+            : Color(red: 0.76, green: 0.67, blue: 0.54)
+    }
+
+    private var ambientGlowColor: Color {
+        guard let rgb = glowRgb else { return defaultGlowColor }
+        let lum = 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b
+        if colorScheme == .dark {
+            // Boost overly dark covers so they still cast a subtle luminous tint in dark mode.
+            let boost = lum < 0.25 ? (0.32 - lum) : 0.0
+            return Color(
+                red: min(1.0, rgb.r + boost),
+                green: min(1.0, rgb.g + boost),
+                blue: min(1.0, rgb.b + boost)
+            )
+        }
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        let topBg = isDark ? Color(hex: "#1A1917") : Color(hex: "#F8F6F1")
+        let bottomBg = isDark ? Color(hex: "#111110") : Color(hex: "#EFECE4")
+
+        ZStack {
+            LinearGradient(
+                colors: [topBg, bottomBg],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            Image("tex_paper_warm")
+                .resizable(resizingMode: .tile)
+                .opacity(isDark ? 0.035 : 0.085)
+
+            GeometryReader { geo in
+                let radius = max(geo.size.width, geo.size.height) * 0.62
+                RadialGradient(
+                    colors: [
+                        ambientGlowColor.opacity(isDark ? 0.20 : 0.14),
+                        ambientGlowColor.opacity(isDark ? 0.06 : 0.04),
+                        .clear,
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.08),
+                    startRadius: 10,
+                    endRadius: max(180, radius)
+                )
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.45), value: glowRgb.map { "\($0.r),\($0.g),\($0.b)" } ?? "")
+        .task(id: "\(firstBook?.bookId ?? "")|\(firstBook?.coverPath ?? "")") {
+            guard let path = firstBook?.coverPath, !path.isEmpty else {
+                glowRgb = nil
+                return
+            }
+            let sampled = await Task.detached(priority: .utility) {
+                CoverGlowColorCache.shared.rgb(forPath: path)
+            }.value
+            if !Task.isCancelled {
+                glowRgb = sampled
+            }
+        }
+    }
+}

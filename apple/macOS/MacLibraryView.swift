@@ -345,8 +345,7 @@ struct MacLibraryView: View {
 
     private func detailCanvas(availableWidth: CGFloat) -> some View {
         ZStack {
-            Color(nsColor: .windowBackgroundColor)
-                .ignoresSafeArea()
+            BookshelfBackdropView(firstBook: vm.books.first)
 
             if vm.books.isEmpty && !vm.isLoading {
                 emptyStateView
@@ -627,8 +626,10 @@ private struct MacBookGridCard: View {
                             .strokeBorder(
                                 isInspected
                                     ? Color.accentColor
-                                    : (isHovering ? Color.primary.opacity(0.22) : Color.clear),
-                                lineWidth: isInspected ? 2.5 : 1
+                                    : (isHovering
+                                        ? Color.primary.opacity(0.24)
+                                        : (colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08))),
+                                lineWidth: isInspected ? 2.5 : (isHovering ? 1 : 0.5)
                             )
                     )
                     .shadow(

@@ -3,23 +3,30 @@ package com.eidnoat.reader.ui.library
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,7 +101,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -109,6 +123,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -119,7 +134,9 @@ import com.eidnoat.reader.R
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.adaptive.libraryGridMinCellDp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.BookExportInfoDto
 import uniffi.reader_ffi.BookSummaryDto
 
@@ -152,6 +169,7 @@ private val IMPORT_MIME_TYPES = arrayOf(
 @Composable
 fun LibraryScreen(
     modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
     layoutClass: DeviceLayoutClass,
     incomingUri: Uri? = null,
     onIncomingUriConsumed: () -> Unit = {},
@@ -242,11 +260,14 @@ fun LibraryScreen(
             )
         },
     ) {
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .imePadding(),
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            BookshelfBackdrop(firstBook = state.books.firstOrNull())
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .padding(contentPadding)
+                    .imePadding(),
+            ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -351,6 +372,7 @@ fun LibraryScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         )
         }
+        }
     }
 
     state.editingBook?.let { book ->
@@ -395,6 +417,88 @@ fun LibraryScreen(
             downloadBytes = state.downloadBytes,
             downloadTotalBytes = state.downloadTotalBytes,
             onCancel = viewModel::cancelExportDownload,
+        )
+    }
+}
+
+private object CoverGlowColorCache {
+    private val cache = LruCache<String, Int>(24)
+
+    fun sampleRgb(path: String): Int? {
+        cache.get(path)?.let { return it }
+        val opts = BitmapFactory.Options().apply { inSampleSize = 16 }
+        val bmp = BitmapFactory.decodeFile(path, opts) ?: return null
+        return try {
+            val tiny = Bitmap.createScaledBitmap(bmp, 1, 1, true)
+            val px = tiny.getPixel(0, 0)
+            if (tiny !== bmp) tiny.recycle()
+            cache.put(path, px)
+            px
+        } finally {
+            bmp.recycle()
+        }
+    }
+}
+
+@Composable
+private fun BookshelfBackdrop(firstBook: BookSummaryDto?) {
+    val isDark = isSystemInDarkTheme()
+    val defaultGlow = if (isDark) Color(0xFF708094) else Color(0xFFC2AB8A)
+    var sampledColor by remember { mutableStateOf<Color?>(null) }
+
+    LaunchedEffect(firstBook?.bookId, firstBook?.coverPath) {
+        val path = firstBook?.coverPath?.takeIf { it.isNotBlank() }
+        if (path == null) {
+            sampledColor = null
+            return@LaunchedEffect
+        }
+        val px = withContext(Dispatchers.IO) {
+            runCatching { CoverGlowColorCache.sampleRgb(path) }.getOrNull()
+        }
+        sampledColor = px?.let { raw ->
+            val base = Color(raw)
+            if (isDark && base.luminance() < 0.25f) {
+                val boost = 0.32f - base.luminance()
+                Color(
+                    red = (base.red + boost).coerceIn(0f, 1f),
+                    green = (base.green + boost).coerceIn(0f, 1f),
+                    blue = (base.blue + boost).coerceIn(0f, 1f),
+                    alpha = 1f,
+                )
+            } else {
+                base
+            }
+        }
+    }
+
+    val targetGlow = sampledColor ?: defaultGlow
+    val animatedGlow by animateColorAsState(
+        targetValue = targetGlow,
+        animationSpec = tween(durationMillis = 450),
+        label = "bookshelfAmbientGlow",
+    )
+
+    val topBg = if (isDark) Color(0xFF1A1917) else Color(0xFFF8F6F1)
+    val bottomBg = if (isDark) Color(0xFF111110) else Color(0xFFEFECE4)
+    val paperBitmap: ImageBitmap = ImageBitmap.imageResource(R.drawable.tex_paper_warm)
+    val paperBrush = remember(paperBitmap) {
+        ShaderBrush(ImageShader(paperBitmap, TileMode.Repeated, TileMode.Repeated))
+    }
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        drawRect(brush = Brush.verticalGradient(colors = listOf(topBg, bottomBg)))
+        drawRect(brush = paperBrush, alpha = if (isDark) 0.035f else 0.085f)
+        val radius = maxOf(size.width, size.height) * 0.65f
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    animatedGlow.copy(alpha = if (isDark) 0.20f else 0.14f),
+                    animatedGlow.copy(alpha = if (isDark) 0.06f else 0.04f),
+                    Color.Transparent,
+                ),
+                center = Offset(size.width * 0.5f, size.height * 0.08f),
+                radius = radius.coerceAtLeast(180f),
+            ),
         )
     }
 }
@@ -692,8 +796,13 @@ private fun BookGridItem(
     )
 
     CompositionLocalProvider(LocalViewConfiguration provides longPressConfig) {
+        val isDark = isSystemInDarkTheme()
         Card(
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            border = BorderStroke(
+                0.5.dp,
+                if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f),
+            ),
             modifier = modifier
                 .fillMaxWidth()
                 .graphicsLayer {
