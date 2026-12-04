@@ -512,8 +512,7 @@ private fun bootStyleTag(bgHex: String, fgHex: String): String {
 }
 
 private fun wrapTxtXhtml(title: String, articleXhtml: String, bgHex: String, fgHex: String): String =
-    """<?xml version="1.0" encoding="utf-8"?>
-<!DOCTYPE html>
+    """<!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head>
 <meta charset="utf-8"/>
@@ -693,13 +692,24 @@ private fun injectBridgeIntoEpubHtml(rawHtml: String, bgHex: String, fgHex: Stri
     val headInject = """<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/><link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>${bootStyleTag(bgHex, fgHex)}"""
     val jsTag = """<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>"""
     var html = VIEWPORT_META_REGEX.replace(expandSelfClosingXhtmlTags(rawHtml), "")
-    val headClose = Regex("</head>", RegexOption.IGNORE_CASE).find(html)
+    val headClose = Regex("</head\\s*>", RegexOption.IGNORE_CASE).find(html)
     html = if (headClose != null) {
         html.substring(0, headClose.range.first) + headInject + html.substring(headClose.range.first)
     } else {
-        headInject + html
+        val bodyOpen = Regex("<body\\b", RegexOption.IGNORE_CASE).find(html)
+        if (bodyOpen != null) {
+            html.substring(0, bodyOpen.range.first) + headInject + html.substring(bodyOpen.range.first)
+        } else {
+            val doctype = Regex("<!DOCTYPE[^>]*>", RegexOption.IGNORE_CASE).find(html)
+            if (doctype != null) {
+                val pos = doctype.range.last + 1
+                html.substring(0, pos) + headInject + html.substring(pos)
+            } else {
+                headInject + html
+            }
+        }
     }
-    val bodyClose = Regex("</body>", RegexOption.IGNORE_CASE).find(html)
+    val bodyClose = Regex("</body\\s*>", RegexOption.IGNORE_CASE).findAll(html).lastOrNull()
     html = if (bodyClose != null) {
         html.substring(0, bodyClose.range.first) + jsTag + html.substring(bodyClose.range.first)
     } else {

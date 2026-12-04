@@ -1,5 +1,3 @@
-use reader_formats::convert_xhtml_chinese;
-use reader_formats::detect_format;
 use reader_formats::epub::{
     epub_spine_section_weights, evict_epub_cache, extract_epub_spine_plain_text, infer_mime_type,
     inspect_epub, read_epub_resource, read_epub_spine, read_epub_toc, visit_epub_spine_texts,
@@ -12,6 +10,7 @@ use reader_formats::txt::{
     decode_txt_slice, index_txt_file, index_txt_file_with_encoding, is_valid_encoding_label,
     read_txt_chapter_plain, render_txt_chapter_xhtml,
 };
+use reader_formats::{convert_xhtml_chinese, detect_format, normalize_xhtml_for_html5};
 use reader_model::{
     compute_file_book_id, compute_file_sha256, AssetKind, Book, BookFormat, BookNote, BookProgress,
     ChineseConversionMode, CustomAsset, DeviceFormFactor, ReaderError, ReaderResult, ReadingStatus,
@@ -856,12 +855,14 @@ impl AppCore {
             ));
         }
         let (bytes, mime) = read_epub_resource(&path, href)?;
-        if mode != ChineseConversionMode::None
-            && (mime == "application/xhtml+xml" || mime == "text/html")
-        {
-            let text = String::from_utf8_lossy(&bytes);
-            let converted = convert_xhtml_chinese(text.as_ref(), mode);
-            return Ok((converted.into_bytes(), mime));
+        if mime == "application/xhtml+xml" || mime == "text/html" {
+            let normalized = normalize_xhtml_for_html5(&bytes);
+            let output = if mode != ChineseConversionMode::None {
+                convert_xhtml_chinese(&normalized, mode)
+            } else {
+                normalized
+            };
+            return Ok((output.into_bytes(), mime));
         }
         Ok((bytes, mime))
     }
@@ -2155,6 +2156,58 @@ mod tests {
                 .len(),
             1
         );
+
+        let compat_epub = root.join("xhtml_compat.epub");
+        {
+            let f = std::fs::File::create(&compat_epub).unwrap();
+            let mut zip = ZipWriter::new(f);
+            let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let deflated =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zip.start_file("mimetype", stored).unwrap();
+            zip.write_all(b"application/epub+zip").unwrap();
+            zip.start_file("META-INF/container.xml", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            )
+            .unwrap();
+            zip.start_file("content.opf", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Compat EPUB</dc:title><dc:creator>Ada</dc:creator></metadata><manifest><item id="c1" href="ch1.xml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#,
+            )
+            .unwrap();
+            zip.start_file("ch1.xml", deflated).unwrap();
+            zip.write_all(
+                r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd" [
+  <!ENTITY nbsp "&#160;">
+]>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title/><style><![CDATA[p { color: black; }]]></style></head><body><p>简体测试</p></body></html>"#.as_bytes(),
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        let compat_book = core.import_book(&compat_epub, "xhtml_compat.epub").unwrap();
+        let (raw_norm, compat_mime) = core
+            .read_epub_resource(&compat_book.book_id, "ch1.xml")
+            .unwrap();
+        assert_eq!(compat_mime, "application/xhtml+xml");
+        let norm_str = String::from_utf8(raw_norm).unwrap();
+        assert!(norm_str.starts_with("<!DOCTYPE html>"));
+        assert!(!norm_str.contains("<?xml"));
+        assert!(!norm_str.contains("ENTITY"));
+        assert!(norm_str.contains("<title></title>"));
+        assert!(norm_str.contains("<style>p { color: black; }</style>"));
+
+        let (conv_norm, _) = core
+            .read_epub_resource_converted(
+                &compat_book.book_id,
+                "ch1.xml",
+                ChineseConversionMode::S2T,
+            )
+            .unwrap();
+        let conv_str = String::from_utf8(conv_norm).unwrap();
+        assert!(conv_str.contains("<p>簡體測試</p>"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

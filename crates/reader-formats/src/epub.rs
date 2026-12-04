@@ -110,7 +110,7 @@ impl EpubEntryIndex {
 
     fn read_text(&self, archive: &mut ZipArchive<File>, target: &str) -> ReaderResult<String> {
         let bytes = self.read_bytes(archive, target)?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        Ok(crate::xhtml::decode_xhtml_bytes(&bytes))
     }
 }
 
@@ -389,9 +389,28 @@ struct ParsedOpf {
     description: Option<String>,
     meta_cover_id: Option<String>,
     manifest: HashMap<String, ManifestEntry>,
+    manifest_mime_by_path: HashMap<String, String>,
     manifest_order: Vec<String>,
     spine_ids: Vec<String>,
     spine_toc_id: Option<String>,
+}
+
+fn record_manifest_mime(map: &mut HashMap<String, String>, href: &str, media_type: &str) {
+    let clean_mime = media_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if clean_mime.is_empty() || clean_mime == "application/octet-stream" {
+        return;
+    }
+    let href_ci = href.to_ascii_lowercase();
+    let decoded_ci = percent_decode_str(href)
+        .decode_utf8_lossy()
+        .to_ascii_lowercase();
+    map.entry(href_ci).or_insert_with(|| clean_mime.clone());
+    map.entry(decoded_ci).or_insert(clean_mime);
 }
 
 fn parse_opf(xml: &str, opf_dir: &str) -> ReaderResult<ParsedOpf> {
@@ -405,6 +424,7 @@ fn parse_opf(xml: &str, opf_dir: &str) -> ReaderResult<ParsedOpf> {
         description: None,
         meta_cover_id: None,
         manifest: HashMap::new(),
+        manifest_mime_by_path: HashMap::new(),
         manifest_order: Vec::new(),
         spine_ids: Vec::new(),
         spine_toc_id: None,
@@ -447,9 +467,16 @@ fn parse_opf(xml: &str, opf_dir: &str) -> ReaderResult<ParsedOpf> {
                     }
                     "item" => {
                         if let (Some(id), Some(href)) = (attr_val(&e, "id"), attr_val(&e, "href")) {
+                            let norm_href = normalize_zip_path(opf_dir, &href);
+                            let media_type = attr_val(&e, "media-type").unwrap_or_default();
+                            record_manifest_mime(
+                                &mut out.manifest_mime_by_path,
+                                &norm_href,
+                                &media_type,
+                            );
                             let entry = ManifestEntry {
-                                href: normalize_zip_path(opf_dir, &href),
-                                media_type: attr_val(&e, "media-type").unwrap_or_default(),
+                                href: norm_href,
+                                media_type,
                                 properties: attr_val(&e, "properties").unwrap_or_default(),
                             };
                             out.manifest_order.push(id.clone());
@@ -479,9 +506,16 @@ fn parse_opf(xml: &str, opf_dir: &str) -> ReaderResult<ParsedOpf> {
                     }
                     "item" => {
                         if let (Some(id), Some(href)) = (attr_val(&e, "id"), attr_val(&e, "href")) {
+                            let norm_href = normalize_zip_path(opf_dir, &href);
+                            let media_type = attr_val(&e, "media-type").unwrap_or_default();
+                            record_manifest_mime(
+                                &mut out.manifest_mime_by_path,
+                                &norm_href,
+                                &media_type,
+                            );
                             let entry = ManifestEntry {
-                                href: normalize_zip_path(opf_dir, &href),
-                                media_type: attr_val(&e, "media-type").unwrap_or_default(),
+                                href: norm_href,
+                                media_type,
                                 properties: attr_val(&e, "properties").unwrap_or_default(),
                             };
                             out.manifest_order.push(id.clone());
@@ -893,7 +927,7 @@ pub fn infer_mime_type(href: &str) -> &'static str {
         .and_then(|s| s.to_str())
         .map(str::to_ascii_lowercase);
     match ext.as_deref() {
-        Some("xhtml") => "application/xhtml+xml",
+        Some("xhtml") | Some("xhtm") => "application/xhtml+xml",
         Some("html") | Some("htm") => "text/html",
         Some("css") => "text/css",
         Some("js") | Some("mjs") => "application/javascript",
@@ -913,10 +947,21 @@ pub fn infer_mime_type(href: &str) -> &'static str {
 
 pub fn read_epub_resource(path: &Path, href: &str) -> ReaderResult<(Vec<u8>, String)> {
     let clean = normalize_zip_path("", href);
-    let bytes = with_cached_epub(path, |cached| {
-        cached.index.read_bytes(&mut cached.archive, &clean)
+    let (bytes, manifest_mime) = with_cached_epub(path, |cached| {
+        let bytes = cached.index.read_bytes(&mut cached.archive, &clean)?;
+        let mime = cached.ensure_opf().ok().and_then(|opf| {
+            let clean_ci = clean.to_ascii_lowercase();
+            let decoded_ci = percent_decode_str(&clean)
+                .decode_utf8_lossy()
+                .to_ascii_lowercase();
+            opf.manifest_mime_by_path
+                .get(&clean_ci)
+                .or_else(|| opf.manifest_mime_by_path.get(&decoded_ci))
+                .cloned()
+        });
+        Ok((bytes, mime))
     })?;
-    let mime = infer_mime_type(&clean).to_string();
+    let mime = manifest_mime.unwrap_or_else(|| infer_mime_type(&clean).to_string());
     Ok((bytes, mime))
 }
 
@@ -1245,5 +1290,58 @@ mod tests {
         evict_epub_cache(&path);
         let _ = std::fs::remove_file(&path);
         assert!(read_epub_toc(&path).is_err());
+    }
+
+    #[test]
+    fn reads_manifest_mime_for_xml_chapters_and_decodes_gbk_chapters() {
+        let path =
+            std::env::temp_dir().join(format!("reader-epub-mime-gbk-{}.epub", std::process::id()));
+        {
+            let f = std::fs::File::create(&path).unwrap();
+            let mut zip = ZipWriter::new(f);
+            let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let deflated =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+            zip.start_file("mimetype", stored).unwrap();
+            zip.write_all(b"application/epub+zip").unwrap();
+
+            zip.start_file("META-INF/container.xml", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            )
+            .unwrap();
+
+            zip.start_file("OEBPS/content.opf", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Legacy EPUB</dc:title>
+    <dc:creator>Tester</dc:creator>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="Text/ch1.xml" media-type="application/xhtml+xml; charset=gbk"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>"#,
+            )
+            .unwrap();
+
+            zip.start_file("OEBPS/Text/ch1.xml", deflated).unwrap();
+            let gbk_chapter = "<?xml version=\"1.0\" encoding=\"gbk\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title/></head><body><p>中文测试章节</p></body></html>";
+            let (gbk_bytes, _, _) = encoding_rs::GBK.encode(gbk_chapter);
+            zip.write_all(&gbk_bytes).unwrap();
+            zip.finish().unwrap();
+        }
+
+        let (_bytes, mime) = read_epub_resource(&path, "OEBPS/Text/ch1.xml").unwrap();
+        assert_eq!(mime, "application/xhtml+xml");
+
+        let plain = extract_epub_spine_plain_text(&path, 0).unwrap();
+        assert_eq!(plain, "中文测试章节");
+
+        evict_epub_cache(&path);
+        let _ = std::fs::remove_file(&path);
     }
 }
