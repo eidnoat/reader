@@ -619,63 +619,40 @@ private struct MacBookGridCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ZStack(alignment: .bottomTrailing) {
-                BookCoverView(book: book)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(
-                                isInspected
-                                    ? Color.accentColor
-                                    : (isHovering
-                                        ? Color.primary.opacity(0.24)
-                                        : (colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08))),
-                                lineWidth: isInspected ? 2.5 : (isHovering ? 1 : 0.5)
-                            )
-                    )
-                    .shadow(
-                        color: Color.black.opacity(colorScheme == .dark ? (isHovering ? 0.56 : 0.48) : (isHovering ? 0.28 : 0.22)),
-                        radius: isHovering ? 15 : 12,
-                        x: isHovering ? 3 : 0,
-                        y: isHovering ? 9 : 7
-                    )
-                    .shadow(
-                        color: Color.black.opacity(colorScheme == .dark ? 0.26 : 0.10),
-                        radius: 3,
-                        x: 0,
-                        y: 2
-                    )
-                    .scaleEffect(isHovering ? 1.025 : 1.0)
-                    .rotation3DEffect(
-                        .degrees(isHovering ? -6.5 : 0.0),
-                        axis: (x: 0, y: 1, z: 0),
-                        anchor: .leading,
-                        perspective: 0.45
-                    )
-                    .animation(.spring(response: 0.26, dampingFraction: 0.8), value: isHovering)
-                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .onTapGesture(perform: onOpen)
-
-                if isHovering {
-                    Menu {
-                        contextMenuItems
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 26, height: 26)
-                            .background(
-                                Circle()
-                                    .fill(.ultraThinMaterial)
-                                    .overlay(Circle().fill(Color.black.opacity(0.45)))
-                            )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .padding(8)
-                    .transition(.opacity)
-                }
-            }
+            BookCoverView(book: book)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            isInspected
+                                ? Color.accentColor
+                                : (isHovering
+                                    ? Color.primary.opacity(0.24)
+                                    : (colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08))),
+                            lineWidth: isInspected ? 2.5 : (isHovering ? 1 : 0.5)
+                        )
+                )
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? (isHovering ? 0.56 : 0.48) : (isHovering ? 0.28 : 0.22)),
+                    radius: isHovering ? 15 : 12,
+                    x: isHovering ? 3 : 0,
+                    y: isHovering ? 9 : 7
+                )
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.26 : 0.10),
+                    radius: 3,
+                    x: 0,
+                    y: 2
+                )
+                .scaleEffect(isHovering ? 1.025 : 1.0)
+                .rotation3DEffect(
+                    .degrees(isHovering ? -6.5 : 0.0),
+                    axis: (x: 0, y: 1, z: 0),
+                    anchor: .leading,
+                    perspective: 0.45
+                )
+                .animation(.spring(response: 0.26, dampingFraction: 0.8), value: isHovering)
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .onTapGesture(perform: onOpen)
         }
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.12)) {

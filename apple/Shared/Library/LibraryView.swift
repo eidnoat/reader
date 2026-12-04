@@ -692,15 +692,10 @@ private struct BookGridCell: View {
     var onDelete: () -> Void
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            Button(action: onOpen) {
-                coverView
-            }
-            .buttonStyle(BookCover3DPressStyle(isDark: colorScheme == .dark))
-
-            bookMenu
-                .padding(6)
+        Button(action: onOpen) {
+            coverView
         }
+        .buttonStyle(BookCover3DPressStyle(isDark: colorScheme == .dark))
         .contextMenu { menuItems }
     }
 
@@ -724,24 +719,6 @@ private struct BookGridCell: View {
                 }
             )
         #endif
-    }
-
-    private var bookMenu: some View {
-        Menu {
-            menuItems
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(.white)
-                .frame(width: 26, height: 26)
-                .background(
-                    Circle()
-                        .fill(.ultraThinMaterial)
-                        .overlay(Circle().fill(Color.black.opacity(0.45)))
-                )
-                .contentShape(Circle())
-        }
-        .readerToolbarMenuStyle()
     }
 
     @ViewBuilder

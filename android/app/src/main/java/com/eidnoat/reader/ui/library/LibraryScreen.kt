@@ -62,7 +62,6 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -841,24 +840,13 @@ private fun BookGridItem(
                             coverBounds = coords.boundsInRoot()
                         },
                 )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BookActionsMenu(
-                        expanded = menuExpanded,
-                        onExpandedChange = { menuExpanded = it },
-                        onDetails = onDetails,
-                        onExport = onExport,
-                        onDelete = onDelete,
-                        iconTint = Color.White,
-                    )
-                }
+                BookActionsMenu(
+                    expanded = menuExpanded,
+                    onExpandedChange = { menuExpanded = it },
+                    onDetails = onDetails,
+                    onExport = onExport,
+                    onDelete = onDelete,
+                )
             }
         }
     }
@@ -871,24 +859,11 @@ private fun BookActionsMenu(
     onDetails: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
-    iconTint: Color = LocalContentColor.current,
 ) {
-    Box {
-        IconButton(
-            onClick = { onExpandedChange(true) },
-            modifier = Modifier.size(26.dp),
-        ) {
-            Icon(
-                Icons.Outlined.MoreVert,
-                contentDescription = stringResource(R.string.library_more_actions),
-                tint = iconTint,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { onExpandedChange(false) },
-        ) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = { onExpandedChange(false) },
+    ) {
             DropdownMenuItem(
                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null) },
                 text = { Text(stringResource(R.string.library_action_details)) },
