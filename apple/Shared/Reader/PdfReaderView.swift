@@ -1871,8 +1871,10 @@ private final class IosPdfLongPressView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === longPressRecognizer else { return true }
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === longPressRecognizer else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
         guard isGestureEnabled, gestureRecognizer.numberOfTouches <= 1, bounds.width > 1, bounds.height > 1 else {
             return false
         }
