@@ -240,7 +240,6 @@ fun BookPreviewSheet(
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onExport: () -> Unit,
-    onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -256,10 +255,6 @@ fun BookPreviewSheet(
             },
             onEdit = onEdit,
             onExport = onExport,
-            onDelete = {
-                onDismiss()
-                onDelete()
-            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
@@ -274,7 +269,6 @@ fun BookDetailSidePane(
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onExport: () -> Unit,
-    onDelete: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -311,7 +305,6 @@ fun BookDetailSidePane(
                 onOpen = onOpen,
                 onEdit = onEdit,
                 onExport = onExport,
-                onDelete = onDelete,
             )
         }
     }
@@ -324,7 +317,6 @@ private fun BookDetailContent(
     onOpen: () -> Unit,
     onEdit: (() -> Unit)? = null,
     onExport: (() -> Unit)? = null,
-    onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -417,9 +409,6 @@ private fun BookDetailContent(
             }
             if (onExport != null) {
                 OutlinedButton(onClick = onExport) { Text(stringResource(R.string.action_export)) }
-            }
-            if (onDelete != null) {
-                TextButton(onClick = onDelete) { Text(stringResource(R.string.action_remove)) }
             }
         }
 

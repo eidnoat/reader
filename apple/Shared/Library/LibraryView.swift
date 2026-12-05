@@ -290,7 +290,6 @@ struct LibraryView: View {
                             onOpen: { vm.openOrDownloadBook(splitBook, onReady: onOpenBook) },
                             onEdit: { vm.editingBook = splitBook },
                             onExport: { vm.exportBook(splitBook) },
-                            onDelete: { vm.startDeleteBook(splitBook) },
                             onDismiss: { vm.previewBook = nil }
                         )
                     }
@@ -490,7 +489,6 @@ struct LibraryView: View {
                             vm.exportBook(wrap.book)
                         }
                     },
-                    onDelete: { vm.startDeleteBook(wrap.book) },
                     onDismiss: { vm.previewBook = nil }
                 )
             }

@@ -224,12 +224,6 @@ struct MacLibraryView: View {
                             vm.exportBook(wrap.book)
                         }
                     },
-                    onDelete: {
-                        vm.previewBook = nil
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            vm.startDeleteBook(wrap.book)
-                        }
-                    },
                     onDismiss: { vm.previewBook = nil }
                 )
             }
