@@ -703,6 +703,7 @@ private struct MacBookGridCard: View {
             onDelete()
         } label: {
             Label(L10n.string("library_action_delete"), systemImage: "trash")
+                .foregroundStyle(Color.red)
         }
     }
 }

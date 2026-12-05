@@ -165,6 +165,9 @@ private val IMPORT_MIME_TYPES = arrayOf(
     "application/pdf",
 )
 
+/** Destructive red that stays legible in both light and dark themes. */
+private val DestructiveRed = Color(0xFFFF453A)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
@@ -939,9 +942,21 @@ private fun BookActionsMenu(
                 onExport()
             },
         )
+        // Destructive styling matched with the iOS context menu.
         DropdownMenuItem(
-            leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
-            text = { Text(stringResource(R.string.library_action_delete)) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Delete,
+                    contentDescription = null,
+                    tint = DestructiveRed,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.library_action_delete),
+                    color = DestructiveRed,
+                )
+            },
             onClick = {
                 onExpandedChange(false)
                 onDelete()
