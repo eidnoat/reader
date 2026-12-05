@@ -103,8 +103,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -341,6 +339,8 @@ fun LibraryScreen(
                             )
                         }
                         val isTabletGrid = layoutClass != com.eidnoat.reader.ui.adaptive.DeviceLayoutClass.PhoneCompact
+                        // Soft edge scrim over the content: books dissolve into the backdrop
+                        // at the top and bottom instead of being cut off by a hard edge.
                         val edgeFadeColor = if (isSystemInDarkTheme()) Color(0xFF191816) else Color(0xFFF8F6F1)
                         Box(modifier = Modifier.fillMaxSize()) {
                         LazyVerticalGrid(
@@ -349,11 +349,7 @@ fun LibraryScreen(
                             contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 24.dp),
                             horizontalArrangement = Arrangement.spacedBy(if (isTabletGrid) 22.dp else 16.dp),
                             verticalArrangement = Arrangement.spacedBy(if (isTabletGrid) 26.dp else 20.dp),
-                            // Books are softly blurred, then dissolve under the edge bands
-                            // below, which gives the frosted-glass edge look.
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .blur(2.5.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
+                            modifier = Modifier.fillMaxSize(),
                         ) {
                             // Fixed top anchor prevents LazyGridState from scroll-anchoring onto a
                             // moved first book and cancelling Modifier.animateItem() when a book
@@ -383,16 +379,14 @@ fun LibraryScreen(
                                 )
                             }
                         }
-                        // Soft tint matching the backdrop, drawn over the feather so the bands
-                        // read as frosted glass rather than plain blur.
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
-                                .height(36.dp)
+                                .height(32.dp)
                                 .background(
                                     Brush.verticalGradient(
-                                        0f to edgeFadeColor.copy(alpha = 0.92f),
+                                        0f to edgeFadeColor.copy(alpha = 0.95f),
                                         1f to edgeFadeColor.copy(alpha = 0f),
                                     ),
                                 ),
@@ -405,7 +399,7 @@ fun LibraryScreen(
                                 .background(
                                     Brush.verticalGradient(
                                         0f to edgeFadeColor.copy(alpha = 0f),
-                                        1f to edgeFadeColor.copy(alpha = 0.92f),
+                                        1f to edgeFadeColor.copy(alpha = 0.95f),
                                     ),
                                 ),
                         )
