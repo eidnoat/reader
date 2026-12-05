@@ -239,8 +239,6 @@ fun BookPreviewSheet(
     book: BookSummaryDto,
     onOpen: () -> Unit,
     onEdit: () -> Unit,
-    onExport: () -> Unit,
-    onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -255,11 +253,6 @@ fun BookPreviewSheet(
                 onOpen()
             },
             onEdit = onEdit,
-            onExport = onExport,
-            onDelete = {
-                onDismiss()
-                onDelete()
-            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
@@ -273,8 +266,6 @@ fun BookDetailSidePane(
     book: BookSummaryDto,
     onOpen: () -> Unit,
     onEdit: () -> Unit,
-    onExport: () -> Unit,
-    onDelete: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -310,8 +301,6 @@ fun BookDetailSidePane(
                 book = book,
                 onOpen = onOpen,
                 onEdit = onEdit,
-                onExport = onExport,
-                onDelete = onDelete,
             )
         }
     }
@@ -323,8 +312,6 @@ private fun BookDetailContent(
     book: BookSummaryDto,
     onOpen: () -> Unit,
     onEdit: (() -> Unit)? = null,
-    onExport: (() -> Unit)? = null,
-    onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -386,6 +373,18 @@ private fun BookDetailContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val shelfName = book.groupName?.trim().orEmpty()
+                Text(
+                    text = if (shelfName.isEmpty()) {
+                        stringResource(R.string.book_shelf_none)
+                    } else {
+                        stringResource(R.string.book_shelf_fmt, shelfName)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
@@ -402,12 +401,6 @@ private fun BookDetailContent(
             }
             if (onEdit != null) {
                 OutlinedButton(onClick = onEdit) { Text(stringResource(R.string.action_edit)) }
-            }
-            if (onExport != null) {
-                OutlinedButton(onClick = onExport) { Text(stringResource(R.string.action_export)) }
-            }
-            if (onDelete != null) {
-                TextButton(onClick = onDelete) { Text(stringResource(R.string.action_remove)) }
             }
         }
 

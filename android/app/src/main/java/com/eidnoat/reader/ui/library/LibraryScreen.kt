@@ -29,18 +29,23 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -49,6 +54,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
@@ -84,6 +90,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -113,13 +120,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
@@ -164,6 +174,9 @@ private val IMPORT_MIME_TYPES = arrayOf(
     "application/epub+zip",
     "application/pdf",
 )
+
+/** Destructive red that stays legible in both light and dark themes. */
+private val DestructiveRed = Color(0xFFFF453A)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -240,9 +253,17 @@ fun LibraryScreen(
             LibraryNavigationDrawerSheet(
                 sortMode = state.sortMode,
                 groups = state.groups,
+                allBookCount = state.allBookCount,
+                ungroupedCount = state.ungroupedCount,
+                groupCounts = state.groupCounts,
                 selectedGroup = state.groupFilter,
+                ungroupedSelected = state.ungroupedFilter,
                 onGroupSelected = { grp ->
                     viewModel.onGroupFilterSelected(grp)
+                    coroutineScope.launch { drawerState.close() }
+                },
+                onUngroupedSelected = {
+                    viewModel.onUngroupedFilterSelected()
                     coroutineScope.launch { drawerState.close() }
                 },
                 onSortSelected = { mode ->
@@ -262,10 +283,17 @@ fun LibraryScreen(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             BookshelfBackdrop(firstBook = state.books.firstOrNull())
+            // Drop the bottom system-bar inset so the shelf reaches the bottom edge and
+            // books scroll beneath it; the other insets still apply.
             Box(
                 modifier = modifier
                     .fillMaxSize()
-                    .padding(contentPadding)
+                    .padding(
+                        start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
+                        top = contentPadding.calculateTopPadding(),
+                        end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
+                        bottom = 0.dp,
+                    )
                     .imePadding(),
             ) {
             Row(
@@ -291,8 +319,7 @@ fun LibraryScreen(
                         onMenuClick = { coroutineScope.launch { drawerState.open() } },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(6.dp))
-
+                    Spacer(Modifier.height(10.dp))
                 PullToRefreshBox(
                     isRefreshing = state.isRefreshing,
                     onRefresh = { viewModel.pullToRefresh(context) },
@@ -323,19 +350,51 @@ fun LibraryScreen(
                             )
                         }
                         val isTabletGrid = layoutClass != com.eidnoat.reader.ui.adaptive.DeviceLayoutClass.PhoneCompact
+                        val rowSpacing = if (isTabletGrid) 26.dp else 20.dp
+                        val captionGap = if (isTabletGrid) 10.dp else 8.dp
+                        val bottomInset = contentPadding.calculateBottomPadding()
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
-                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 24.dp),
+                            contentPadding = PaddingValues(
+                                start = 4.dp,
+                                end = 4.dp,
+                                top = 0.dp,
+                                bottom = bottomInset + 16.dp,
+                            ),
                             horizontalArrangement = Arrangement.spacedBy(if (isTabletGrid) 22.dp else 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (isTabletGrid) 26.dp else 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(rowSpacing),
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             // Fixed top anchor prevents LazyGridState from scroll-anchoring onto a
                             // moved first book and cancelling Modifier.animateItem() when a book
                             // glides to slot 0 after closing the reader.
                             item(key = "__top_anchor__", span = { GridItemSpan(maxLineSpan) }) {
-                                Spacer(Modifier.height(0.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp)
+                                        .layout { measurable, constraints ->
+                                            val placeable = measurable.measure(constraints)
+                                            val trimPx = (rowSpacing - captionGap).roundToPx()
+                                            layout(
+                                                placeable.width,
+                                                (placeable.height - trimPx).coerceAtLeast(0),
+                                            ) {
+                                                placeable.placeRelative(0, 0)
+                                            }
+                                        },
+                                ) {
+                                    ShelfCaption(
+                                        name = state.groupFilter
+                                            ?: if (state.ungroupedFilter) {
+                                                stringResource(R.string.filter_ungrouped)
+                                            } else {
+                                                stringResource(R.string.filter_all)
+                                            },
+                                        count = state.books.size,
+                                    )
+                                }
                             }
                             items(state.books, key = { it.bookId }) { book ->
                                 BookGridItem(
@@ -357,8 +416,6 @@ fun LibraryScreen(
                     book = splitPreviewBook,
                     onOpen = { onOpenBook(splitPreviewBook, null) },
                     onEdit = { viewModel.startEditBook(splitPreviewBook) },
-                    onExport = { viewModel.requestExportBook(context, splitPreviewBook) },
-                    onDelete = { viewModel.startDeleteBook(splitPreviewBook) },
                     onDismiss = viewModel::dismissPreview,
                     modifier = Modifier.weight(0.35f),
                 )
@@ -404,8 +461,6 @@ fun LibraryScreen(
                 book = book,
                 onOpen = { onOpenBook(book, null) },
                 onEdit = { viewModel.startEditBook(book) },
-                onExport = { viewModel.requestExportBook(context, book) },
-                onDelete = { viewModel.startDeleteBook(book) },
                 onDismiss = viewModel::dismissPreview,
             )
         }
@@ -503,6 +558,7 @@ private fun BookshelfBackdrop(firstBook: BookSummaryDto?) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LibrarySearchField(
     query: String,
@@ -512,9 +568,20 @@ private fun LibrarySearchField(
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    // The app runs edge-to-edge, so the IME can be dismissed without the field losing
+    // focus. Clear focus once the keyboard is gone so the box never keeps its focused state.
+    val imeVisible = WindowInsets.isImeVisible
+    LaunchedEffect(imeVisible) {
+        if (!imeVisible) focusManager.clearFocus(force = true)
+    }
+    // Slightly raised tint of the backdrop, so the field blends in instead of reading
+    // as a separate panel.
+    val searchFieldColor = if (isSystemInDarkTheme()) Color(0xFF242220) else Color(0xFFEFEBE1)
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
         placeholder = {
             Text(
                 text = stringResource(R.string.library_search_placeholder),
@@ -524,6 +591,13 @@ private fun LibrarySearchField(
         },
         singleLine = true,
         shape = RoundedCornerShape(28.dp),
+        // Match the bookshelf backdrop so the field doesn't sit on a visibly different panel.
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = searchFieldColor,
+            unfocusedContainerColor = searchFieldColor,
+            focusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+        ),
         leadingIcon = {
             IconButton(onClick = onMenuClick) {
                 Icon(
@@ -558,12 +632,43 @@ private fun LibrarySearchField(
     )
 }
 
+/** Checkmark used by the expanded sub-menus, sized to match the smaller sub-menu text. */
+@Composable
+private fun SubMenuCheckIcon() {
+    Icon(
+        imageVector = Icons.Outlined.Check,
+        contentDescription = null,
+        modifier = Modifier.size(18.dp),
+    )
+}
+
+/** Secondary shelf label rendered as "Name(count)" under the shelf filter group. */
+@Composable
+private fun ShelfLabel(
+    name: String,
+    count: Int,
+    isSelected: Boolean,
+) {
+    Text(
+        text = "$name($count)",
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
 @Composable
 private fun LibraryNavigationDrawerSheet(
     sortMode: String,
     groups: List<String>,
+    allBookCount: Int,
+    ungroupedCount: Int,
+    groupCounts: Map<String, Int>,
     selectedGroup: String?,
+    ungroupedSelected: Boolean,
     onGroupSelected: (String?) -> Unit,
+    onUngroupedSelected: () -> Unit,
     onSortSelected: (String) -> Unit,
     onAddBooks: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -619,7 +724,12 @@ private fun LibraryNavigationDrawerSheet(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = selectedGroup ?: stringResource(R.string.filter_all),
+                            text = selectedGroup
+                                ?: if (ungroupedSelected) {
+                                    stringResource(R.string.filter_ungrouped)
+                                } else {
+                                    stringResource(R.string.filter_all)
+                                },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -640,35 +750,36 @@ private fun LibraryNavigationDrawerSheet(
 
             AnimatedVisibility(visible = groupExpanded) {
                 Column(modifier = Modifier.padding(start = 16.dp)) {
+                    val allSelected = selectedGroup == null && !ungroupedSelected
                     NavigationDrawerItem(
                         label = {
-                            Text(
-                                text = stringResource(R.string.filter_all),
-                                fontWeight = if (selectedGroup == null) FontWeight.SemiBold else FontWeight.Normal,
+                            ShelfLabel(
+                                name = stringResource(R.string.filter_all),
+                                count = allBookCount,
+                                isSelected = allSelected,
                             )
                         },
-                        badge = if (selectedGroup == null) {
-                            { Icon(Icons.Outlined.Check, contentDescription = null) }
+                        badge = if (allSelected) {
+                            { SubMenuCheckIcon() }
                         } else {
                             null
                         },
-                        selected = selectedGroup == null,
+                        selected = allSelected,
                         onClick = { onGroupSelected(null) },
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                     )
                     groups.forEach { grp ->
-                        val isSelected = selectedGroup == grp
+                        val isSelected = !ungroupedSelected && selectedGroup == grp
                         NavigationDrawerItem(
                             label = {
-                                Text(
-                                    text = grp,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                ShelfLabel(
+                                    name = grp,
+                                    count = groupCounts[grp] ?: 0,
+                                    isSelected = isSelected,
                                 )
                             },
                             badge = if (isSelected) {
-                                { Icon(Icons.Outlined.Check, contentDescription = null) }
+                                { SubMenuCheckIcon() }
                             } else {
                                 null
                             },
@@ -677,6 +788,23 @@ private fun LibraryNavigationDrawerSheet(
                             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                         )
                     }
+                    NavigationDrawerItem(
+                        label = {
+                            ShelfLabel(
+                                name = stringResource(R.string.filter_ungrouped),
+                                count = ungroupedCount,
+                                isSelected = ungroupedSelected,
+                            )
+                        },
+                        badge = if (ungroupedSelected) {
+                            { SubMenuCheckIcon() }
+                        } else {
+                            null
+                        },
+                        selected = ungroupedSelected,
+                        onClick = onUngroupedSelected,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                    )
                 }
             }
 
@@ -722,11 +850,12 @@ private fun LibraryNavigationDrawerSheet(
                             label = {
                                 Text(
                                     text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                             },
                             badge = if (isSelected) {
-                                { Icon(Icons.Outlined.Check, contentDescription = null) }
+                                { SubMenuCheckIcon() }
                             } else {
                                 null
                             },
@@ -852,6 +981,32 @@ private fun BookGridItem(
     }
 }
 
+/** Compact caption above the grid naming the shelf in view, e.g. "All(10)". */
+@Composable
+private fun ShelfCaption(
+    name: String,
+    count: Int,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = name,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = "($count)",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 @Composable
 private fun BookActionsMenu(
     expanded: Boolean,
@@ -880,9 +1035,21 @@ private fun BookActionsMenu(
                 onExport()
             },
         )
+        // Destructive styling matched with the iOS context menu.
         DropdownMenuItem(
-            leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
-            text = { Text(stringResource(R.string.library_action_delete)) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Delete,
+                    contentDescription = null,
+                    tint = DestructiveRed,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.library_action_delete),
+                    color = DestructiveRed,
+                )
+            },
             onClick = {
                 onExpandedChange(false)
                 onDelete()
@@ -896,11 +1063,15 @@ private fun EmptyLibraryState(
     hasActiveFilter: Boolean,
     onImportClick: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    // No card surface: the empty state sits directly on the bookshelf backdrop.
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

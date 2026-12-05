@@ -20,6 +20,8 @@ private var macSupportedImportTypes: [UTType] {
 enum MacLibrarySidebarItem: Hashable {
     case all
     case shelf(String)
+    /// Books that are not assigned to any shelf.
+    case ungrouped
 }
 
 private let macSidebarWidth: CGFloat = 216
@@ -44,7 +46,11 @@ struct MacLibraryView: View {
         case .all:
             return allSnapshot.count
         case .shelf(let grp):
-            return allSnapshot.filter { $0.groupName == grp }.count
+            return allSnapshot.filter {
+                $0.groupName?.trimmingCharacters(in: .whitespacesAndNewlines) == grp
+            }.count
+        case .ungrouped:
+            return vm.ungroupedBookCount
         }
     }
 
@@ -166,6 +172,9 @@ struct MacLibraryView: View {
         .onChange(of: vm.groupFilter) { _ in
             syncSidebarFromVmGroup()
         }
+        .onChange(of: vm.ungroupedFilter) { _ in
+            syncSidebarFromVmGroup()
+        }
         .onChange(of: selectedSidebar) { newSelection in
             switch newSelection {
             case .shelf(let grp):
@@ -173,8 +182,12 @@ struct MacLibraryView: View {
                     vm.onGroupFilterSelected(grp)
                 }
             case .all:
-                if vm.groupFilter != nil {
+                if vm.groupFilter != nil || vm.ungroupedFilter {
                     vm.onGroupFilterSelected(nil)
+                }
+            case .ungrouped:
+                if !vm.ungroupedFilter {
+                    vm.onUngroupedFilterSelected()
                 }
             }
         }
@@ -205,18 +218,6 @@ struct MacLibraryView: View {
                         vm.openOrDownloadBook(wrap.book, onReady: onOpenBook)
                     },
                     onEdit: { vm.editingBook = wrap.book },
-                    onExport: {
-                        vm.previewBook = nil
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            vm.exportBook(wrap.book)
-                        }
-                    },
-                    onDelete: {
-                        vm.previewBook = nil
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            vm.startDeleteBook(wrap.book)
-                        }
-                    },
                     onDismiss: { vm.previewBook = nil }
                 )
             }
@@ -249,11 +250,17 @@ struct MacLibraryView: View {
     }
 
     private func syncSidebarFromVmGroup() {
-        if let grp = vm.groupFilter {
+        if vm.ungroupedFilter {
+            if selectedSidebar != .ungrouped {
+                selectedSidebar = .ungrouped
+            }
+        } else if let grp = vm.groupFilter {
             if selectedSidebar != .shelf(grp) {
                 selectedSidebar = .shelf(grp)
             }
         } else if case .shelf = selectedSidebar {
+            selectedSidebar = .all
+        } else if selectedSidebar == .ungrouped {
             selectedSidebar = .all
         }
     }
@@ -287,6 +294,15 @@ struct MacLibraryView: View {
                         ) {
                             selectedSidebar = .shelf(grp)
                         }
+                    }
+
+                    MacSidebarRowButton(
+                        title: L10n.string("filter_ungrouped"),
+                        icon: "tray",
+                        count: countFor(.ungrouped),
+                        isSelected: selectedSidebar == .ungrouped
+                    ) {
+                        selectedSidebar = .ungrouped
                     }
                 }
                 .padding(.horizontal, 10)
@@ -548,12 +564,12 @@ private struct MacSidebarRowButton: View {
 
                 Spacer(minLength: 6)
 
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
-                        .monospacedDigit()
-                }
+                // Always render the count, including 0, so every platform agrees on
+                // the rule that an empty shelf shows "0" instead of nothing.
+                Text("\(count)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
+                    .monospacedDigit()
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -687,6 +703,7 @@ private struct MacBookGridCard: View {
             onDelete()
         } label: {
             Label(L10n.string("library_action_delete"), systemImage: "trash")
+                .foregroundStyle(Color.red)
         }
     }
 }

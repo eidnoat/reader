@@ -21,7 +21,8 @@
 "sort_title_asc" = "按书名";
 "sort_author_asc" = "按作者";
 "filter_all" = "全部";
-"library_shelf_filter_desc" = "筛选书架";
+"filter_ungrouped" = "未分类";
+"library_shelf_filter_desc" = "书架";
 "library_empty_filtered_title" = "没有匹配的书籍";
 "library_empty_title" = "书架暂无书籍";
 "library_empty_filtered_desc" = "请调整筛选条件或清空搜索关键词";
@@ -81,6 +82,8 @@
 "unit_pages_fmt" = "%1$ld 页";
 "unit_sections_fmt" = "%1$ld 节";
 "book_progress_only_fmt" = "进度 %1$ld%%";
+"book_shelf_fmt" = "书架：%1$@";
+"book_shelf_none" = "未分类";
 "book_continue_reading" = "继续阅读";
 "book_download_and_read" = "下载并阅读";
 "book_preview_unavailable_fmt" = "内容预览暂不可用：%1$@";

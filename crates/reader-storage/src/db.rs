@@ -23,6 +23,8 @@ pub struct LibraryQuery {
     pub format: Option<BookFormat>,
     pub status: Option<ReadingStatus>,
     pub group_name: Option<String>,
+    /// When true, restricts results to books that do not belong to any shelf.
+    pub ungrouped_only: bool,
     pub sort: LibrarySort,
     pub include_deleted: bool,
 }
@@ -161,7 +163,8 @@ impl Storage {
               AND (?2 IS NULL OR format = ?2)
               AND (?3 IS NULL OR reading_status = ?3)
               AND (?4 IS NULL OR group_name = ?4)
-              AND (?5 IS NULL OR title LIKE ?5 ESCAPE '\' OR author LIKE ?5 ESCAPE '\')
+              AND (?5 = 0 OR group_name IS NULL OR TRIM(group_name) = '')
+              AND (?6 IS NULL OR title LIKE ?6 ESCAPE '\' OR author LIKE ?6 ESCAPE '\')
             ORDER BY {order_by}
             "#
         );
@@ -181,7 +184,12 @@ impl Storage {
                     query.include_deleted as i32,
                     query.format.map(|f| f.as_str()),
                     query.status.map(|s| s.as_str()),
-                    query.group_name.as_deref(),
+                    // `ungrouped_only` takes precedence over a concrete shelf name.
+                    query
+                        .group_name
+                        .as_deref()
+                        .filter(|_| !query.ungrouped_only),
+                    query.ungrouped_only as i32,
                     like_pattern.as_deref(),
                 ],
                 row_to_book,
@@ -1167,6 +1175,51 @@ mod tests {
         let loaded = db.get_book(&book.book_id).unwrap().unwrap();
         assert_eq!(loaded, book);
         assert_eq!(db.count_active_books().unwrap(), 1);
+    }
+
+    #[test]
+    fn ungrouped_only_query_matches_books_without_shelf() {
+        let db = Storage::open_in_memory().unwrap();
+        let grouped = sample_book("b_grouped");
+        db.upsert_book(&grouped).unwrap();
+
+        let mut ungrouped = sample_book("b_ungrouped");
+        ungrouped.group_name = None;
+        db.upsert_book(&ungrouped).unwrap();
+
+        let mut blank = sample_book("b_blank");
+        blank.group_name = Some("   ".to_string());
+        db.upsert_book(&blank).unwrap();
+
+        let all = db
+            .list_books(&LibraryQuery {
+                ungrouped_only: true,
+                sort: LibrarySort::TitleAsc,
+                ..Default::default()
+            })
+            .unwrap();
+        let mut ids: Vec<&str> = all.iter().map(|b| b.book_id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec!["b_blank", "b_ungrouped"]);
+
+        // A concrete shelf name is ignored while `ungrouped_only` is set.
+        let scoped = db
+            .list_books(&LibraryQuery {
+                group_name: Some("SciFi".to_string()),
+                ungrouped_only: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(scoped.len(), 2);
+
+        let shelf = db
+            .list_books(&LibraryQuery {
+                group_name: Some("SciFi".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(shelf.len(), 1);
+        assert_eq!(shelf[0].book_id, "b_grouped");
     }
 
     #[test]

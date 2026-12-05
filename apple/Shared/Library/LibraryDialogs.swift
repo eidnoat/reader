@@ -185,8 +185,6 @@ struct BookDetailView: View {
     let book: BookSummaryDto
     var onOpen: () -> Void
     var onEdit: (() -> Void)? = nil
-    var onExport: (() -> Void)? = nil
-    var onDelete: (() -> Void)? = nil
     var onDismiss: () -> Void
 
     var body: some View {
@@ -223,6 +221,14 @@ struct BookDetailView: View {
                         Text(L10n.format("book_progress_only_fmt", Int(book.progressFraction * 100)))
                             .font(.caption)
                             .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
+
+                        let shelfName = book.groupName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        Text(shelfName.isEmpty
+                            ? L10n.string("book_shelf_none")
+                            : L10n.format("book_shelf_fmt", shelfName))
+                            .font(.caption)
+                            .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
+                            .lineLimit(1)
                     }
                 }
 
@@ -238,14 +244,6 @@ struct BookDetailView: View {
 
                     if let onEdit {
                         Button(L10n.string("action_edit"), action: onEdit)
-                            .buttonStyle(.bordered)
-                    }
-                    if let onExport {
-                        Button(L10n.string("action_export"), action: onExport)
-                            .buttonStyle(.bordered)
-                    }
-                    if let onDelete {
-                        Button(L10n.string("action_remove"), role: .destructive, action: onDelete)
                             .buttonStyle(.bordered)
                     }
                 }

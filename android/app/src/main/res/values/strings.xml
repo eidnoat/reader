@@ -25,7 +25,8 @@
     <string name="sort_title_asc">By Title</string>
     <string name="sort_author_asc">By Author</string>
     <string name="filter_all">All</string>
-    <string name="library_shelf_filter_desc">Bookshelf filter</string>
+    <string name="filter_ungrouped">No Shelf</string>
+    <string name="library_shelf_filter_desc">Bookshelf</string>
     <string name="library_empty_filtered_title">No matching books</string>
     <string name="library_empty_title">Your bookshelf is empty</string>
     <string name="library_empty_filtered_desc">Try adjusting your filters or clearing the search</string>
@@ -85,6 +86,8 @@
     <string name="unit_pages_fmt">%1$d pp.</string>
     <string name="unit_sections_fmt">%1$d sec.</string>
     <string name="book_progress_only_fmt">%1$d%% read</string>
+    <string name="book_shelf_fmt">Bookshelf: %1$s</string>
+    <string name="book_shelf_none">No shelf</string>
     <string name="book_continue_reading">Continue Reading</string>
     <string name="book_download_and_read">Download &amp; Read</string>
     <string name="book_preview_unavailable_fmt">Preview unavailable: %1$s</string>
