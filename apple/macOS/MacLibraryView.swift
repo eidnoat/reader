@@ -576,12 +576,12 @@ private struct MacSidebarRowButton: View {
 
                 Spacer(minLength: 6)
 
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
-                        .monospacedDigit()
-                }
+                // Always render the count, including 0, so every platform agrees on
+                // the rule that an empty shelf shows "0" instead of nothing.
+                Text("\(count)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
+                    .monospacedDigit()
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
