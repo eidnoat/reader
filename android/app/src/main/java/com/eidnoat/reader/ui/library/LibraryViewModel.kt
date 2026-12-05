@@ -115,7 +115,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     val books = engine.listBooksFiltered(filter)
                     // Always derive counts from an unfiltered snapshot; never from the
                     // filtered list, which would zero out the other shelves.
-                    val allBooks = engine.listBooks(null)
+                    val allBooks = runCatching { engine.listBooks(null) }
                         .getOrElse { if (state.allBooksSnapshot.isEmpty()) books else state.allBooksSnapshot }
                     val groupCounts = allBooks.groupingBy { it.groupName?.trim().orEmpty() }
                         .eachCount()
