@@ -44,6 +44,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -126,6 +128,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
@@ -279,10 +282,17 @@ fun LibraryScreen(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             BookshelfBackdrop(firstBook = state.books.firstOrNull())
+            // Drop the bottom system-bar inset so the shelf reaches the bottom edge and
+            // books scroll beneath it; the other insets still apply.
             Box(
                 modifier = modifier
                     .fillMaxSize()
-                    .padding(contentPadding)
+                    .padding(
+                        start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
+                        top = contentPadding.calculateTopPadding(),
+                        end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
+                        bottom = 0.dp,
+                    )
                     .imePadding(),
             ) {
             Row(
@@ -308,8 +318,6 @@ fun LibraryScreen(
                         onMenuClick = { coroutineScope.launch { drawerState.open() } },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(2.dp))
-
                 PullToRefreshBox(
                     isRefreshing = state.isRefreshing,
                     onRefresh = { viewModel.pullToRefresh(context) },
@@ -343,7 +351,7 @@ fun LibraryScreen(
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
-                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 0.dp, bottom = 24.dp),
+                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 0.dp, bottom = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(if (isTabletGrid) 22.dp else 16.dp),
                             verticalArrangement = Arrangement.spacedBy(if (isTabletGrid) 26.dp else 20.dp),
                             modifier = Modifier.fillMaxSize(),
@@ -959,7 +967,7 @@ private fun ShelfCaption(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 0.dp, bottom = 4.dp),
+            .padding(bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -1034,11 +1042,15 @@ private fun EmptyLibraryState(
     hasActiveFilter: Boolean,
     onImportClick: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    // No card surface: the empty state sits directly on the bookshelf backdrop.
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

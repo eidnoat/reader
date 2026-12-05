@@ -87,6 +87,11 @@ struct LibraryView: View {
             .padding(.top, isMacOS ? 6 : 4)
             .padding(.bottom, isMacOS ? 24 : 0)
         }
+        #if os(iOS)
+        // Fill the bottom safe area so the last row can scroll under the home
+        // indicator instead of stopping above it.
+        .ignoresSafeArea(edges: .bottom)
+        #endif
     }
 
     #if os(iOS)
