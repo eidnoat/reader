@@ -287,7 +287,6 @@ struct LibraryView: View {
                         }
                         .clipped()
                         #if os(iOS)
-                        .iosBookshelfScrollEdges()
                         .ignoresSafeArea(edges: .bottom)
                         #endif
                         .scrollDismissesKeyboard(.interactively)
@@ -883,61 +882,8 @@ private struct LibraryShelfCaption: View {
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 4)
-        .padding(.top, 8)
+        .padding(.top, 2)
         .padding(.bottom, 6)
-    }
-}
-
-private extension View {
-    /// Softens the top and bottom scroll boundaries of the iOS bookshelf without
-    /// altering macOS layout or scroll behavior.
-    func iosBookshelfScrollEdges() -> some View {
-        self
-            .mask(
-                VStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [.clear, .black],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 12)
-                    Rectangle().fill(.black)
-                    LinearGradient(
-                        colors: [.black, .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 28)
-                }
-            )
-            .overlay(alignment: .top) {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .opacity(0.55)
-                    .mask(
-                        LinearGradient(
-                            colors: [.black, .clear],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .frame(height: 14)
-                    .allowsHitTesting(false)
-            }
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .opacity(0.55)
-                    .mask(
-                        LinearGradient(
-                            colors: [.clear, .black],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .frame(height: 28)
-                    .allowsHitTesting(false)
-            }
     }
 }
 

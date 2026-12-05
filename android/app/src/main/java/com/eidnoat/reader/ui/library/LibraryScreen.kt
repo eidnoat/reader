@@ -106,14 +106,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
@@ -368,12 +364,7 @@ fun LibraryScreen(
                             ),
                             horizontalArrangement = Arrangement.spacedBy(if (isTabletGrid) 22.dp else 16.dp),
                             verticalArrangement = Arrangement.spacedBy(rowSpacing),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .bookshelfEdgeFade(
-                                    topFade = 12.dp,
-                                    bottomFade = (bottomInset + 20.dp).coerceAtLeast(28.dp),
-                                ),
+                            modifier = Modifier.fillMaxSize(),
                         ) {
                             // Fixed top anchor prevents LazyGridState from scroll-anchoring onto a
                             // moved first book and cancelling Modifier.animateItem() when a book
@@ -1015,41 +1006,6 @@ private fun ShelfCaption(
         )
     }
 }
-
-private fun Modifier.bookshelfEdgeFade(
-    topFade: androidx.compose.ui.unit.Dp,
-    bottomFade: androidx.compose.ui.unit.Dp,
-): Modifier =
-    this
-        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-        .drawWithContent {
-            drawContent()
-            val topPx = topFade.toPx().coerceAtMost(size.height * 0.25f)
-            val bottomPx = bottomFade.toPx().coerceAtMost(size.height * 0.25f)
-            if (topPx > 0f) {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color.Black),
-                        startY = 0f,
-                        endY = topPx,
-                    ),
-                    size = Size(size.width, topPx),
-                    blendMode = BlendMode.DstIn,
-                )
-            }
-            if (bottomPx > 0f) {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color.Black, Color.Transparent),
-                        startY = size.height - bottomPx,
-                        endY = size.height,
-                    ),
-                    topLeft = Offset(0f, size.height - bottomPx),
-                    size = Size(size.width, bottomPx),
-                    blendMode = BlendMode.DstIn,
-                )
-            }
-        }
 
 @Composable
 private fun BookActionsMenu(
