@@ -209,7 +209,10 @@ final class ReaderViewModel: ObservableObject {
             do {
                 let engine = try ReaderEngineHolder.shared.engine()
                 let freshBook = (try? await engine.getBook(bookId: initialBook.bookId)) ?? initialBook
-                let toc = (try? await engine.getBookToc(bookId: freshBook.bookId)) ?? []
+                let hasOverride = (try? engine.hasBookViewSettings(bookId: freshBook.bookId)) ?? false
+                let settingsJson = try engine.getViewSettingsJson(isTablet: isTablet, bookId: freshBook.bookId)
+                let parsedSettings = ViewSettingsState.fromJson(settingsJson)
+                let toc = (try? await engine.getBookTocWithConv(bookId: freshBook.bookId, chineseMode: parsedSettings.chineseConversion)) ?? []
                 let isEpub = freshBook.format.caseInsensitiveCompare("EPUB") == .orderedSame
                 let spine = isEpub ? ((try? await engine.getEpubSpine(bookId: freshBook.bookId)) ?? []) : []
                 let weights = ((try? await engine.getBookSectionWeights(bookId: freshBook.bookId)) ?? []).map { max(Int64(1), Int64($0)) }
@@ -218,9 +221,6 @@ final class ReaderViewModel: ObservableObject {
                 let textures = (try? await engine.listCustomAssets(kind: "texture")) ?? []
                 let isTxt = freshBook.format.caseInsensitiveCompare("TXT") == .orderedSame
                 let txtMeta = isTxt ? (try? await engine.getTxtMeta(bookId: freshBook.bookId)) : nil
-                let hasOverride = (try? engine.hasBookViewSettings(bookId: freshBook.bookId)) ?? false
-                let settingsJson = try engine.getViewSettingsJson(isTablet: isTablet, bookId: freshBook.bookId)
-                let parsedSettings = ViewSettingsState.fromJson(settingsJson)
                 let progress = try? await engine.getProgress(bookId: freshBook.bookId)
 
                 let isPdf = freshBook.format.caseInsensitiveCompare("PDF") == .orderedSame
@@ -369,17 +369,23 @@ final class ReaderViewModel: ObservableObject {
 
     func updateSettings(_ transform: (inout ViewSettingsState) -> Void) {
         guard let bookId = book?.bookId else { return }
+        let prevConv = settings.chineseConversion
         transform(&settings)
         hasBookOverride = true
         observedSectionPages = [:]
+        let nextConv = settings.chineseConversion
         let json = settings.toJson()
         Task.detached(priority: .utility) {
             try? ReaderEngineHolder.shared.engine().saveViewSettingsJson(scope: "book:\(bookId)", json: json)
+        }
+        if nextConv != prevConv {
+            refreshTocForChineseConversion(bookId: bookId, chineseMode: nextConv)
         }
     }
 
     func resetToGlobalDefaults() {
         guard let bookId = book?.bookId else { return }
+        let prevConv = settings.chineseConversion
         Task {
             if let engine = try? ReaderEngineHolder.shared.engine() {
                 try? engine.clearBookViewSettings(bookId: bookId)
@@ -390,7 +396,22 @@ final class ReaderViewModel: ObservableObject {
                 self.hasBookOverride = hasOverride
                 self.observedSectionPages = [:]
                 self.snackbarMessage = L10n.string("reader_reset_to_defaults_done")
+                if self.settings.chineseConversion != prevConv {
+                    self.refreshTocForChineseConversion(bookId: bookId, chineseMode: self.settings.chineseConversion)
+                }
             }
+        }
+    }
+
+    private func refreshTocForChineseConversion(bookId: String, chineseMode: String) {
+        guard book?.format.caseInsensitiveCompare("PDF") != .orderedSame else { return }
+        Task {
+            guard let engine = try? ReaderEngineHolder.shared.engine(),
+                  let updated = try? await engine.getBookTocWithConv(bookId: bookId, chineseMode: chineseMode),
+                  self.book?.bookId == bookId,
+                  self.settings.chineseConversion == chineseMode
+            else { return }
+            self.toc = updated
         }
     }
 
@@ -1036,9 +1057,13 @@ final class ReaderViewModel: ObservableObject {
 
     func exportNotesMarkdown() {
         guard let bookId = book?.bookId else { return }
+        let chineseMode = settings.chineseConversion
         Task {
             do {
-                let md = try await ReaderEngineHolder.shared.engine().exportNotesMarkdown(bookId: bookId)
+                let md = try await ReaderEngineHolder.shared.engine().exportNotesMarkdownWithConv(
+                    bookId: bookId,
+                    chineseMode: chineseMode
+                )
                 self.exportedMarkdown = md
             } catch {
                 self.snackbarMessage = L10n.format("reader_export_failed_fmt", error.localizedDescription)
@@ -1069,10 +1094,14 @@ final class ReaderViewModel: ObservableObject {
 
     func setTxtEncoding(_ encodingName: String) {
         guard let bookId = book?.bookId else { return }
+        let convMode = settings.chineseConversion
         Task {
             do {
                 let engine = try ReaderEngineHolder.shared.engine()
-                let newToc = try await engine.setTxtEncoding(bookId: bookId, encodingName: encodingName)
+                let rawToc = try await engine.setTxtEncoding(bookId: bookId, encodingName: encodingName)
+                let newToc = convMode == "none"
+                    ? rawToc
+                    : ((try? await engine.getBookTocWithConv(bookId: bookId, chineseMode: convMode)) ?? rawToc)
                 let newBook = try? await engine.getBook(bookId: bookId)
                 let weights = ((try? await engine.getBookSectionWeights(bookId: bookId)) ?? []).map { max(Int64(1), Int64($0)) }
                 self.toc = newToc
@@ -1096,10 +1125,14 @@ final class ReaderViewModel: ObservableObject {
         guard let bookId = book?.bookId else { return }
         let cleaned = customRegex?.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalRegex = (cleaned?.isEmpty == false) ? cleaned : nil
+        let convMode = settings.chineseConversion
         Task {
             do {
                 let engine = try ReaderEngineHolder.shared.engine()
-                let newToc = try await engine.reindexTxtChapters(bookId: bookId, customRegex: finalRegex)
+                let rawToc = try await engine.reindexTxtChapters(bookId: bookId, customRegex: finalRegex)
+                let newToc = convMode == "none"
+                    ? rawToc
+                    : ((try? await engine.getBookTocWithConv(bookId: bookId, chineseMode: convMode)) ?? rawToc)
                 let newBook = try? await engine.getBook(bookId: bookId)
                 let weights = ((try? await engine.getBookSectionWeights(bookId: bookId)) ?? []).map { max(Int64(1), Int64($0)) }
                 self.toc = newToc

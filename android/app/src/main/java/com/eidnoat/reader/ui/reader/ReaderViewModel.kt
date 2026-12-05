@@ -268,7 +268,12 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val engine = ReaderCoreHolder.engine()
                     val freshBook = engine.getBook(book.bookId) ?: book
-                    val toc = runCatching { engine.getBookToc(book.bookId) }.getOrDefault(emptyList())
+                    val hasOverride = runCatching { engine.hasBookViewSettings(book.bookId) }.getOrDefault(false)
+                    val settingsJson = engine.getViewSettingsJson(isTablet, book.bookId)
+                    val parsedSettings = ViewSettingsState.fromJson(settingsJson)
+                    val toc = runCatching {
+                        engine.getBookTocWithConv(book.bookId, parsedSettings.chineseConversion)
+                    }.getOrDefault(emptyList())
                     val spine = if (freshBook.format.equals("EPUB", ignoreCase = true)) {
                         runCatching { engine.getEpubSpine(book.bookId) }.getOrDefault(emptyList())
                     } else {
@@ -285,9 +290,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         null
                     }
-                    val hasOverride = runCatching { engine.hasBookViewSettings(book.bookId) }.getOrDefault(false)
-                    val settingsJson = engine.getViewSettingsJson(isTablet, book.bookId)
-                    val parsedSettings = ViewSettingsState.fromJson(settingsJson)
                     val progress = runCatching { engine.getProgress(book.bookId) }.getOrNull()
                     LoadedBookPayload(
                         book = freshBook,
@@ -412,6 +414,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         if (totalSections <= 1) 0.0 else (sectionIndex.toDouble() / totalSections.toDouble()).coerceIn(0.0, 1.0)
 
     private fun reloadEffectiveSettings(bookId: String, isTablet: Boolean) {
+        val prevConv = _uiState.value.settings.chineseConversion
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
@@ -429,6 +432,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         settings = settings,
                         observedSectionPages = emptyMap(),
                     )
+                }
+                if (settings.chineseConversion != prevConv) {
+                    refreshTocForChineseConversion(bookId, settings.chineseConversion)
                 }
             }
         }
@@ -492,6 +498,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /** Per-book edits inside the reader always detach into `book:<bookId>` and never touch global defaults. */
     fun updateSettings(transform: (ViewSettingsState) -> ViewSettingsState) {
         val state = _uiState.value
+        val prevConv = state.settings.chineseConversion
         val updated = transform(state.settings)
         val bookId = state.book?.bookId ?: return
         _uiState.update {
@@ -504,6 +511,25 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 ReaderCoreHolder.engine().saveViewSettingsJson("book:$bookId", updated.toJson())
+            }
+        }
+        if (updated.chineseConversion != prevConv) {
+            refreshTocForChineseConversion(bookId, updated.chineseConversion)
+        }
+    }
+
+    private fun refreshTocForChineseConversion(bookId: String, chineseMode: String) {
+        if (_uiState.value.book?.format.equals("PDF", ignoreCase = true)) return
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                runCatching { ReaderCoreHolder.engine().getBookTocWithConv(bookId, chineseMode) }.getOrNull()
+            } ?: return@launch
+            _uiState.update {
+                if (it.book?.bookId == bookId && it.settings.chineseConversion == chineseMode) {
+                    it.copy(toc = updated)
+                } else {
+                    it
+                }
             }
         }
     }
@@ -1297,10 +1323,12 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun exportNotesMarkdown() {
-        val bookId = _uiState.value.book?.bookId ?: return
+        val state = _uiState.value
+        val bookId = state.book?.bookId ?: return
+        val chineseMode = state.settings.chineseConversion
         viewModelScope.launch {
             val md = withContext(Dispatchers.IO) {
-                runCatching { ReaderCoreHolder.engine().exportNotesMarkdown(bookId) }
+                runCatching { ReaderCoreHolder.engine().exportNotesMarkdownWithConv(bookId, chineseMode) }
             }
             md.onSuccess { text -> _uiState.update { it.copy(exportedMarkdown = text) } }
                 .onFailure { err ->
@@ -1347,12 +1375,19 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setTxtEncoding(encodingName: String) {
-        val bookId = _uiState.value.book?.bookId ?: return
+        val state = _uiState.value
+        val bookId = state.book?.bookId ?: return
+        val convMode = state.settings.chineseConversion
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val engine = ReaderCoreHolder.engine()
-                    val toc = engine.setTxtEncoding(bookId, encodingName)
+                    val rawToc = engine.setTxtEncoding(bookId, encodingName)
+                    val toc = if (convMode == "none") {
+                        rawToc
+                    } else {
+                        runCatching { engine.getBookTocWithConv(bookId, convMode) }.getOrDefault(rawToc)
+                    }
                     val book = engine.getBook(bookId)
                     val weights = runCatching {
                         engine.getBookSectionWeights(bookId).map { it.toLong().coerceAtLeast(1L) }
@@ -1385,13 +1420,20 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun reindexTxtWithRegex(customRegex: String?) {
-        val bookId = _uiState.value.book?.bookId ?: return
+        val state = _uiState.value
+        val bookId = state.book?.bookId ?: return
+        val convMode = state.settings.chineseConversion
         val clean = customRegex?.trim()?.ifEmpty { null }
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val engine = ReaderCoreHolder.engine()
-                    val toc = engine.reindexTxtChapters(bookId, clean)
+                    val rawToc = engine.reindexTxtChapters(bookId, clean)
+                    val toc = if (convMode == "none") {
+                        rawToc
+                    } else {
+                        runCatching { engine.getBookTocWithConv(bookId, convMode) }.getOrDefault(rawToc)
+                    }
                     val book = engine.getBook(bookId)
                     val weights = runCatching {
                         engine.getBookSectionWeights(bookId).map { it.toLong().coerceAtLeast(1L) }

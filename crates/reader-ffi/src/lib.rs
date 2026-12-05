@@ -40,6 +40,19 @@ fn parse_chinese_mode(mode: &str) -> ChineseConversionMode {
     }
 }
 
+fn toc_items_to_dtos(items: Vec<reader_model::TocItem>) -> Vec<TocItemDto> {
+    items
+        .into_iter()
+        .map(|t| TocItemDto {
+            index: t.index,
+            title: t.title,
+            href: t.href,
+            level: t.level,
+            page: t.page,
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct CoreHealthDto {
     pub version: String,
@@ -456,16 +469,19 @@ impl ReaderEngine {
         let items = self
             .blocking(move |core| core.get_book_toc(&book_id))
             .await?;
-        Ok(items
-            .into_iter()
-            .map(|t| TocItemDto {
-                index: t.index,
-                title: t.title,
-                href: t.href,
-                level: t.level,
-                page: t.page,
-            })
-            .collect())
+        Ok(toc_items_to_dtos(items))
+    }
+
+    pub async fn get_book_toc_with_conv(
+        &self,
+        book_id: String,
+        chinese_mode: String,
+    ) -> Result<Vec<TocItemDto>, FfiError> {
+        let mode = parse_chinese_mode(&chinese_mode);
+        let items = self
+            .blocking(move |core| core.get_book_toc_converted(&book_id, mode))
+            .await?;
+        Ok(toc_items_to_dtos(items))
     }
 
     pub async fn get_txt_chapter_xhtml(
@@ -508,16 +524,7 @@ impl ReaderEngine {
         let items = self
             .blocking(move |core| core.set_txt_encoding(&book_id, &encoding_name))
             .await?;
-        Ok(items
-            .into_iter()
-            .map(|t| TocItemDto {
-                index: t.index,
-                title: t.title,
-                href: t.href,
-                level: t.level,
-                page: t.page,
-            })
-            .collect())
+        Ok(toc_items_to_dtos(items))
     }
 
     pub async fn reindex_txt_chapters(
@@ -528,16 +535,7 @@ impl ReaderEngine {
         let items = self
             .blocking(move |core| core.reindex_txt_chapters(&book_id, custom_regex))
             .await?;
-        Ok(items
-            .into_iter()
-            .map(|t| TocItemDto {
-                index: t.index,
-                title: t.title,
-                href: t.href,
-                level: t.level,
-                page: t.page,
-            })
-            .collect())
+        Ok(toc_items_to_dtos(items))
     }
 
     pub async fn get_epub_spine(&self, book_id: String) -> Result<Vec<String>, FfiError> {
@@ -779,6 +777,16 @@ impl ReaderEngine {
 
     pub async fn export_notes_markdown(&self, book_id: String) -> Result<String, FfiError> {
         self.blocking(move |core| core.export_notes_markdown(&book_id))
+            .await
+    }
+
+    pub async fn export_notes_markdown_with_conv(
+        &self,
+        book_id: String,
+        chinese_mode: String,
+    ) -> Result<String, FfiError> {
+        let mode = parse_chinese_mode(&chinese_mode);
+        self.blocking(move |core| core.export_notes_markdown_converted(&book_id, mode))
             .await
     }
 

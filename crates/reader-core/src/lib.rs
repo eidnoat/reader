@@ -16,7 +16,9 @@ use reader_formats::txt::{
     decode_txt_slice, index_txt_file, index_txt_file_with_encoding, is_valid_encoding_label,
     read_txt_chapter_plain, render_txt_chapter_xhtml,
 };
-use reader_formats::{convert_xhtml_chinese, detect_format, normalize_xhtml_for_html5};
+use reader_formats::{
+    convert_chinese_text, convert_xhtml_chinese, detect_format, normalize_xhtml_for_html5,
+};
 use reader_model::{
     compute_file_book_id, compute_file_sha256, AssetKind, Book, BookFormat, BookNote, BookProgress,
     ChineseConversionMode, CustomAsset, DeviceFormFactor, ReaderError, ReaderResult, ReadingStatus,
@@ -778,6 +780,26 @@ impl AppCore {
         }
     }
 
+    pub fn get_book_toc_converted(
+        &self,
+        book_id: &str,
+        mode: ChineseConversionMode,
+    ) -> ReaderResult<Vec<TocItem>> {
+        let mut items = self.get_book_toc(book_id)?;
+        if mode != ChineseConversionMode::None {
+            let book = self.storage.get_book(book_id)?;
+            if book
+                .as_ref()
+                .is_some_and(|b| matches!(b.format, BookFormat::Epub | BookFormat::Txt))
+            {
+                for item in &mut items {
+                    item.title = convert_chinese_text(&item.title, mode);
+                }
+            }
+        }
+        Ok(items)
+    }
+
     pub fn get_txt_chapter_xhtml(&self, book_id: &str, chapter_index: u32) -> ReaderResult<String> {
         self.get_txt_chapter_xhtml_converted(book_id, chapter_index, ChineseConversionMode::None)
     }
@@ -1318,12 +1340,22 @@ impl AppCore {
     }
 
     pub fn export_notes_markdown(&self, book_id: &str) -> ReaderResult<String> {
+        self.export_notes_markdown_converted(book_id, ChineseConversionMode::None)
+    }
+
+    pub fn export_notes_markdown_converted(
+        &self,
+        book_id: &str,
+        mode: ChineseConversionMode,
+    ) -> ReaderResult<String> {
         let book = self
             .storage
             .get_book(book_id)?
             .ok_or_else(|| ReaderError::NotFound(format!("book not found: {book_id}")))?;
         let notes = self.storage.list_notes(book_id, false)?;
-        let toc = self.get_book_toc(book_id).unwrap_or_default();
+        let toc = self
+            .get_book_toc_converted(book_id, mode)
+            .unwrap_or_default();
         let epub_spine = if book.format == BookFormat::Epub {
             self.get_epub_spine(book_id).unwrap_or_default()
         } else {
@@ -2470,5 +2502,60 @@ mod tests {
             resolve_note_section_title(BookFormat::Pdf, 39, &[], &[]),
             "第 40 页"
         );
+    }
+
+    #[test]
+    fn get_book_toc_converted_and_export_convert_txt_titles() {
+        let root = std::env::temp_dir().join(format!(
+            "reader_toc_conv_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let src_txt = root.join("trad.txt");
+        std::fs::write(&src_txt, "第一章 為什麼我們是人？\n這是測試正文。\n").unwrap();
+
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+        let book = core.import_book(&src_txt, "trad.txt").unwrap();
+
+        let orig_toc = core
+            .get_book_toc_converted(&book.book_id, ChineseConversionMode::None)
+            .unwrap();
+        assert_eq!(orig_toc[0].title, "第一章 為什麼我們是人？");
+
+        let simp_toc = core
+            .get_book_toc_converted(&book.book_id, ChineseConversionMode::T2S)
+            .unwrap();
+        assert_eq!(simp_toc[0].title, "第一章 为什么我们是人？");
+
+        let roundtrip_toc = core
+            .get_book_toc_converted(&book.book_id, ChineseConversionMode::S2T)
+            .unwrap();
+        assert_eq!(roundtrip_toc[0].title, "第一章 為什麼我們是人？");
+
+        core.upsert_note(BookNote {
+            note_id: String::new(),
+            book_id: book.book_id.clone(),
+            note_type: reader_model::NoteType::Highlight,
+            section_index: 0,
+            locator: "char:0".to_string(),
+            quote_text: Some("這是測試".to_string()),
+            note_text: None,
+            color: "yellow".to_string(),
+            style: reader_model::HighlightStyle::Highlight,
+            created_at: 0,
+            updated_at: 0,
+            deleted_at: None,
+        })
+        .unwrap();
+
+        let md = core
+            .export_notes_markdown_converted(&book.book_id, ChineseConversionMode::T2S)
+            .unwrap();
+        assert!(md.contains("## 第一章 为什么我们是人？"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
