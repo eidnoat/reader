@@ -277,8 +277,11 @@ struct LibraryView: View {
                             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: vm.books.map(\.bookId))
                             .padding(.horizontal, 4)
                             .padding(.top, isMacOS ? 6 : 2)
-                            .padding(.bottom, 24)
+                            .padding(.bottom, isMacOS ? 24 : 8)
                         }
+                        #if os(iOS)
+                        .mask(LibraryGridEdgeMask())
+                        #endif
                         .clipped()
                         .scrollDismissesKeyboard(.interactively)
                         .refreshable {
@@ -855,6 +858,28 @@ private struct LibraryCirclePressStyle: ButtonStyle {
 #endif
 
 #if os(iOS)
+/// Fades the grid in below the search field and out above the bottom edge so
+/// books dissolve instead of being hard-clipped while scrolling.
+private struct LibraryGridEdgeMask: View {
+    var body: some View {
+        GeometryReader { geo in
+            let h = max(geo.size.height, 1)
+            let topFade = min(28, h * 0.10)
+            let bottomFade = min(64, h * 0.16)
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: topFade / h),
+                    .init(color: .black, location: 1 - bottomFade / h),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+    }
+}
+
 /// Compact label above the grid naming the shelf in view and how many books it
 /// currently shows, e.g. "All(10)".
 private struct LibraryShelfCaption: View {
