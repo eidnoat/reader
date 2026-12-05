@@ -892,11 +892,12 @@ private struct LibraryGridScrollView<Content: View>: View {
         .overlay(alignment: .bottom) { edgeBand(flip: true) }
     }
 
-    /// Frosted band: blurred material plus a soft mask so it dissolves into content.
+    /// Frosted band: a translucent blur layer over this strip only, faded out so
+    /// the grid stays sharp everywhere else.
     private func edgeBand(flip: Bool) -> some View {
-        Rectangle()
-            .fill(.ultraThinMaterial)
+        Color.clear
             .frame(height: edgeHeight)
+            .background(.ultraThinMaterial)
             .mask(edgeMask(flip: flip))
     }
 
