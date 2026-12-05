@@ -252,6 +252,11 @@ struct LibraryView: View {
                         }
                     } else {
                         ScrollView {
+                            #if os(iOS)
+                            // Caption naming the shelf currently shown, e.g. "All(10)".
+                            // macOS already has this in its sidebar.
+                            LibraryShelfCaption(name: vm.currentShelfName, count: vm.books.count)
+                            #endif
                             LazyVGrid(columns: gridColumns, spacing: ReaderEngineHolder.isTabletLike ? 28 : 24) {
                                 ForEach(vm.books, id: \.bookId) { book in
                                     BookGridCell(
@@ -271,7 +276,7 @@ struct LibraryView: View {
                             }
                             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: vm.books.map(\.bookId))
                             .padding(.horizontal, 4)
-                            .padding(.top, isMacOS ? 6 : 10)
+                            .padding(.top, isMacOS ? 6 : 2)
                             .padding(.bottom, 24)
                         }
                         .clipped()
@@ -850,6 +855,29 @@ private struct LibraryCirclePressStyle: ButtonStyle {
 #endif
 
 #if os(iOS)
+/// Compact label above the grid naming the shelf in view and how many books it
+/// currently shows, e.g. "All(10)".
+private struct LibraryShelfCaption: View {
+    let name: String
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text(name)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.primary)
+            Text("(\(count))")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+    }
+}
+
 private struct LibraryOverflowPopoverContent: View {
     let groups: [String]
     let allBookCount: Int

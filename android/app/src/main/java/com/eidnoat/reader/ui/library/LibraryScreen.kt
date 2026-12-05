@@ -353,6 +353,17 @@ fun LibraryScreen(
                             item(key = "__top_anchor__", span = { GridItemSpan(maxLineSpan) }) {
                                 Spacer(Modifier.height(0.dp))
                             }
+                            item(key = "__shelf_caption__", span = { GridItemSpan(maxLineSpan) }) {
+                                ShelfCaption(
+                                    name = state.groupFilter
+                                        ?: if (state.ungroupedFilter) {
+                                            stringResource(R.string.filter_ungrouped)
+                                        } else {
+                                            stringResource(R.string.filter_all)
+                                        },
+                                    count = state.books.size,
+                                )
+                            }
                             items(state.books, key = { it.bookId }) { book ->
                                 BookGridItem(
                                     book = book,
@@ -925,6 +936,34 @@ private fun BookGridItem(
                 )
             }
         }
+    }
+}
+
+/** Compact caption above the grid naming the shelf in view, e.g. "All(10)". */
+@Composable
+private fun ShelfCaption(
+    name: String,
+    count: Int,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = name,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = "($count)",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

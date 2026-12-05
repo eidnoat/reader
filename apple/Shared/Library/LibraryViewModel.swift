@@ -52,6 +52,14 @@ final class LibraryViewModel: ObservableObject {
         allBooksSnapshot.isEmpty ? books : allBooksSnapshot
     }
 
+    /// Label of the shelf currently being shown: the selected shelf, "No Shelf",
+    /// or "All". Used by the shelf caption above the grid.
+    var currentShelfName: String {
+        if ungroupedFilter { return L10n.string("filter_ungrouped") }
+        if let groupFilter { return groupFilter }
+        return L10n.string("filter_all")
+    }
+
     /// Number of books that do not belong to any shelf.
     var ungroupedBookCount: Int {
         countSnapshot.filter {
