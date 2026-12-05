@@ -111,6 +111,21 @@ func formatPdfSectionTitle(pageLabel: String, chapterTitle: String?) -> String {
     return trimmed.isEmpty ? pageLabel : "\(pageLabel) · \(trimmed)"
 }
 
+func computePdfChapterRemainingPages(
+    pdfPageIndex: Int,
+    pdfPageCount: Int,
+    currentTocIdx: Int,
+    toc: [TocRef]
+) -> Int? {
+    guard pdfPageCount > 0, currentTocIdx >= 0, currentTocIdx < toc.count else {
+        return nil
+    }
+    let curPage = min(max(0, pdfPageIndex), pdfPageCount - 1)
+    let nextSectionPage = toc.compactMap(\.page).filter { $0 > curPage }.min() ?? pdfPageCount
+    let chapterEndInclusive = min(pdfPageCount, nextSectionPage) - 1
+    return max(0, chapterEndInclusive - curPage)
+}
+
 func snapPdfRenderWidthBucket(desiredPx: Int, maxWidthPx: Int) -> Int {
     let cap = max(960, maxWidthPx)
     let buckets = [960, 1280, 1600, 1920, 2400, 2880, 3456, 3840]

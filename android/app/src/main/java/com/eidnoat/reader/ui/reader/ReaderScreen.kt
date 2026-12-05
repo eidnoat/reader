@@ -882,10 +882,20 @@ fun ReaderScreen(
 
                     if (state.settings.showFooter) {
                         val leftFooterText = if (isPdf) {
-                            stringResource(
-                                R.string.reader_remaining_pages_fmt,
-                                (state.pageTotal - state.pageCurrent).coerceAtLeast(0),
+                            val pdfChapRemaining = computePdfChapterRemainingPages(
+                                pdfPageIndex = state.pdfPageIndex,
+                                pdfPageCount = state.pdfPageCount,
+                                currentTocIdx = currentTocIdx,
+                                toc = tocRefs,
                             )
+                            if (pdfChapRemaining != null) {
+                                stringResource(R.string.reader_chapter_remaining_pages_fmt, pdfChapRemaining)
+                            } else {
+                                stringResource(
+                                    R.string.reader_remaining_pages_fmt,
+                                    (state.pageTotal - state.pageCurrent).coerceAtLeast(0),
+                                )
+                            }
                         } else {
                             val chapterRemaining = (state.chapterPageTotal - state.chapterPageCurrent).coerceAtLeast(0)
                             stringResource(R.string.reader_chapter_remaining_pages_fmt, chapterRemaining)
@@ -1576,18 +1586,9 @@ private fun ReaderHudOverlay(
     }
 }
 
-@Composable
 private fun currentSectionTitle(state: ReaderUiState, currentTocIdx: Int): String {
-    val book = state.book ?: return ""
-    if (book.format.equals("PDF", ignoreCase = true)) {
-        val tocTitle = state.toc.getOrNull(currentTocIdx)?.title?.trim().orEmpty()
-        return if (tocTitle.isNotEmpty()) {
-            "$tocTitle · ${state.pdfPageIndex + 1}/${state.pdfPageCount}"
-        } else {
-            stringResource(R.string.reader_pdf_page_of_fmt, state.pdfPageIndex + 1, state.pdfPageCount)
-        }
-    }
-    return if (currentTocIdx in state.toc.indices) state.toc[currentTocIdx].title else ""
+    if (state.book == null) return ""
+    return state.toc.getOrNull(currentTocIdx)?.title?.trim().orEmpty()
 }
 
 

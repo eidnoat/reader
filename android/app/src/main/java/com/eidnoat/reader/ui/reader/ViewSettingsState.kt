@@ -361,6 +361,19 @@ fun formatPdfSectionTitle(pageLabel: String, chapterTitle: String?): String {
     return if (trimmed.isNotEmpty()) "$pageLabel · $trimmed" else pageLabel
 }
 
+fun computePdfChapterRemainingPages(
+    pdfPageIndex: Int,
+    pdfPageCount: Int,
+    currentTocIdx: Int,
+    toc: List<TocRef>,
+): Int? {
+    if (pdfPageCount <= 0 || currentTocIdx !in toc.indices) return null
+    val curPage = pdfPageIndex.coerceIn(0, pdfPageCount - 1)
+    val nextSectionPage = toc.mapNotNull { it.page }.filter { it > curPage }.minOrNull() ?: pdfPageCount
+    val chapterEndInclusive = minOf(pdfPageCount, nextSectionPage) - 1
+    return (chapterEndInclusive - curPage).coerceAtLeast(0)
+}
+
 fun resolveEffectiveColumnCount(
     settings: ViewSettingsState,
     layoutClass: DeviceLayoutClass,

@@ -533,4 +533,23 @@ final class PaginationHelpersTests: XCTestCase {
         XCTAssertFalse(isPointNearIosHandle(point: CGPoint(x: 80, y: 120), boundsSize: size, segments: segments))
     }
     #endif
+
+    func testComputePdfChapterRemainingPagesComputesChapterLeftAndFallbacks() {
+        let toc = [
+            TocRef(index: 0, href: "page:5", page: 5),
+            TocRef(index: 1, href: "page:30", page: 30),
+            TocRef(index: 2, href: "page:68", page: 68),
+            TocRef(index: 3, href: "page:75", page: 75),
+            TocRef(index: 4, href: "page:0", page: 0),
+        ]
+        // Inside chapter starting at 68, next at 75 -> pages 68..74 (at 69, 5 pages left: 70..74)
+        XCTAssertEqual(computePdfChapterRemainingPages(pdfPageIndex: 69, pdfPageCount: 141, currentTocIdx: 2, toc: toc), 5)
+        // Last page of chapter
+        XCTAssertEqual(computePdfChapterRemainingPages(pdfPageIndex: 74, pdfPageCount: 141, currentTocIdx: 2, toc: toc), 0)
+        // Last chapter to end of book
+        XCTAssertEqual(computePdfChapterRemainingPages(pdfPageIndex: 130, pdfPageCount: 141, currentTocIdx: 3, toc: toc), 10)
+        // No active chapter / empty TOC -> nil (fallback to whole-book remaining)
+        XCTAssertNil(computePdfChapterRemainingPages(pdfPageIndex: 2, pdfPageCount: 141, currentTocIdx: -1, toc: Array(toc.prefix(2))))
+        XCTAssertNil(computePdfChapterRemainingPages(pdfPageIndex: 10, pdfPageCount: 141, currentTocIdx: -1, toc: []))
+    }
 }

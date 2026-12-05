@@ -9,6 +9,7 @@ import com.eidnoat.reader.ui.reader.TocRef
 import com.eidnoat.reader.ui.reader.ViewSettingsState
 import com.eidnoat.reader.ui.reader.computeFootnotePopoverOffset
 import com.eidnoat.reader.ui.reader.computePaginationLayoutKey
+import com.eidnoat.reader.ui.reader.computePdfChapterRemainingPages
 import com.eidnoat.reader.ui.reader.computeSelectionPillOffset
 import com.eidnoat.reader.ui.reader.estimateWholeBookPagination
 import com.eidnoat.reader.ui.reader.findCurrentTocIndex
@@ -495,5 +496,21 @@ class ViewSettingsStateTest {
         assertEquals(1920, snapRenderWidthBucket(1800))
         assertEquals(2400, snapRenderWidthBucket(2200))
         assertEquals(3072, snapRenderWidthBucket(3500))
+    }
+
+    @Test
+    fun pdfChapterRemainingPagesComputesChapterLeftAndFallbacks() {
+        val toc = listOf(
+            TocRef(0, "page:5", 5),
+            TocRef(1, "page:30", 30),
+            TocRef(2, "page:68", 68),
+            TocRef(3, "page:75", 75),
+            TocRef(4, "page:0", 0),
+        )
+        assertEquals(5, computePdfChapterRemainingPages(69, 141, 2, toc))
+        assertEquals(0, computePdfChapterRemainingPages(74, 141, 2, toc))
+        assertEquals(10, computePdfChapterRemainingPages(130, 141, 3, toc))
+        assertEquals(null, computePdfChapterRemainingPages(2, 141, -1, toc.take(2)))
+        assertEquals(null, computePdfChapterRemainingPages(10, 141, -1, emptyList()))
     }
 }

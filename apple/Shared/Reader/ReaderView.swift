@@ -93,17 +93,8 @@ struct ReaderView: View {
     }
 
     private var currentSectionTitle: String {
-        if isPdf {
-            let base = (currentTocIdx >= 0 && currentTocIdx < vm.toc.count)
-                ? vm.toc[currentTocIdx].title.trimmingCharacters(in: .whitespacesAndNewlines)
-                : ""
-            if !base.isEmpty {
-                return "\(base) · \(vm.pdfPageIndex + 1)/\(vm.pdfPageCount)"
-            }
-            return L10n.format("reader_pdf_page_of_fmt", vm.pdfPageIndex + 1, vm.pdfPageCount)
-        }
         if currentTocIdx >= 0 && currentTocIdx < vm.toc.count {
-            return vm.toc[currentTocIdx].title
+            return vm.toc[currentTocIdx].title.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return ""
     }
@@ -408,9 +399,20 @@ struct ReaderView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                         if vm.settings.showFooter {
-                            let leftText: String = isPdf
-                                ? L10n.format("reader_remaining_pages_fmt", max(0, vm.pageTotal - vm.pageCurrent))
-                                : L10n.format("reader_chapter_remaining_pages_fmt", max(0, vm.chapterPageTotal - vm.chapterPageCurrent))
+                            let leftText: String = {
+                                if isPdf {
+                                    if let chapLeft = computePdfChapterRemainingPages(
+                                        pdfPageIndex: vm.pdfPageIndex,
+                                        pdfPageCount: vm.pdfPageCount,
+                                        currentTocIdx: currentTocIdx,
+                                        toc: tocRefs
+                                    ) {
+                                        return L10n.format("reader_chapter_remaining_pages_fmt", chapLeft)
+                                    }
+                                    return L10n.format("reader_remaining_pages_fmt", max(0, vm.pageTotal - vm.pageCurrent))
+                                }
+                                return L10n.format("reader_chapter_remaining_pages_fmt", max(0, vm.chapterPageTotal - vm.chapterPageCurrent))
+                            }()
                             let rightText: String = {
                                 if isPdf {
                                     return vm.pageTotal > 0 ? "\(vm.pageCurrent) / \(vm.pageTotal)" : ""
