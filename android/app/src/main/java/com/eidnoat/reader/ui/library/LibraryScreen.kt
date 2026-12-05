@@ -566,7 +566,7 @@ private fun LibrarySearchField(
     )
 }
 
-/** Shelf label rendered as "Name(count)", keeping the count visually secondary. */
+/** Secondary shelf label rendered as "Name(count)" under the shelf filter group. */
 @Composable
 private fun ShelfLabel(
     name: String,
@@ -575,6 +575,7 @@ private fun ShelfLabel(
 ) {
     Text(
         text = "$name($count)",
+        style = MaterialTheme.typography.bodySmall,
         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -773,6 +774,7 @@ private fun LibraryNavigationDrawerSheet(
                             label = {
                                 Text(
                                     text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.bodySmall,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                             },
