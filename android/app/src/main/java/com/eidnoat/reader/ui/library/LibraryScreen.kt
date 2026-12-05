@@ -96,7 +96,6 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -124,9 +123,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -334,13 +331,6 @@ fun LibraryScreen(
                         }
                     } else {
                         val gridState = rememberLazyGridState()
-                        val gridDensity = LocalDensity.current
-                        // Height of the whole column area the grid lives in, so the bottom
-                        // fade can cover the inset the grid leaves below itself.
-                        var gridSlotHeightPx by remember { mutableFloatStateOf(0f) }
-                        var gridBoxHeightPx by remember { mutableFloatStateOf(0f) }
-                        val gridSlotHeightDp = with(gridDensity) { gridSlotHeightPx.toDp() }
-                        val gridBoxHeightDp = with(gridDensity) { gridBoxHeightPx.toDp() }
                         val itemPlacementSpec = remember {
                             spring(
                                 dampingRatio = 0.84f,
@@ -349,19 +339,17 @@ fun LibraryScreen(
                             )
                         }
                         val isTabletGrid = layoutClass != com.eidnoat.reader.ui.adaptive.DeviceLayoutClass.PhoneCompact
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .onSizeChanged { gridSlotHeightPx = it.height.toFloat() }
-                                .onGloballyPositioned { coords ->
-                                    gridBoxHeightPx = coords.size.height.toFloat()
-                                },
-                        ) {
+                        // Soft fade at the grid edges so books dissolve instead of being
+                        // hard-clipped while scrolling. Colors match the backdrop gradient.
+                        val isDarkTheme = isSystemInDarkTheme()
+                        val edgeTopColor = if (isDarkTheme) Color(0xFF1A1917) else Color(0xFFF8F6F1)
+                        val edgeBottomColor = if (isDarkTheme) Color(0xFF111110) else Color(0xFFEFECE4)
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
-                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 24.dp),
+                            // The edge items provide the fade bands (see below) instead of
+                            // clipping books against the search field and the bottom edge.
+                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(if (isTabletGrid) 22.dp else 16.dp),
                             verticalArrangement = Arrangement.spacedBy(if (isTabletGrid) 26.dp else 20.dp),
                             modifier = Modifier.fillMaxSize(),
@@ -383,6 +371,20 @@ fun LibraryScreen(
                                     count = state.books.size,
                                 )
                             }
+                            // Top fade band: books dissolve under the search field.
+                            item(key = "__edge_top__", span = { GridItemSpan(maxLineSpan) }) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(14.dp)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                0f to edgeTopColor,
+                                                1f to edgeTopColor.copy(alpha = 0f),
+                                            ),
+                                        ),
+                                )
+                            }
                             items(state.books, key = { it.bookId }) { book ->
                                 BookGridItem(
                                     book = book,
@@ -393,44 +395,21 @@ fun LibraryScreen(
                                     modifier = Modifier.animateItem(placementSpec = itemPlacementSpec),
                                 )
                             }
-                        }
-                        // Soft fade at the grid edges so books dissolve instead of being
-                        // hard-clipped while scrolling. The bottom fade covers whatever
-                        // inset the grid leaves below itself; the top one is a fixed band.
-                        val fadeTopDp = 16.dp.coerceAtMost(gridBoxHeightDp)
-                        val fadeBottomDp = (gridSlotHeightDp - gridBoxHeightDp)
-                            .coerceIn(16.dp, gridBoxHeightDp)
-                        // Same gradient endpoints as BookshelfBackdrop, so the fade
-                        // dissolves into the backdrop instead of a visible band.
-                        val isDarkTheme = isSystemInDarkTheme()
-                        val edgeTopColor = if (isDarkTheme) Color(0xFF1A1917) else Color(0xFFF8F6F1)
-                        val edgeBottomColor = if (isDarkTheme) Color(0xFF111110) else Color(0xFFEFECE4)
-                        if (gridBoxHeightPx > 0f) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .fillMaxWidth()
-                                    .height(fadeTopDp)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            0f to edgeTopColor,
-                                            1f to edgeTopColor.copy(alpha = 0f),
+                            // Bottom fade band: books dissolve into the bottom edge and the
+                            // list keeps a little breathing room after the last row.
+                            item(key = "__edge_bottom__", span = { GridItemSpan(maxLineSpan) }) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                0f to edgeBottomColor.copy(alpha = 0f),
+                                                1f to edgeBottomColor,
+                                            ),
                                         ),
-                                    ),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .height(fadeBottomDp)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            0f to edgeBottomColor.copy(alpha = 0f),
-                                            1f to edgeBottomColor,
-                                        ),
-                                    ),
-                            )
-                        }
+                                )
+                            }
                         }
                     }
                 }
