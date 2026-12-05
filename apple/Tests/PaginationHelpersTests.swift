@@ -517,4 +517,20 @@ final class PaginationHelpersTests: XCTestCase {
         XCTAssertEqual(sampleRgba(lightCropped), [255, 255, 255, 255])
         XCTAssertEqual(sampleRgba(darkCropped), [0x1D, 0x1F, 0x21, 255])
     }
+
+    #if os(iOS)
+    func testIsPointNearIosHandleAvoidsSelectionHandleZones() {
+        let size = CGSize(width: 400, height: 800)
+        let segments = [
+            IosHandleAvoidSegment(x: 0.2, topY: 0.25, bottomY: 0.28),
+            IosHandleAvoidSegment(x: 0.75, topY: 0.35, bottomY: 0.38),
+        ]
+        // Near start handle (80, 212) and end handle (300, 292)
+        XCTAssertTrue(isPointNearIosHandle(point: CGPoint(x: 88, y: 210), boundsSize: size, segments: segments))
+        XCTAssertTrue(isPointNearIosHandle(point: CGPoint(x: 310, y: 315), boundsSize: size, segments: segments))
+        // Away from both handles (middle of text / other paragraph)
+        XCTAssertFalse(isPointNearIosHandle(point: CGPoint(x: 200, y: 500), boundsSize: size, segments: segments))
+        XCTAssertFalse(isPointNearIosHandle(point: CGPoint(x: 80, y: 120), boundsSize: size, segments: segments))
+    }
+    #endif
 }

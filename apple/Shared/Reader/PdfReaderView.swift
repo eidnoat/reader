@@ -218,6 +218,10 @@ struct PdfReaderView: View {
                         }
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
+                    .clipped()
+                    .overlay(
+                        pdfViewportEdgeFadeOverlay(backdropColor: backdropColor, showHorizontal: zoomScale > 1.05)
+                    )
                     .onAppear {
                         selectedSpreadIdx = spreadIdx
                     }
@@ -1862,10 +1866,28 @@ private func loadOrRenderPdfPage(
 }
 
 #if os(iOS)
-private struct IosHandleAvoidSegment: Equatable {
+struct IosHandleAvoidSegment: Equatable {
     let x: CGFloat
     let topY: CGFloat
     let bottomY: CGFloat
+}
+
+func isPointNearIosHandle(
+    point: CGPoint,
+    boundsSize: CGSize,
+    segments: [IosHandleAvoidSegment],
+    tolerance: CGFloat = 32
+) -> Bool {
+    guard boundsSize.width > 1, boundsSize.height > 1 else { return false }
+    for seg in segments {
+        let hx = seg.x * boundsSize.width
+        let topY = seg.topY * boundsSize.height
+        let botY = seg.bottomY * boundsSize.height
+        if abs(point.x - hx) <= tolerance && point.y >= topY - tolerance && point.y <= botY + tolerance {
+            return true
+        }
+    }
+    return false
 }
 
 private struct IosPdfLongPressBridge: UIViewRepresentable {
@@ -1895,10 +1917,51 @@ private struct IosPdfLongPressBridge: UIViewRepresentable {
         view.onBegan = onBegan
         view.onChanged = onChanged
         view.onEnded = onEnded
+        view.ensureAttachedIfNeeded()
     }
 }
 
-private final class IosPdfLongPressView: UIView, UIGestureRecognizerDelegate {
+private final class IosPdfLongPressView: UIView {
+    private final class RecognizerDelegate: NSObject, UIGestureRecognizerDelegate {
+        weak var owner: IosPdfLongPressView?
+
+        init(owner: IosPdfLongPressView) {
+            self.owner = owner
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let owner, gestureRecognizer === owner.longPressRecognizer else { return true }
+            guard owner.isGestureEnabled, owner.window != nil, !owner.isHidden,
+                  owner.bounds.width > 1, owner.bounds.height > 1
+            else {
+                return false
+            }
+            let loc = touch.location(in: owner)
+            guard owner.bounds.contains(loc) else { return false }
+            return !isPointNearIosHandle(point: loc, boundsSize: owner.bounds.size, segments: owner.avoidNormalizedSegments)
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let owner, gestureRecognizer === owner.longPressRecognizer else { return true }
+            guard owner.isGestureEnabled, owner.window != nil, !owner.isHidden,
+                  gestureRecognizer.numberOfTouches <= 1,
+                  owner.bounds.width > 1, owner.bounds.height > 1
+            else {
+                return false
+            }
+            let loc = gestureRecognizer.location(in: owner)
+            guard owner.bounds.contains(loc) else { return false }
+            return !isPointNearIosHandle(point: loc, boundsSize: owner.bounds.size, segments: owner.avoidNormalizedSegments)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            !(otherGestureRecognizer is UILongPressGestureRecognizer)
+        }
+    }
+
     var isGestureEnabled: Bool = true
     var avoidNormalizedSegments: [IosHandleAvoidSegment] = []
     var onBegan: ((CGPoint, CGSize) -> Void)?
@@ -1907,6 +1970,7 @@ private final class IosPdfLongPressView: UIView, UIGestureRecognizerDelegate {
 
     private weak var attachedHostView: UIView?
     private var didBeginSelection = false
+    private lazy var recognizerDelegate = RecognizerDelegate(owner: self)
     private lazy var longPressRecognizer: UILongPressGestureRecognizer = {
         let gr = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         gr.minimumPressDuration = 0.35
@@ -1914,7 +1978,7 @@ private final class IosPdfLongPressView: UIView, UIGestureRecognizerDelegate {
         gr.cancelsTouchesInView = true
         gr.delaysTouchesBegan = false
         gr.delaysTouchesEnded = false
-        gr.delegate = self
+        gr.delegate = recognizerDelegate
         return gr
     }()
 
@@ -1943,22 +2007,45 @@ private final class IosPdfLongPressView: UIView, UIGestureRecognizerDelegate {
 
     override func didMoveToSuperview() {
         super.didMoveToSuperview()
-        if window != nil && attachedHostView == nil {
+        if window != nil {
             attachRecognizerIfNeeded()
         }
     }
 
-    private func attachRecognizerIfNeeded() {
-        detachRecognizer()
-        var candidate = superview
-        while let cur = candidate {
-            if cur.isUserInteractionEnabled {
-                cur.addGestureRecognizer(longPressRecognizer)
-                attachedHostView = cur
-                return
-            }
-            candidate = cur.superview
+    func ensureAttachedIfNeeded() {
+        if window != nil {
+            attachRecognizerIfNeeded()
         }
+    }
+
+    private func findBestHostView() -> UIView? {
+        // Skip superview (SwiftUI's UIViewRepresentable wrapper) because .allowsHitTesting(false)
+        // excludes it from hit-testing even though its isUserInteractionEnabled remains true.
+        var cur = superview?.superview
+        var fallbackHost: UIView? = nil
+        while let v = cur {
+            if let sv = v as? UIScrollView, sv.isUserInteractionEnabled {
+                return sv
+            }
+            if fallbackHost == nil && v.isUserInteractionEnabled && !(v.gestureRecognizers ?? []).isEmpty {
+                fallbackHost = v
+            }
+            cur = v.superview
+        }
+        return fallbackHost ?? window
+    }
+
+    private func attachRecognizerIfNeeded() {
+        guard let host = findBestHostView() else {
+            detachRecognizer()
+            return
+        }
+        if attachedHostView === host {
+            return
+        }
+        detachRecognizer()
+        host.addGestureRecognizer(longPressRecognizer)
+        attachedHostView = host
     }
 
     func detachRecognizer() {
@@ -1968,39 +2055,19 @@ private final class IosPdfLongPressView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === longPressRecognizer else {
-            return super.gestureRecognizerShouldBegin(gestureRecognizer)
-        }
-        guard isGestureEnabled, gestureRecognizer.numberOfTouches <= 1, bounds.width > 1, bounds.height > 1 else {
-            return false
-        }
-        let loc = gestureRecognizer.location(in: self)
-        guard bounds.contains(loc) else { return false }
-        for seg in avoidNormalizedSegments {
-            let hx = seg.x * bounds.width
-            let topY = seg.topY * bounds.height
-            let botY = seg.bottomY * bounds.height
-            if abs(loc.x - hx) <= 28 && loc.y >= topY - 28 && loc.y <= botY + 28 {
-                return false
-            }
-        }
-        return true
-    }
-
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool {
-        false
-    }
-
     @objc private func handleLongPress(_ gr: UILongPressGestureRecognizer) {
         let pt = gr.location(in: self)
         let sz = bounds.size
         switch gr.state {
         case .began:
             didBeginSelection = true
+            if let sv = attachedHostView as? UIScrollView {
+                let pan = sv.panGestureRecognizer
+                if pan.isEnabled {
+                    pan.isEnabled = false
+                    pan.isEnabled = true
+                }
+            }
             onBegan?(pt, sz)
         case .changed:
             guard didBeginSelection else { return }

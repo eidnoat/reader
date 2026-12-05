@@ -65,6 +65,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -769,6 +770,68 @@ fun PdfReaderView(
                         )
                     }
                 }
+            }
+        }
+        PdfViewportEdgeFadeOverlay(
+            backdropColor = containerBg,
+            showHorizontal = scale > 1.05f,
+        )
+    }
+}
+
+@Composable
+private fun PdfViewportEdgeFadeOverlay(
+    backdropColor: Color,
+    showHorizontal: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier.fillMaxSize()) {
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
+        val transparent = backdropColor.copy(alpha = 0f)
+        val fadeV = 18.dp.toPx().coerceAtMost(size.height * 0.25f)
+        if (fadeV > 0f) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(backdropColor, transparent),
+                    startY = 0f,
+                    endY = fadeV,
+                ),
+                topLeft = Offset.Zero,
+                size = Size(size.width, fadeV),
+            )
+            val botStartY = size.height - fadeV
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(transparent, backdropColor),
+                    startY = botStartY,
+                    endY = size.height,
+                ),
+                topLeft = Offset(0f, botStartY),
+                size = Size(size.width, fadeV),
+            )
+        }
+        if (showHorizontal) {
+            val fadeH = 14.dp.toPx().coerceAtMost(size.width * 0.25f)
+            if (fadeH > 0f) {
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(backdropColor, transparent),
+                        startX = 0f,
+                        endX = fadeH,
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(fadeH, size.height),
+                )
+                val rightStartX = size.width - fadeH
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(transparent, backdropColor),
+                        startX = rightStartX,
+                        endX = size.width,
+                    ),
+                    topLeft = Offset(rightStartX, 0f),
+                    size = Size(fadeH, size.height),
+                )
             }
         }
     }
