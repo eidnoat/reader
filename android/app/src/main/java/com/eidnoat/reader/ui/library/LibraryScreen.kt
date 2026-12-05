@@ -88,6 +88,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -307,7 +308,7 @@ fun LibraryScreen(
                         onMenuClick = { coroutineScope.launch { drawerState.open() } },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(2.dp))
 
                 PullToRefreshBox(
                     isRefreshing = state.isRefreshing,
@@ -346,7 +347,7 @@ fun LibraryScreen(
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
-                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 24.dp),
+                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 0.dp, bottom = 24.dp),
                             horizontalArrangement = Arrangement.spacedBy(if (isTabletGrid) 22.dp else 16.dp),
                             verticalArrangement = Arrangement.spacedBy(if (isTabletGrid) 26.dp else 20.dp),
                             modifier = Modifier.fillMaxSize(),
@@ -383,7 +384,7 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
-                                .height(32.dp)
+                                .height(20.dp)
                                 .background(
                                     Brush.verticalGradient(
                                         0f to edgeFadeColor.copy(alpha = 0.95f),
@@ -395,7 +396,7 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .height(28.dp)
                                 .background(
                                     Brush.verticalGradient(
                                         0f to edgeFadeColor.copy(alpha = 0f),
@@ -572,6 +573,9 @@ private fun LibrarySearchField(
     LaunchedEffect(imeVisible) {
         if (!imeVisible) focusManager.clearFocus(force = true)
     }
+    // Slightly raised tint of the backdrop, so the field blends in instead of reading
+    // as a separate panel.
+    val searchFieldColor = if (isSystemInDarkTheme()) Color(0xFF242220) else Color(0xFFEFEBE1)
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
@@ -585,6 +589,13 @@ private fun LibrarySearchField(
         },
         singleLine = true,
         shape = RoundedCornerShape(28.dp),
+        // Match the bookshelf backdrop so the field doesn't sit on a visibly different panel.
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = searchFieldColor,
+            unfocusedContainerColor = searchFieldColor,
+            focusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+        ),
         leadingIcon = {
             IconButton(onClick = onMenuClick) {
                 Icon(
@@ -977,7 +988,7 @@ private fun ShelfCaption(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 8.dp),
+            .padding(top = 2.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
