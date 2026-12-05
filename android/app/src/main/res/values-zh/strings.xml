@@ -26,7 +26,7 @@
     <string name="sort_author_asc">按作者</string>
     <string name="filter_all">全部</string>
     <string name="filter_ungrouped">未分类</string>
-    <string name="library_shelf_filter_desc">筛选书架</string>
+    <string name="library_shelf_filter_desc">书架</string>
     <string name="library_empty_filtered_title">没有匹配的书籍</string>
     <string name="library_empty_title">书架暂无书籍</string>
     <string name="library_empty_filtered_desc">请调整筛选条件或清空搜索关键词</string>

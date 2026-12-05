@@ -22,7 +22,7 @@
 "sort_author_asc" = "By Author";
 "filter_all" = "All";
 "filter_ungrouped" = "No Shelf";
-"library_shelf_filter_desc" = "Bookshelf filter";
+"library_shelf_filter_desc" = "Bookshelf";
 "library_empty_filtered_title" = "No matching books";
 "library_empty_title" = "Your bookshelf is empty";
 "library_empty_filtered_desc" = "Try adjusting your filters or clearing the search";

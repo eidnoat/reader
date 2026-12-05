@@ -22,7 +22,7 @@
 "sort_author_asc" = "按作者";
 "filter_all" = "全部";
 "filter_ungrouped" = "未分类";
-"library_shelf_filter_desc" = "筛选书架";
+"library_shelf_filter_desc" = "书架";
 "library_empty_filtered_title" = "没有匹配的书籍";
 "library_empty_title" = "书架暂无书籍";
 "library_empty_filtered_desc" = "请调整筛选条件或清空搜索关键词";

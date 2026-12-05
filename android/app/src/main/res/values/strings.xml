@@ -26,7 +26,7 @@
     <string name="sort_author_asc">By Author</string>
     <string name="filter_all">All</string>
     <string name="filter_ungrouped">No Shelf</string>
-    <string name="library_shelf_filter_desc">Bookshelf filter</string>
+    <string name="library_shelf_filter_desc">Bookshelf</string>
     <string name="library_empty_filtered_title">No matching books</string>
     <string name="library_empty_title">Your bookshelf is empty</string>
     <string name="library_empty_filtered_desc">Try adjusting your filters or clearing the search</string>
