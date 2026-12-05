@@ -51,7 +51,9 @@ final class LibraryViewModel: ObservableObject {
         allBooksSnapshot.filter {
             ($0.groupName?.trimmingCharacters(in: .whitespacesAndNewlines)).map(\.isEmpty) ?? true
         }.count
-    }    private var lastAppliedShelfUpdatedAt: Int64 = 0
+    }
+
+    private var lastAppliedShelfUpdatedAt: Int64 = 0
     private var activeDownloadTask: Task<Void, Never>? = nil
     private var cancelledDownloadBookId: String? = nil
     private var searchDebounceTask: Task<Void, Never>? = nil
