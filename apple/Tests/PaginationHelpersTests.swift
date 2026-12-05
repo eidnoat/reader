@@ -447,4 +447,74 @@ final class PaginationHelpersTests: XCTestCase {
             3840
         )
     }
+
+    func testApplyPdfNightInvertCGImageMapsColorsWithoutMutatingSource() throws {
+        // 2x2 RGBA: top-left white paper, top-right black ink, bottom-left mid-gray, bottom-right translucent paper
+        let sourceBytes: [UInt8] = [
+            255, 255, 255, 255,
+            0, 0, 0, 255,
+            128, 128, 128, 255,
+            255, 255, 255, 180,
+        ]
+        let src = try XCTUnwrap(makeCGImageFromRgba(width: 2, height: 2, rgba: Data(sourceBytes)))
+        let dark = try XCTUnwrap(applyPdfNightInvertCGImage(src, bgHex: "#1D1F21", fgHex: "#D4D7DC"))
+
+        let darkData = try XCTUnwrap(dark.dataProvider?.data as Data?)
+        let bytes = [UInt8](darkData)
+        XCTAssertEqual(bytes.count, 16)
+        // White (255,255,255) -> #1D1F21
+        XCTAssertEqual(bytes[0], 0x1D)
+        XCTAssertEqual(bytes[1], 0x1F)
+        XCTAssertEqual(bytes[2], 0x21)
+        XCTAssertEqual(bytes[3], 255)
+        // Black (0,0,0) -> #D4D7DC
+        XCTAssertEqual(bytes[4], 0xD4)
+        XCTAssertEqual(bytes[5], 0xD7)
+        XCTAssertEqual(bytes[6], 0xDC)
+        XCTAssertEqual(bytes[7], 255)
+        // Alpha preserved on translucent pixel
+        XCTAssertEqual(bytes[15], 180)
+        // Source image data remains untouched white/black
+        let srcCheck = try XCTUnwrap(src.dataProvider?.data as Data?)
+        XCTAssertEqual([UInt8](srcCheck), sourceBytes)
+    }
+
+    func testCropPdfCGImageReturnsIndependentCroppedLightAndDarkImages() throws {
+        let w = 40
+        let h = 40
+        var whitePixels = [UInt8](repeating: 255, count: w * h * 4)
+        for i in stride(from: 0, to: whitePixels.count, by: 4) {
+            whitePixels[i + 3] = 255
+        }
+        let lightSrc = try XCTUnwrap(makeCGImageFromRgba(width: w, height: h, rgba: Data(whitePixels)))
+        let darkSrc = try XCTUnwrap(applyPdfNightInvertCGImage(lightSrc, bgHex: "#1D1F21", fgHex: "#D4D7DC"))
+
+        let crop = PdfCropInsets(top: 0.1, bottom: 0.1, left: 0.1, right: 0.1)
+        let lightCropped = cropPdfCGImage(from: lightSrc, crop: crop)
+        let darkCropped = cropPdfCGImage(from: darkSrc, crop: crop)
+
+        XCTAssertEqual(lightCropped.width, 32)
+        XCTAssertEqual(lightCropped.height, 32)
+        XCTAssertEqual(darkCropped.width, 32)
+        XCTAssertEqual(darkCropped.height, 32)
+
+        func sampleRgba(_ img: CGImage) -> [UInt8]? {
+            var px = [UInt8](repeating: 0, count: 4)
+            guard let ctx = CGContext(
+                data: &px,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            ctx.interpolationQuality = .none
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return px
+        }
+
+        XCTAssertEqual(sampleRgba(lightCropped), [255, 255, 255, 255])
+        XCTAssertEqual(sampleRgba(darkCropped), [0x1D, 0x1F, 0x21, 255])
+    }
 }

@@ -11,10 +11,11 @@ final class PdfBitmapCache {
     private let cache = NSCache<NSString, CGImage>()
 
     private init() {
-        cache.countLimit = 18
         #if os(macOS)
+        cache.countLimit = 48
         cache.totalCostLimit = 384 * 1024 * 1024
         #else
+        cache.countLimit = 28
         cache.totalCostLimit = 160 * 1024 * 1024
         #endif
     }
@@ -560,10 +561,12 @@ struct PdfReaderView: View {
                                 )
                             }
                     )
-                    .task(id: "\(curIdx)|\(darkPaletteKey)") {
+                    .onChange(of: curIdx) { _ in
                         zoomScale = 1.0
                         macPanOffset = .zero
                         macPanDragStart = nil
+                    }
+                    .task(id: "\(curIdx)|\(darkPaletteKey)") {
                         let next = (activeSpread.rightPage ?? activeSpread.leftPage) + 1
                         let prev = activeSpread.leftPage - 1
                         let dark = isDarkTheme
@@ -899,6 +902,7 @@ private struct PdfSinglePageView: View {
 
     @State private var image: CGImage?
     @State private var loadedPageKey: String
+    @State private var loadedThemeKey: String
     @State private var showLoadingIndicator = false
     @State private var searchSegments: [PdfTextSegmentDto] = []
     @State private var renderedHighlights: [PdfRenderedHighlight] = []
@@ -957,28 +961,12 @@ private struct PdfSinglePageView: View {
         self._lastSelectionEndUptime = lastSelectionEndUptime
         self.onPageFrameChanged = onPageFrameChanged
         self.onHighlightsLoaded = onHighlightsLoaded
-        let key = "\(bookId):\(pageIndex)@\(renderWidthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
+        let themeKey = isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
+        let key = "\(bookId):\(pageIndex)@\(renderWidthPx):\(themeKey)"
         let initialImg = PdfBitmapCache.shared.get(key: key)
         self._image = State(initialValue: initialImg)
         self._loadedPageKey = State(initialValue: initialImg != nil ? "\(bookId):\(pageIndex)" : "")
-    }
-
-    private func croppedImage(from source: CGImage, crop: PdfCropInsets, renderKey: String) -> CGImage {
-        let c = crop.clamped()
-        guard !c.isEmpty, source.width > 16, source.height > 16 else { return source }
-        let cropKey = "\(renderKey)#crop:\(Int((c.left * 1000).rounded())),\(Int((c.top * 1000).rounded())),\(Int((c.right * 1000).rounded())),\(Int((c.bottom * 1000).rounded()))"
-        if let cached = PdfBitmapCache.shared.get(key: cropKey) {
-            return cached
-        }
-        let w = Double(source.width)
-        let h = Double(source.height)
-        let x = max(0, min(source.width - 1, Int((c.left * w).rounded())))
-        let y = max(0, min(source.height - 1, Int((c.top * h).rounded())))
-        let cw = max(1, min(source.width - x, Int((c.visibleWidthFraction * w).rounded())))
-        let ch = max(1, min(source.height - y, Int((c.visibleHeightFraction * h).rounded())))
-        let cropped = source.cropping(to: CGRect(x: x, y: y, width: cw, height: ch)) ?? source
-        PdfBitmapCache.shared.put(key: cropKey, image: cropped)
-        return cropped
+        self._loadedThemeKey = State(initialValue: initialImg != nil ? themeKey : "")
     }
 
     @ViewBuilder
@@ -1383,11 +1371,18 @@ private struct PdfSinglePageView: View {
     }
 
     var body: some View {
-        let renderKey = "\(bookId):\(pageIndex)@\(renderWidthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
-        let displayImage = image.map { croppedImage(from: $0, crop: cropInsets, renderKey: renderKey) }
+        let pageKey = "\(bookId):\(pageIndex)"
+        let themeKey = isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
+        let renderKey = "\(bookId):\(pageIndex)@\(renderWidthPx):\(themeKey)"
+        let exactCached = PdfBitmapCache.shared.get(key: renderKey)
+        let activeSourceImage: CGImage? = exactCached
+            ?? ((loadedPageKey == pageKey && loadedThemeKey == themeKey) ? image : nil)
+        let displayImage = activeSourceImage.map { cropPdfCGImage(from: $0, crop: cropInsets) }
+        let aspectImage = displayImage
+            ?? (loadedPageKey == pageKey ? image.map { cropPdfCGImage(from: $0, crop: cropInsets) } : nil)
         let aspect: CGFloat = {
-            if let displayImage, displayImage.height > 0 {
-                return CGFloat(displayImage.width) / CGFloat(displayImage.height)
+            if let aspectImage, aspectImage.height > 0 {
+                return CGFloat(aspectImage.width) / CGFloat(aspectImage.height)
             }
             return 0.7
         }()
@@ -1663,24 +1658,26 @@ private struct PdfSinglePageView: View {
         .frame(maxWidth: fitWidth ? .infinity : nil)
         .task(id: renderKey) {
             let pageKey = "\(bookId):\(pageIndex)"
+            let themeKey = isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
             if let cached = PdfBitmapCache.shared.get(key: renderKey) {
                 image = cached
                 loadedPageKey = pageKey
+                loadedThemeKey = themeKey
                 showLoadingIndicator = false
                 return
             }
-            let isUpgradingSamePage = (image != nil && loadedPageKey == pageKey)
-            if !isUpgradingSamePage {
+            let isUpgradingSamePageAndTheme = (image != nil && loadedPageKey == pageKey && loadedThemeKey == themeKey)
+            if !isUpgradingSamePageAndTheme && loadedPageKey != pageKey {
                 image = nil
             }
             showLoadingIndicator = false
             let delayTask = Task {
                 try? await Task.sleep(nanoseconds: 250_000_000)
-                if !Task.isCancelled && image == nil {
+                if !Task.isCancelled && (image == nil || loadedThemeKey != themeKey) {
                     showLoadingIndicator = true
                 }
             }
-            if isUpgradingSamePage {
+            if isUpgradingSamePageAndTheme {
                 try? await Task.sleep(nanoseconds: 120_000_000)
                 if Task.isCancelled {
                     delayTask.cancel()
@@ -1699,6 +1696,7 @@ private struct PdfSinglePageView: View {
             if !Task.isCancelled, let rendered {
                 image = rendered
                 loadedPageKey = pageKey
+                loadedThemeKey = themeKey
             }
             showLoadingIndicator = false
         }
@@ -1748,7 +1746,19 @@ private struct PdfSinglePageView: View {
     }
 }
 
-private func applyPdfNightInvertRgba(_ rgba: Data, bgHex: String, fgHex: String) -> Data {
+func cropPdfCGImage(from source: CGImage, crop: PdfCropInsets) -> CGImage {
+    let c = crop.clamped()
+    guard !c.isEmpty, source.width > 16, source.height > 16 else { return source }
+    let w = Double(source.width)
+    let h = Double(source.height)
+    let x = max(0, min(source.width - 1, Int((c.left * w).rounded())))
+    let y = max(0, min(source.height - 1, Int((c.top * h).rounded())))
+    let cw = max(1, min(source.width - x, Int((c.visibleWidthFraction * w).rounded())))
+    let ch = max(1, min(source.height - y, Int((c.visibleHeightFraction * h).rounded())))
+    return source.cropping(to: CGRect(x: x, y: y, width: cw, height: ch)) ?? source
+}
+
+func applyPdfNightInvertRgba(_ rgba: Data, bgHex: String, fgHex: String) -> Data {
     let bg = parseRgbHex(bgHex) ?? (Float(0x1D) / 255.0, Float(0x1F) / 255.0, Float(0x21) / 255.0)
     let fg = parseRgbHex(fgHex) ?? (Float(0xD4) / 255.0, Float(0xD7) / 255.0, Float(0xDC) / 255.0)
     let xform = buildPdfNightInvertTransform(
@@ -1767,19 +1777,44 @@ private func applyPdfNightInvertRgba(_ rgba: Data, bgHex: String, fgHex: String)
         lutG[v] = UInt8((ng * 255.0).rounded())
         lutB[v] = UInt8((nb * 255.0).rounded())
     }
-    var out = rgba
-    out.withUnsafeMutableBytes { rawBuf in
-        guard let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return }
-        let count = rawBuf.count
-        var i = 0
-        while i + 3 < count {
-            ptr[i] = lutR[Int(ptr[i])]
-            ptr[i + 1] = lutG[Int(ptr[i + 1])]
-            ptr[i + 2] = lutB[Int(ptr[i + 2])]
-            i += 4
+    let count = rgba.count
+    var out = Data(count: count)
+    rgba.withUnsafeBytes { srcRaw in
+        guard let src = srcRaw.bindMemory(to: UInt8.self).baseAddress else { return }
+        out.withUnsafeMutableBytes { dstRaw in
+            guard let dst = dstRaw.bindMemory(to: UInt8.self).baseAddress else { return }
+            var i = 0
+            while i + 3 < count {
+                dst[i] = lutR[Int(src[i])]
+                dst[i + 1] = lutG[Int(src[i + 1])]
+                dst[i + 2] = lutB[Int(src[i + 2])]
+                dst[i + 3] = src[i + 3]
+                i += 4
+            }
+            while i < count {
+                dst[i] = src[i]
+                i += 1
+            }
         }
     }
     return out
+}
+
+func applyPdfNightInvertCGImage(_ source: CGImage, bgHex: String, fgHex: String) -> CGImage? {
+    let width = source.width
+    let height = source.height
+    guard width > 0, height > 0,
+          source.bitsPerComponent == 8,
+          source.bitsPerPixel == 32,
+          source.bytesPerRow == width * 4,
+          let cfData = source.dataProvider?.data
+    else {
+        return nil
+    }
+    let raw = cfData as Data
+    guard raw.count >= width * height * 4 else { return nil }
+    let inverted = applyPdfNightInvertRgba(raw, bgHex: bgHex, fgHex: fgHex)
+    return makeCGImageFromRgba(width: width, height: height, rgba: inverted)
 }
 
 @discardableResult
@@ -1791,21 +1826,39 @@ private func loadOrRenderPdfPage(
     darkBgHex: String,
     darkFgHex: String
 ) async -> CGImage? {
-    let cacheKey = "\(bookId):\(pageIndex)@\(widthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
+    let lightKey = "\(bookId):\(pageIndex)@\(widthPx):light"
+    let cacheKey = isDarkTheme ? "\(bookId):\(pageIndex)@\(widthPx):\(darkBgHex)|\(darkFgHex)" : lightKey
     if let cached = PdfBitmapCache.shared.get(key: cacheKey) {
         return cached
+    }
+    if isDarkTheme,
+       let cachedLight = PdfBitmapCache.shared.get(key: lightKey),
+       let derivedDark = applyPdfNightInvertCGImage(cachedLight, bgHex: darkBgHex, fgHex: darkFgHex)
+    {
+        PdfBitmapCache.shared.put(key: cacheKey, image: derivedDark)
+        return derivedDark
     }
     guard let dto = try? await ReaderEngineHolder.shared.engine().renderPdfPage(
         bookId: bookId,
         pageIndex: UInt32(pageIndex),
         targetWidthPx: UInt32(widthPx)
     ) else { return nil }
-    let pixels = isDarkTheme ? applyPdfNightInvertRgba(dto.rgbaBytes, bgHex: darkBgHex, fgHex: darkFgHex) : dto.rgbaBytes
-    guard let img = makeCGImageFromRgba(width: Int(dto.width), height: Int(dto.height), rgba: pixels) else {
+    if isDarkTheme {
+        if let lightImg = makeCGImageFromRgba(width: Int(dto.width), height: Int(dto.height), rgba: dto.rgbaBytes) {
+            PdfBitmapCache.shared.put(key: lightKey, image: lightImg)
+        }
+        let darkPixels = applyPdfNightInvertRgba(dto.rgbaBytes, bgHex: darkBgHex, fgHex: darkFgHex)
+        guard let darkImg = makeCGImageFromRgba(width: Int(dto.width), height: Int(dto.height), rgba: darkPixels) else {
+            return nil
+        }
+        PdfBitmapCache.shared.put(key: cacheKey, image: darkImg)
+        return darkImg
+    }
+    guard let lightImg = makeCGImageFromRgba(width: Int(dto.width), height: Int(dto.height), rgba: dto.rgbaBytes) else {
         return nil
     }
-    PdfBitmapCache.shared.put(key: cacheKey, image: img)
-    return img
+    PdfBitmapCache.shared.put(key: lightKey, image: lightImg)
+    return lightImg
 }
 
 #if os(iOS)
