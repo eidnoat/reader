@@ -29,7 +29,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -125,6 +124,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -335,7 +335,11 @@ fun LibraryScreen(
                     } else {
                         val gridState = rememberLazyGridState()
                         val gridDensity = LocalDensity.current
+                        // Height of the whole column area the grid lives in, so the bottom
+                        // fade can cover the inset the grid leaves below itself.
+                        var gridSlotHeightPx by remember { mutableFloatStateOf(0f) }
                         var gridBoxHeightPx by remember { mutableFloatStateOf(0f) }
+                        val gridSlotHeightDp = with(gridDensity) { gridSlotHeightPx.toDp() }
                         val gridBoxHeightDp = with(gridDensity) { gridBoxHeightPx.toDp() }
                         val itemPlacementSpec = remember {
                             spring(
@@ -345,10 +349,11 @@ fun LibraryScreen(
                             )
                         }
                         val isTabletGrid = layoutClass != com.eidnoat.reader.ui.adaptive.DeviceLayoutClass.PhoneCompact
-                        BoxWithConstraints(
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
+                                .onSizeChanged { gridSlotHeightPx = it.height.toFloat() }
                                 .onGloballyPositioned { coords ->
                                     gridBoxHeightPx = coords.size.height.toFloat()
                                 },
@@ -392,9 +397,9 @@ fun LibraryScreen(
                         // Soft fade at the grid edges so books dissolve instead of being
                         // hard-clipped while scrolling. The bottom fade covers whatever
                         // inset the grid leaves below itself; the top one is a fixed band.
-                        val bottomInsetDp = maxHeight - gridBoxHeightDp
-                        val fadeTopDp = 16.dp.coerceAtMost(maxHeight)
-                        val fadeBottomDp = bottomInsetDp.coerceIn(16.dp, maxHeight)
+                        val fadeTopDp = 16.dp.coerceAtMost(gridBoxHeightDp)
+                        val fadeBottomDp = (gridSlotHeightDp - gridBoxHeightDp)
+                            .coerceIn(16.dp, gridBoxHeightDp)
                         // Same gradient endpoints as BookshelfBackdrop, so the fade
                         // dissolves into the backdrop instead of a visible band.
                         val isDarkTheme = isSystemInDarkTheme()
