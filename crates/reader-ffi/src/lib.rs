@@ -119,6 +119,8 @@ pub struct LibraryFilterDto {
     pub format: Option<String>,
     pub status: Option<String>,
     pub group_name: Option<String>,
+    /// When true, restricts results to books that do not belong to any shelf.
+    pub ungrouped_only: bool,
     pub sort: String,
 }
 
@@ -376,6 +378,7 @@ impl ReaderEngine {
             format: filter.format.as_deref().and_then(BookFormat::from_db_str),
             status: filter.status.as_deref().map(ReadingStatus::from_db_str),
             group_name: filter.group_name,
+            ungrouped_only: filter.ungrouped_only,
             sort: match filter.sort.as_str() {
                 "created_desc" => LibrarySort::CreatedDesc,
                 "title_asc" => LibrarySort::TitleAsc,

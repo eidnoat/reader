@@ -20,6 +20,8 @@ private var macSupportedImportTypes: [UTType] {
 enum MacLibrarySidebarItem: Hashable {
     case all
     case shelf(String)
+    /// Books that are not assigned to any shelf.
+    case ungrouped
 }
 
 private let macSidebarWidth: CGFloat = 216
@@ -45,6 +47,8 @@ struct MacLibraryView: View {
             return allSnapshot.count
         case .shelf(let grp):
             return allSnapshot.filter { $0.groupName == grp }.count
+        case .ungrouped:
+            return vm.ungroupedBookCount
         }
     }
 
@@ -166,6 +170,9 @@ struct MacLibraryView: View {
         .onChange(of: vm.groupFilter) { _ in
             syncSidebarFromVmGroup()
         }
+        .onChange(of: vm.ungroupedFilter) { _ in
+            syncSidebarFromVmGroup()
+        }
         .onChange(of: selectedSidebar) { newSelection in
             switch newSelection {
             case .shelf(let grp):
@@ -173,8 +180,12 @@ struct MacLibraryView: View {
                     vm.onGroupFilterSelected(grp)
                 }
             case .all:
-                if vm.groupFilter != nil {
+                if vm.groupFilter != nil || vm.ungroupedFilter {
                     vm.onGroupFilterSelected(nil)
+                }
+            case .ungrouped:
+                if !vm.ungroupedFilter {
+                    vm.onUngroupedFilterSelected()
                 }
             }
         }
@@ -249,11 +260,17 @@ struct MacLibraryView: View {
     }
 
     private func syncSidebarFromVmGroup() {
-        if let grp = vm.groupFilter {
+        if vm.ungroupedFilter {
+            if selectedSidebar != .ungrouped {
+                selectedSidebar = .ungrouped
+            }
+        } else if let grp = vm.groupFilter {
             if selectedSidebar != .shelf(grp) {
                 selectedSidebar = .shelf(grp)
             }
         } else if case .shelf = selectedSidebar {
+            selectedSidebar = .all
+        } else if selectedSidebar == .ungrouped {
             selectedSidebar = .all
         }
     }
@@ -287,6 +304,15 @@ struct MacLibraryView: View {
                         ) {
                             selectedSidebar = .shelf(grp)
                         }
+                    }
+
+                    MacSidebarRowButton(
+                        title: L10n.string("filter_ungrouped"),
+                        icon: "tray",
+                        count: countFor(.ungrouped),
+                        isSelected: selectedSidebar == .ungrouped
+                    ) {
+                        selectedSidebar = .ungrouped
                     }
                 }
                 .padding(.horizontal, 10)

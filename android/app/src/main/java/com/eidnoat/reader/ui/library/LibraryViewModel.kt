@@ -30,9 +30,14 @@ import java.util.UUID
 
 data class LibraryUiState(
     val books: List<BookSummaryDto> = emptyList(),
+    val allBookCount: Int = 0,
+    val ungroupedCount: Int = 0,
+    val groupCounts: Map<String, Int> = emptyMap(),
     val groups: List<String> = emptyList(),
     val searchQuery: String = "",
     val groupFilter: String? = null,
+    /** Whether the shelf list selection targets books without any shelf. */
+    val ungroupedFilter: Boolean = false,
     val sortMode: String = "updated_desc",
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
@@ -51,6 +56,9 @@ data class LibraryUiState(
 
 private data class LibraryRefreshPayload(
     val books: List<BookSummaryDto>,
+    val allBookCount: Int,
+    val ungroupedCount: Int,
+    val groupCounts: Map<String, Int>,
     val groups: List<String>,
     val effectiveGroup: String?,
     val syncEnabled: Boolean,
@@ -92,17 +100,32 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     val engine = ReaderCoreHolder.engine()
                     val groups = engine.listGroups()
                     val effectiveGroup = state.groupFilter?.takeIf { it in groups }
+                    val effectiveUngrouped = state.ungroupedFilter
                     val filter = LibraryFilterDto(
                         search = state.searchQuery.trim().ifEmpty { null },
                         format = null,
                         status = null,
                         groupName = effectiveGroup,
+                        ungroupedOnly = effectiveUngrouped,
                         sort = state.sortMode,
                     )
                     val books = engine.listBooksFiltered(filter)
+                    // The sidebar shows every shelf's book count regardless of the active search/group filter,
+                    // so keep an unfiltered snapshot to derive the counts from.
+                    val allBooks = if (state.searchQuery.isBlank() && effectiveGroup == null && !effectiveUngrouped) {
+                        books
+                    } else {
+                        runCatching { engine.listBooks(null) }.getOrElse { books }
+                    }
+                    val groupCounts = allBooks.groupingBy { it.groupName?.trim().orEmpty() }
+                        .eachCount()
+                        .filterKeys { it.isNotEmpty() }
                     val syncEnabled = WebDavActions.isCloudSyncEnabled(getApplication())
                     LibraryRefreshPayload(
                         books = books,
+                        allBookCount = allBooks.size,
+                        ungroupedCount = allBooks.count { it.groupName.isNullOrBlank() },
+                        groupCounts = groupCounts,
                         groups = groups,
                         effectiveGroup = effectiveGroup,
                         syncEnabled = syncEnabled,
@@ -112,15 +135,17 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             result
                 .onSuccess { payload ->
                     _uiState.update { s ->
-                        val nextGroup = if (s.groupFilter == state.groupFilter) {
-                            payload.effectiveGroup
-                        } else {
-                            s.groupFilter
-                        }
+                        val sameSelection = s.groupFilter == state.groupFilter &&
+                            s.ungroupedFilter == state.ungroupedFilter
+                        val nextGroup = if (sameSelection) payload.effectiveGroup else s.groupFilter
                         s.copy(
                             books = payload.books,
+                            allBookCount = payload.allBookCount,
+                            ungroupedCount = payload.ungroupedCount,
+                            groupCounts = payload.groupCounts,
                             groups = payload.groups,
                             groupFilter = nextGroup,
+                            ungroupedFilter = s.ungroupedFilter,
                             isLoading = false,
                             cloudSyncEnabled = payload.syncEnabled,
                             previewBook = s.previewBook?.let { pb ->
@@ -185,7 +210,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         libraryPrefs.edit().apply {
             if (normalized == null) remove(keySelectedGroup) else putString(keySelectedGroup, normalized)
         }.apply()
-        _uiState.update { it.copy(groupFilter = normalized) }
+        _uiState.update { it.copy(groupFilter = normalized, ungroupedFilter = false) }
+        persistShelfState()
+        refreshLibrary()
+    }
+
+    /** Selects the pseudo-shelf that lists every book not assigned to any shelf. */
+    fun onUngroupedFilterSelected() {
+        libraryPrefs.edit().remove(keySelectedGroup).apply()
+        _uiState.update { it.copy(groupFilter = null, ungroupedFilter = true) }
         persistShelfState()
         refreshLibrary()
     }

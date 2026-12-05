@@ -223,6 +223,14 @@ struct BookDetailView: View {
                         Text(L10n.format("book_progress_only_fmt", Int(book.progressFraction * 100)))
                             .font(.caption)
                             .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
+
+                        let shelfName = book.groupName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        Text(shelfName.isEmpty
+                            ? L10n.string("book_shelf_none")
+                            : L10n.format("book_shelf_fmt", shelfName))
+                            .font(.caption)
+                            .foregroundColor(AppTheme.onSurfaceVariant(colorScheme))
+                            .lineLimit(1)
                     }
                 }
 

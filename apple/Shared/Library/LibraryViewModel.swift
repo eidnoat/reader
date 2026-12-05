@@ -19,6 +19,8 @@ final class LibraryViewModel: ObservableObject {
     @Published var groups: [String] = []
     @Published var searchQuery: String = ""
     @Published var groupFilter: String? = nil
+    /// When true, the library lists every book that does not belong to any shelf.
+    @Published var ungroupedFilter: Bool = false
     @Published var sortMode: String = "updated_desc"
     @Published var isLoading: Bool = true
     @Published var isRefreshing: Bool = false
@@ -36,7 +38,20 @@ final class LibraryViewModel: ObservableObject {
     @Published var pendingExportFile: ExportedBookFile? = nil
 
     private let legacyGroupDefaultsKey = "reader.library.selected_group"
-    private var lastAppliedShelfUpdatedAt: Int64 = 0
+
+    /// Number of books per shelf, derived from the unfiltered snapshot so the
+    /// counts never change with the active search or shelf selection.
+    var shelfBookCounts: [String: Int] {
+        Dictionary(grouping: allBooksSnapshot, by: { $0.groupName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" })
+            .mapValues(\.count)
+    }
+
+    /// Number of books that do not belong to any shelf.
+    var ungroupedBookCount: Int {
+        allBooksSnapshot.filter {
+            ($0.groupName?.trimmingCharacters(in: .whitespacesAndNewlines)).map(\.isEmpty) ?? true
+        }.count
+    }    private var lastAppliedShelfUpdatedAt: Int64 = 0
     private var activeDownloadTask: Task<Void, Never>? = nil
     private var cancelledDownloadBookId: String? = nil
     private var searchDebounceTask: Task<Void, Never>? = nil
@@ -65,6 +80,7 @@ final class LibraryViewModel: ObservableObject {
         }
         let querySnapshot = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let groupSnapshot = groupFilter
+        let ungroupedSnapshot = ungroupedFilter
         let sortSnapshot = sortMode
         do {
             let engine = try ReaderEngineHolder.shared.engine()
@@ -75,11 +91,12 @@ final class LibraryViewModel: ObservableObject {
                 format: nil,
                 status: nil,
                 groupName: effectiveGroup,
+                ungroupedOnly: ungroupedSnapshot,
                 sort: sortSnapshot
             )
             let fetchedBooks = try await engine.listBooksFiltered(filter: filter)
             let fetchedAllBooks: [BookSummaryDto]
-            if querySnapshot.isEmpty && effectiveGroup == nil {
+            if querySnapshot.isEmpty && effectiveGroup == nil && !ungroupedSnapshot {
                 fetchedAllBooks = fetchedBooks
             } else {
                 fetchedAllBooks = (try? await engine.listBooks(query: nil)) ?? fetchedBooks
@@ -95,7 +112,7 @@ final class LibraryViewModel: ObservableObject {
             }
             self.allBooksSnapshot = fetchedAllBooks
             self.groups = fetchedGroups
-            if self.groupFilter == groupSnapshot {
+            if self.groupFilter == groupSnapshot && self.ungroupedFilter == ungroupedSnapshot {
                 self.groupFilter = effectiveGroup
             }
             self.cloudSyncEnabled = syncOn
@@ -158,6 +175,16 @@ final class LibraryViewModel: ObservableObject {
             UserDefaults.standard.removeObject(forKey: legacyGroupDefaultsKey)
         }
         groupFilter = finalGroup
+        ungroupedFilter = false
+        persistShelfState()
+        refreshLibrary()
+    }
+
+    /// Selects the pseudo-shelf that lists every book not assigned to any shelf.
+    func onUngroupedFilterSelected() {
+        UserDefaults.standard.removeObject(forKey: legacyGroupDefaultsKey)
+        groupFilter = nil
+        ungroupedFilter = true
         persistShelfState()
         refreshLibrary()
     }

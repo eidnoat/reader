@@ -137,10 +137,18 @@ struct LibraryView: View {
             .popover(isPresented: $showPadGroupPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                 LibraryShelfFilterList(
                     groups: vm.groups,
+                    allBookCount: vm.allBooksSnapshot.count,
+                    ungroupedCount: vm.ungroupedBookCount,
+                    groupCounts: vm.shelfBookCounts,
                     selectedGroup: vm.groupFilter,
+                    ungroupedSelected: vm.ungroupedFilter,
                     onSelect: { grp in
                         showPadGroupPopover = false
                         vm.onGroupFilterSelected(grp)
+                    },
+                    onSelectUngrouped: {
+                        showPadGroupPopover = false
+                        vm.onUngroupedFilterSelected()
                     }
                 )
                 .frame(width: 220)
@@ -366,13 +374,23 @@ struct LibraryView: View {
 
                     LibraryOverflowPopoverContent(
                         groups: vm.groups,
+                        allBookCount: vm.allBooksSnapshot.count,
+                        ungroupedCount: vm.ungroupedBookCount,
+                        groupCounts: vm.shelfBookCounts,
                         selectedGroup: vm.groupFilter,
+                        ungroupedSelected: vm.ungroupedFilter,
                         sortMode: vm.sortMode,
                         onSelectGroup: { grp in
                             withAnimation(.easeOut(duration: 0.16)) {
                                 showOverflowPopover = false
                             }
                             vm.onGroupFilterSelected(grp)
+                        },
+                        onSelectUngrouped: {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showOverflowPopover = false
+                            }
+                            vm.onUngroupedFilterSelected()
                         },
                         onSelectSort: { mode in
                             withAnimation(.easeOut(duration: 0.16)) {
@@ -843,9 +861,14 @@ private struct LibraryCirclePressStyle: ButtonStyle {
 #if os(iOS)
 private struct LibraryOverflowPopoverContent: View {
     let groups: [String]
+    let allBookCount: Int
+    let ungroupedCount: Int
+    let groupCounts: [String: Int]
     let selectedGroup: String?
+    let ungroupedSelected: Bool
     let sortMode: String
     var onSelectGroup: (String?) -> Void
+    var onSelectUngrouped: () -> Void
     var onSelectSort: (String) -> Void
     var onImportBooks: () -> Void
     var onOpenSettings: () -> Void
@@ -865,11 +888,11 @@ private struct LibraryOverflowPopoverContent: View {
                 }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: selectedGroup != nil ? "folder.fill" : "folder")
+                    Image(systemName: selectedGroup != nil || ungroupedSelected ? "folder.fill" : "folder")
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(selectedGroup != nil ? Color.accentColor : Color.primary)
+                        .foregroundStyle(selectedGroup != nil || ungroupedSelected ? Color.accentColor : Color.primary)
                         .frame(width: 20)
-                    Text(selectedGroup ?? L10n.string("library_shelf_filter_desc"))
+                    Text(selectedGroup ?? (ungroupedSelected ? L10n.string("filter_ungrouped") : L10n.string("library_shelf_filter_desc")))
                         .font(.body)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -888,9 +911,14 @@ private struct LibraryOverflowPopoverContent: View {
             if expandedSection == .shelf {
                 LibraryShelfFilterList(
                     groups: groups,
+                    allBookCount: allBookCount,
+                    ungroupedCount: ungroupedCount,
+                    groupCounts: groupCounts,
                     selectedGroup: selectedGroup,
+                    ungroupedSelected: ungroupedSelected,
                     indentLeading: true,
-                    onSelect: onSelectGroup
+                    onSelect: onSelectGroup,
+                    onSelectUngrouped: onSelectUngrouped
                 )
                 .clipped()
                 .transition(.opacity)
@@ -978,30 +1006,51 @@ private struct LibraryOverflowPopoverContent: View {
 
 private struct LibraryShelfFilterList: View {
     let groups: [String]
+    let allBookCount: Int
+    let ungroupedCount: Int
+    let groupCounts: [String: Int]
     let selectedGroup: String?
+    let ungroupedSelected: Bool
     var indentLeading: Bool = false
     var onSelect: (String?) -> Void
+    var onSelectUngrouped: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            shelfRow(title: L10n.string("filter_all"), isSelected: selectedGroup == nil) {
+            shelfRow(
+                title: L10n.string("filter_all"),
+                count: allBookCount,
+                isSelected: selectedGroup == nil && !ungroupedSelected
+            ) {
                 onSelect(nil)
             }
             ForEach(groups, id: \.self) { grp in
-                shelfRow(title: grp, isSelected: selectedGroup == grp) {
+                shelfRow(
+                    title: grp,
+                    count: groupCounts[grp] ?? 0,
+                    isSelected: !ungroupedSelected && selectedGroup == grp
+                ) {
                     onSelect(grp)
                 }
+            }
+            shelfRow(
+                title: L10n.string("filter_ungrouped"),
+                count: ungroupedCount,
+                isSelected: ungroupedSelected
+            ) {
+                onSelectUngrouped()
             }
         }
     }
 
-    private func shelfRow(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+    private func shelfRow(title: String, count: Int, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Text(title)
+                Text("\(title)(\(count))")
                     .font(indentLeading ? .subheadline.weight(isSelected ? .semibold : .regular) : .body.weight(isSelected ? .semibold : .regular))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 Spacer(minLength: 12)
                 if isSelected {
                     Image(systemName: "checkmark")

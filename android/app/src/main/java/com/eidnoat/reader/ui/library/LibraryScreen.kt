@@ -240,9 +240,17 @@ fun LibraryScreen(
             LibraryNavigationDrawerSheet(
                 sortMode = state.sortMode,
                 groups = state.groups,
+                allBookCount = state.allBookCount,
+                ungroupedCount = state.ungroupedCount,
+                groupCounts = state.groupCounts,
                 selectedGroup = state.groupFilter,
+                ungroupedSelected = state.ungroupedFilter,
                 onGroupSelected = { grp ->
                     viewModel.onGroupFilterSelected(grp)
+                    coroutineScope.launch { drawerState.close() }
+                },
+                onUngroupedSelected = {
+                    viewModel.onUngroupedFilterSelected()
                     coroutineScope.launch { drawerState.close() }
                 },
                 onSortSelected = { mode ->
@@ -558,12 +566,32 @@ private fun LibrarySearchField(
     )
 }
 
+/** Shelf label rendered as "Name(count)", keeping the count visually secondary. */
+@Composable
+private fun ShelfLabel(
+    name: String,
+    count: Int,
+    isSelected: Boolean,
+) {
+    Text(
+        text = "$name($count)",
+        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
 @Composable
 private fun LibraryNavigationDrawerSheet(
     sortMode: String,
     groups: List<String>,
+    allBookCount: Int,
+    ungroupedCount: Int,
+    groupCounts: Map<String, Int>,
     selectedGroup: String?,
+    ungroupedSelected: Boolean,
     onGroupSelected: (String?) -> Unit,
+    onUngroupedSelected: () -> Unit,
     onSortSelected: (String) -> Unit,
     onAddBooks: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -619,7 +647,12 @@ private fun LibraryNavigationDrawerSheet(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = selectedGroup ?: stringResource(R.string.filter_all),
+                            text = selectedGroup
+                                ?: if (ungroupedSelected) {
+                                    stringResource(R.string.filter_ungrouped)
+                                } else {
+                                    stringResource(R.string.filter_all)
+                                },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -640,31 +673,32 @@ private fun LibraryNavigationDrawerSheet(
 
             AnimatedVisibility(visible = groupExpanded) {
                 Column(modifier = Modifier.padding(start = 16.dp)) {
+                    val allSelected = selectedGroup == null && !ungroupedSelected
                     NavigationDrawerItem(
                         label = {
-                            Text(
-                                text = stringResource(R.string.filter_all),
-                                fontWeight = if (selectedGroup == null) FontWeight.SemiBold else FontWeight.Normal,
+                            ShelfLabel(
+                                name = stringResource(R.string.filter_all),
+                                count = allBookCount,
+                                isSelected = allSelected,
                             )
                         },
-                        badge = if (selectedGroup == null) {
+                        badge = if (allSelected) {
                             { Icon(Icons.Outlined.Check, contentDescription = null) }
                         } else {
                             null
                         },
-                        selected = selectedGroup == null,
+                        selected = allSelected,
                         onClick = { onGroupSelected(null) },
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                     )
                     groups.forEach { grp ->
-                        val isSelected = selectedGroup == grp
+                        val isSelected = !ungroupedSelected && selectedGroup == grp
                         NavigationDrawerItem(
                             label = {
-                                Text(
-                                    text = grp,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                ShelfLabel(
+                                    name = grp,
+                                    count = groupCounts[grp] ?: 0,
+                                    isSelected = isSelected,
                                 )
                             },
                             badge = if (isSelected) {
@@ -677,6 +711,23 @@ private fun LibraryNavigationDrawerSheet(
                             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                         )
                     }
+                    NavigationDrawerItem(
+                        label = {
+                            ShelfLabel(
+                                name = stringResource(R.string.filter_ungrouped),
+                                count = ungroupedCount,
+                                isSelected = ungroupedSelected,
+                            )
+                        },
+                        badge = if (ungroupedSelected) {
+                            { Icon(Icons.Outlined.Check, contentDescription = null) }
+                        } else {
+                            null
+                        },
+                        selected = ungroupedSelected,
+                        onClick = onUngroupedSelected,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                    )
                 }
             }
 

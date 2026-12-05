@@ -21,6 +21,7 @@
 "sort_title_asc" = "By Title";
 "sort_author_asc" = "By Author";
 "filter_all" = "All";
+"filter_ungrouped" = "No Shelf";
 "library_shelf_filter_desc" = "Bookshelf filter";
 "library_empty_filtered_title" = "No matching books";
 "library_empty_title" = "Your bookshelf is empty";
@@ -81,6 +82,8 @@
 "unit_pages_fmt" = "%1$ld pp.";
 "unit_sections_fmt" = "%1$ld sec.";
 "book_progress_only_fmt" = "%1$ld%% read";
+"book_shelf_fmt" = "Bookshelf: %1$@";
+"book_shelf_none" = "No shelf";
 "book_continue_reading" = "Continue Reading";
 "book_download_and_read" = "Download & Read";
 "book_preview_unavailable_fmt" = "Preview unavailable: %1$@";

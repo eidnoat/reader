@@ -386,6 +386,18 @@ private fun BookDetailContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val shelfName = book.groupName?.trim().orEmpty()
+                Text(
+                    text = if (shelfName.isEmpty()) {
+                        stringResource(R.string.book_shelf_none)
+                    } else {
+                        stringResource(R.string.book_shelf_fmt, shelfName)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
