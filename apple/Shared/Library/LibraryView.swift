@@ -58,8 +58,7 @@ struct LibraryView: View {
         #endif
     }
 
-    /// Shelf caption + book grid. Shared by the plain macOS scroll view and the
-    /// iOS scroll view that adds blurred edge bands.
+    /// Shelf caption (iOS) above the book grid.
     private var libraryGrid: some View {
         VStack(spacing: 0) {
             #if os(iOS)
@@ -85,7 +84,8 @@ struct LibraryView: View {
             }
             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: vm.books.map(\.bookId))
             .padding(.horizontal, 4)
-            .padding(.top, isMacOS ? 6 : 2)
+            .padding(.top, isMacOS ? 6 : 4)
+            .padding(.bottom, isMacOS ? 24 : 0)
         }
     }
 
@@ -282,11 +282,6 @@ struct LibraryView: View {
                             await vm.pullToRefresh()
                         }
                     } else {
-                        #if os(iOS)
-                        LibraryGridScrollView(refresh: { await vm.pullToRefresh() }) {
-                            libraryGrid
-                        }
-                        #else
                         ScrollView {
                             libraryGrid
                         }
@@ -295,7 +290,6 @@ struct LibraryView: View {
                         .refreshable {
                             await vm.pullToRefresh()
                         }
-                        #endif
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -867,54 +861,6 @@ private struct LibraryCirclePressStyle: ButtonStyle {
 #endif
 
 #if os(iOS)
-/// Scroll view that puts a frosted-glass band over each edge so books fade out
-/// under blur while scrolling instead of being cut off by a hard edge.
-private struct LibraryGridScrollView<Content: View>: View {
-    let refresh: () async -> Void
-    @ViewBuilder let content: () -> Content
-
-    /// Height of the blurred band at each edge of the scroll viewport.
-    private let edgeHeight: CGFloat = 44
-
-    var body: some View {
-        ScrollView {
-            // Blank strips above and below the grid so a row always clears the bands;
-            // tapping inside a band still hits the underlying book.
-            VStack(spacing: 0) {
-                Color.clear.frame(height: edgeHeight)
-                content()
-                Color.clear.frame(height: edgeHeight)
-            }
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .refreshable { await refresh() }
-        .overlay(alignment: .top) { edgeBand(flip: false) }
-        .overlay(alignment: .bottom) { edgeBand(flip: true) }
-    }
-
-    /// Frosted band: a translucent blur layer over this strip only, faded out so
-    /// the grid stays sharp everywhere else.
-    private func edgeBand(flip: Bool) -> some View {
-        Color.clear
-            .frame(height: edgeHeight)
-            .background(.ultraThinMaterial)
-            .mask(edgeMask(flip: flip))
-    }
-
-    private func edgeMask(flip: Bool) -> some View {
-        LinearGradient(
-            stops: [
-                .init(color: .black, location: 0),
-                .init(color: .black.opacity(0.35), location: 0.55),
-                .init(color: .clear, location: 1),
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .rotationEffect(.degrees(flip ? 180 : 0))
-    }
-}
-
 /// Compact label above the grid naming the shelf in view and how many books it
 /// currently shows, e.g. "All(10)".
 private struct LibraryShelfCaption: View {
@@ -933,8 +879,8 @@ private struct LibraryShelfCaption: View {
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 4)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
     }
 }
 

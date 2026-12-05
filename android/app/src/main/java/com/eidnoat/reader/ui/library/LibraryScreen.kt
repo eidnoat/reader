@@ -340,10 +340,6 @@ fun LibraryScreen(
                             )
                         }
                         val isTabletGrid = layoutClass != com.eidnoat.reader.ui.adaptive.DeviceLayoutClass.PhoneCompact
-                        // Soft edge scrim over the content: books dissolve into the backdrop
-                        // at the top and bottom instead of being cut off by a hard edge.
-                        val edgeFadeColor = if (isSystemInDarkTheme()) Color(0xFF191816) else Color(0xFFF8F6F1)
-                        Box(modifier = Modifier.fillMaxSize()) {
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
@@ -379,31 +375,6 @@ fun LibraryScreen(
                                     modifier = Modifier.animateItem(placementSpec = itemPlacementSpec),
                                 )
                             }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .height(20.dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        0f to edgeFadeColor.copy(alpha = 0.95f),
-                                        1f to edgeFadeColor.copy(alpha = 0f),
-                                    ),
-                                ),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(28.dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        0f to edgeFadeColor.copy(alpha = 0f),
-                                        1f to edgeFadeColor.copy(alpha = 0.95f),
-                                    ),
-                                ),
-                        )
                         }
                     }
                 }
@@ -988,7 +959,7 @@ private fun ShelfCaption(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 2.dp, bottom = 6.dp),
+            .padding(top = 0.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
