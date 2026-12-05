@@ -29,6 +29,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -124,8 +125,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -246,11 +245,6 @@ fun LibraryScreen(
         coroutineScope.launch { drawerState.close() }
     }
 
-    // Root-space bounds of the library viewport, used to size the grid edge fades
-    // against the real on-screen area (keyboard excluded).
-    var viewportTop by remember { mutableFloatStateOf(0f) }
-    var viewportBottomInRoot by remember { mutableFloatStateOf(0f) }
-
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -291,13 +285,7 @@ fun LibraryScreen(
                 modifier = modifier
                     .fillMaxSize()
                     .padding(contentPadding)
-                    .imePadding()
-                    .onGloballyPositioned { coords ->
-                        val top = coords.positionInRoot().y
-                        val imeInset = WindowInsets.ime.getBottom(LocalDensity.current)
-                        viewportTop = top
-                        viewportBottomInRoot = top + coords.size.height - imeInset
-                    },
+                    .imePadding(),
             ) {
             Row(
                 modifier = Modifier
@@ -347,8 +335,8 @@ fun LibraryScreen(
                     } else {
                         val gridState = rememberLazyGridState()
                         val gridDensity = LocalDensity.current
-                        var gridBoxLocalTop by remember { mutableFloatStateOf(0f) }
-                        var gridBoxHeight by remember { mutableFloatStateOf(0f) }
+                        var gridBoxHeightPx by remember { mutableFloatStateOf(0f) }
+                        val gridBoxHeightDp = with(gridDensity) { gridBoxHeightPx.toDp() }
                         val itemPlacementSpec = remember {
                             spring(
                                 dampingRatio = 0.84f,
@@ -357,13 +345,12 @@ fun LibraryScreen(
                             )
                         }
                         val isTabletGrid = layoutClass != com.eidnoat.reader.ui.adaptive.DeviceLayoutClass.PhoneCompact
-                        Box(
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
                                 .onGloballyPositioned { coords ->
-                                    gridBoxLocalTop = coords.positionInParent().y
-                                    gridBoxHeight = coords.size.height.toFloat()
+                                    gridBoxHeightPx = coords.size.height.toFloat()
                                 },
                         ) {
                         LazyVerticalGrid(
@@ -403,25 +390,22 @@ fun LibraryScreen(
                             }
                         }
                         // Soft fade at the grid edges so books dissolve instead of being
-                        // hard-clipped while scrolling. Offsets are relative to this Box.
-                        // Small top fade so books dissolve under the search field; a deeper
-                        // bottom fade hides the hard cut at the bottom edge.
-                        val topFadeMaxPx = with(gridDensity) { 20.dp.toPx() }
-                        val fadeTopPx = (viewportTop - gridBoxLocalTop)
-                            .coerceIn(0f, minOf(topFadeMaxPx, gridBoxHeight))
-                        val fadeBottomPx = (viewportBottomInRoot - gridBoxLocalTop - gridBoxHeight)
-                            .coerceIn(0f, gridBoxHeight)
+                        // hard-clipped while scrolling. The bottom fade covers whatever
+                        // inset the grid leaves below itself; the top one is a fixed band.
+                        val bottomInsetDp = maxHeight - gridBoxHeightDp
+                        val fadeTopDp = 16.dp.coerceAtMost(maxHeight)
+                        val fadeBottomDp = bottomInsetDp.coerceIn(16.dp, maxHeight)
                         // Same gradient endpoints as BookshelfBackdrop, so the fade
                         // dissolves into the backdrop instead of a visible band.
                         val isDarkTheme = isSystemInDarkTheme()
                         val edgeTopColor = if (isDarkTheme) Color(0xFF1A1917) else Color(0xFFF8F6F1)
                         val edgeBottomColor = if (isDarkTheme) Color(0xFF111110) else Color(0xFFEFECE4)
-                        if (gridBoxHeight > 0f) {
+                        if (gridBoxHeightPx > 0f) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .fillMaxWidth()
-                                    .height(with(gridDensity) { fadeTopPx.toDp() })
+                                    .height(fadeTopDp)
                                     .background(
                                         Brush.verticalGradient(
                                             0f to edgeTopColor,
@@ -433,7 +417,7 @@ fun LibraryScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .height(with(gridDensity) { fadeBottomPx.toDp() })
+                                    .height(fadeBottomDp)
                                     .background(
                                         Brush.verticalGradient(
                                             0f to edgeBottomColor.copy(alpha = 0f),
