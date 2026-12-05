@@ -103,6 +103,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -339,20 +341,19 @@ fun LibraryScreen(
                             )
                         }
                         val isTabletGrid = layoutClass != com.eidnoat.reader.ui.adaptive.DeviceLayoutClass.PhoneCompact
-                        // Soft fade at the grid edges so books dissolve instead of being
-                        // hard-clipped while scrolling. Colors match the backdrop gradient.
-                        val isDarkTheme = isSystemInDarkTheme()
-                        val edgeTopColor = if (isDarkTheme) Color(0xFF1A1917) else Color(0xFFF8F6F1)
-                        val edgeBottomColor = if (isDarkTheme) Color(0xFF111110) else Color(0xFFEFECE4)
+                        val edgeFadeColor = if (isSystemInDarkTheme()) Color(0xFF191816) else Color(0xFFF8F6F1)
+                        Box(modifier = Modifier.fillMaxSize()) {
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
-                            // The edge items provide the fade bands (see below) instead of
-                            // clipping books against the search field and the bottom edge.
-                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 8.dp),
+                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 24.dp),
                             horizontalArrangement = Arrangement.spacedBy(if (isTabletGrid) 22.dp else 16.dp),
                             verticalArrangement = Arrangement.spacedBy(if (isTabletGrid) 26.dp else 20.dp),
-                            modifier = Modifier.fillMaxSize(),
+                            // Books are softly blurred, then dissolve under the edge bands
+                            // below, which gives the frosted-glass edge look.
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .blur(2.5.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
                         ) {
                             // Fixed top anchor prevents LazyGridState from scroll-anchoring onto a
                             // moved first book and cancelling Modifier.animateItem() when a book
@@ -371,20 +372,6 @@ fun LibraryScreen(
                                     count = state.books.size,
                                 )
                             }
-                            // Top fade band: books dissolve under the search field.
-                            item(key = "__edge_top__", span = { GridItemSpan(maxLineSpan) }) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(14.dp)
-                                        .background(
-                                            Brush.verticalGradient(
-                                                0f to edgeTopColor,
-                                                1f to edgeTopColor.copy(alpha = 0f),
-                                            ),
-                                        ),
-                                )
-                            }
                             items(state.books, key = { it.bookId }) { book ->
                                 BookGridItem(
                                     book = book,
@@ -395,21 +382,33 @@ fun LibraryScreen(
                                     modifier = Modifier.animateItem(placementSpec = itemPlacementSpec),
                                 )
                             }
-                            // Bottom fade band: books dissolve into the bottom edge and the
-                            // list keeps a little breathing room after the last row.
-                            item(key = "__edge_bottom__", span = { GridItemSpan(maxLineSpan) }) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(44.dp)
-                                        .background(
-                                            Brush.verticalGradient(
-                                                0f to edgeBottomColor.copy(alpha = 0f),
-                                                1f to edgeBottomColor,
-                                            ),
-                                        ),
-                                )
-                            }
+                        }
+                        // Soft tint matching the backdrop, drawn over the feather so the bands
+                        // read as frosted glass rather than plain blur.
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(36.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to edgeFadeColor.copy(alpha = 0.92f),
+                                        1f to edgeFadeColor.copy(alpha = 0f),
+                                    ),
+                                ),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to edgeFadeColor.copy(alpha = 0f),
+                                        1f to edgeFadeColor.copy(alpha = 0.92f),
+                                    ),
+                                ),
+                        )
                         }
                     }
                 }

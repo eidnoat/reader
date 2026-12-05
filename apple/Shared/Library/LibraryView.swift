@@ -58,6 +58,37 @@ struct LibraryView: View {
         #endif
     }
 
+    /// Shelf caption + book grid. Shared by the plain macOS scroll view and the
+    /// iOS scroll view that adds blurred edge bands.
+    private var libraryGrid: some View {
+        VStack(spacing: 0) {
+            #if os(iOS)
+            // Caption naming the shelf currently shown, e.g. "All(10)".
+            LibraryShelfCaption(name: vm.currentShelfName, count: vm.books.count)
+            #endif
+            LazyVGrid(columns: gridColumns, spacing: ReaderEngineHolder.isTabletLike ? 28 : 24) {
+                ForEach(vm.books, id: \.bookId) { book in
+                    BookGridCell(
+                        book: book,
+                        bookZoomNamespace: bookZoomNamespace,
+                        onOpen: {
+                            #if os(iOS)
+                            dismissIosKeyboard()
+                            #endif
+                            vm.openOrDownloadBook(book, onReady: onOpenBook)
+                        },
+                        onDetails: { vm.openPreview(book) },
+                        onExport: { vm.exportBook(book) },
+                        onDelete: { vm.startDeleteBook(book) }
+                    )
+                }
+            }
+            .animation(.spring(response: 0.42, dampingFraction: 0.86), value: vm.books.map(\.bookId))
+            .padding(.horizontal, 4)
+            .padding(.top, isMacOS ? 6 : 2)
+        }
+    }
+
     #if os(iOS)
     private var iosSearchBar: some View {
         HStack(spacing: 8) {
@@ -251,42 +282,20 @@ struct LibraryView: View {
                             await vm.pullToRefresh()
                         }
                     } else {
-                        ScrollView {
-                            #if os(iOS)
-                            // Caption naming the shelf currently shown, e.g. "All(10)".
-                            // macOS already has this in its sidebar.
-                            LibraryShelfCaption(name: vm.currentShelfName, count: vm.books.count)
-                            #endif
-                            LazyVGrid(columns: gridColumns, spacing: ReaderEngineHolder.isTabletLike ? 28 : 24) {
-                                ForEach(vm.books, id: \.bookId) { book in
-                                    BookGridCell(
-                                        book: book,
-                                        bookZoomNamespace: bookZoomNamespace,
-                                        onOpen: {
-                                            #if os(iOS)
-                                            dismissIosKeyboard()
-                                            #endif
-                                            vm.openOrDownloadBook(book, onReady: onOpenBook)
-                                        },
-                                        onDetails: { vm.openPreview(book) },
-                                        onExport: { vm.exportBook(book) },
-                                        onDelete: { vm.startDeleteBook(book) }
-                                    )
-                                }
-                            }
-                            .animation(.spring(response: 0.42, dampingFraction: 0.86), value: vm.books.map(\.bookId))
-                            .padding(.horizontal, 4)
-                            .padding(.top, isMacOS ? 6 : 2)
-                            .padding(.bottom, isMacOS ? 24 : 8)
-                        }
                         #if os(iOS)
-                        .mask(LibraryGridEdgeMask())
-                        #endif
+                        LibraryGridScrollView(refresh: { await vm.pullToRefresh() }) {
+                            libraryGrid
+                        }
+                        #else
+                        ScrollView {
+                            libraryGrid
+                        }
                         .clipped()
                         .scrollDismissesKeyboard(.interactively)
                         .refreshable {
                             await vm.pullToRefresh()
                         }
+                        #endif
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -858,25 +867,50 @@ private struct LibraryCirclePressStyle: ButtonStyle {
 #endif
 
 #if os(iOS)
-/// Fades the grid in below the search field and out above the bottom edge so
-/// books dissolve instead of being hard-clipped while scrolling.
-private struct LibraryGridEdgeMask: View {
+/// Scroll view that puts a frosted-glass band over each edge so books fade out
+/// under blur while scrolling instead of being cut off by a hard edge.
+private struct LibraryGridScrollView<Content: View>: View {
+    let refresh: () async -> Void
+    @ViewBuilder let content: () -> Content
+
+    /// Height of the blurred band at each edge of the scroll viewport.
+    private let edgeHeight: CGFloat = 44
+
     var body: some View {
-        GeometryReader { geo in
-            let h = max(geo.size.height, 1)
-            let topFade = min(28, h * 0.10)
-            let bottomFade = min(64, h * 0.16)
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: .black, location: topFade / h),
-                    .init(color: .black, location: 1 - bottomFade / h),
-                    .init(color: .clear, location: 1),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+        ScrollView {
+            // Blank strips above and below the grid so a row always clears the bands;
+            // tapping inside a band still hits the underlying book.
+            VStack(spacing: 0) {
+                Color.clear.frame(height: edgeHeight)
+                content()
+                Color.clear.frame(height: edgeHeight)
+            }
         }
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable { await refresh() }
+        .overlay(alignment: .top) { edgeBand(flip: false) }
+        .overlay(alignment: .bottom) { edgeBand(flip: true) }
+    }
+
+    /// Frosted band: blurred material plus a soft mask so it dissolves into content.
+    private func edgeBand(flip: Bool) -> some View {
+        Rectangle()
+            .fill(.ultraThinMaterial)
+            .frame(height: edgeHeight)
+            .mask(edgeMask(flip: flip))
+    }
+
+    private func edgeMask(flip: Bool) -> some View {
+        LinearGradient(
+            stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black.opacity(0.35), location: 0.55),
+                .init(color: .clear, location: 1),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .rotationEffect(.degrees(flip ? 180 : 0))
     }
 }
 
