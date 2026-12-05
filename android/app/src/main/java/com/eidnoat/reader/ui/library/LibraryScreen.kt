@@ -106,10 +106,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
@@ -125,6 +129,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -318,6 +323,7 @@ fun LibraryScreen(
                         onMenuClick = { coroutineScope.launch { drawerState.open() } },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Spacer(Modifier.height(10.dp))
                 PullToRefreshBox(
                     isRefreshing = state.isRefreshing,
                     onRefresh = { viewModel.pullToRefresh(context) },
@@ -348,30 +354,56 @@ fun LibraryScreen(
                             )
                         }
                         val isTabletGrid = layoutClass != com.eidnoat.reader.ui.adaptive.DeviceLayoutClass.PhoneCompact
+                        val rowSpacing = if (isTabletGrid) 26.dp else 20.dp
+                        val captionGap = if (isTabletGrid) 10.dp else 8.dp
+                        val bottomInset = contentPadding.calculateBottomPadding()
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
-                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 0.dp, bottom = 12.dp),
+                            contentPadding = PaddingValues(
+                                start = 4.dp,
+                                end = 4.dp,
+                                top = 0.dp,
+                                bottom = bottomInset + 16.dp,
+                            ),
                             horizontalArrangement = Arrangement.spacedBy(if (isTabletGrid) 22.dp else 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (isTabletGrid) 26.dp else 20.dp),
-                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(rowSpacing),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .bookshelfEdgeFade(
+                                    topFade = 12.dp,
+                                    bottomFade = (bottomInset + 20.dp).coerceAtLeast(28.dp),
+                                ),
                         ) {
                             // Fixed top anchor prevents LazyGridState from scroll-anchoring onto a
                             // moved first book and cancelling Modifier.animateItem() when a book
                             // glides to slot 0 after closing the reader.
                             item(key = "__top_anchor__", span = { GridItemSpan(maxLineSpan) }) {
-                                Spacer(Modifier.height(0.dp))
-                            }
-                            item(key = "__shelf_caption__", span = { GridItemSpan(maxLineSpan) }) {
-                                ShelfCaption(
-                                    name = state.groupFilter
-                                        ?: if (state.ungroupedFilter) {
-                                            stringResource(R.string.filter_ungrouped)
-                                        } else {
-                                            stringResource(R.string.filter_all)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp)
+                                        .layout { measurable, constraints ->
+                                            val placeable = measurable.measure(constraints)
+                                            val trimPx = (rowSpacing - captionGap).roundToPx()
+                                            layout(
+                                                placeable.width,
+                                                (placeable.height - trimPx).coerceAtLeast(0),
+                                            ) {
+                                                placeable.placeRelative(0, 0)
+                                            }
                                         },
-                                    count = state.books.size,
-                                )
+                                ) {
+                                    ShelfCaption(
+                                        name = state.groupFilter
+                                            ?: if (state.ungroupedFilter) {
+                                                stringResource(R.string.filter_ungrouped)
+                                            } else {
+                                                stringResource(R.string.filter_all)
+                                            },
+                                        count = state.books.size,
+                                    )
+                                }
                             }
                             items(state.books, key = { it.bookId }) { book ->
                                 BookGridItem(
@@ -965,9 +997,7 @@ private fun ShelfCaption(
     count: Int,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 2.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -985,6 +1015,41 @@ private fun ShelfCaption(
         )
     }
 }
+
+private fun Modifier.bookshelfEdgeFade(
+    topFade: androidx.compose.ui.unit.Dp,
+    bottomFade: androidx.compose.ui.unit.Dp,
+): Modifier =
+    this
+        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        .drawWithContent {
+            drawContent()
+            val topPx = topFade.toPx().coerceAtMost(size.height * 0.25f)
+            val bottomPx = bottomFade.toPx().coerceAtMost(size.height * 0.25f)
+            if (topPx > 0f) {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black),
+                        startY = 0f,
+                        endY = topPx,
+                    ),
+                    size = Size(size.width, topPx),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+            if (bottomPx > 0f) {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.Black, Color.Transparent),
+                        startY = size.height - bottomPx,
+                        endY = size.height,
+                    ),
+                    topLeft = Offset(0f, size.height - bottomPx),
+                    size = Size(size.width, bottomPx),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+        }
 
 @Composable
 private fun BookActionsMenu(

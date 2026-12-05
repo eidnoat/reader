@@ -85,13 +85,8 @@ struct LibraryView: View {
             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: vm.books.map(\.bookId))
             .padding(.horizontal, 4)
             .padding(.top, isMacOS ? 6 : 4)
-            .padding(.bottom, isMacOS ? 24 : 0)
+            .padding(.bottom, isMacOS ? 24 : 34)
         }
-        #if os(iOS)
-        // Fill the bottom safe area so the last row can scroll under the home
-        // indicator instead of stopping above it.
-        .ignoresSafeArea(edges: .bottom)
-        #endif
     }
 
     #if os(iOS)
@@ -291,6 +286,10 @@ struct LibraryView: View {
                             libraryGrid
                         }
                         .clipped()
+                        #if os(iOS)
+                        .iosBookshelfScrollEdges()
+                        .ignoresSafeArea(edges: .bottom)
+                        #endif
                         .scrollDismissesKeyboard(.interactively)
                         .refreshable {
                             await vm.pullToRefresh()
@@ -884,8 +883,61 @@ private struct LibraryShelfCaption: View {
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 4)
-        .padding(.top, 2)
+        .padding(.top, 8)
         .padding(.bottom, 6)
+    }
+}
+
+private extension View {
+    /// Softens the top and bottom scroll boundaries of the iOS bookshelf without
+    /// altering macOS layout or scroll behavior.
+    func iosBookshelfScrollEdges() -> some View {
+        self
+            .mask(
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [.clear, .black],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 12)
+                    Rectangle().fill(.black)
+                    LinearGradient(
+                        colors: [.black, .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 28)
+                }
+            )
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .opacity(0.55)
+                    .mask(
+                        LinearGradient(
+                            colors: [.black, .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(height: 14)
+                    .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .opacity(0.55)
+                    .mask(
+                        LinearGradient(
+                            colors: [.clear, .black],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(height: 28)
+                    .allowsHitTesting(false)
+            }
     }
 }
 
