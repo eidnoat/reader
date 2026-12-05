@@ -365,7 +365,6 @@ fun LibraryScreen(
                     book = splitPreviewBook,
                     onOpen = { onOpenBook(splitPreviewBook, null) },
                     onEdit = { viewModel.startEditBook(splitPreviewBook) },
-                    onExport = { viewModel.requestExportBook(context, splitPreviewBook) },
                     onDismiss = viewModel::dismissPreview,
                     modifier = Modifier.weight(0.35f),
                 )
@@ -411,7 +410,6 @@ fun LibraryScreen(
                 book = book,
                 onOpen = { onOpenBook(book, null) },
                 onEdit = { viewModel.startEditBook(book) },
-                onExport = { viewModel.requestExportBook(context, book) },
                 onDismiss = viewModel::dismissPreview,
             )
         }

@@ -185,7 +185,6 @@ struct BookDetailView: View {
     let book: BookSummaryDto
     var onOpen: () -> Void
     var onEdit: (() -> Void)? = nil
-    var onExport: (() -> Void)? = nil
     var onDismiss: () -> Void
 
     var body: some View {
@@ -245,10 +244,6 @@ struct BookDetailView: View {
 
                     if let onEdit {
                         Button(L10n.string("action_edit"), action: onEdit)
-                            .buttonStyle(.bordered)
-                    }
-                    if let onExport {
-                        Button(L10n.string("action_export"), action: onExport)
                             .buttonStyle(.bordered)
                     }
                 }

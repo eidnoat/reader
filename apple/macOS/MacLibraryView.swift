@@ -218,12 +218,6 @@ struct MacLibraryView: View {
                         vm.openOrDownloadBook(wrap.book, onReady: onOpenBook)
                     },
                     onEdit: { vm.editingBook = wrap.book },
-                    onExport: {
-                        vm.previewBook = nil
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            vm.exportBook(wrap.book)
-                        }
-                    },
                     onDismiss: { vm.previewBook = nil }
                 )
             }

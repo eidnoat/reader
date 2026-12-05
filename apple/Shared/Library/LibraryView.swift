@@ -289,7 +289,6 @@ struct LibraryView: View {
                             book: splitBook,
                             onOpen: { vm.openOrDownloadBook(splitBook, onReady: onOpenBook) },
                             onEdit: { vm.editingBook = splitBook },
-                            onExport: { vm.exportBook(splitBook) },
                             onDismiss: { vm.previewBook = nil }
                         )
                     }
@@ -483,12 +482,6 @@ struct LibraryView: View {
                         vm.openOrDownloadBook(wrap.book, onReady: onOpenBook)
                     },
                     onEdit: { vm.editingBook = wrap.book },
-                    onExport: {
-                        vm.previewBook = nil
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                            vm.exportBook(wrap.book)
-                        }
-                    },
                     onDismiss: { vm.previewBook = nil }
                 )
             }
