@@ -2,16 +2,20 @@ import SwiftUI
 #if os(macOS)
 import AppKit
 #endif
+#if os(iOS)
+import UIKit
+#endif
 
 final class PdfBitmapCache {
     static let shared = PdfBitmapCache()
     private let cache = NSCache<NSString, CGImage>()
 
     private init() {
-        cache.countLimit = 18
         #if os(macOS)
+        cache.countLimit = 48
         cache.totalCostLimit = 384 * 1024 * 1024
         #else
+        cache.countLimit = 28
         cache.totalCostLimit = 160 * 1024 * 1024
         #endif
     }
@@ -39,13 +43,17 @@ struct PdfReaderView: View {
     let darkFgHex: String
     let highlightQuery: String?
     var cropInsets: PdfCropInsets = .zero
+    var notes: [BookNoteDto] = []
+    var activeSelection: Binding<PdfActiveSelection?>? = nil
     var macZoomScale: Binding<CGFloat>? = nil
 
     var onPageSelected: (Int) -> Void
     var onNextPage: () -> Void
     var onPrevPage: () -> Void
     var onTap: (_ normX: Float, _ normY: Float) -> Void
+    var onHighlightTap: ((String) -> Void)? = nil
 
+    @Environment(\.displayScale) private var displayScale
     @State private var zoomScale: CGFloat = 1.0
     @State private var lastScrollReportedPage: Int = -1
     @State private var hasCompletedInitialScroll: Bool = false
@@ -66,6 +74,10 @@ struct PdfReaderView: View {
     @State private var iosPanOffset: CGSize = .zero
     @State private var iosPanDragStart: CGSize? = nil
     @State private var iosPinchBaseZoom: CGFloat = 1.0
+    @State private var isPdfSelecting: Bool = false
+    @State private var lastSelectionEndUptime: TimeInterval = 0
+    @State private var pageFrames: [Int: CGRect] = [:]
+    @State private var pageRenderedHighlights: [Int: [PdfRenderedHighlight]] = [:]
 
     private var darkPaletteKey: String {
         isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
@@ -75,10 +87,27 @@ struct PdfReaderView: View {
         let backdropColor = Color(hex: darkBgHex)
 
         GeometryReader { geo in
-            let safeW = max(320, Int(geo.size.width.rounded()))
-            let perPageW = twoPageSpread ? max(320, safeW / 2) : safeW
-            let cropBoost = 1.0 / max(0.35, cropInsets.visibleWidthFraction)
-            let renderBucket = min(2800, max(720, Int((Double(perPageW) * cropBoost).rounded())))
+            #if os(macOS)
+            let maxRenderPx = 3840
+            #else
+            let maxRenderPx = 3072
+            #endif
+            let baseRenderBucket = computePdfRenderWidthBucket(
+                viewportWidthPt: Double(geo.size.width),
+                twoPageSpread: twoPageSpread,
+                displayScale: Double(displayScale),
+                zoomScale: 1.0,
+                visibleWidthFraction: cropInsets.visibleWidthFraction,
+                maxWidthPx: maxRenderPx
+            )
+            let activeRenderBucket = computePdfRenderWidthBucket(
+                viewportWidthPt: Double(geo.size.width),
+                twoPageSpread: twoPageSpread,
+                displayScale: Double(displayScale),
+                zoomScale: Double(zoomScale),
+                visibleWidthFraction: cropInsets.visibleWidthFraction,
+                maxWidthPx: maxRenderPx
+            )
 
             ZStack {
                 backdropColor.ignoresSafeArea()
@@ -93,15 +122,30 @@ struct PdfReaderView: View {
                     #if os(iOS)
                     TabView(selection: $selectedSpreadIdx) {
                         ForEach(Array(spreads.enumerated()), id: \.offset) { idx, sp in
-                            pdfSpreadContent(spread: sp, renderBucket: renderBucket)
+                            pdfSpreadContent(
+                                spread: sp,
+                                renderBucket: idx == selectedSpreadIdx ? activeRenderBucket : baseRenderBucket,
+                                viewportSize: geo.size,
+                                isInteractive: idx == selectedSpreadIdx
+                            )
                                 .scaleEffect(idx == selectedSpreadIdx ? zoomScale : 1.0)
                                 .offset(idx == selectedSpreadIdx ? iosPanOffset : .zero)
                                 .padding(.horizontal, 6)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .contentShape(Rectangle())
+                                .background(
+                                    IosTabViewScrollLockBridge(
+                                        isActive: idx == selectedSpreadIdx,
+                                        isLocked: activeSelection?.wrappedValue != nil || isPdfSelecting
+                                    )
+                                    .allowsHitTesting(false)
+                                )
                                 .gesture(
                                     MagnificationGesture()
                                         .onChanged { val in
+                                            if activeSelection?.wrappedValue != nil {
+                                                activeSelection?.wrappedValue = nil
+                                            }
                                             let nextZoom = min(4.0, max(1.0, iosPinchBaseZoom * val))
                                             zoomScale = nextZoom
                                             if nextZoom <= 1.05 {
@@ -122,7 +166,7 @@ struct PdfReaderView: View {
                                 .simultaneousGesture(
                                     DragGesture(minimumDistance: 6)
                                         .onChanged { value in
-                                            guard zoomScale > 1.05 else { return }
+                                            guard zoomScale > 1.05 && !isPdfSelecting else { return }
                                             let base = iosPanDragStart ?? iosPanOffset
                                             if iosPanDragStart == nil { iosPanDragStart = base }
                                             let maxX = max(0, (zoomScale - 1) * geo.size.width * 0.5)
@@ -135,10 +179,12 @@ struct PdfReaderView: View {
                                         .onEnded { _ in
                                             iosPanDragStart = nil
                                         },
-                                    including: zoomScale > 1.05 ? .all : .subviews
+                                    including: (zoomScale > 1.05 && !isPdfSelecting) ? .all : .subviews
                                 )
                                 .simultaneousGesture(
                                     SpatialTapGesture(count: 2).onEnded { _ in
+                                        guard !isPdfSelecting else { return }
+                                        activeSelection?.wrappedValue = nil
                                         withAnimation(.easeInOut(duration: 0.18)) {
                                             if zoomScale > 1.2 {
                                                 zoomScale = 1.0
@@ -153,6 +199,16 @@ struct PdfReaderView: View {
                                 )
                                 .simultaneousGesture(
                                     SpatialTapGesture(count: 1).onEnded { value in
+                                        let now = ProcessInfo.processInfo.systemUptime
+                                        if isPdfSelecting || (now - lastSelectionEndUptime < 0.18) {
+                                            return
+                                        }
+                                        if activeSelection?.wrappedValue == nil,
+                                           let hitNoteId = hitTestSavedHighlight(viewportPoint: value.location, spread: sp)
+                                        {
+                                            onHighlightTap?(hitNoteId)
+                                            return
+                                        }
                                         let nx = Float(value.location.x / max(1, geo.size.width))
                                         let ny = Float(value.location.y / max(1, geo.size.height))
                                         onTap(zoomScale <= 1.05 ? nx : 0.5, ny)
@@ -162,6 +218,10 @@ struct PdfReaderView: View {
                         }
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
+                    .clipped()
+                    .overlay(
+                        pdfViewportEdgeFadeOverlay(backdropColor: backdropColor, showHorizontal: zoomScale > 1.05)
+                    )
                     .onAppear {
                         selectedSpreadIdx = spreadIdx
                     }
@@ -178,6 +238,8 @@ struct PdfReaderView: View {
                         }
                     }
                     .onChange(of: selectedSpreadIdx) { newIdx in
+                        activeSelection?.wrappedValue = nil
+                        isPdfSelecting = false
                         zoomScale = 1.0
                         iosPinchBaseZoom = 1.0
                         iosPanOffset = .zero
@@ -202,7 +264,7 @@ struct PdfReaderView: View {
                                 await loadOrRenderPdfPage(
                                     bookId: bookId,
                                     pageIndex: prefetch,
-                                    widthPx: renderBucket,
+                                    widthPx: baseRenderBucket,
                                     isDarkTheme: dark,
                                     darkBgHex: bg,
                                     darkFgHex: fg
@@ -231,7 +293,12 @@ struct PdfReaderView: View {
                            outIdx >= 0,
                            outIdx < spreads.count,
                            outIdx != curIdx {
-                            pdfSpreadContent(spread: spreads[outIdx], renderBucket: renderBucket)
+                            pdfSpreadContent(
+                                spread: spreads[outIdx],
+                                renderBucket: baseRenderBucket,
+                                viewportSize: geo.size,
+                                isInteractive: false
+                            )
                                 .id(outIdx)
                                 .padding(.horizontal, 6)
                                 .offset(x: macDragOffset - CGFloat(outgoingDirection) * containerW)
@@ -239,13 +306,24 @@ struct PdfReaderView: View {
 
                         if let adjIdx = adjacentIdx, adjIdx != outgoingSpreadIdx {
                             let adjBaseX: CGFloat = macDragOffset < 0 ? containerW : -containerW
-                            pdfSpreadContent(spread: spreads[adjIdx], renderBucket: renderBucket)
+                            pdfSpreadContent(
+                                spread: spreads[adjIdx],
+                                renderBucket: baseRenderBucket,
+                                viewportSize: geo.size,
+                                isInteractive: false
+                            )
                                 .id(adjIdx)
                                 .padding(.horizontal, 6)
                                 .offset(x: macDragOffset + adjBaseX)
                         }
 
-                        pdfSpreadContent(spread: activeSpread, renderBucket: renderBucket)
+                        pdfSpreadContent(
+                            spread: activeSpread,
+                            renderBucket: activeRenderBucket,
+                            viewportSize: geo.size,
+                            isInteractive: true,
+                            isZoomed: zoomScale > 1.05
+                        )
                             .id(curIdx)
                             .padding(.horizontal, 6)
                             .scaleEffect(zoomScale)
@@ -307,6 +385,8 @@ struct PdfReaderView: View {
                     .onChange(of: spreadIdx) { target in
                         let clampedTarget = min(max(0, target), max(0, spreads.count - 1))
                         guard clampedTarget != displayedSpreadIdx else { return }
+                        activeSelection?.wrappedValue = nil
+                        isPdfSelecting = false
                         let dir = clampedTarget > displayedSpreadIdx ? 1 : -1
                         let prevIdx = displayedSpreadIdx
                         macIsDragging = false
@@ -330,6 +410,9 @@ struct PdfReaderView: View {
                     .gesture(
                         MagnificationGesture()
                             .onChanged { val in
+                                if activeSelection?.wrappedValue != nil {
+                                    activeSelection?.wrappedValue = nil
+                                }
                                 if !macIsPinching {
                                     macIsPinching = true
                                     macPinchBaseZoom = zoomScale
@@ -355,6 +438,8 @@ struct PdfReaderView: View {
                     )
                     .simultaneousGesture(
                         SpatialTapGesture(count: 2).onEnded { _ in
+                            guard !isPdfSelecting else { return }
+                            activeSelection?.wrappedValue = nil
                             withAnimation(.easeInOut(duration: 0.18)) {
                                 if zoomScale > 1.2 {
                                     zoomScale = 1.0
@@ -367,6 +452,16 @@ struct PdfReaderView: View {
                     )
                     .simultaneousGesture(
                         SpatialTapGesture(count: 1).onEnded { value in
+                            let now = ProcessInfo.processInfo.systemUptime
+                            if isPdfSelecting || (now - lastSelectionEndUptime < 0.18) {
+                                return
+                            }
+                            if activeSelection?.wrappedValue == nil,
+                               let hitNoteId = hitTestSavedHighlight(viewportPoint: value.location, spread: activeSpread)
+                            {
+                                onHighlightTap?(hitNoteId)
+                                return
+                            }
                             let nx = Float(value.location.x / max(1, geo.size.width))
                             let ny = Float(value.location.y / max(1, geo.size.height))
                             onTap(zoomScale <= 1.05 ? nx : 0.5, ny)
@@ -375,6 +470,7 @@ struct PdfReaderView: View {
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 8)
                             .onChanged { val in
+                                guard !isPdfSelecting && !NSEvent.modifierFlags.contains(.option) else { return }
                                 if zoomScale > 1.05 {
                                     let base = macPanDragStart ?? macPanOffset
                                     if macPanDragStart == nil {
@@ -423,6 +519,11 @@ struct PdfReaderView: View {
                                 )
                             }
                             .onEnded { val in
+                                guard !isPdfSelecting else {
+                                    macPanDragStart = nil
+                                    macMouseDragStartTime = 0
+                                    return
+                                }
                                 if zoomScale > 1.05 {
                                     macPanDragStart = nil
                                     let durationMs = macMouseDragStartTime > 0
@@ -464,10 +565,12 @@ struct PdfReaderView: View {
                                 )
                             }
                     )
-                    .task(id: "\(curIdx)|\(darkPaletteKey)") {
+                    .onChange(of: curIdx) { _ in
                         zoomScale = 1.0
                         macPanOffset = .zero
                         macPanDragStart = nil
+                    }
+                    .task(id: "\(curIdx)|\(darkPaletteKey)") {
                         let next = (activeSpread.rightPage ?? activeSpread.leftPage) + 1
                         let prev = activeSpread.leftPage - 1
                         let dark = isDarkTheme
@@ -478,7 +581,7 @@ struct PdfReaderView: View {
                                 await loadOrRenderPdfPage(
                                     bookId: bookId,
                                     pageIndex: prefetch,
-                                    widthPx: renderBucket,
+                                    widthPx: baseRenderBucket,
                                     isDarkTheme: dark,
                                     darkBgHex: bg,
                                     darkFgHex: fg
@@ -489,8 +592,13 @@ struct PdfReaderView: View {
                     #endif
                 }
             }
+            .coordinateSpace(name: "pdfReaderViewport")
         }
         .onChange(of: bookId) { _ in
+            activeSelection?.wrappedValue = nil
+            isPdfSelecting = false
+            pageFrames = [:]
+            pageRenderedHighlights = [:]
             #if os(macOS)
             zoomScale = 1.0
             macPanOffset = .zero
@@ -518,7 +626,13 @@ struct PdfReaderView: View {
     }
 
     @ViewBuilder
-    private func pdfSpreadContent(spread: PdfSpread, renderBucket: Int) -> some View {
+    private func pdfSpreadContent(
+        spread: PdfSpread,
+        renderBucket: Int,
+        viewportSize: CGSize,
+        isInteractive: Bool,
+        isZoomed: Bool = false
+    ) -> some View {
         HStack(spacing: 8) {
             PdfSinglePageView(
                 bookId: bookId,
@@ -529,7 +643,20 @@ struct PdfReaderView: View {
                 darkBgHex: darkBgHex,
                 darkFgHex: darkFgHex,
                 highlightQuery: highlightQuery,
-                cropInsets: cropInsets
+                cropInsets: cropInsets,
+                notes: notes,
+                viewportSize: viewportSize,
+                isInteractive: isInteractive,
+                isZoomed: isZoomed,
+                activeSelection: activeSelection,
+                isPdfSelecting: $isPdfSelecting,
+                lastSelectionEndUptime: $lastSelectionEndUptime,
+                onPageFrameChanged: { pIdx, frame in
+                    pageFrames[pIdx] = frame
+                },
+                onHighlightsLoaded: { pIdx, items in
+                    pageRenderedHighlights[pIdx] = items
+                }
             )
             if let right = spread.rightPage {
                 PdfSinglePageView(
@@ -541,10 +668,44 @@ struct PdfReaderView: View {
                     darkBgHex: darkBgHex,
                     darkFgHex: darkFgHex,
                     highlightQuery: highlightQuery,
-                    cropInsets: cropInsets
+                    cropInsets: cropInsets,
+                    notes: notes,
+                    viewportSize: viewportSize,
+                    isInteractive: isInteractive,
+                    isZoomed: isZoomed,
+                    activeSelection: activeSelection,
+                    isPdfSelecting: $isPdfSelecting,
+                    lastSelectionEndUptime: $lastSelectionEndUptime,
+                    onPageFrameChanged: { pIdx, frame in
+                        pageFrames[pIdx] = frame
+                    },
+                    onHighlightsLoaded: { pIdx, items in
+                        pageRenderedHighlights[pIdx] = items
+                    }
                 )
             }
         }
+    }
+
+    private func hitTestSavedHighlight(viewportPoint: CGPoint, spread: PdfSpread) -> String? {
+        let visiblePages = [spread.leftPage, spread.rightPage].compactMap { $0 }
+        for pageIdx in visiblePages {
+            guard let frame = pageFrames[pageIdx],
+                  frame.contains(viewportPoint),
+                  let highlights = pageRenderedHighlights[pageIdx],
+                  !highlights.isEmpty
+            else { continue }
+            let localPt = CGPoint(x: viewportPoint.x - frame.minX, y: viewportPoint.y - frame.minY)
+            if let noteId = pdfHighlightHitTest(
+                pointInPage: localPt,
+                pageSize: frame.size,
+                crop: cropInsets,
+                highlights: highlights
+            ) {
+                return noteId
+            }
+        }
+        return nil
     }
 
     @ViewBuilder
@@ -684,6 +845,45 @@ struct PdfReaderView: View {
     #endif
 }
 
+@MainActor
+private final class PdfSelectionCoalescer: ObservableObject {
+    private(set) var generation: Int = 0
+    private var inFlightTask: Task<Void, Never>?
+    private var pendingWork: (@MainActor (Int) async -> Void)?
+
+    func reset() {
+        generation += 1
+        pendingWork = nil
+        inFlightTask?.cancel()
+        inFlightTask = nil
+    }
+
+    func submit(_ work: @escaping @MainActor (Int) async -> Void) {
+        let gen = generation
+        if inFlightTask != nil {
+            pendingWork = work
+            return
+        }
+        inFlightTask = Task { [weak self] in
+            var nextWork: (@MainActor (Int) async -> Void)? = work
+            while let current = nextWork {
+                guard let self, gen == self.generation, !Task.isCancelled else { break }
+                await current(gen)
+                guard !Task.isCancelled else { break }
+                nextWork = self.pendingWork
+                self.pendingWork = nil
+            }
+            if let self, gen == self.generation {
+                self.inFlightTask = nil
+            }
+        }
+    }
+}
+
+private func pdfHighlightColor(for id: String) -> Color {
+    HIGHLIGHT_COLORS.first { $0.id == id }?.color ?? Color(hex: "#FFD54F")
+}
+
 private struct PdfSinglePageView: View {
     let bookId: String
     let pageIndex: Int
@@ -694,10 +894,38 @@ private struct PdfSinglePageView: View {
     let darkFgHex: String
     let highlightQuery: String?
     var cropInsets: PdfCropInsets = .zero
+    var notes: [BookNoteDto] = []
+    var viewportSize: CGSize = .zero
+    var isInteractive: Bool = true
+    var isZoomed: Bool = false
+    var activeSelection: Binding<PdfActiveSelection?>? = nil
+    @Binding var isPdfSelecting: Bool
+    @Binding var lastSelectionEndUptime: TimeInterval
+    var onPageFrameChanged: (Int, CGRect) -> Void = { _, _ in }
+    var onHighlightsLoaded: (Int, [PdfRenderedHighlight]) -> Void = { _, _ in }
 
     @State private var image: CGImage?
+    @State private var loadedPageKey: String
+    @State private var loadedThemeKey: String
     @State private var showLoadingIndicator = false
     @State private var searchSegments: [PdfTextSegmentDto] = []
+    @State private var renderedHighlights: [PdfRenderedHighlight] = []
+    @State private var currentPageFrame: CGRect = .zero
+    @State private var currentPageLocalSize: CGSize = .zero
+    @State private var dragAnchorRange: (start: Int, end: Int)? = nil
+    @State private var hasTriggeredWordForGesture = false
+    @State private var handleDragFixedChar: Int? = nil
+    @State private var isDraggingHandle = false
+    #if os(macOS)
+    @State private var macHoverLocation: CGPoint? = nil
+    @State private var macHoverCharIndex: Int? = nil
+    @State private var macLastHoverQueryPt: CGPoint = .zero
+    @State private var macIsShowingIBeam = false
+    @State private var isMacDirectDragging = false
+    @State private var macRejectedDirectDrag = false
+    @StateObject private var hoverCoalescer = PdfSelectionCoalescer()
+    #endif
+    @StateObject private var selectionCoalescer = PdfSelectionCoalescer()
 
     init(
         bookId: String,
@@ -708,7 +936,16 @@ private struct PdfSinglePageView: View {
         darkBgHex: String,
         darkFgHex: String,
         highlightQuery: String?,
-        cropInsets: PdfCropInsets = .zero
+        cropInsets: PdfCropInsets = .zero,
+        notes: [BookNoteDto] = [],
+        viewportSize: CGSize = .zero,
+        isInteractive: Bool = true,
+        isZoomed: Bool = false,
+        activeSelection: Binding<PdfActiveSelection?>? = nil,
+        isPdfSelecting: Binding<Bool> = .constant(false),
+        lastSelectionEndUptime: Binding<TimeInterval> = .constant(0),
+        onPageFrameChanged: @escaping (Int, CGRect) -> Void = { _, _ in },
+        onHighlightsLoaded: @escaping (Int, [PdfRenderedHighlight]) -> Void = { _, _ in }
     ) {
         self.bookId = bookId
         self.pageIndex = pageIndex
@@ -719,47 +956,35 @@ private struct PdfSinglePageView: View {
         self.darkFgHex = darkFgHex
         self.highlightQuery = highlightQuery
         self.cropInsets = cropInsets
-        let key = "\(bookId):\(pageIndex)@\(renderWidthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
-        self._image = State(initialValue: PdfBitmapCache.shared.get(key: key))
-    }
-
-    private func croppedImage(from source: CGImage, crop: PdfCropInsets, renderKey: String) -> CGImage {
-        let c = crop.clamped()
-        guard !c.isEmpty, source.width > 16, source.height > 16 else { return source }
-        let cropKey = "\(renderKey)#crop:\(Int((c.left * 1000).rounded())),\(Int((c.top * 1000).rounded())),\(Int((c.right * 1000).rounded())),\(Int((c.bottom * 1000).rounded()))"
-        if let cached = PdfBitmapCache.shared.get(key: cropKey) {
-            return cached
-        }
-        let w = Double(source.width)
-        let h = Double(source.height)
-        let x = max(0, min(source.width - 1, Int((c.left * w).rounded())))
-        let y = max(0, min(source.height - 1, Int((c.top * h).rounded())))
-        let cw = max(1, min(source.width - x, Int((c.visibleWidthFraction * w).rounded())))
-        let ch = max(1, min(source.height - y, Int((c.visibleHeightFraction * h).rounded())))
-        let cropped = source.cropping(to: CGRect(x: x, y: y, width: cw, height: ch)) ?? source
-        PdfBitmapCache.shared.put(key: cropKey, image: cropped)
-        return cropped
+        self.notes = notes
+        self.viewportSize = viewportSize
+        self.isInteractive = isInteractive
+        self.isZoomed = isZoomed
+        self.activeSelection = activeSelection
+        self._isPdfSelecting = isPdfSelecting
+        self._lastSelectionEndUptime = lastSelectionEndUptime
+        self.onPageFrameChanged = onPageFrameChanged
+        self.onHighlightsLoaded = onHighlightsLoaded
+        let themeKey = isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
+        let key = "\(bookId):\(pageIndex)@\(renderWidthPx):\(themeKey)"
+        let initialImg = PdfBitmapCache.shared.get(key: key)
+        self._image = State(initialValue: initialImg)
+        self._loadedPageKey = State(initialValue: initialImg != nil ? "\(bookId):\(pageIndex)" : "")
+        self._loadedThemeKey = State(initialValue: initialImg != nil ? themeKey : "")
     }
 
     @ViewBuilder
     private func normalizedRectOverlay(
-        rects: [(left: Float, top: Float, right: Float, bottom: Float)],
+        rects: [PdfNormRect],
         fill: Color
     ) -> some View {
-        let c = cropInsets.clamped()
-        let visW = max(0.15, c.visibleWidthFraction)
-        let visH = max(0.15, c.visibleHeightFraction)
         GeometryReader { geo in
             ForEach(Array(rects.enumerated()), id: \.offset) { _, seg in
-                let nl = min(1.0, max(0.0, (Double(seg.left) - c.left) / visW))
-                let nt = min(1.0, max(0.0, (Double(seg.top) - c.top) / visH))
-                let nr = min(1.0, max(0.0, (Double(seg.right) - c.left) / visW))
-                let nb = min(1.0, max(0.0, (Double(seg.bottom) - c.top) / visH))
-                if nr > nl && nb > nt {
-                    let x = CGFloat(nl) * geo.size.width
-                    let y = CGFloat(nt) * geo.size.height
-                    let w = max(0, CGFloat(nr) * geo.size.width - x)
-                    let h = max(0, CGFloat(nb) * geo.size.height - y)
+                if let mapped = mapPdfRectToCroppedView(seg, crop: cropInsets) {
+                    let x = CGFloat(mapped.left) * geo.size.width
+                    let y = CGFloat(mapped.top) * geo.size.height
+                    let w = max(0, CGFloat(mapped.right - mapped.left) * geo.size.width)
+                    let h = max(0, CGFloat(mapped.bottom - mapped.top) * geo.size.height)
                     Rectangle()
                         .fill(fill)
                         .frame(width: w, height: h)
@@ -770,27 +995,431 @@ private struct PdfSinglePageView: View {
         .allowsHitTesting(false)
     }
 
+    @ViewBuilder
+    private func savedHighlightsOverlay() -> some View {
+        GeometryReader { geo in
+            ForEach(Array(renderedHighlights.enumerated()), id: \.offset) { _, hl in
+                let baseColor = pdfHighlightColor(for: hl.color)
+                ForEach(Array(hl.rects.enumerated()), id: \.offset) { _, rawRect in
+                    if let mapped = mapPdfRectToCroppedView(rawRect, crop: cropInsets) {
+                        let x = CGFloat(mapped.left) * geo.size.width
+                        let y = CGFloat(mapped.top) * geo.size.height
+                        let w = max(0, CGFloat(mapped.right - mapped.left) * geo.size.width)
+                        let h = max(0, CGFloat(mapped.bottom - mapped.top) * geo.size.height)
+                        if hl.style == "underline" {
+                            ZStack(alignment: .bottom) {
+                                Rectangle()
+                                    .fill(baseColor.opacity(0.08))
+                                Rectangle()
+                                    .fill(baseColor.opacity(0.88))
+                                    .frame(height: 2.5)
+                            }
+                            .frame(width: w, height: h)
+                            .position(x: x + w / 2, y: y + h / 2)
+                        } else {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(baseColor.opacity(isDarkTheme ? 0.36 : 0.30))
+                                .frame(width: w, height: h)
+                                .position(x: x + w / 2, y: y + h / 2)
+                        }
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func activeSelectionHandlesOverlay(selection: PdfActiveSelection) -> some View {
+        let mapped = selection.rects.compactMap { mapPdfRectToCroppedView($0, crop: cropInsets) }
+        if let first = mapped.first, let last = mapped.last {
+            #if os(iOS)
+            let handleHitWidth: CGFloat = 44
+            #else
+            let handleHitWidth: CGFloat = 36
+            #endif
+            GeometryReader { geo in
+                let startLineH = max(12, CGFloat(first.bottom - first.top) * geo.size.height)
+                let startX = CGFloat(first.left) * geo.size.width
+                let startTopY = CGFloat(first.top) * geo.size.height
+
+                let endLineH = max(12, CGFloat(last.bottom - last.top) * geo.size.height)
+                let endX = CGFloat(last.right) * geo.size.width
+                let endTopY = CGFloat(last.top) * geo.size.height
+
+                // Start teardrop handle (above top-left of first rect)
+                ZStack {
+                    VStack(spacing: 0) {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 11, height: 11)
+                        Rectangle()
+                            .fill(Color.accentColor)
+                            .frame(width: 2, height: startLineH)
+                    }
+                    .frame(width: handleHitWidth, height: startLineH + 24, alignment: .center)
+                    .contentShape(Rectangle())
+                }
+                .position(x: startX, y: startTopY + (startLineH - 11) / 2)
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .named("pdfPageLocal_\(pageIndex)"))
+                        .onChanged { val in
+                            isDraggingHandle = true
+                            isPdfSelecting = true
+                            let fixedEnd = handleDragFixedChar ?? selection.endChar
+                            if handleDragFixedChar == nil {
+                                handleDragFixedChar = fixedEnd
+                            }
+                            let pt = val.location
+                            let pageSize = geo.size
+                            selectionCoalescer.submit { gen in
+                                await updateStartHandle(
+                                    pointInPage: pt,
+                                    pageSize: pageSize,
+                                    fixedEndChar: fixedEnd,
+                                    generation: gen
+                                )
+                            }
+                        }
+                        .onEnded { _ in
+                            handleDragFixedChar = nil
+                            isDraggingHandle = false
+                            isPdfSelecting = false
+                            lastSelectionEndUptime = ProcessInfo.processInfo.systemUptime
+                        }
+                )
+
+                // End teardrop handle (below bottom-right of last rect)
+                ZStack {
+                    VStack(spacing: 0) {
+                        Rectangle()
+                            .fill(Color.accentColor)
+                            .frame(width: 2, height: endLineH)
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 11, height: 11)
+                    }
+                    .frame(width: handleHitWidth, height: endLineH + 24, alignment: .center)
+                    .contentShape(Rectangle())
+                }
+                .position(x: endX, y: endTopY + (endLineH + 11) / 2)
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .named("pdfPageLocal_\(pageIndex)"))
+                        .onChanged { val in
+                            isDraggingHandle = true
+                            isPdfSelecting = true
+                            let fixedStart = handleDragFixedChar ?? selection.startChar
+                            if handleDragFixedChar == nil {
+                                handleDragFixedChar = fixedStart
+                            }
+                            let pt = val.location
+                            let pageSize = geo.size
+                            selectionCoalescer.submit { gen in
+                                await updateEndHandle(
+                                    pointInPage: pt,
+                                    pageSize: pageSize,
+                                    fixedStartChar: fixedStart,
+                                    generation: gen
+                                )
+                            }
+                        }
+                        .onEnded { _ in
+                            handleDragFixedChar = nil
+                            isDraggingHandle = false
+                            isPdfSelecting = false
+                            lastSelectionEndUptime = ProcessInfo.processInfo.systemUptime
+                        }
+                )
+            }
+            .zIndex(10)
+        }
+    }
+
+    @MainActor
+    private func publishSelection(_ dto: PdfTextSelectionDto, pageSize: CGSize) {
+        let rects = dto.rects.map {
+            PdfNormRect(left: $0.left, top: $0.top, right: $0.right, bottom: $0.bottom)
+        }
+        guard !rects.isEmpty else { return }
+        let frame = currentPageFrame.width > 1 ? currentPageFrame : CGRect(origin: .zero, size: pageSize)
+        let vp = viewportSize.width > 1 ? viewportSize : frame.size
+        let anchor = computePdfSelectionViewportAnchor(
+            rects: rects,
+            crop: cropInsets,
+            pageFrame: frame,
+            viewportSize: vp
+        )
+        activeSelection?.wrappedValue = PdfActiveSelection(
+            pageIndex: pageIndex,
+            startChar: Int(dto.startChar),
+            endChar: Int(dto.endChar),
+            text: dto.text,
+            rects: rects,
+            anchorNormX: anchor.anchorX,
+            topNormY: anchor.topY,
+            bottomNormY: anchor.bottomY
+        )
+    }
+
+    @MainActor
+    private func startWordSelection(at pointInPage: CGPoint, pageSize: CGSize, generation: Int) async {
+        guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+        let mapped = mapCroppedViewPointToPdfNorm(
+            viewX: pointInPage.x,
+            viewY: pointInPage.y,
+            viewW: pageSize.width,
+            viewH: pageSize.height,
+            crop: cropInsets
+        )
+        guard let dto = try? await engine.pdfWordRangeAt(
+            bookId: bookId,
+            pageIndex: UInt32(pageIndex),
+            normX: mapped.normX,
+            normY: mapped.normY
+        ) else { return }
+        guard generation == selectionCoalescer.generation, !Task.isCancelled else { return }
+        dragAnchorRange = (Int(dto.startChar), Int(dto.endChar))
+        publishSelection(dto, pageSize: pageSize)
+    }
+
+    @MainActor
+    private func extendInitialDragSelection(to pointInPage: CGPoint, pageSize: CGSize, generation: Int) async {
+        guard let anchor = dragAnchorRange,
+              let engine = try? ReaderEngineHolder.shared.engine()
+        else { return }
+        let mapped = mapCroppedViewPointToPdfNorm(
+            viewX: pointInPage.x,
+            viewY: pointInPage.y,
+            viewW: pageSize.width,
+            viewH: pageSize.height,
+            crop: cropInsets
+        )
+        guard let dto = try? await engine.pdfDragSelection(
+            bookId: bookId,
+            pageIndex: UInt32(pageIndex),
+            anchorStart: UInt32(anchor.start),
+            anchorEnd: UInt32(anchor.end),
+            normX: mapped.normX,
+            normY: mapped.normY
+        ) else { return }
+        guard generation == selectionCoalescer.generation, !Task.isCancelled else { return }
+        publishSelection(dto, pageSize: pageSize)
+    }
+
+    #if os(macOS)
+    @MainActor
+    private func setMacIBeam(_ active: Bool) {
+        if active && !macIsShowingIBeam {
+            macIsShowingIBeam = true
+            NSCursor.iBeam.push()
+        } else if !active && macIsShowingIBeam {
+            macIsShowingIBeam = false
+            NSCursor.pop()
+        }
+    }
+
+    @MainActor
+    private func refreshMacHover(at loc: CGPoint, force: Bool = false) {
+        guard isInteractive, image != nil, !isZoomed else {
+            macHoverCharIndex = nil
+            setMacIBeam(false)
+            return
+        }
+        guard !isPdfSelecting else { return }
+        if !force {
+            guard hypot(loc.x - macLastHoverQueryPt.x, loc.y - macLastHoverQueryPt.y) >= 3.0 || macHoverCharIndex == nil else {
+                return
+            }
+        }
+        macLastHoverQueryPt = loc
+        let pageSize = currentPageLocalSize.width > 1 ? currentPageLocalSize : currentPageFrame.size
+        guard pageSize.width > 1 && pageSize.height > 1 else { return }
+        let mapped = mapCroppedViewPointToPdfNorm(
+            viewX: loc.x,
+            viewY: loc.y,
+            viewW: pageSize.width,
+            viewH: pageSize.height,
+            crop: cropInsets
+        )
+        hoverCoalescer.submit { gen in
+            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+            let hitIdx = try? await engine.pdfHitTestChar(
+                bookId: bookId,
+                pageIndex: UInt32(pageIndex),
+                normX: mapped.normX,
+                normY: mapped.normY
+            )
+            guard gen == hoverCoalescer.generation, !Task.isCancelled, isInteractive, !isZoomed else { return }
+            macHoverCharIndex = hitIdx.map { Int($0) }
+            setMacIBeam(hitIdx != nil)
+        }
+    }
+
+    @MainActor
+    private func startDirectMacDragSelection(
+        startPt: CGPoint,
+        currentPt: CGPoint,
+        pageSize: CGSize,
+        fallbackAnchorChar: Int?,
+        generation: Int
+    ) async {
+        guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+        let startMapped = mapCroppedViewPointToPdfNorm(
+            viewX: startPt.x,
+            viewY: startPt.y,
+            viewW: pageSize.width,
+            viewH: pageSize.height,
+            crop: cropInsets
+        )
+        let probed = (try? await engine.pdfHitTestChar(
+            bookId: bookId,
+            pageIndex: UInt32(pageIndex),
+            normX: startMapped.normX,
+            normY: startMapped.normY
+        )).map { Int($0) }
+        guard generation == selectionCoalescer.generation, !Task.isCancelled else { return }
+
+        guard let anchorIdx = probed ?? fallbackAnchorChar else {
+            await startWordSelection(at: startPt, pageSize: pageSize, generation: generation)
+            await extendInitialDragSelection(to: currentPt, pageSize: pageSize, generation: generation)
+            return
+        }
+
+        let startU32 = UInt32(max(0, anchorIdx))
+        let endU32 = UInt32(max(0, anchorIdx) + 1)
+        dragAnchorRange = (anchorIdx, anchorIdx + 1)
+
+        let curMapped = mapCroppedViewPointToPdfNorm(
+            viewX: currentPt.x,
+            viewY: currentPt.y,
+            viewW: pageSize.width,
+            viewH: pageSize.height,
+            crop: cropInsets
+        )
+        guard let dto = try? await engine.pdfDragSelection(
+            bookId: bookId,
+            pageIndex: UInt32(pageIndex),
+            anchorStart: startU32,
+            anchorEnd: endU32,
+            normX: curMapped.normX,
+            normY: curMapped.normY
+        ) else { return }
+        guard generation == selectionCoalescer.generation, !Task.isCancelled else { return }
+        publishSelection(dto, pageSize: pageSize)
+    }
+    #endif
+
+    @MainActor
+    private func updateStartHandle(
+        pointInPage: CGPoint,
+        pageSize: CGSize,
+        fixedEndChar: Int,
+        generation: Int
+    ) async {
+        guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+        let mapped = mapCroppedViewPointToPdfNorm(
+            viewX: pointInPage.x,
+            viewY: pointInPage.y,
+            viewW: pageSize.width,
+            viewH: pageSize.height,
+            crop: cropInsets
+        )
+        let fixed = UInt32(max(0, fixedEndChar))
+        guard let dto = try? await engine.pdfDragSelection(
+            bookId: bookId,
+            pageIndex: UInt32(pageIndex),
+            anchorStart: fixed,
+            anchorEnd: fixed,
+            normX: mapped.normX,
+            normY: mapped.normY
+        ) else { return }
+        guard generation == selectionCoalescer.generation, !Task.isCancelled else { return }
+        publishSelection(dto, pageSize: pageSize)
+    }
+
+    @MainActor
+    private func updateEndHandle(
+        pointInPage: CGPoint,
+        pageSize: CGSize,
+        fixedStartChar: Int,
+        generation: Int
+    ) async {
+        guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+        let mapped = mapCroppedViewPointToPdfNorm(
+            viewX: pointInPage.x,
+            viewY: pointInPage.y,
+            viewW: pageSize.width,
+            viewH: pageSize.height,
+            crop: cropInsets
+        )
+        let fixed = UInt32(max(0, fixedStartChar))
+        guard let dto = try? await engine.pdfDragSelection(
+            bookId: bookId,
+            pageIndex: UInt32(pageIndex),
+            anchorStart: fixed,
+            anchorEnd: fixed,
+            normX: mapped.normX,
+            normY: mapped.normY
+        ) else { return }
+        guard generation == selectionCoalescer.generation, !Task.isCancelled else { return }
+        publishSelection(dto, pageSize: pageSize)
+    }
+
+    private var pageNotes: [BookNoteDto] {
+        let pIdx = UInt32(max(0, pageIndex))
+        return notes.filter { $0.sectionIndex == pIdx && parseNoteCharRange($0.locator) != nil }
+    }
+
+    private var pageNotesSignature: String {
+        pageNotes.map { "\($0.noteId):\($0.locator):\($0.color):\($0.style)" }.joined(separator: "|")
+    }
+
     var body: some View {
-        let renderKey = "\(bookId):\(pageIndex)@\(renderWidthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
-        let displayImage = image.map { croppedImage(from: $0, crop: cropInsets, renderKey: renderKey) }
+        let pageKey = "\(bookId):\(pageIndex)"
+        let themeKey = isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
+        let renderKey = "\(bookId):\(pageIndex)@\(renderWidthPx):\(themeKey)"
+        let exactCached = PdfBitmapCache.shared.get(key: renderKey)
+        let activeSourceImage: CGImage? = exactCached
+            ?? ((loadedPageKey == pageKey && loadedThemeKey == themeKey) ? image : nil)
+        let displayImage = activeSourceImage.map { cropPdfCGImage(from: $0, crop: cropInsets) }
+        let aspectImage = displayImage
+            ?? (loadedPageKey == pageKey ? image.map { cropPdfCGImage(from: $0, crop: cropInsets) } : nil)
         let aspect: CGFloat = {
-            if let displayImage, displayImage.height > 0 {
-                return CGFloat(displayImage.width) / CGFloat(displayImage.height)
+            if let aspectImage, aspectImage.height > 0 {
+                return CGFloat(aspectImage.width) / CGFloat(aspectImage.height)
             }
             return 0.7
         }()
+        let pageSel = (activeSelection?.wrappedValue?.pageIndex == pageIndex) ? activeSelection?.wrappedValue : nil
 
         ZStack {
             if let displayImage {
                 Image(decorative: displayImage, scale: 1.0)
+                    .interpolation(.high)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
 
+                if !renderedHighlights.isEmpty {
+                    savedHighlightsOverlay()
+                }
+
                 if !searchSegments.isEmpty {
                     normalizedRectOverlay(
-                        rects: searchSegments.map { ($0.left, $0.top, $0.right, $0.bottom) },
+                        rects: searchSegments.map {
+                            PdfNormRect(left: $0.left, top: $0.top, right: $0.right, bottom: $0.bottom)
+                        },
                         fill: (isDarkTheme ? Color.white : Color.black).opacity(0.22)
                     )
+                }
+
+                if let pageSel {
+                    normalizedRectOverlay(
+                        rects: pageSel.rects,
+                        fill: Color.accentColor.opacity(0.28)
+                    )
+                    if isInteractive {
+                        activeSelectionHandlesOverlay(selection: pageSel)
+                    }
                 }
             } else if showLoadingIndicator {
                 VStack(spacing: 8) {
@@ -802,18 +1431,261 @@ private struct PdfSinglePageView: View {
             }
         }
         .aspectRatio(aspect, contentMode: fitWidth ? .fit : .fit)
+        .background(
+            GeometryReader { pageGeo in
+                let frame = pageGeo.frame(in: .named("pdfReaderViewport"))
+                Color.clear
+                    .onAppear {
+                        currentPageLocalSize = pageGeo.size
+                        currentPageFrame = frame
+                        onPageFrameChanged(pageIndex, frame)
+                    }
+                    .onChange(of: pageGeo.size) { nextSize in
+                        currentPageLocalSize = nextSize
+                    }
+                    .onChange(of: frame) { nextFrame in
+                        currentPageFrame = nextFrame
+                        onPageFrameChanged(pageIndex, nextFrame)
+                        if let active = activeSelection?.wrappedValue, active.pageIndex == pageIndex {
+                            let vp = viewportSize.width > 1 ? viewportSize : nextFrame.size
+                            let anchor = computePdfSelectionViewportAnchor(
+                                rects: active.rects,
+                                crop: cropInsets,
+                                pageFrame: nextFrame,
+                                viewportSize: vp
+                            )
+                            activeSelection?.wrappedValue = PdfActiveSelection(
+                                pageIndex: active.pageIndex,
+                                startChar: active.startChar,
+                                endChar: active.endChar,
+                                text: active.text,
+                                rects: active.rects,
+                                anchorNormX: anchor.anchorX,
+                                topNormY: anchor.topY,
+                                bottomNormY: anchor.bottomY
+                            )
+                        }
+                    }
+            }
+        )
+        #if os(iOS)
+        .overlay(
+            IosPdfLongPressBridge(
+                isEnabled: isInteractive && displayImage != nil && !isDraggingHandle,
+                avoidNormalizedSegments: {
+                    guard let pageSel else { return [] }
+                    let mapped = pageSel.rects.compactMap { mapPdfRectToCroppedView($0, crop: cropInsets) }
+                    guard let first = mapped.first, let last = mapped.last else { return [] }
+                    return [
+                        IosHandleAvoidSegment(
+                            x: CGFloat(first.left),
+                            topY: CGFloat(first.top),
+                            bottomY: CGFloat(first.bottom)
+                        ),
+                        IosHandleAvoidSegment(
+                            x: CGFloat(last.right),
+                            topY: CGFloat(last.top),
+                            bottomY: CGFloat(last.bottom)
+                        )
+                    ]
+                }(),
+                onBegan: { pt, sz in
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    isPdfSelecting = true
+                    hasTriggeredWordForGesture = true
+                    dragAnchorRange = nil
+                    selectionCoalescer.reset()
+                    let effectiveSize = sz.width > 1 ? sz : (currentPageLocalSize.width > 1 ? currentPageLocalSize : currentPageFrame.size)
+                    selectionCoalescer.submit { gen in
+                        await startWordSelection(at: pt, pageSize: effectiveSize, generation: gen)
+                    }
+                },
+                onChanged: { pt, sz in
+                    let effectiveSize = sz.width > 1 ? sz : (currentPageLocalSize.width > 1 ? currentPageLocalSize : currentPageFrame.size)
+                    selectionCoalescer.submit { gen in
+                        await extendInitialDragSelection(to: pt, pageSize: effectiveSize, generation: gen)
+                    }
+                },
+                onEnded: {
+                    isPdfSelecting = false
+                    hasTriggeredWordForGesture = false
+                    dragAnchorRange = nil
+                    lastSelectionEndUptime = ProcessInfo.processInfo.systemUptime
+                }
+            )
+            .allowsHitTesting(false)
+        )
+        #endif
+        #if os(macOS)
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            switch phase {
+            case .active(let loc):
+                macHoverLocation = loc
+                refreshMacHover(at: loc)
+            case .ended:
+                hoverCoalescer.reset()
+                macHoverLocation = nil
+                macHoverCharIndex = nil
+                setMacIBeam(false)
+            }
+        }
+        .onDisappear {
+            hoverCoalescer.reset()
+            macHoverCharIndex = nil
+            setMacIBeam(false)
+        }
+        .onChange(of: isZoomed) { zoomed in
+            if zoomed {
+                hoverCoalescer.reset()
+                macHoverCharIndex = nil
+                setMacIBeam(false)
+            } else if let loc = macHoverLocation {
+                refreshMacHover(at: loc, force: true)
+            }
+        }
+        .onChange(of: isInteractive) { active in
+            if !active {
+                hoverCoalescer.reset()
+                macHoverCharIndex = nil
+                setMacIBeam(false)
+            } else if let loc = macHoverLocation {
+                refreshMacHover(at: loc, force: true)
+            }
+        }
+        .onChange(of: image != nil) { hasImg in
+            if hasImg, let loc = macHoverLocation {
+                refreshMacHover(at: loc, force: true)
+            }
+        }
+        .gesture(
+            LongPressGesture(minimumDuration: 0.35, maximumDistance: 12)
+                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+                .onChanged { value in
+                    guard isInteractive, displayImage != nil else { return }
+                    switch value {
+                    case .first(true):
+                        break
+                    case .second(true, let drag):
+                        if !isPdfSelecting {
+                            isPdfSelecting = true
+                            hasTriggeredWordForGesture = false
+                            dragAnchorRange = nil
+                            selectionCoalescer.reset()
+                        }
+                        let pageSize = currentPageLocalSize.width > 1 ? currentPageLocalSize : currentPageFrame.size
+                        if let drag {
+                            if !hasTriggeredWordForGesture {
+                                hasTriggeredWordForGesture = true
+                                let startPt = drag.startLocation
+                                selectionCoalescer.submit { gen in
+                                    await startWordSelection(at: startPt, pageSize: pageSize, generation: gen)
+                                }
+                            } else {
+                                let curPt = drag.location
+                                selectionCoalescer.submit { gen in
+                                    await extendInitialDragSelection(to: curPt, pageSize: pageSize, generation: gen)
+                                }
+                            }
+                        } else if !hasTriggeredWordForGesture, let hoverPt = macHoverLocation {
+                            hasTriggeredWordForGesture = true
+                            selectionCoalescer.submit { gen in
+                                await startWordSelection(at: hoverPt, pageSize: pageSize, generation: gen)
+                            }
+                        }
+                    default:
+                        break
+                    }
+                }
+                .onEnded { value in
+                    if case .second(true, _) = value {
+                        isPdfSelecting = false
+                        hasTriggeredWordForGesture = false
+                        dragAnchorRange = nil
+                        lastSelectionEndUptime = ProcessInfo.processInfo.systemUptime
+                    }
+                }
+        )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .local)
+                .onChanged { drag in
+                    guard isInteractive, displayImage != nil else { return }
+                    if !isMacDirectDragging {
+                        guard !macRejectedDirectDrag, !isPdfSelecting, !isDraggingHandle else { return }
+                        let isOption = NSEvent.modifierFlags.contains(.option)
+                        let allowDirect = !isZoomed && macHoverCharIndex != nil
+                        guard isOption || allowDirect else {
+                            macRejectedDirectDrag = true
+                            return
+                        }
+                        isMacDirectDragging = true
+                        isPdfSelecting = true
+                        hasTriggeredWordForGesture = true
+                        dragAnchorRange = nil
+                        selectionCoalescer.reset()
+                        setMacIBeam(true)
+                        let pageSize = currentPageLocalSize.width > 1 ? currentPageLocalSize : currentPageFrame.size
+                        let startPt = drag.startLocation
+                        let curPt = drag.location
+                        let fallbackAnchor = macHoverCharIndex
+                        selectionCoalescer.submit { gen in
+                            await startDirectMacDragSelection(
+                                startPt: startPt,
+                                currentPt: curPt,
+                                pageSize: pageSize,
+                                fallbackAnchorChar: fallbackAnchor,
+                                generation: gen
+                            )
+                        }
+                    } else {
+                        let pageSize = currentPageLocalSize.width > 1 ? currentPageLocalSize : currentPageFrame.size
+                        let curPt = drag.location
+                        selectionCoalescer.submit { gen in
+                            await extendInitialDragSelection(to: curPt, pageSize: pageSize, generation: gen)
+                        }
+                    }
+                }
+                .onEnded { _ in
+                    macRejectedDirectDrag = false
+                    guard isMacDirectDragging else { return }
+                    isMacDirectDragging = false
+                    isPdfSelecting = false
+                    hasTriggeredWordForGesture = false
+                    dragAnchorRange = nil
+                    lastSelectionEndUptime = ProcessInfo.processInfo.systemUptime
+                    if macHoverLocation == nil || isZoomed {
+                        setMacIBeam(false)
+                    }
+                }
+        )
+        #endif
+        .coordinateSpace(name: "pdfPageLocal_\(pageIndex)")
         .frame(maxWidth: fitWidth ? .infinity : nil)
         .task(id: renderKey) {
+            let pageKey = "\(bookId):\(pageIndex)"
+            let themeKey = isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
             if let cached = PdfBitmapCache.shared.get(key: renderKey) {
                 image = cached
+                loadedPageKey = pageKey
+                loadedThemeKey = themeKey
                 showLoadingIndicator = false
                 return
+            }
+            let isUpgradingSamePageAndTheme = (image != nil && loadedPageKey == pageKey && loadedThemeKey == themeKey)
+            if !isUpgradingSamePageAndTheme && loadedPageKey != pageKey {
+                image = nil
             }
             showLoadingIndicator = false
             let delayTask = Task {
                 try? await Task.sleep(nanoseconds: 250_000_000)
-                if !Task.isCancelled && image == nil {
+                if !Task.isCancelled && (image == nil || loadedThemeKey != themeKey) {
                     showLoadingIndicator = true
+                }
+            }
+            if isUpgradingSamePageAndTheme {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                if Task.isCancelled {
+                    delayTask.cancel()
+                    return
                 }
             }
             let rendered = await loadOrRenderPdfPage(
@@ -825,7 +1697,11 @@ private struct PdfSinglePageView: View {
                 darkFgHex: darkFgHex
             )
             delayTask.cancel()
-            image = rendered
+            if !Task.isCancelled, let rendered {
+                image = rendered
+                loadedPageKey = pageKey
+                loadedThemeKey = themeKey
+            }
             showLoadingIndicator = false
         }
         .task(id: "\(bookId):\(pageIndex):\(highlightQuery ?? "")") {
@@ -838,35 +1714,111 @@ private struct PdfSinglePageView: View {
                 searchSegments = pageText.segments.filter { $0.text.localizedCaseInsensitiveContains(q) }
             }
         }
+        .task(id: "\(bookId):\(pageIndex):\(pageNotesSignature)") {
+            let currentNotes = pageNotes
+            let ranges: [PdfCharRangeDto] = currentNotes.compactMap { note in
+                guard let parsed = parseNoteCharRange(note.locator) else { return nil }
+                return PdfCharRangeDto(startChar: UInt32(parsed.start), endChar: UInt32(parsed.end))
+            }
+            guard !ranges.isEmpty else {
+                renderedHighlights = []
+                onHighlightsLoaded(pageIndex, [])
+                return
+            }
+            guard let engine = try? ReaderEngineHolder.shared.engine(),
+                  let rectResults = try? await engine.pdfHighlightRects(
+                      bookId: bookId,
+                      pageIndex: UInt32(pageIndex),
+                      ranges: ranges
+                  ),
+                  !Task.isCancelled
+            else { return }
+            let built: [PdfRenderedHighlight] = zip(currentNotes, rectResults).map { note, res in
+                let rects = res.rects.map {
+                    PdfNormRect(left: $0.left, top: $0.top, right: $0.right, bottom: $0.bottom)
+                }
+                return PdfRenderedHighlight(
+                    noteId: note.noteId,
+                    color: note.color,
+                    style: note.style,
+                    rects: rects
+                )
+            }
+            renderedHighlights = built
+            onHighlightsLoaded(pageIndex, built)
+        }
     }
 }
 
-private func applyPdfNightInvertRgba(_ rgba: Data, bgHex: String, fgHex: String) -> Data {
+func cropPdfCGImage(from source: CGImage, crop: PdfCropInsets) -> CGImage {
+    let c = crop.clamped()
+    guard !c.isEmpty, source.width > 16, source.height > 16 else { return source }
+    let w = Double(source.width)
+    let h = Double(source.height)
+    let x = max(0, min(source.width - 1, Int((c.left * w).rounded())))
+    let y = max(0, min(source.height - 1, Int((c.top * h).rounded())))
+    let cw = max(1, min(source.width - x, Int((c.visibleWidthFraction * w).rounded())))
+    let ch = max(1, min(source.height - y, Int((c.visibleHeightFraction * h).rounded())))
+    return source.cropping(to: CGRect(x: x, y: y, width: cw, height: ch)) ?? source
+}
+
+func applyPdfNightInvertRgba(_ rgba: Data, bgHex: String, fgHex: String) -> Data {
     let bg = parseRgbHex(bgHex) ?? (Float(0x1D) / 255.0, Float(0x1F) / 255.0, Float(0x21) / 255.0)
     let fg = parseRgbHex(fgHex) ?? (Float(0xD4) / 255.0, Float(0xD7) / 255.0, Float(0xDC) / 255.0)
     let xform = buildPdfNightInvertTransform(
         bgR: bg.r, bgG: bg.g, bgB: bg.b,
         fgR: fg.r, fgG: fg.g, fgB: fg.b
     )
-    var out = rgba
-    out.withUnsafeMutableBytes { rawBuf in
-        guard let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return }
-        let count = rawBuf.count
-        var i = 0
-        while i + 3 < count {
-            let r = Float(ptr[i]) / 255.0
-            let g = Float(ptr[i + 1]) / 255.0
-            let b = Float(ptr[i + 2]) / 255.0
-            let nr = min(1.0, max(0.0, xform.scaleR * r + xform.biasR))
-            let ng = min(1.0, max(0.0, xform.scaleG * g + xform.biasG))
-            let nb = min(1.0, max(0.0, xform.scaleB * b + xform.biasB))
-            ptr[i] = UInt8((nr * 255.0).rounded())
-            ptr[i + 1] = UInt8((ng * 255.0).rounded())
-            ptr[i + 2] = UInt8((nb * 255.0).rounded())
-            i += 4
+    var lutR = [UInt8](repeating: 0, count: 256)
+    var lutG = [UInt8](repeating: 0, count: 256)
+    var lutB = [UInt8](repeating: 0, count: 256)
+    for v in 0..<256 {
+        let f = Float(v) / 255.0
+        let nr = min(1.0, max(0.0, xform.scaleR * f + xform.biasR))
+        let ng = min(1.0, max(0.0, xform.scaleG * f + xform.biasG))
+        let nb = min(1.0, max(0.0, xform.scaleB * f + xform.biasB))
+        lutR[v] = UInt8((nr * 255.0).rounded())
+        lutG[v] = UInt8((ng * 255.0).rounded())
+        lutB[v] = UInt8((nb * 255.0).rounded())
+    }
+    let count = rgba.count
+    var out = Data(count: count)
+    rgba.withUnsafeBytes { srcRaw in
+        guard let src = srcRaw.bindMemory(to: UInt8.self).baseAddress else { return }
+        out.withUnsafeMutableBytes { dstRaw in
+            guard let dst = dstRaw.bindMemory(to: UInt8.self).baseAddress else { return }
+            var i = 0
+            while i + 3 < count {
+                dst[i] = lutR[Int(src[i])]
+                dst[i + 1] = lutG[Int(src[i + 1])]
+                dst[i + 2] = lutB[Int(src[i + 2])]
+                dst[i + 3] = src[i + 3]
+                i += 4
+            }
+            while i < count {
+                dst[i] = src[i]
+                i += 1
+            }
         }
     }
     return out
+}
+
+func applyPdfNightInvertCGImage(_ source: CGImage, bgHex: String, fgHex: String) -> CGImage? {
+    let width = source.width
+    let height = source.height
+    guard width > 0, height > 0,
+          source.bitsPerComponent == 8,
+          source.bitsPerPixel == 32,
+          source.bytesPerRow == width * 4,
+          let cfData = source.dataProvider?.data
+    else {
+        return nil
+    }
+    let raw = cfData as Data
+    guard raw.count >= width * height * 4 else { return nil }
+    let inverted = applyPdfNightInvertRgba(raw, bgHex: bgHex, fgHex: fgHex)
+    return makeCGImageFromRgba(width: width, height: height, rgba: inverted)
 }
 
 @discardableResult
@@ -878,22 +1830,353 @@ private func loadOrRenderPdfPage(
     darkBgHex: String,
     darkFgHex: String
 ) async -> CGImage? {
-    let cacheKey = "\(bookId):\(pageIndex)@\(widthPx):\(isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light")"
+    let lightKey = "\(bookId):\(pageIndex)@\(widthPx):light"
+    let cacheKey = isDarkTheme ? "\(bookId):\(pageIndex)@\(widthPx):\(darkBgHex)|\(darkFgHex)" : lightKey
     if let cached = PdfBitmapCache.shared.get(key: cacheKey) {
         return cached
+    }
+    if isDarkTheme,
+       let cachedLight = PdfBitmapCache.shared.get(key: lightKey),
+       let derivedDark = applyPdfNightInvertCGImage(cachedLight, bgHex: darkBgHex, fgHex: darkFgHex)
+    {
+        PdfBitmapCache.shared.put(key: cacheKey, image: derivedDark)
+        return derivedDark
     }
     guard let dto = try? await ReaderEngineHolder.shared.engine().renderPdfPage(
         bookId: bookId,
         pageIndex: UInt32(pageIndex),
         targetWidthPx: UInt32(widthPx)
     ) else { return nil }
-    let pixels = isDarkTheme ? applyPdfNightInvertRgba(dto.rgbaBytes, bgHex: darkBgHex, fgHex: darkFgHex) : dto.rgbaBytes
-    guard let img = makeCGImageFromRgba(width: Int(dto.width), height: Int(dto.height), rgba: pixels) else {
+    if isDarkTheme {
+        if let lightImg = makeCGImageFromRgba(width: Int(dto.width), height: Int(dto.height), rgba: dto.rgbaBytes) {
+            PdfBitmapCache.shared.put(key: lightKey, image: lightImg)
+        }
+        let darkPixels = applyPdfNightInvertRgba(dto.rgbaBytes, bgHex: darkBgHex, fgHex: darkFgHex)
+        guard let darkImg = makeCGImageFromRgba(width: Int(dto.width), height: Int(dto.height), rgba: darkPixels) else {
+            return nil
+        }
+        PdfBitmapCache.shared.put(key: cacheKey, image: darkImg)
+        return darkImg
+    }
+    guard let lightImg = makeCGImageFromRgba(width: Int(dto.width), height: Int(dto.height), rgba: dto.rgbaBytes) else {
         return nil
     }
-    PdfBitmapCache.shared.put(key: cacheKey, image: img)
-    return img
+    PdfBitmapCache.shared.put(key: lightKey, image: lightImg)
+    return lightImg
 }
+
+#if os(iOS)
+struct IosHandleAvoidSegment: Equatable {
+    let x: CGFloat
+    let topY: CGFloat
+    let bottomY: CGFloat
+}
+
+func isPointNearIosHandle(
+    point: CGPoint,
+    boundsSize: CGSize,
+    segments: [IosHandleAvoidSegment],
+    tolerance: CGFloat = 32
+) -> Bool {
+    guard boundsSize.width > 1, boundsSize.height > 1 else { return false }
+    for seg in segments {
+        let hx = seg.x * boundsSize.width
+        let topY = seg.topY * boundsSize.height
+        let botY = seg.bottomY * boundsSize.height
+        if abs(point.x - hx) <= tolerance && point.y >= topY - tolerance && point.y <= botY + tolerance {
+            return true
+        }
+    }
+    return false
+}
+
+private struct IosPdfLongPressBridge: UIViewRepresentable {
+    var isEnabled: Bool
+    var avoidNormalizedSegments: [IosHandleAvoidSegment]
+    var onBegan: (CGPoint, CGSize) -> Void
+    var onChanged: (CGPoint, CGSize) -> Void
+    var onEnded: () -> Void
+
+    func makeUIView(context: Context) -> IosPdfLongPressView {
+        let view = IosPdfLongPressView()
+        updateState(on: view)
+        return view
+    }
+
+    func updateUIView(_ uiView: IosPdfLongPressView, context: Context) {
+        updateState(on: uiView)
+    }
+
+    static func dismantleUIView(_ uiView: IosPdfLongPressView, coordinator: ()) {
+        uiView.detachRecognizer()
+    }
+
+    private func updateState(on view: IosPdfLongPressView) {
+        view.isGestureEnabled = isEnabled
+        view.avoidNormalizedSegments = avoidNormalizedSegments
+        view.onBegan = onBegan
+        view.onChanged = onChanged
+        view.onEnded = onEnded
+        view.ensureAttachedIfNeeded()
+    }
+}
+
+private final class IosPdfLongPressView: UIView {
+    private final class RecognizerDelegate: NSObject, UIGestureRecognizerDelegate {
+        weak var owner: IosPdfLongPressView?
+
+        init(owner: IosPdfLongPressView) {
+            self.owner = owner
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let owner, gestureRecognizer === owner.longPressRecognizer else { return true }
+            guard owner.isGestureEnabled, owner.window != nil, !owner.isHidden,
+                  owner.bounds.width > 1, owner.bounds.height > 1
+            else {
+                return false
+            }
+            let loc = touch.location(in: owner)
+            guard owner.bounds.contains(loc) else { return false }
+            return !isPointNearIosHandle(point: loc, boundsSize: owner.bounds.size, segments: owner.avoidNormalizedSegments)
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let owner, gestureRecognizer === owner.longPressRecognizer else { return true }
+            guard owner.isGestureEnabled, owner.window != nil, !owner.isHidden,
+                  gestureRecognizer.numberOfTouches <= 1,
+                  owner.bounds.width > 1, owner.bounds.height > 1
+            else {
+                return false
+            }
+            let loc = gestureRecognizer.location(in: owner)
+            guard owner.bounds.contains(loc) else { return false }
+            return !isPointNearIosHandle(point: loc, boundsSize: owner.bounds.size, segments: owner.avoidNormalizedSegments)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            !(otherGestureRecognizer is UILongPressGestureRecognizer)
+        }
+    }
+
+    var isGestureEnabled: Bool = true
+    var avoidNormalizedSegments: [IosHandleAvoidSegment] = []
+    var onBegan: ((CGPoint, CGSize) -> Void)?
+    var onChanged: ((CGPoint, CGSize) -> Void)?
+    var onEnded: (() -> Void)?
+
+    private weak var attachedHostView: UIView?
+    private var didBeginSelection = false
+    private lazy var recognizerDelegate = RecognizerDelegate(owner: self)
+    private lazy var longPressRecognizer: UILongPressGestureRecognizer = {
+        let gr = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+        gr.minimumPressDuration = 0.35
+        gr.allowableMovement = 12
+        gr.cancelsTouchesInView = true
+        gr.delaysTouchesBegan = false
+        gr.delaysTouchesEnded = false
+        gr.delegate = recognizerDelegate
+        return gr
+    }()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        detachRecognizer()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            detachRecognizer()
+        } else {
+            attachRecognizerIfNeeded()
+        }
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        if window != nil {
+            attachRecognizerIfNeeded()
+        }
+    }
+
+    func ensureAttachedIfNeeded() {
+        if window != nil {
+            attachRecognizerIfNeeded()
+        }
+    }
+
+    private func findBestHostView() -> UIView? {
+        // Skip superview (SwiftUI's UIViewRepresentable wrapper) because .allowsHitTesting(false)
+        // excludes it from hit-testing even though its isUserInteractionEnabled remains true.
+        var cur = superview?.superview
+        var fallbackHost: UIView? = nil
+        while let v = cur {
+            if let sv = v as? UIScrollView, sv.isUserInteractionEnabled {
+                return sv
+            }
+            if fallbackHost == nil && v.isUserInteractionEnabled && !(v.gestureRecognizers ?? []).isEmpty {
+                fallbackHost = v
+            }
+            cur = v.superview
+        }
+        return fallbackHost ?? window
+    }
+
+    private func attachRecognizerIfNeeded() {
+        guard let host = findBestHostView() else {
+            detachRecognizer()
+            return
+        }
+        if attachedHostView === host {
+            return
+        }
+        detachRecognizer()
+        host.addGestureRecognizer(longPressRecognizer)
+        attachedHostView = host
+    }
+
+    func detachRecognizer() {
+        if let host = attachedHostView {
+            host.removeGestureRecognizer(longPressRecognizer)
+            attachedHostView = nil
+        }
+    }
+
+    @objc private func handleLongPress(_ gr: UILongPressGestureRecognizer) {
+        let pt = gr.location(in: self)
+        let sz = bounds.size
+        switch gr.state {
+        case .began:
+            didBeginSelection = true
+            if let sv = attachedHostView as? UIScrollView {
+                let pan = sv.panGestureRecognizer
+                if pan.isEnabled {
+                    pan.isEnabled = false
+                    pan.isEnabled = true
+                }
+            }
+            onBegan?(pt, sz)
+        case .changed:
+            guard didBeginSelection else { return }
+            onChanged?(pt, sz)
+        case .ended, .cancelled, .failed:
+            guard didBeginSelection else { return }
+            didBeginSelection = false
+            onEnded?()
+        default:
+            break
+        }
+    }
+}
+
+private struct IosTabViewScrollLockBridge: UIViewRepresentable {
+    var isActive: Bool
+    var isLocked: Bool
+
+    func makeUIView(context: Context) -> IosTabViewScrollLockView {
+        let view = IosTabViewScrollLockView()
+        view.update(isActive: isActive, isLocked: isLocked)
+        return view
+    }
+
+    func updateUIView(_ uiView: IosTabViewScrollLockView, context: Context) {
+        uiView.update(isActive: isActive, isLocked: isLocked)
+    }
+
+    static func dismantleUIView(_ uiView: IosTabViewScrollLockView, coordinator: ()) {
+        uiView.restoreIfNeeded()
+    }
+}
+
+private final class IosTabViewScrollLockView: UIView {
+    private var isActivePage = false
+    private var shouldLockScroll = false
+    private weak var lockedScrollView: UIScrollView?
+    private var didDisableScroll = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        restoreIfNeeded()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            restoreIfNeeded()
+        } else {
+            applyLockState()
+        }
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        if window != nil {
+            applyLockState()
+        }
+    }
+
+    func update(isActive: Bool, isLocked: Bool) {
+        isActivePage = isActive
+        shouldLockScroll = isLocked
+        applyLockState()
+    }
+
+    func restoreIfNeeded() {
+        if didDisableScroll {
+            lockedScrollView?.isScrollEnabled = true
+            didDisableScroll = false
+            lockedScrollView = nil
+        }
+    }
+
+    private func findParentScrollView() -> UIScrollView? {
+        var cur = superview
+        while let v = cur {
+            if let sv = v as? UIScrollView {
+                return sv
+            }
+            cur = v.superview
+        }
+        return nil
+    }
+
+    private func applyLockState() {
+        if isActivePage && shouldLockScroll {
+            if let sv = lockedScrollView ?? findParentScrollView() {
+                if sv.isScrollEnabled {
+                    sv.isScrollEnabled = false
+                    lockedScrollView = sv
+                    didDisableScroll = true
+                }
+            }
+        } else {
+            restoreIfNeeded()
+        }
+    }
+}
+#endif
 
 #if os(macOS)
 private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
@@ -1250,6 +2533,7 @@ struct PdfCropEditorSheet: View {
                     ZStack {
                         if let previewImage {
                             Image(decorative: previewImage, scale: 1.0)
+                                .interpolation(.high)
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
                         } else {
@@ -1304,7 +2588,7 @@ struct PdfCropEditorSheet: View {
             previewImage = await loadOrRenderPdfPage(
                 bookId: bookId,
                 pageIndex: pageIndex,
-                widthPx: 1200,
+                widthPx: 1600,
                 isDarkTheme: isDarkTheme,
                 darkBgHex: darkBgHex,
                 darkFgHex: darkFgHex

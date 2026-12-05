@@ -73,12 +73,42 @@ struct ReaderTocSheet: View {
     }
 }
 
+func resolveReaderSectionTitle(
+    isPdf: Bool,
+    format: String,
+    sectionIndex: UInt32,
+    epubSpine: [String],
+    toc: [TocItemDto],
+    tocRefs: [TocRef]
+) -> String {
+    let secIdx = Int(sectionIndex)
+    let matchedIdx = findCurrentTocIndex(
+        format: isPdf ? "PDF" : format,
+        sectionIndex: secIdx,
+        pdfPageIndex: secIdx,
+        epubSpine: epubSpine,
+        toc: tocRefs
+    )
+    let matchedTitle: String? = (matchedIdx >= 0 && matchedIdx < toc.count) ? toc[matchedIdx].title : nil
+    if isPdf {
+        let pageLabel = L10n.format("search_page_label_fmt", secIdx + 1)
+        return formatPdfSectionTitle(pageLabel: pageLabel, chapterTitle: matchedTitle)
+    }
+    let trimmed = matchedTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if !trimmed.isEmpty {
+        return trimmed
+    }
+    return L10n.format("search_section_label_fmt", secIdx + 1)
+}
+
 struct ReaderSearchSheet: View {
     let query: String
     let results: [SearchHitDto]
     let isSearching: Bool
     let isPdf: Bool
     let toc: [TocItemDto]
+    var format: String = "EPUB"
+    var epubSpine: [String] = []
     var onQueryChange: (String) -> Void
     var onSelectHit: (SearchHitDto) -> Void
     var onDismiss: () -> Void
@@ -123,14 +153,17 @@ struct ReaderSearchSheet: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
+                        let tocRefs = toc.map { TocRef(index: Int($0.index), href: $0.href, page: $0.page.map { Int($0) }) }
+                        let effectiveFormat = isPdf ? "PDF" : format
                         ForEach(Array(results.enumerated()), id: \.offset) { _, hit in
-                            let secTitle: String = {
-                                if isPdf {
-                                    return L10n.format("search_page_label_fmt", Int(hit.sectionIndex) + 1)
-                                }
-                                return toc.first(where: { $0.index == hit.sectionIndex })?.title
-                                    ?? L10n.format("search_section_label_fmt", Int(hit.sectionIndex) + 1)
-                            }()
+                            let secTitle = resolveReaderSectionTitle(
+                                isPdf: isPdf,
+                                format: effectiveFormat,
+                                sectionIndex: hit.sectionIndex,
+                                epubSpine: epubSpine,
+                                toc: toc,
+                                tocRefs: tocRefs
+                            )
 
                             Button {
                                 onSelectHit(hit)
@@ -185,6 +218,8 @@ struct ReaderNotesSheet: View {
     let notes: [BookNoteDto]
     let toc: [TocItemDto]
     let isPdf: Bool
+    var format: String = "EPUB"
+    var epubSpine: [String] = []
     @Binding var exportedMarkdown: String?
     var onJump: (BookNoteDto) -> Void
     var onEdit: (BookNoteDto) -> Void = { _ in }
@@ -256,14 +291,17 @@ struct ReaderNotesSheet: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
+                        let tocRefs = toc.map { TocRef(index: Int($0.index), href: $0.href, page: $0.page.map { Int($0) }) }
+                        let effectiveFormat = isPdf ? "PDF" : format
                         ForEach(filteredNotes, id: \.noteId) { note in
-                            let secTitle: String = {
-                                if isPdf {
-                                    return L10n.format("search_page_label_fmt", Int(note.sectionIndex) + 1)
-                                }
-                                return toc.first(where: { $0.index == note.sectionIndex })?.title
-                                    ?? L10n.format("search_section_label_fmt", Int(note.sectionIndex) + 1)
-                            }()
+                            let secTitle = resolveReaderSectionTitle(
+                                isPdf: isPdf,
+                                format: effectiveFormat,
+                                sectionIndex: note.sectionIndex,
+                                epubSpine: epubSpine,
+                                toc: toc,
+                                tocRefs: tocRefs
+                            )
                             let swatchColor = HIGHLIGHT_COLORS.first(where: { $0.id == note.color })?.color ?? Color(hex: "#FFD54F")
 
                             HStack(alignment: .top, spacing: 8) {

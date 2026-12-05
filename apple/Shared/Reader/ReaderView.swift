@@ -25,6 +25,7 @@ struct ReaderView: View {
     @State private var showExportShare = false
     @State private var isWideViewport: Bool = ReaderEngineHolder.isTabletLike
     @State private var overlappingSelectionNotes: [BookNoteDto] = []
+    @State private var pdfSelection: PdfActiveSelection? = nil
     @State private var didNotifyContentReady = false
     @State private var showDelayedSpinner = false
     #if os(macOS)
@@ -92,15 +93,8 @@ struct ReaderView: View {
     }
 
     private var currentSectionTitle: String {
-        if isPdf {
-            let base = (currentTocIdx >= 0 && currentTocIdx < vm.toc.count) ? vm.toc[currentTocIdx].title : nil
-            if let base {
-                return "\(base) · \(vm.pdfPageIndex + 1)/\(vm.pdfPageCount)"
-            }
-            return L10n.format("reader_pdf_page_of_fmt", vm.pdfPageIndex + 1, vm.pdfPageCount)
-        }
         if currentTocIdx >= 0 && currentTocIdx < vm.toc.count {
-            return vm.toc[currentTocIdx].title
+            return vm.toc[currentTocIdx].title.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return ""
     }
@@ -193,6 +187,8 @@ struct ReaderView: View {
                                     darkFgHex: palette.fgHex,
                                     highlightQuery: vm.pendingSearchQuery,
                                     cropInsets: vm.activePdfCrop,
+                                    notes: vm.notes,
+                                    activeSelection: $pdfSelection,
                                     macZoomScale: {
                                         #if os(macOS)
                                         return $macPdfZoomScale
@@ -216,6 +212,9 @@ struct ReaderView: View {
                                     },
                                     onTap: { nx, ny in
                                         handleReaderTap(normX: nx, normY: ny, pdfTwoPage: pdfTwoPage)
+                                    },
+                                    onHighlightTap: { noteId in
+                                        vm.onHighlightTap(noteId)
                                     }
                                 )
                             } else {
@@ -305,56 +304,57 @@ struct ReaderView: View {
                                 )
                             }
 
-                            if vm.hasTextSelection && !isPdf {
+                            if vm.hasTextSelection {
                                 let selectionPill = SelectionActionPillView(
                                     containerColor: surfaceHighColor,
                                     contentColor: fgColor,
                                     hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
                                     onHighlightColor: { colorId, style in
-                                        webController.extractSelection { payload in
+                                        extractActiveSelection { payload in
                                             guard let payload else { return }
                                             vm.saveSelectionHighlight(payload: payload, color: colorId, style: style, noteText: nil)
-                                            webController.clearSelection()
+                                            clearActiveSelection()
                                         }
                                     },
                                     onAddNote: {
-                                        webController.extractSelection { payload in
+                                        extractActiveSelection { payload in
                                             guard let payload else { return }
                                             vm.pendingNoteEdit = NoteEditorContext(selection: payload, existingNote: nil)
-                                            webController.clearSelection()
+                                            clearActiveSelection()
                                         }
                                     },
                                     onReadFromHere: {
-                                        webController.extractSelection { payload in
+                                        extractActiveSelection { payload in
                                             guard let payload else { return }
                                             let ttsSettings = TtsUserSettings.load()
                                             let snippet = payload.readSnippet.isEmpty ? payload.quote : payload.readSnippet
-                                            webController.clearSelection()
+                                            let targetSection = payload.sectionIndex ?? (isPdf ? vm.pdfPageIndex : vm.sectionIndex)
+                                            clearActiveSelection()
                                             tts.start(
                                                 bookId: book.bookId,
                                                 bookTitle: book.title,
-                                                startSection: vm.sectionIndex,
+                                                startSection: targetSection,
                                                 settings: ttsSettings,
                                                 visibleSnippet: snippet
                                             )
                                         }
                                     },
                                     onCopy: {
-                                        webController.extractSelection { payload in
+                                        extractActiveSelection { payload in
                                             if let payload {
                                                 copyToPlatformClipboard(payload.quote)
                                             }
-                                            webController.clearSelection()
+                                            clearActiveSelection()
                                         }
                                     },
                                     onDeleteHighlight: {
                                         if !overlappingSelectionNotes.isEmpty {
                                             vm.deleteNotes(overlappingSelectionNotes)
                                             overlappingSelectionNotes = []
-                                            webController.clearSelection()
+                                            clearActiveSelection()
                                         }
                                     },
-                                    onDismiss: { webController.clearSelection() }
+                                    onDismiss: { clearActiveSelection() }
                                 )
 
                                 #if os(macOS)
@@ -399,9 +399,20 @@ struct ReaderView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                         if vm.settings.showFooter {
-                            let leftText: String = isPdf
-                                ? L10n.format("reader_remaining_pages_fmt", max(0, vm.pageTotal - vm.pageCurrent))
-                                : L10n.format("reader_chapter_remaining_pages_fmt", max(0, vm.chapterPageTotal - vm.chapterPageCurrent))
+                            let leftText: String = {
+                                if isPdf {
+                                    if let chapLeft = computePdfChapterRemainingPages(
+                                        pdfPageIndex: vm.pdfPageIndex,
+                                        pdfPageCount: vm.pdfPageCount,
+                                        currentTocIdx: currentTocIdx,
+                                        toc: tocRefs
+                                    ) {
+                                        return L10n.format("reader_chapter_remaining_pages_fmt", chapLeft)
+                                    }
+                                    return L10n.format("reader_remaining_pages_fmt", max(0, vm.pageTotal - vm.pageCurrent))
+                                }
+                                return L10n.format("reader_chapter_remaining_pages_fmt", max(0, vm.chapterPageTotal - vm.chapterPageCurrent))
+                            }()
                             let rightText: String = {
                                 if isPdf {
                                     return vm.pageTotal > 0 ? "\(vm.pageCurrent) / \(vm.pageTotal)" : ""
@@ -769,6 +780,30 @@ struct ReaderView: View {
         .onChange(of: vm.notes.count) { _ in
             refreshOverlappingSelectionNotes()
         }
+        .onChange(of: pdfSelection) { nextSel in
+            if let nextSel {
+                vm.onSelectionChanged(
+                    hasSelection: true,
+                    normX: nextSel.anchorNormX,
+                    normTop: nextSel.topNormY,
+                    normBottom: nextSel.bottomNormY
+                )
+                refreshOverlappingSelectionNotes()
+            } else if isPdf {
+                vm.onSelectionChanged(hasSelection: false, normX: 0.5, normTop: 0, normBottom: 0)
+                overlappingSelectionNotes = []
+            }
+        }
+        .onChange(of: vm.pdfPageIndex) { _ in
+            if pdfSelection != nil {
+                pdfSelection = nil
+            }
+        }
+        .onChange(of: vm.activePdfCrop) { _ in
+            if pdfSelection != nil {
+                pdfSelection = nil
+            }
+        }
         #if os(iOS)
         .sheet(isPresented: $showTts) {
             let activeBook = vm.book ?? initialBook
@@ -856,6 +891,8 @@ struct ReaderView: View {
                 isSearching: vm.isSearching,
                 isPdf: isPdf,
                 toc: vm.toc,
+                format: vm.book?.format ?? initialBook.format,
+                epubSpine: vm.epubSpine,
                 onQueryChange: { vm.runSearch($0) },
                 onSelectHit: {
                     pauseAutoFollowIfTtsActive()
@@ -869,6 +906,8 @@ struct ReaderView: View {
                 notes: vm.notes,
                 toc: vm.toc,
                 isPdf: isPdf,
+                format: vm.book?.format ?? initialBook.format,
+                epubSpine: vm.epubSpine,
                 exportedMarkdown: $vm.exportedMarkdown,
                 onJump: {
                     pauseAutoFollowIfTtsActive()
@@ -963,9 +1002,38 @@ struct ReaderView: View {
         }
     }
 
+    private func extractActiveSelection(completion: @escaping (SelectionPayload?) -> Void) {
+        if isPdf {
+            completion(pdfSelection?.toSelectionPayload())
+        } else {
+            webController.extractSelection(completion: completion)
+        }
+    }
+
+    private func clearActiveSelection() {
+        if isPdf {
+            pdfSelection = nil
+            vm.onSelectionChanged(hasSelection: false, normX: 0.5, normTop: 0, normBottom: 0)
+        } else {
+            webController.clearSelection()
+        }
+    }
+
     private func refreshOverlappingSelectionNotes() {
-        guard vm.hasTextSelection && !isPdf else {
+        guard vm.hasTextSelection else {
             overlappingSelectionNotes = []
+            return
+        }
+        if isPdf {
+            if let sel = pdfSelection {
+                overlappingSelectionNotes = vm.findOverlappingNotes(
+                    startChar: sel.startChar,
+                    endChar: sel.endChar,
+                    sectionIndex: sel.pageIndex
+                )
+            } else {
+                overlappingSelectionNotes = []
+            }
             return
         }
         webController.extractSelection { payload in
@@ -1091,7 +1159,7 @@ struct ReaderView: View {
 
     private func handleReaderTap(normX: Float, normY: Float, pdfTwoPage: Bool) {
         if vm.hasTextSelection {
-            webController.clearSelection()
+            clearActiveSelection()
             vm.hasTextSelection = false
             return
         }
@@ -1227,11 +1295,26 @@ struct ReaderView: View {
             return event
         }
 
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let isEditingText: Bool = {
+            if let tv = targetWin.firstResponder as? NSTextView, tv.isEditable { return true }
+            if let tv = hostWin.firstResponder as? NSTextView, tv.isEditable { return true }
+            return false
+        }()
 
         // macOS standard reader shortcuts with Command modifier
         if mods == .command {
+            if (chars == "c" || event.keyCode == 8),
+               !isEditingText,
+               isPdf,
+               let sel = pdfSelection,
+               !sel.text.isEmpty
+            {
+                copyToPlatformClipboard(sel.text)
+                vm.snackbarMessage = L10n.string("notes_export_copied")
+                return nil
+            }
             if chars == "w" {
                 requestMacCloseReaderWindow()
                 return nil
@@ -1264,11 +1347,6 @@ struct ReaderView: View {
             return event
         }
 
-        let isEditingText: Bool = {
-            if let tv = targetWin.firstResponder as? NSTextView, tv.isEditable { return true }
-            if let tv = hostWin.firstResponder as? NSTextView, tv.isEditable { return true }
-            return false
-        }()
         if isEditingText {
             if event.keyCode == 53 && showMacSearch {
                 showMacSearch = false
@@ -1321,7 +1399,7 @@ struct ReaderView: View {
             return nil
         case 53: // Escape
             if vm.hasTextSelection {
-                webController.clearSelection()
+                clearActiveSelection()
                 return nil
             }
             if vm.pendingSearchQuery != nil {

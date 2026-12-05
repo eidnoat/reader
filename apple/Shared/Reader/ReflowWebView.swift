@@ -14,6 +14,7 @@ struct SelectionPayload: Equatable {
     let startChar: Int
     let endChar: Int
     let readSnippet: String
+    var sectionIndex: Int? = nil
 }
 
 @MainActor
@@ -426,7 +427,8 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                 )
                 let isHtml = res.mimeType == "application/xhtml+xml" || res.mimeType == "text/html"
                 let isMainDoc = url.query?.contains("reader_frame=1") == true
-                if isHtml && isMainDoc, let rawStr = String(data: res.bytes, encoding: .utf8) {
+                if isHtml && isMainDoc {
+                    let rawStr = String(decoding: res.bytes, as: UTF8.self)
                     let injected = Self.injectBridgeIntoEpubHtml(rawStr, bgHex: bgHex, fgHex: fgHex)
                     return (200, "text/html", Data(injected.utf8))
                 }
@@ -455,7 +457,6 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
     private static func wrapTxtXhtml(title: String, article: String, bgHex: String, fgHex: String) -> String {
         let safeTitle = title.replacingOccurrences(of: "<", with: "&lt;")
         return """
-        <?xml version="1.0" encoding="utf-8"?>
         <!DOCTYPE html>
         <html xmlns="http://www.w3.org/1999/xhtml">
         <head>
@@ -476,17 +477,25 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
     private static func injectBridgeIntoEpubHtml(_ rawHtml: String, bgHex: String, fgHex: String) -> String {
         let headInject = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\"/><link rel=\"stylesheet\" href=\"\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.css\"/>\(bootStyleTag(bgHex: bgHex, fgHex: fgHex))"
         let jsTag = "<script src=\"\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.js\"></script>"
-        var html = rawHtml.replacingOccurrences(
+        var html = expandSelfClosingXhtmlTags(rawHtml).replacingOccurrences(
             of: "(?i)<meta\\b[^>]*name\\s*=\\s*[\"']viewport[\"'][^>]*>",
             with: "",
             options: .regularExpression
         )
-        if let headRange = html.range(of: "</head>", options: .caseInsensitive) {
+        if let headRange = html.range(of: "(?i)</head\\s*>", options: .regularExpression) {
             html.insert(contentsOf: headInject, at: headRange.lowerBound)
+        } else if let bodyOpen = html.range(of: "(?i)<body\\b", options: .regularExpression) {
+            html.insert(contentsOf: headInject, at: bodyOpen.lowerBound)
+        } else if let doctype = html.range(of: "(?i)<!DOCTYPE[^>]*>", options: .regularExpression) {
+            html.insert(contentsOf: headInject, at: doctype.upperBound)
         } else {
             html = headInject + html
         }
-        if let bodyRange = html.range(of: "</body>", options: .caseInsensitive) {
+        let bodyCloseRegex = try? NSRegularExpression(pattern: "</body\\s*>", options: [.caseInsensitive])
+        let fullNsRange = NSRange(html.startIndex..<html.endIndex, in: html)
+        if let lastBodyMatch = bodyCloseRegex?.matches(in: html, range: fullNsRange).last,
+           let bodyRange = Range(lastBodyMatch.range, in: html)
+        {
             html.insert(contentsOf: jsTag, at: bodyRange.lowerBound)
         } else {
             html += jsTag

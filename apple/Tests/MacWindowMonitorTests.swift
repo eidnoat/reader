@@ -390,5 +390,62 @@ final class MacWindowMonitorTests: XCTestCase {
         coord.markClosingAndTeardown()
         XCTAssertFalse(hub.focusReaderWindow(forBookId: "target-book"))
     }
+
+    @MainActor
+    func testCommandCWithAndWithoutCapsLockDispatchesToKeyDownHandler() {
+        let hub = MacWindowMonitorHub.shared
+        defer { hub.resetForTesting() }
+
+        let win = makeTestWindow()
+        defer { win.close() }
+
+        var copiedCount = 0
+        let bridge = MacWindowBridge(
+            frameAutosaveKey: "test_cmd_c",
+            defaultSize: CGSize(width: 800, height: 600),
+            minSize: CGSize(width: 400, height: 300),
+            onKeyDown: { event, _, _ in
+                let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+                let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+                if mods == .command && (chars == "c" || event.keyCode == 8) {
+                    copiedCount += 1
+                    return nil
+                }
+                return event
+            }
+        )
+        let coord = bridge.makeCoordinator()
+        hub.register(window: win, coordinator: coord)
+
+        let cmdCEvent = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command],
+            timestamp: 6001.0,
+            windowNumber: win.windowNumber,
+            context: nil,
+            characters: "c",
+            charactersIgnoringModifiers: "c",
+            isARepeat: false,
+            keyCode: 8
+        )!
+        XCTAssertNil(hub.dispatchKeyDown(cmdCEvent))
+        XCTAssertEqual(copiedCount, 1)
+
+        let cmdCWithCapsLock = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command, .capsLock],
+            timestamp: 6002.0,
+            windowNumber: win.windowNumber,
+            context: nil,
+            characters: "C",
+            charactersIgnoringModifiers: "c",
+            isARepeat: false,
+            keyCode: 8
+        )!
+        XCTAssertNil(hub.dispatchKeyDown(cmdCWithCapsLock))
+        XCTAssertEqual(copiedCount, 2)
+    }
 }
 #endif

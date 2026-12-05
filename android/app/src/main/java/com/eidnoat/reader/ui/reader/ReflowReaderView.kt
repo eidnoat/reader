@@ -172,6 +172,7 @@ data class SelectionPayload(
     val startChar: Int,
     val endChar: Int,
     val readSnippet: String = quote,
+    val sectionIndex: Int? = null,
 )
 
 class ReflowWebController {
@@ -512,8 +513,7 @@ private fun bootStyleTag(bgHex: String, fgHex: String): String {
 }
 
 private fun wrapTxtXhtml(title: String, articleXhtml: String, bgHex: String, fgHex: String): String =
-    """<?xml version="1.0" encoding="utf-8"?>
-<!DOCTYPE html>
+    """<!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head>
 <meta charset="utf-8"/>
@@ -530,17 +530,187 @@ $articleXhtml
 
 private val VIEWPORT_META_REGEX = Regex("""<meta\b[^>]*name\s*=\s*["']viewport["'][^>]*>""", RegexOption.IGNORE_CASE)
 
+private val HTML_VOID_ELEMENTS = setOf(
+    "area", "base", "br", "col", "embed", "hr", "img",
+    "input", "link", "meta", "param", "source", "track", "wbr",
+)
+
+private val HTML_RAW_TEXT_ELEMENTS = setOf("script", "style", "title", "textarea")
+
+private fun isAsciiTagNameChar(c: Char): Boolean {
+    return (c in 'A'..'Z') || (c in 'a'..'z') || (c in '0'..'9') || c == ':' || c == '_' || c == '-'
+}
+
+/**
+ * Expands self-closing XHTML tags (e.g. `<title/>`, `<script .../>`, `<div/>`) into explicit
+ * start/end tags before serving XHTML documents as `text/html` to WebView.
+ * Preserves HTML void elements and foreign-content tags inside `<svg>` / `<math>`.
+ */
+internal fun expandSelfClosingXhtmlTags(rawHtml: String): String {
+    if (!rawHtml.contains("/>")) return rawHtml
+    val n = rawHtml.length
+    val out = StringBuilder(n + 64)
+    var i = 0
+    var svgDepth = 0
+    var mathDepth = 0
+
+    while (i < n) {
+        val ch = rawHtml[i]
+        if (ch != '<') {
+            out.append(ch)
+            i++
+            continue
+        }
+
+        // HTML comment <!-- ... -->
+        if (i + 3 < n && rawHtml[i + 1] == '!' && rawHtml[i + 2] == '-' && rawHtml[i + 3] == '-') {
+            val end = rawHtml.indexOf("-->", i + 4)
+            if (end < 0) {
+                out.append(rawHtml, i, n)
+                break
+            }
+            out.append(rawHtml, i, end + 3)
+            i = end + 3
+            continue
+        }
+
+        // Declaration <!...> or processing instruction <?...>
+        if (i + 1 < n && (rawHtml[i + 1] == '!' || rawHtml[i + 1] == '?')) {
+            out.append(rawHtml, i, i + 2)
+            i += 2
+            continue
+        }
+
+        // Closing tag </...>
+        if (i + 1 < n && rawHtml[i + 1] == '/') {
+            var nameEnd = i + 2
+            while (nameEnd < n && isAsciiTagNameChar(rawHtml[nameEnd])) {
+                nameEnd++
+            }
+            val tagLower = rawHtml.substring(i + 2, nameEnd).lowercase()
+            val closeIdx = rawHtml.indexOf('>', nameEnd)
+            if (closeIdx < 0) {
+                out.append(rawHtml, i, n)
+                break
+            }
+            if (tagLower == "svg" && svgDepth > 0) {
+                svgDepth--
+            } else if (tagLower == "math" && mathDepth > 0) {
+                mathDepth--
+            }
+            out.append(rawHtml, i, closeIdx + 1)
+            i = closeIdx + 1
+            continue
+        }
+
+        // Opening tag <tagName ...>
+        var nameEnd = i + 1
+        while (nameEnd < n && isAsciiTagNameChar(rawHtml[nameEnd])) {
+            nameEnd++
+        }
+        if (nameEnd == i + 1) {
+            out.append(ch)
+            i++
+            continue
+        }
+
+        val tagName = rawHtml.substring(i + 1, nameEnd)
+        val tagLower = tagName.lowercase()
+
+        var j = nameEnd
+        var quote = '\u0000'
+        var tagEnd = -1
+        while (j < n) {
+            val c = rawHtml[j]
+            if (quote == '\u0000') {
+                if (c == '"' || c == '\'') {
+                    quote = c
+                } else if (c == '>') {
+                    tagEnd = j
+                    break
+                }
+            } else if (c == quote) {
+                quote = '\u0000'
+            }
+            j++
+        }
+
+        if (tagEnd < 0) {
+            out.append(rawHtml, i, n)
+            break
+        }
+
+        val isSelfClosing = tagEnd > i + 1 && rawHtml[tagEnd - 1] == '/'
+        if (isSelfClosing) {
+            if (tagLower !in HTML_VOID_ELEMENTS && svgDepth == 0 && mathDepth == 0) {
+                out.append(rawHtml, i, tagEnd - 1)
+                out.append("></").append(tagName).append('>')
+            } else {
+                out.append(rawHtml, i, tagEnd + 1)
+            }
+            i = tagEnd + 1
+            continue
+        }
+
+        out.append(rawHtml, i, tagEnd + 1)
+        i = tagEnd + 1
+
+        if (tagLower == "svg") {
+            svgDepth++
+        } else if (tagLower == "math") {
+            mathDepth++
+        } else if (tagLower in HTML_RAW_TEXT_ELEMENTS && svgDepth == 0 && mathDepth == 0) {
+            var k = i
+            var matched = false
+            while (k + 2 + tagLower.length < n) {
+                if (rawHtml[k] == '<' && rawHtml[k + 1] == '/' &&
+                    rawHtml.regionMatches(k + 2, tagLower, 0, tagLower.length, ignoreCase = true)
+                ) {
+                    var closeEnd = k + 2 + tagLower.length
+                    while (closeEnd < n && rawHtml[closeEnd] in charArrayOf(' ', '\t', '\n', '\r')) {
+                        closeEnd++
+                    }
+                    if (closeEnd < n && rawHtml[closeEnd] == '>') {
+                        out.append(rawHtml, i, closeEnd + 1)
+                        i = closeEnd + 1
+                        matched = true
+                        break
+                    }
+                }
+                k++
+            }
+            if (!matched) {
+                out.append(rawHtml, i, n)
+                break
+            }
+        }
+    }
+
+    return out.toString()
+}
+
 private fun injectBridgeIntoEpubHtml(rawHtml: String, bgHex: String, fgHex: String): String {
     val headInject = """<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/><link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>${bootStyleTag(bgHex, fgHex)}"""
     val jsTag = """<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>"""
-    var html = VIEWPORT_META_REGEX.replace(rawHtml, "")
-    val headClose = Regex("</head>", RegexOption.IGNORE_CASE).find(html)
+    var html = VIEWPORT_META_REGEX.replace(expandSelfClosingXhtmlTags(rawHtml), "")
+    val headClose = Regex("</head\\s*>", RegexOption.IGNORE_CASE).find(html)
     html = if (headClose != null) {
         html.substring(0, headClose.range.first) + headInject + html.substring(headClose.range.first)
     } else {
-        headInject + html
+        val bodyOpen = Regex("<body\\b", RegexOption.IGNORE_CASE).find(html)
+        if (bodyOpen != null) {
+            html.substring(0, bodyOpen.range.first) + headInject + html.substring(bodyOpen.range.first)
+        } else {
+            val doctype = Regex("<!DOCTYPE[^>]*>", RegexOption.IGNORE_CASE).find(html)
+            if (doctype != null) {
+                val pos = doctype.range.last + 1
+                html.substring(0, pos) + headInject + html.substring(pos)
+            } else {
+                headInject + html
+            }
+        }
     }
-    val bodyClose = Regex("</body>", RegexOption.IGNORE_CASE).find(html)
+    val bodyClose = Regex("</body\\s*>", RegexOption.IGNORE_CASE).findAll(html).lastOrNull()
     html = if (bodyClose != null) {
         html.substring(0, bodyClose.range.first) + jsTag + html.substring(bodyClose.range.first)
     } else {

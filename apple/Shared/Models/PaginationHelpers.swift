@@ -62,9 +62,13 @@ func findCurrentTocIndex(
     guard !toc.isEmpty else { return -1 }
     if format.caseInsensitiveCompare("PDF") == .orderedSame {
         var best = -1
+        var bestPage = -1
         for i in toc.indices {
             guard let p = toc[i].page else { continue }
-            if p <= pdfPageIndex { best = i }
+            if p <= pdfPageIndex && p >= bestPage {
+                best = i
+                bestPage = p
+            }
         }
         return best
     }
@@ -100,6 +104,54 @@ func findCurrentTocIndex(
         if sec <= sectionIndex { best = i }
     }
     return best
+}
+
+func formatPdfSectionTitle(pageLabel: String, chapterTitle: String?) -> String {
+    let trimmed = chapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return trimmed.isEmpty ? pageLabel : "\(pageLabel) · \(trimmed)"
+}
+
+func computePdfChapterRemainingPages(
+    pdfPageIndex: Int,
+    pdfPageCount: Int,
+    currentTocIdx: Int,
+    toc: [TocRef]
+) -> Int? {
+    guard pdfPageCount > 0, currentTocIdx >= 0, currentTocIdx < toc.count else {
+        return nil
+    }
+    let curPage = min(max(0, pdfPageIndex), pdfPageCount - 1)
+    let nextSectionPage = toc.compactMap(\.page).filter { $0 > curPage }.min() ?? pdfPageCount
+    let chapterEndInclusive = min(pdfPageCount, nextSectionPage) - 1
+    return max(0, chapterEndInclusive - curPage)
+}
+
+func snapPdfRenderWidthBucket(desiredPx: Int, maxWidthPx: Int) -> Int {
+    let cap = max(960, maxWidthPx)
+    let buckets = [960, 1280, 1600, 1920, 2400, 2880, 3456, 3840]
+    for b in buckets where b <= cap {
+        if desiredPx <= b {
+            return b
+        }
+    }
+    return cap
+}
+
+func computePdfRenderWidthBucket(
+    viewportWidthPt: Double,
+    twoPageSpread: Bool,
+    displayScale: Double,
+    zoomScale: Double,
+    visibleWidthFraction: Double,
+    maxWidthPx: Int
+) -> Int {
+    let safeViewport = max(320.0, viewportWidthPt)
+    let perPagePt = twoPageSpread ? max(240.0, (safeViewport - 20.0) / 2.0) : safeViewport
+    let effectiveScale = max(1.5, displayScale)
+    let effectiveZoom = max(1.25, zoomScale)
+    let cropBoost = 1.0 / max(0.35, visibleWidthFraction)
+    let desiredPx = Int((perPagePt * effectiveScale * effectiveZoom * cropBoost).rounded(.up))
+    return snapPdfRenderWidthBucket(desiredPx: desiredPx, maxWidthPx: maxWidthPx)
 }
 
 private let paginationLayoutConfigKeys: [String] = [
@@ -617,4 +669,334 @@ func computeZoomedPanAndOverscroll(
         offset: CGSize(width: clampedX, height: clampedY),
         overflowX: overflowX
     )
+}
+
+private let htmlVoidElements: Set<String> = [
+    "area", "base", "br", "col", "embed", "hr", "img",
+    "input", "link", "meta", "param", "source", "track", "wbr"
+]
+
+private let htmlRawTextElements: Set<String> = [
+    "script", "style", "title", "textarea"
+]
+
+private func isAsciiTagNameByte(_ b: UInt8) -> Bool {
+    (b >= 0x41 && b <= 0x5A) // A-Z
+        || (b >= 0x61 && b <= 0x7A) // a-z
+        || (b >= 0x30 && b <= 0x39) // 0-9
+        || b == 0x3A // :
+        || b == 0x5F // _
+        || b == 0x2D // -
+}
+
+/// Expands self-closing XHTML tags (e.g. `<title/>`, `<script .../>`, `<div/>`) into explicit
+/// start/end tags before serving XHTML documents as `text/html` to WebKit.
+/// Preserves HTML void elements and foreign-content tags inside `<svg>` / `<math>`.
+func expandSelfClosingXhtmlTags(_ rawHtml: String) -> String {
+    guard rawHtml.contains("/>") else { return rawHtml }
+    let bytes = Array(rawHtml.utf8)
+    let n = bytes.count
+    var out = [UInt8]()
+    out.reserveCapacity(n + 64)
+
+    var i = 0
+    var svgDepth = 0
+    var mathDepth = 0
+
+    while i < n {
+        if bytes[i] != 0x3C { // '<'
+            out.append(bytes[i])
+            i += 1
+            continue
+        }
+
+        // HTML comment <!-- ... -->
+        if i + 3 < n && bytes[i + 1] == 0x21 && bytes[i + 2] == 0x2D && bytes[i + 3] == 0x2D {
+            var end = i + 4
+            var found = false
+            while end + 2 < n {
+                if bytes[end] == 0x2D && bytes[end + 1] == 0x2D && bytes[end + 2] == 0x3E {
+                    out.append(contentsOf: bytes[i..<(end + 3)])
+                    i = end + 3
+                    found = true
+                    break
+                }
+                end += 1
+            }
+            if !found {
+                out.append(contentsOf: bytes[i..<n])
+                break
+            }
+            continue
+        }
+
+        // Declaration <!...> or processing instruction <?...>
+        if i + 1 < n && (bytes[i + 1] == 0x21 || bytes[i + 1] == 0x3F) {
+            out.append(bytes[i])
+            out.append(bytes[i + 1])
+            i += 2
+            continue
+        }
+
+        // Closing tag </...>
+        if i + 1 < n && bytes[i + 1] == 0x2F {
+            var nameEnd = i + 2
+            while nameEnd < n && isAsciiTagNameByte(bytes[nameEnd]) {
+                nameEnd += 1
+            }
+            let tagLower = String(decoding: bytes[(i + 2)..<nameEnd], as: UTF8.self).lowercased()
+            var closeIdx = nameEnd
+            while closeIdx < n && bytes[closeIdx] != 0x3E {
+                closeIdx += 1
+            }
+            if closeIdx >= n {
+                out.append(contentsOf: bytes[i..<n])
+                break
+            }
+            if tagLower == "svg" && svgDepth > 0 {
+                svgDepth -= 1
+            } else if tagLower == "math" && mathDepth > 0 {
+                mathDepth -= 1
+            }
+            out.append(contentsOf: bytes[i...closeIdx])
+            i = closeIdx + 1
+            continue
+        }
+
+        // Opening tag <tagName ...>
+        var nameEnd = i + 1
+        while nameEnd < n && isAsciiTagNameByte(bytes[nameEnd]) {
+            nameEnd += 1
+        }
+        if nameEnd == i + 1 {
+            out.append(bytes[i])
+            i += 1
+            continue
+        }
+
+        let tagNameBytes = bytes[(i + 1)..<nameEnd]
+        let tagName = String(decoding: tagNameBytes, as: UTF8.self)
+        let tagLower = tagName.lowercased()
+
+        var j = nameEnd
+        var quote: UInt8 = 0
+        var tagEnd = -1
+        while j < n {
+            let b = bytes[j]
+            if quote == 0 {
+                if b == 0x22 || b == 0x27 { // " or '
+                    quote = b
+                } else if b == 0x3E { // '>'
+                    tagEnd = j
+                    break
+                }
+            } else if b == quote {
+                quote = 0
+            }
+            j += 1
+        }
+
+        if tagEnd < 0 {
+            out.append(contentsOf: bytes[i..<n])
+            break
+        }
+
+        let isSelfClosing = tagEnd > i + 1 && bytes[tagEnd - 1] == 0x2F
+        if isSelfClosing {
+            if !htmlVoidElements.contains(tagLower) && svgDepth == 0 && mathDepth == 0 {
+                out.append(contentsOf: bytes[i..<(tagEnd - 1)])
+                out.append(0x3E) // '>'
+                out.append(0x3C) // '<'
+                out.append(0x2F) // '/'
+                out.append(contentsOf: tagNameBytes)
+                out.append(0x3E) // '>'
+            } else {
+                out.append(contentsOf: bytes[i...tagEnd])
+            }
+            i = tagEnd + 1
+            continue
+        }
+
+        out.append(contentsOf: bytes[i...tagEnd])
+        i = tagEnd + 1
+
+        if tagLower == "svg" {
+            svgDepth += 1
+        } else if tagLower == "math" {
+            mathDepth += 1
+        } else if htmlRawTextElements.contains(tagLower) && svgDepth == 0 && mathDepth == 0 {
+            // Skip raw text / RCDATA content until matching </tagLower>
+            let targetBytes = Array(tagLower.utf8)
+            var k = i
+            var matched = false
+            while k + 2 + targetBytes.count < n {
+                if bytes[k] == 0x3C && bytes[k + 1] == 0x2F {
+                    var m = 0
+                    while m < targetBytes.count {
+                        let b = bytes[k + 2 + m]
+                        let lowerB = (b >= 0x41 && b <= 0x5A) ? (b + 32) : b
+                        if lowerB != targetBytes[m] { break }
+                        m += 1
+                    }
+                    if m == targetBytes.count {
+                        var closeEnd = k + 2 + m
+                        while closeEnd < n && (bytes[closeEnd] == 0x20 || bytes[closeEnd] == 0x09 || bytes[closeEnd] == 0x0A || bytes[closeEnd] == 0x0D) {
+                            closeEnd += 1
+                        }
+                        if closeEnd < n && bytes[closeEnd] == 0x3E {
+                            out.append(contentsOf: bytes[i...closeEnd])
+                            i = closeEnd + 1
+                            matched = true
+                            break
+                        }
+                    }
+                }
+                k += 1
+            }
+            if !matched {
+                out.append(contentsOf: bytes[i..<n])
+                break
+            }
+        }
+    }
+
+    return String(decoding: out, as: UTF8.self)
+}
+
+struct PdfNormRect: Equatable {
+    let left: Float
+    let top: Float
+    let right: Float
+    let bottom: Float
+}
+
+struct PdfActiveSelection: Equatable {
+    let pageIndex: Int
+    let startChar: Int
+    let endChar: Int
+    let text: String
+    let rects: [PdfNormRect]
+    let anchorNormX: Float
+    let topNormY: Float
+    let bottomNormY: Float
+
+    func toSelectionPayload() -> SelectionPayload {
+        SelectionPayload(
+            quote: text,
+            startChar: startChar,
+            endChar: endChar,
+            readSnippet: text,
+            sectionIndex: pageIndex
+        )
+    }
+}
+
+struct PdfRenderedHighlight: Equatable {
+    let noteId: String
+    let color: String
+    let style: String
+    let rects: [PdfNormRect]
+}
+
+func parseNoteCharRange(_ locator: String) -> (start: Int, end: Int)? {
+    guard locator.hasPrefix("range:") else { return nil }
+    let parts = locator.dropFirst(6).split(separator: ":")
+    guard parts.count >= 2,
+          let s = Int(parts[0]),
+          let e = Int(parts[1]),
+          s >= 0,
+          e > s
+    else {
+        return nil
+    }
+    return (s, e)
+}
+
+func mapCroppedViewPointToPdfNorm(
+    viewX: CGFloat,
+    viewY: CGFloat,
+    viewW: CGFloat,
+    viewH: CGFloat,
+    crop: PdfCropInsets
+) -> (normX: Float, normY: Float) {
+    let c = crop.clamped()
+    let vx = min(1.0, max(0.0, Double(viewX / max(1.0, viewW))))
+    let vy = min(1.0, max(0.0, Double(viewY / max(1.0, viewH))))
+    let visW = max(PdfCropInsets.minVisibleFraction, c.visibleWidthFraction)
+    let visH = max(PdfCropInsets.minVisibleFraction, c.visibleHeightFraction)
+    let nx = Float(min(1.0, max(0.0, c.left + vx * visW)))
+    let ny = Float(min(1.0, max(0.0, c.top + vy * visH)))
+    return (nx, ny)
+}
+
+func mapPdfRectToCroppedView(_ rect: PdfNormRect, crop: PdfCropInsets) -> PdfNormRect? {
+    let c = crop.clamped()
+    let visW = max(PdfCropInsets.minVisibleFraction, c.visibleWidthFraction)
+    let visH = max(PdfCropInsets.minVisibleFraction, c.visibleHeightFraction)
+    let nl = Float(min(1.0, max(0.0, (Double(rect.left) - c.left) / visW)))
+    let nt = Float(min(1.0, max(0.0, (Double(rect.top) - c.top) / visH)))
+    let nr = Float(min(1.0, max(0.0, (Double(rect.right) - c.left) / visW)))
+    let nb = Float(min(1.0, max(0.0, (Double(rect.bottom) - c.top) / visH)))
+    guard nr > nl && nb > nt else { return nil }
+    return PdfNormRect(left: nl, top: nt, right: nr, bottom: nb)
+}
+
+func computePdfSelectionViewportAnchor(
+    rects: [PdfNormRect],
+    crop: PdfCropInsets,
+    pageFrame: CGRect,
+    viewportSize: CGSize
+) -> (anchorX: Float, topY: Float, bottomY: Float) {
+    let mapped = rects.compactMap { mapPdfRectToCroppedView($0, crop: crop) }
+    guard let first = mapped.first else {
+        return (0.5, 0.4, 0.5)
+    }
+    var minL = first.left
+    var minT = first.top
+    var maxR = first.right
+    var maxB = first.bottom
+    for r in mapped.dropFirst() {
+        minL = min(minL, r.left)
+        minT = min(minT, r.top)
+        maxR = max(maxR, r.right)
+        maxB = max(maxB, r.bottom)
+    }
+    let vw = max(1.0, viewportSize.width)
+    let vh = max(1.0, viewportSize.height)
+    let pw = max(1.0, pageFrame.width)
+    let ph = max(1.0, pageFrame.height)
+    let midX = pageFrame.minX + CGFloat((minL + maxR) * 0.5) * pw
+    let topPx = pageFrame.minY + CGFloat(minT) * ph
+    let botPx = pageFrame.minY + CGFloat(maxB) * ph
+    return (
+        Float(min(1.0, max(0.0, midX / vw))),
+        Float(min(1.0, max(0.0, topPx / vh))),
+        Float(min(1.0, max(0.0, botPx / vh)))
+    )
+}
+
+func pdfHighlightHitTest(
+    pointInPage: CGPoint,
+    pageSize: CGSize,
+    crop: PdfCropInsets,
+    highlights: [PdfRenderedHighlight],
+    verticalPadNorm: Float = 0.008
+) -> String? {
+    let pw = max(1.0, pageSize.width)
+    let ph = max(1.0, pageSize.height)
+    let vx = Float(pointInPage.x / pw)
+    let vy = Float(pointInPage.y / ph)
+    guard vx >= -0.01 && vx <= 1.01 && vy >= -0.01 && vy <= 1.01 else { return nil }
+    let hPad: Float = 0.008
+    for hl in highlights.reversed() {
+        for r in hl.rects {
+            guard let mapped = mapPdfRectToCroppedView(r, crop: crop) else { continue }
+            if vx >= mapped.left - hPad && vx <= mapped.right + hPad
+                && vy >= mapped.top - verticalPadNorm && vy <= mapped.bottom + verticalPadNorm
+            {
+                return hl.noteId
+            }
+        }
+    }
+    return nil
 }

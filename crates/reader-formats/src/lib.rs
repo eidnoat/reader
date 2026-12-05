@@ -1,6 +1,9 @@
 pub mod epub;
 pub mod pdf;
 pub mod txt;
+pub mod xhtml;
+
+pub use xhtml::{decode_xhtml_bytes, normalize_xhtml_for_html5, normalize_xhtml_str_for_html5};
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ExtendedColorType, ImageEncoder};
@@ -51,6 +54,16 @@ pub fn convert_xhtml_chinese(xhtml: &str, mode: ChineseConversionMode) -> String
         }
 
         if bytes[i] == b'<' {
+            if bytes[i..].starts_with(b"<!--") {
+                let end = bytes[i + 4..]
+                    .windows(3)
+                    .position(|w| w == b"-->")
+                    .map(|p| i + 4 + p + 3)
+                    .unwrap_or(len);
+                out.push_str(&xhtml[i..end]);
+                i = end;
+                continue;
+            }
             let tag_end = find_tag_close(bytes, i + 1);
             let tag_slice = &xhtml[i..tag_end];
             out.push_str(tag_slice);

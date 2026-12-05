@@ -1,16 +1,23 @@
-use reader_formats::convert_xhtml_chinese;
-use reader_formats::detect_format;
 use reader_formats::epub::{
     epub_spine_section_weights, evict_epub_cache, extract_epub_spine_plain_text, infer_mime_type,
     inspect_epub, read_epub_resource, read_epub_spine, read_epub_toc, visit_epub_spine_texts,
 };
 use reader_formats::pdf::{
     extract_pdf_page_plain_text, extract_pdf_page_text, inspect_pdf, inspect_pdf_without_cover,
-    is_valid_pdf_header, render_pdf_page, set_pdfium_search_dir, PdfPageTextData, PdfRenderedPage,
+    is_valid_pdf_header, pdf_drag_selection, pdf_highlight_rects, pdf_hit_test_char,
+    pdf_selection_info, pdf_word_range_at, render_pdf_page, set_pdfium_search_dir,
+    PdfHighlightRangeRects, PdfPageTextData, PdfRenderedPage, PdfTextSelection,
+};
+pub use reader_formats::pdf::{
+    PdfHighlightRangeRects as CorePdfHighlightRangeRects,
+    PdfNormalizedRect as CorePdfNormalizedRect, PdfTextSelection as CorePdfTextSelection,
 };
 use reader_formats::txt::{
     decode_txt_slice, index_txt_file, index_txt_file_with_encoding, is_valid_encoding_label,
     read_txt_chapter_plain, render_txt_chapter_xhtml,
+};
+use reader_formats::{
+    convert_chinese_text, convert_xhtml_chinese, detect_format, normalize_xhtml_for_html5,
 };
 use reader_model::{
     compute_file_book_id, compute_file_sha256, AssetKind, Book, BookFormat, BookNote, BookProgress,
@@ -180,6 +187,108 @@ fn atomic_copy_if_missing(src: &Path, dst: &Path, expected_size: u64) -> ReaderR
     drop(writer);
     std::fs::rename(&tmp, dst)?;
     Ok(())
+}
+
+fn epub_href_matches_for_toc(toc_href: &str, spine_href: &str) -> bool {
+    let clean_a = toc_href
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches("./")
+        .trim_start_matches('/');
+    let clean_b = spine_href
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches("./")
+        .trim_start_matches('/');
+    if clean_a.is_empty() || clean_b.is_empty() {
+        return false;
+    }
+    clean_a == clean_b
+        || clean_b.ends_with(&format!("/{clean_a}"))
+        || clean_a.ends_with(&format!("/{clean_b}"))
+}
+
+fn resolve_note_section_title(
+    format: BookFormat,
+    section_index: u32,
+    epub_spine: &[String],
+    toc: &[TocItem],
+) -> String {
+    match format {
+        BookFormat::Pdf => {
+            let mut best_title: Option<&str> = None;
+            let mut best_page: u32 = 0;
+            let mut has_best = false;
+            for item in toc {
+                let Some(p) = item.page else { continue };
+                let trimmed = item.title.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if p <= section_index && (!has_best || p >= best_page) {
+                    best_page = p;
+                    best_title = Some(trimmed);
+                    has_best = true;
+                }
+            }
+            if let Some(title) = best_title {
+                format!("第 {} 页 · {title}", section_index + 1)
+            } else {
+                format!("第 {} 页", section_index + 1)
+            }
+        }
+        BookFormat::Epub => {
+            if let Some(active_href) = epub_spine.get(section_index as usize) {
+                let clean_active = active_href
+                    .split('#')
+                    .next()
+                    .unwrap_or("")
+                    .trim_start_matches('/');
+                if !clean_active.is_empty() {
+                    if let Some(exact) = toc.iter().find(|t| {
+                        t.href
+                            .split('#')
+                            .next()
+                            .unwrap_or("")
+                            .trim_start_matches('/')
+                            == clean_active
+                    }) {
+                        return exact.title.clone();
+                    }
+                    if let Some(suffix) = toc
+                        .iter()
+                        .find(|t| epub_href_matches_for_toc(&t.href, active_href))
+                    {
+                        return suffix.title.clone();
+                    }
+                }
+                let max_spine = (section_index as usize).min(epub_spine.len().saturating_sub(1));
+                for sp_idx in (0..=max_spine).rev() {
+                    let sp_href = &epub_spine[sp_idx];
+                    if let Some(matched) = toc
+                        .iter()
+                        .rev()
+                        .find(|t| epub_href_matches_for_toc(&t.href, sp_href))
+                    {
+                        return matched.title.clone();
+                    }
+                }
+            }
+            toc.iter()
+                .rev()
+                .find(|t| t.page.unwrap_or(t.index) <= section_index)
+                .map(|t| t.title.clone())
+                .unwrap_or_else(|| format!("第 {} 节", section_index + 1))
+        }
+        BookFormat::Txt => toc
+            .iter()
+            .rev()
+            .find(|t| t.page.unwrap_or(t.index) <= section_index)
+            .map(|t| t.title.clone())
+            .unwrap_or_else(|| format!("第 {} 节", section_index + 1)),
+    }
 }
 
 impl AppCore {
@@ -671,6 +780,26 @@ impl AppCore {
         }
     }
 
+    pub fn get_book_toc_converted(
+        &self,
+        book_id: &str,
+        mode: ChineseConversionMode,
+    ) -> ReaderResult<Vec<TocItem>> {
+        let mut items = self.get_book_toc(book_id)?;
+        if mode != ChineseConversionMode::None {
+            let book = self.storage.get_book(book_id)?;
+            if book
+                .as_ref()
+                .is_some_and(|b| matches!(b.format, BookFormat::Epub | BookFormat::Txt))
+            {
+                for item in &mut items {
+                    item.title = convert_chinese_text(&item.title, mode);
+                }
+            }
+        }
+        Ok(items)
+    }
+
     pub fn get_txt_chapter_xhtml(&self, book_id: &str, chapter_index: u32) -> ReaderResult<String> {
         self.get_txt_chapter_xhtml_converted(book_id, chapter_index, ChineseConversionMode::None)
     }
@@ -856,14 +985,26 @@ impl AppCore {
             ));
         }
         let (bytes, mime) = read_epub_resource(&path, href)?;
-        if mode != ChineseConversionMode::None
-            && (mime == "application/xhtml+xml" || mime == "text/html")
-        {
-            let text = String::from_utf8_lossy(&bytes);
-            let converted = convert_xhtml_chinese(text.as_ref(), mode);
-            return Ok((converted.into_bytes(), mime));
+        if mime == "application/xhtml+xml" || mime == "text/html" {
+            let normalized = normalize_xhtml_for_html5(&bytes);
+            let output = if mode != ChineseConversionMode::None {
+                convert_xhtml_chinese(&normalized, mode)
+            } else {
+                normalized
+            };
+            return Ok((output.into_bytes(), mime));
         }
         Ok((bytes, mime))
+    }
+
+    fn require_local_pdf(&self, book_id: &str) -> ReaderResult<PathBuf> {
+        let (book, path) = self.require_local_book(book_id)?;
+        if book.format != BookFormat::Pdf {
+            return Err(ReaderError::InvalidFormat(
+                "book is not PDF format".to_string(),
+            ));
+        }
+        Ok(path)
     }
 
     pub fn render_pdf_page(
@@ -872,12 +1013,7 @@ impl AppCore {
         page_index: u32,
         target_width_px: u32,
     ) -> ReaderResult<PdfRenderedPage> {
-        let (book, path) = self.require_local_book(book_id)?;
-        if book.format != BookFormat::Pdf {
-            return Err(ReaderError::InvalidFormat(
-                "book is not PDF format".to_string(),
-            ));
-        }
+        let path = self.require_local_pdf(book_id)?;
         render_pdf_page(&path, page_index, target_width_px)
     }
 
@@ -886,13 +1022,64 @@ impl AppCore {
         book_id: &str,
         page_index: u32,
     ) -> ReaderResult<PdfPageTextData> {
-        let (book, path) = self.require_local_book(book_id)?;
-        if book.format != BookFormat::Pdf {
-            return Err(ReaderError::InvalidFormat(
-                "book is not PDF format".to_string(),
-            ));
-        }
+        let path = self.require_local_pdf(book_id)?;
         extract_pdf_page_text(&path, page_index)
+    }
+
+    pub fn pdf_hit_test_char(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+    ) -> ReaderResult<Option<u32>> {
+        let path = self.require_local_pdf(book_id)?;
+        pdf_hit_test_char(&path, page_index, norm_x, norm_y)
+    }
+
+    pub fn pdf_word_range_at(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+    ) -> ReaderResult<Option<PdfTextSelection>> {
+        let path = self.require_local_pdf(book_id)?;
+        pdf_word_range_at(&path, page_index, norm_x, norm_y)
+    }
+
+    pub fn pdf_selection_info(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        start_char: u32,
+        end_char: u32,
+    ) -> ReaderResult<PdfTextSelection> {
+        let path = self.require_local_pdf(book_id)?;
+        pdf_selection_info(&path, page_index, start_char, end_char)
+    }
+
+    pub fn pdf_drag_selection(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        anchor_start: u32,
+        anchor_end: u32,
+        norm_x: f32,
+        norm_y: f32,
+    ) -> ReaderResult<Option<PdfTextSelection>> {
+        let path = self.require_local_pdf(book_id)?;
+        pdf_drag_selection(&path, page_index, anchor_start, anchor_end, norm_x, norm_y)
+    }
+
+    pub fn pdf_highlight_rects(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        ranges: Vec<(u32, u32)>,
+    ) -> ReaderResult<Vec<PdfHighlightRangeRects>> {
+        let path = self.require_local_pdf(book_id)?;
+        pdf_highlight_rects(&path, page_index, ranges)
     }
 
     pub fn search_book(&self, book_id: &str, query: &str) -> ReaderResult<Vec<SearchHit>> {
@@ -1153,17 +1340,27 @@ impl AppCore {
     }
 
     pub fn export_notes_markdown(&self, book_id: &str) -> ReaderResult<String> {
+        self.export_notes_markdown_converted(book_id, ChineseConversionMode::None)
+    }
+
+    pub fn export_notes_markdown_converted(
+        &self,
+        book_id: &str,
+        mode: ChineseConversionMode,
+    ) -> ReaderResult<String> {
         let book = self
             .storage
             .get_book(book_id)?
             .ok_or_else(|| ReaderError::NotFound(format!("book not found: {book_id}")))?;
         let notes = self.storage.list_notes(book_id, false)?;
-        let toc_titles: std::collections::HashMap<u32, String> = self
-            .get_book_toc(book_id)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|t| (t.index, t.title))
-            .collect();
+        let toc = self
+            .get_book_toc_converted(book_id, mode)
+            .unwrap_or_default();
+        let epub_spine = if book.format == BookFormat::Epub {
+            self.get_epub_spine(book_id).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
 
         let mut md = format!("# {}\n> 作者: {}\n\n", book.title, book.author);
         if notes.is_empty() {
@@ -1174,10 +1371,8 @@ impl AppCore {
         let mut last_sec: Option<u32> = None;
         for n in notes {
             if last_sec != Some(n.section_index) {
-                let sec_title = toc_titles
-                    .get(&n.section_index)
-                    .cloned()
-                    .unwrap_or_else(|| format!("第 {} 节", n.section_index + 1));
+                let sec_title =
+                    resolve_note_section_title(book.format, n.section_index, &epub_spine, &toc);
                 md.push_str(&format!("## {sec_title}\n\n"));
                 last_sec = Some(n.section_index);
             }
@@ -1871,6 +2066,14 @@ mod tests {
                 .len(),
             1
         );
+        assert!(matches!(
+            core.pdf_hit_test_char(&epub_book.book_id, 0, 0.5, 0.5),
+            Err(ReaderError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            core.pdf_drag_selection(&epub_book.book_id, 0, 0, 1, 0.5, 0.5),
+            Err(ReaderError::InvalidFormat(_))
+        ));
 
         let updated = core
             .update_book_meta(
@@ -2155,6 +2358,203 @@ mod tests {
                 .len(),
             1
         );
+
+        let compat_epub = root.join("xhtml_compat.epub");
+        {
+            let f = std::fs::File::create(&compat_epub).unwrap();
+            let mut zip = ZipWriter::new(f);
+            let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let deflated =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zip.start_file("mimetype", stored).unwrap();
+            zip.write_all(b"application/epub+zip").unwrap();
+            zip.start_file("META-INF/container.xml", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            )
+            .unwrap();
+            zip.start_file("content.opf", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Compat EPUB</dc:title><dc:creator>Ada</dc:creator></metadata><manifest><item id="c1" href="ch1.xml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#,
+            )
+            .unwrap();
+            zip.start_file("ch1.xml", deflated).unwrap();
+            zip.write_all(
+                r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd" [
+  <!ENTITY nbsp "&#160;">
+]>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title/><style><![CDATA[p { color: black; }]]></style></head><body><p>简体测试</p></body></html>"#.as_bytes(),
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        let compat_book = core.import_book(&compat_epub, "xhtml_compat.epub").unwrap();
+        let (raw_norm, compat_mime) = core
+            .read_epub_resource(&compat_book.book_id, "ch1.xml")
+            .unwrap();
+        assert_eq!(compat_mime, "application/xhtml+xml");
+        let norm_str = String::from_utf8(raw_norm).unwrap();
+        assert!(norm_str.starts_with("<!DOCTYPE html>"));
+        assert!(!norm_str.contains("<?xml"));
+        assert!(!norm_str.contains("ENTITY"));
+        assert!(norm_str.contains("<title></title>"));
+        assert!(norm_str.contains("<style>p { color: black; }</style>"));
+
+        let (conv_norm, _) = core
+            .read_epub_resource_converted(
+                &compat_book.book_id,
+                "ch1.xml",
+                ChineseConversionMode::S2T,
+            )
+            .unwrap();
+        let conv_str = String::from_utf8(conv_norm).unwrap();
+        assert!(conv_str.contains("<p>簡體測試</p>"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_note_section_title_maps_epub_spine_href_instead_of_toc_index() {
+        let spine = vec![
+            "Text/cover.xhtml".to_string(),
+            "Text/preface.xhtml".to_string(),
+            "Text/ch01.xhtml".to_string(),
+            "Text/ch01_sub.xhtml".to_string(),
+            "Text/ch06.xhtml".to_string(),
+        ];
+        // Note: TOC skips cover/preface and maps index 0 -> ch01, index 1 -> ch01#s2, index 2 -> ch06!
+        let toc = vec![
+            TocItem {
+                index: 0,
+                title: "第一章 為什麼我們是人？".to_string(),
+                href: "Text/ch01.xhtml".to_string(),
+                level: 0,
+                page: None,
+            },
+            TocItem {
+                index: 1,
+                title: "1.1 延伸小节".to_string(),
+                href: "Text/ch01.xhtml#sec2".to_string(),
+                level: 1,
+                page: None,
+            },
+            TocItem {
+                index: 2,
+                title: "第六章 基因的自私算盤".to_string(),
+                href: "Text/ch06.xhtml".to_string(),
+                level: 0,
+                page: None,
+            },
+        ];
+
+        // Spine index 2 ("Text/ch01.xhtml") must resolve to Chapter 1, NOT TOC index 2 ("第六章")!
+        assert_eq!(
+            resolve_note_section_title(BookFormat::Epub, 2, &spine, &toc),
+            "第一章 為什麼我們是人？"
+        );
+        // Unlisted spine 3 ("Text/ch01_sub.xhtml") falls back to owning chapter (ch01 / 1.1)
+        assert_eq!(
+            resolve_note_section_title(BookFormat::Epub, 3, &spine, &toc),
+            "1.1 延伸小节"
+        );
+        assert_eq!(
+            resolve_note_section_title(BookFormat::Epub, 4, &spine, &toc),
+            "第六章 基因的自私算盤"
+        );
+    }
+
+    #[test]
+    fn resolve_note_section_title_formats_pdf_chapter_and_fallbacks() {
+        let toc = vec![
+            TocItem {
+                index: 0,
+                title: "Chapter 1".to_string(),
+                href: "page:5".to_string(),
+                level: 0,
+                page: Some(5),
+            },
+            TocItem {
+                index: 1,
+                title: "Inputs to Intrinsic Valuation".to_string(),
+                href: "page:30".to_string(),
+                level: 0,
+                page: Some(30),
+            },
+            TocItem {
+                index: 2,
+                title: "Cover Link".to_string(),
+                href: "page:0".to_string(),
+                level: 0,
+                page: Some(0),
+            },
+        ];
+
+        assert_eq!(
+            resolve_note_section_title(BookFormat::Pdf, 39, &[], &toc),
+            "第 40 页 · Inputs to Intrinsic Valuation"
+        );
+        assert_eq!(
+            resolve_note_section_title(BookFormat::Pdf, 0, &[], &toc[..2]),
+            "第 1 页"
+        );
+        assert_eq!(
+            resolve_note_section_title(BookFormat::Pdf, 39, &[], &[]),
+            "第 40 页"
+        );
+    }
+
+    #[test]
+    fn get_book_toc_converted_and_export_convert_txt_titles() {
+        let root = std::env::temp_dir().join(format!(
+            "reader_toc_conv_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let src_txt = root.join("trad.txt");
+        std::fs::write(&src_txt, "第一章 為什麼我們是人？\n這是測試正文。\n").unwrap();
+
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+        let book = core.import_book(&src_txt, "trad.txt").unwrap();
+
+        let orig_toc = core
+            .get_book_toc_converted(&book.book_id, ChineseConversionMode::None)
+            .unwrap();
+        assert_eq!(orig_toc[0].title, "第一章 為什麼我們是人？");
+
+        let simp_toc = core
+            .get_book_toc_converted(&book.book_id, ChineseConversionMode::T2S)
+            .unwrap();
+        assert_eq!(simp_toc[0].title, "第一章 为什么我们是人？");
+
+        let roundtrip_toc = core
+            .get_book_toc_converted(&book.book_id, ChineseConversionMode::S2T)
+            .unwrap();
+        assert_eq!(roundtrip_toc[0].title, "第一章 為什麼我們是人？");
+
+        core.upsert_note(BookNote {
+            note_id: String::new(),
+            book_id: book.book_id.clone(),
+            note_type: reader_model::NoteType::Highlight,
+            section_index: 0,
+            locator: "char:0".to_string(),
+            quote_text: Some("這是測試".to_string()),
+            note_text: None,
+            color: "yellow".to_string(),
+            style: reader_model::HighlightStyle::Highlight,
+            created_at: 0,
+            updated_at: 0,
+            deleted_at: None,
+        })
+        .unwrap();
+
+        let md = core
+            .export_notes_markdown_converted(&book.book_id, ChineseConversionMode::T2S)
+            .unwrap();
+        assert!(md.contains("## 第一章 为什么我们是人？"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

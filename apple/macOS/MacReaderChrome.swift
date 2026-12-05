@@ -697,11 +697,15 @@ private struct MacReaderAnnotationsPopover: View {
     }
 
     private func sectionTitle(for sectionIndex: UInt32) -> String {
-        if isPdf {
-            return L10n.format("search_page_label_fmt", Int(sectionIndex) + 1)
-        }
-        return vm.toc.first(where: { $0.index == sectionIndex })?.title
-            ?? L10n.format("search_section_label_fmt", Int(sectionIndex) + 1)
+        let tocRefs = vm.toc.map { TocRef(index: Int($0.index), href: $0.href, page: $0.page.map { Int($0) }) }
+        return resolveReaderSectionTitle(
+            isPdf: isPdf,
+            format: isPdf ? "PDF" : (vm.book?.format ?? "EPUB"),
+            sectionIndex: sectionIndex,
+            epubSpine: vm.epubSpine,
+            toc: vm.toc,
+            tocRefs: tocRefs
+        )
     }
 }
 
@@ -811,11 +815,15 @@ private struct MacReaderSearchPopover: View {
     }
 
     private func sectionTitle(for sectionIndex: UInt32) -> String {
-        if isPdf {
-            return L10n.format("search_page_label_fmt", Int(sectionIndex) + 1)
-        }
-        return vm.toc.first(where: { $0.index == sectionIndex })?.title
-            ?? L10n.format("search_section_label_fmt", Int(sectionIndex) + 1)
+        let tocRefs = vm.toc.map { TocRef(index: Int($0.index), href: $0.href, page: $0.page.map { Int($0) }) }
+        return resolveReaderSectionTitle(
+            isPdf: isPdf,
+            format: isPdf ? "PDF" : (vm.book?.format ?? "EPUB"),
+            sectionIndex: sectionIndex,
+            epubSpine: vm.epubSpine,
+            toc: vm.toc,
+            tocRefs: tocRefs
+        )
     }
 
     private func highlightedSnippet(_ snippet: String, query: String) -> AttributedString {

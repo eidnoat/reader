@@ -9,13 +9,16 @@ import com.eidnoat.reader.ui.reader.TocRef
 import com.eidnoat.reader.ui.reader.ViewSettingsState
 import com.eidnoat.reader.ui.reader.computeFootnotePopoverOffset
 import com.eidnoat.reader.ui.reader.computePaginationLayoutKey
+import com.eidnoat.reader.ui.reader.computePdfChapterRemainingPages
 import com.eidnoat.reader.ui.reader.computeSelectionPillOffset
 import com.eidnoat.reader.ui.reader.estimateWholeBookPagination
 import com.eidnoat.reader.ui.reader.findCurrentTocIndex
+import com.eidnoat.reader.ui.reader.formatPdfSectionTitle
 import com.eidnoat.reader.ui.reader.mapOverallFractionToSection
 import com.eidnoat.reader.ui.reader.buildPdfNightInvertMatrixValues
 import com.eidnoat.reader.ui.reader.resolveEffectiveColumnCount
 import com.eidnoat.reader.ui.reader.resolveReaderPalette
+import com.eidnoat.reader.ui.reader.snapRenderWidthBucket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -107,6 +110,17 @@ class ViewSettingsStateTest {
         // Unlisted intermediate spine file falls back to owning chapter (ch1)
         assertEquals(1, findCurrentTocIndex("EPUB", 2, 0, epubSpine, epubToc))
         assertEquals(2, findCurrentTocIndex("EPUB", 3, 0, epubSpine, epubToc))
+
+        // Front-matter spine entries shift spineIndex vs toc.index (e.g. spine 6 = Ch1, toc[6] = Ch6)
+        val shiftedSpine = listOf("cover.xhtml", "preface.xhtml", "toc.xhtml", "ch1.xhtml", "ch2.xhtml", "ch3.xhtml", "ch6.xhtml")
+        val shiftedToc = listOf(
+            TocRef(0, "ch1.xhtml", null),
+            TocRef(1, "ch2.xhtml", null),
+            TocRef(2, "ch3.xhtml", null),
+            TocRef(3, "ch6.xhtml", null),
+        )
+        assertEquals(0, findCurrentTocIndex("EPUB", 3, 0, shiftedSpine, shiftedToc))
+        assertEquals(3, findCurrentTocIndex("EPUB", 6, 0, shiftedSpine, shiftedToc))
 
         val pdfToc = listOf(
             TocRef(0, "p0", 0),
@@ -453,5 +467,50 @@ class ViewSettingsStateTest {
         assertEquals(31f, lowContrast[6] * 255f + lowContrast[9], 1e-3f)
         assertEquals(33f, lowContrast[12] * 255f + lowContrast[14], 1e-3f)
         assertTrue(lowContrast[4] > 180f && lowContrast[9] > 180f && lowContrast[14] > 180f)
+    }
+
+    @Test
+    fun pdfSectionTitleAndOutOfOrderTocBehavior() {
+        val toc = listOf(
+            TocRef(0, "page:5", 5),
+            TocRef(1, "page:30", 30),
+            TocRef(2, "page:0", 0),
+        )
+        assertEquals(-1, findCurrentTocIndex("PDF", 0, 2, emptyList(), toc.take(2)))
+        assertEquals(1, findCurrentTocIndex("PDF", 0, 40, emptyList(), toc))
+
+        assertEquals(
+            "第 40 页 · Inputs to Intrinsic Valuation",
+            formatPdfSectionTitle("第 40 页", "Inputs to Intrinsic Valuation"),
+        )
+        assertEquals("Page 40", formatPdfSectionTitle("Page 40", "   "))
+        assertEquals("Page 40", formatPdfSectionTitle("Page 40", null))
+    }
+
+    @Test
+    fun snapRenderWidthBucketSupersamplesCleanly() {
+        assertEquals(960, snapRenderWidthBucket(600))
+        assertEquals(960, snapRenderWidthBucket(960))
+        assertEquals(1280, snapRenderWidthBucket(1080))
+        assertEquals(1600, snapRenderWidthBucket(1400))
+        assertEquals(1920, snapRenderWidthBucket(1800))
+        assertEquals(2400, snapRenderWidthBucket(2200))
+        assertEquals(3072, snapRenderWidthBucket(3500))
+    }
+
+    @Test
+    fun pdfChapterRemainingPagesComputesChapterLeftAndFallbacks() {
+        val toc = listOf(
+            TocRef(0, "page:5", 5),
+            TocRef(1, "page:30", 30),
+            TocRef(2, "page:68", 68),
+            TocRef(3, "page:75", 75),
+            TocRef(4, "page:0", 0),
+        )
+        assertEquals(5, computePdfChapterRemainingPages(69, 141, 2, toc))
+        assertEquals(0, computePdfChapterRemainingPages(74, 141, 2, toc))
+        assertEquals(10, computePdfChapterRemainingPages(130, 141, 3, toc))
+        assertEquals(null, computePdfChapterRemainingPages(2, 141, -1, toc.take(2)))
+        assertEquals(null, computePdfChapterRemainingPages(10, 141, -1, emptyList()))
     }
 }

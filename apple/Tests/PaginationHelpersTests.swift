@@ -272,4 +272,284 @@ final class PaginationHelpersTests: XCTestCase {
         XCTAssertEqual(overscrollRight.offset.width, 400, accuracy: 0.01)
         XCTAssertEqual(overscrollRight.overflowX, 75, accuracy: 0.01)
     }
+
+    func testExpandSelfClosingXhtmlTagsExpandsNonVoidAndPreservesVoidAndSvg() {
+        let input = """
+        <html xmlns="http://www.w3.org/1999/xhtml">
+        <head>
+        <meta charset="UTF-8"/>
+        <title/>
+        <link href="../Styles/Titlepage.css" rel="stylesheet"/>
+        <script src="../../js/kobo.js" type="text/javascript"/>
+        </head>
+        <body>
+        <div class="spacer"/>
+        <p>Hello<br/>World</p>
+        <svg viewBox="0 0 100 100"><image xlink:href="../Images/Cover.jpg"/></svg>
+        <script>const s = "<div/>";</script>
+        </body>
+        </html>
+        """
+        let expanded = expandSelfClosingXhtmlTags(input)
+        XCTAssertTrue(expanded.contains("<title></title>"))
+        XCTAssertTrue(expanded.contains("<script src=\"../../js/kobo.js\" type=\"text/javascript\"></script>"))
+        XCTAssertTrue(expanded.contains("<div class=\"spacer\"></div>"))
+        XCTAssertTrue(expanded.contains("<meta charset=\"UTF-8\"/>"))
+        XCTAssertTrue(expanded.contains("<link href=\"../Styles/Titlepage.css\" rel=\"stylesheet\"/>"))
+        XCTAssertTrue(expanded.contains("<br/>"))
+        XCTAssertTrue(expanded.contains("<image xlink:href=\"../Images/Cover.jpg\"/>"))
+        XCTAssertTrue(expanded.contains("const s = \"<div/>\";"))
+    }
+
+    func testPdfSelectionCoordinateMappingAnchorAndHighlightHitTest() {
+        XCTAssertEqual(parseNoteCharRange("range:12:34")?.start, 12)
+        XCTAssertEqual(parseNoteCharRange("range:12:34")?.end, 34)
+        XCTAssertNil(parseNoteCharRange("range:34:12"))
+        XCTAssertNil(parseNoteCharRange("page:3"))
+
+        let crop = PdfCropInsets(top: 0.1, bottom: 0.1, left: 0.1, right: 0.1)
+        let mappedPt = mapCroppedViewPointToPdfNorm(viewX: 200, viewY: 400, viewW: 400, viewH: 800, crop: crop)
+        XCTAssertEqual(mappedPt.normX, 0.5, accuracy: 0.001)
+        XCTAssertEqual(mappedPt.normY, 0.5, accuracy: 0.001)
+
+        let rawRect = PdfNormRect(left: 0.1, top: 0.1, right: 0.5, bottom: 0.5)
+        let croppedRect = mapPdfRectToCroppedView(rawRect, crop: crop)!
+        XCTAssertEqual(croppedRect.left, 0.0, accuracy: 0.001)
+        XCTAssertEqual(croppedRect.top, 0.0, accuracy: 0.001)
+        XCTAssertEqual(croppedRect.right, 0.5, accuracy: 0.001)
+        XCTAssertEqual(croppedRect.bottom, 0.5, accuracy: 0.001)
+
+        // Rect completely inside left cropped margin should return nil
+        XCTAssertNil(mapPdfRectToCroppedView(PdfNormRect(left: 0.01, top: 0.2, right: 0.08, bottom: 0.3), crop: crop))
+
+        let anchor = computePdfSelectionViewportAnchor(
+            rects: [rawRect],
+            crop: crop,
+            pageFrame: CGRect(x: 100, y: 100, width: 400, height: 800),
+            viewportSize: CGSize(width: 800, height: 1000)
+        )
+        XCTAssertEqual(anchor.anchorX, 200.0 / 800.0, accuracy: 0.001)
+        XCTAssertEqual(anchor.topY, 100.0 / 1000.0, accuracy: 0.001)
+        XCTAssertEqual(anchor.bottomY, 500.0 / 1000.0, accuracy: 0.001)
+
+        let highlights = [
+            PdfRenderedHighlight(noteId: "n1", color: "yellow", style: "highlight", rects: [rawRect]),
+            PdfRenderedHighlight(noteId: "n2", color: "blue", style: "underline", rects: [PdfNormRect(left: 0.3, top: 0.2, right: 0.5, bottom: 0.3)]),
+        ]
+        XCTAssertEqual(
+            pdfHighlightHitTest(pointInPage: CGPoint(x: 40, y: 40), pageSize: CGSize(width: 400, height: 800), crop: crop, highlights: highlights),
+            "n1"
+        )
+        XCTAssertEqual(
+            pdfHighlightHitTest(pointInPage: CGPoint(x: 150, y: 150), pageSize: CGSize(width: 400, height: 800), crop: crop, highlights: highlights),
+            "n2"
+        )
+        XCTAssertNil(
+            pdfHighlightHitTest(pointInPage: CGPoint(x: 350, y: 700), pageSize: CGSize(width: 400, height: 800), crop: crop, highlights: highlights)
+        )
+    }
+
+    func testFindCurrentTocIndexMapsShiftedEpubSpineByHrefNotTocIndex() {
+        let spine = ["cover.xhtml", "preface.xhtml", "toc.xhtml", "ch1.xhtml", "ch2.xhtml", "ch6.xhtml"]
+        let toc = [
+            TocRef(index: 0, href: "ch1.xhtml", page: nil),
+            TocRef(index: 1, href: "ch2.xhtml", page: nil),
+            TocRef(index: 2, href: "ch6.xhtml", page: nil),
+        ]
+        XCTAssertEqual(findCurrentTocIndex(format: "EPUB", sectionIndex: 3, pdfPageIndex: 0, epubSpine: spine, toc: toc), 0)
+        XCTAssertEqual(findCurrentTocIndex(format: "EPUB", sectionIndex: 5, pdfPageIndex: 0, epubSpine: spine, toc: toc), 2)
+    }
+
+    func testFindCurrentTocIndexPdfHandlesFrontMatterAndOutOfOrderEntries() {
+        let toc = [
+            TocRef(index: 0, href: "page:5", page: 5),
+            TocRef(index: 1, href: "page:30", page: 30),
+            TocRef(index: 2, href: "page:0", page: 0),
+        ]
+        XCTAssertEqual(findCurrentTocIndex(format: "PDF", sectionIndex: 0, pdfPageIndex: 2, epubSpine: [], toc: Array(toc.prefix(2))), -1)
+        XCTAssertEqual(findCurrentTocIndex(format: "PDF", sectionIndex: 0, pdfPageIndex: 40, epubSpine: [], toc: toc), 1)
+    }
+
+    func testFormatPdfSectionTitleCombinesPageAndChapterOrFallsBackToPage() {
+        XCTAssertEqual(
+            formatPdfSectionTitle(pageLabel: "Page 40", chapterTitle: "Inputs to Intrinsic Valuation"),
+            "Page 40 · Inputs to Intrinsic Valuation"
+        )
+        XCTAssertEqual(formatPdfSectionTitle(pageLabel: "Page 40", chapterTitle: nil), "Page 40")
+        XCTAssertEqual(formatPdfSectionTitle(pageLabel: "Page 40", chapterTitle: "   "), "Page 40")
+    }
+
+    func testComputePdfRenderWidthBucketRespectsDisplayScaleZoomCropAndCap() {
+        XCTAssertEqual(
+            computePdfRenderWidthBucket(
+                viewportWidthPt: 1280,
+                twoPageSpread: true,
+                displayScale: 2.0,
+                zoomScale: 1.0,
+                visibleWidthFraction: 1.0,
+                maxWidthPx: 3840
+            ),
+            1600
+        )
+        XCTAssertEqual(
+            computePdfRenderWidthBucket(
+                viewportWidthPt: 1280,
+                twoPageSpread: true,
+                displayScale: 2.0,
+                zoomScale: 2.0,
+                visibleWidthFraction: 1.0,
+                maxWidthPx: 3840
+            ),
+            2880
+        )
+        XCTAssertEqual(
+            computePdfRenderWidthBucket(
+                viewportWidthPt: 640,
+                twoPageSpread: false,
+                displayScale: 1.0,
+                zoomScale: 1.0,
+                visibleWidthFraction: 1.0,
+                maxWidthPx: 3840
+            ),
+            1280
+        )
+        XCTAssertEqual(
+            computePdfRenderWidthBucket(
+                viewportWidthPt: 393,
+                twoPageSpread: false,
+                displayScale: 3.0,
+                zoomScale: 1.0,
+                visibleWidthFraction: 1.0,
+                maxWidthPx: 3072
+            ),
+            1600
+        )
+        XCTAssertEqual(
+            computePdfRenderWidthBucket(
+                viewportWidthPt: 1400,
+                twoPageSpread: false,
+                displayScale: 2.0,
+                zoomScale: 3.0,
+                visibleWidthFraction: 0.5,
+                maxWidthPx: 3072
+            ),
+            3072
+        )
+        XCTAssertEqual(
+            computePdfRenderWidthBucket(
+                viewportWidthPt: 1400,
+                twoPageSpread: false,
+                displayScale: 2.0,
+                zoomScale: 3.0,
+                visibleWidthFraction: 0.5,
+                maxWidthPx: 3840
+            ),
+            3840
+        )
+    }
+
+    func testApplyPdfNightInvertCGImageMapsColorsWithoutMutatingSource() throws {
+        // 2x2 RGBA: top-left white paper, top-right black ink, bottom-left mid-gray, bottom-right translucent paper
+        let sourceBytes: [UInt8] = [
+            255, 255, 255, 255,
+            0, 0, 0, 255,
+            128, 128, 128, 255,
+            255, 255, 255, 180,
+        ]
+        let src = try XCTUnwrap(makeCGImageFromRgba(width: 2, height: 2, rgba: Data(sourceBytes)))
+        let dark = try XCTUnwrap(applyPdfNightInvertCGImage(src, bgHex: "#1D1F21", fgHex: "#D4D7DC"))
+
+        let darkData = try XCTUnwrap(dark.dataProvider?.data as Data?)
+        let bytes = [UInt8](darkData)
+        XCTAssertEqual(bytes.count, 16)
+        // White (255,255,255) -> #1D1F21
+        XCTAssertEqual(bytes[0], 0x1D)
+        XCTAssertEqual(bytes[1], 0x1F)
+        XCTAssertEqual(bytes[2], 0x21)
+        XCTAssertEqual(bytes[3], 255)
+        // Black (0,0,0) -> #D4D7DC
+        XCTAssertEqual(bytes[4], 0xD4)
+        XCTAssertEqual(bytes[5], 0xD7)
+        XCTAssertEqual(bytes[6], 0xDC)
+        XCTAssertEqual(bytes[7], 255)
+        // Alpha preserved on translucent pixel
+        XCTAssertEqual(bytes[15], 180)
+        // Source image data remains untouched white/black
+        let srcCheck = try XCTUnwrap(src.dataProvider?.data as Data?)
+        XCTAssertEqual([UInt8](srcCheck), sourceBytes)
+    }
+
+    func testCropPdfCGImageReturnsIndependentCroppedLightAndDarkImages() throws {
+        let w = 40
+        let h = 40
+        var whitePixels = [UInt8](repeating: 255, count: w * h * 4)
+        for i in stride(from: 0, to: whitePixels.count, by: 4) {
+            whitePixels[i + 3] = 255
+        }
+        let lightSrc = try XCTUnwrap(makeCGImageFromRgba(width: w, height: h, rgba: Data(whitePixels)))
+        let darkSrc = try XCTUnwrap(applyPdfNightInvertCGImage(lightSrc, bgHex: "#1D1F21", fgHex: "#D4D7DC"))
+
+        let crop = PdfCropInsets(top: 0.1, bottom: 0.1, left: 0.1, right: 0.1)
+        let lightCropped = cropPdfCGImage(from: lightSrc, crop: crop)
+        let darkCropped = cropPdfCGImage(from: darkSrc, crop: crop)
+
+        XCTAssertEqual(lightCropped.width, 32)
+        XCTAssertEqual(lightCropped.height, 32)
+        XCTAssertEqual(darkCropped.width, 32)
+        XCTAssertEqual(darkCropped.height, 32)
+
+        func sampleRgba(_ img: CGImage) -> [UInt8]? {
+            var px = [UInt8](repeating: 0, count: 4)
+            guard let ctx = CGContext(
+                data: &px,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            ctx.interpolationQuality = .none
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return px
+        }
+
+        XCTAssertEqual(sampleRgba(lightCropped), [255, 255, 255, 255])
+        XCTAssertEqual(sampleRgba(darkCropped), [0x1D, 0x1F, 0x21, 255])
+    }
+
+    #if os(iOS)
+    func testIsPointNearIosHandleAvoidsSelectionHandleZones() {
+        let size = CGSize(width: 400, height: 800)
+        let segments = [
+            IosHandleAvoidSegment(x: 0.2, topY: 0.25, bottomY: 0.28),
+            IosHandleAvoidSegment(x: 0.75, topY: 0.35, bottomY: 0.38),
+        ]
+        // Near start handle (80, 212) and end handle (300, 292)
+        XCTAssertTrue(isPointNearIosHandle(point: CGPoint(x: 88, y: 210), boundsSize: size, segments: segments))
+        XCTAssertTrue(isPointNearIosHandle(point: CGPoint(x: 310, y: 315), boundsSize: size, segments: segments))
+        // Away from both handles (middle of text / other paragraph)
+        XCTAssertFalse(isPointNearIosHandle(point: CGPoint(x: 200, y: 500), boundsSize: size, segments: segments))
+        XCTAssertFalse(isPointNearIosHandle(point: CGPoint(x: 80, y: 120), boundsSize: size, segments: segments))
+    }
+    #endif
+
+    func testComputePdfChapterRemainingPagesComputesChapterLeftAndFallbacks() {
+        let toc = [
+            TocRef(index: 0, href: "page:5", page: 5),
+            TocRef(index: 1, href: "page:30", page: 30),
+            TocRef(index: 2, href: "page:68", page: 68),
+            TocRef(index: 3, href: "page:75", page: 75),
+            TocRef(index: 4, href: "page:0", page: 0),
+        ]
+        // Inside chapter starting at 68, next at 75 -> pages 68..74 (at 69, 5 pages left: 70..74)
+        XCTAssertEqual(computePdfChapterRemainingPages(pdfPageIndex: 69, pdfPageCount: 141, currentTocIdx: 2, toc: toc), 5)
+        // Last page of chapter
+        XCTAssertEqual(computePdfChapterRemainingPages(pdfPageIndex: 74, pdfPageCount: 141, currentTocIdx: 2, toc: toc), 0)
+        // Last chapter to end of book
+        XCTAssertEqual(computePdfChapterRemainingPages(pdfPageIndex: 130, pdfPageCount: 141, currentTocIdx: 3, toc: toc), 10)
+        // No active chapter / empty TOC -> nil (fallback to whole-book remaining)
+        XCTAssertNil(computePdfChapterRemainingPages(pdfPageIndex: 2, pdfPageCount: 141, currentTocIdx: -1, toc: Array(toc.prefix(2))))
+        XCTAssertNil(computePdfChapterRemainingPages(pdfPageIndex: 10, pdfPageCount: 141, currentTocIdx: -1, toc: []))
+    }
 }
