@@ -30,6 +30,8 @@ import java.util.UUID
 
 data class LibraryUiState(
     val books: List<BookSummaryDto> = emptyList(),
+    /** Unfiltered snapshot used to derive the shelf counts; survives filtered refreshes. */
+    val allBooksSnapshot: List<BookSummaryDto> = emptyList(),
     val allBookCount: Int = 0,
     val ungroupedCount: Int = 0,
     val groupCounts: Map<String, Int> = emptyMap(),
@@ -56,6 +58,7 @@ data class LibraryUiState(
 
 private data class LibraryRefreshPayload(
     val books: List<BookSummaryDto>,
+    val allBooksSnapshot: List<BookSummaryDto>,
     val allBookCount: Int,
     val ungroupedCount: Int,
     val groupCounts: Map<String, Int>,
@@ -115,7 +118,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     val allBooks = if (state.searchQuery.isBlank() && effectiveGroup == null && !effectiveUngrouped) {
                         books
                     } else {
-                        runCatching { engine.listBooks(null) }.getOrElse { books }
+                        // Never fall back to the filtered list here: it would zero out the other
+                        // shelves' counts. Keep the previous snapshot when the query fails.
+                        runCatching { engine.listBooks(null) }.getOrElse { state.allBooksSnapshot }
                     }
                     val groupCounts = allBooks.groupingBy { it.groupName?.trim().orEmpty() }
                         .eachCount()
@@ -123,6 +128,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     val syncEnabled = WebDavActions.isCloudSyncEnabled(getApplication())
                     LibraryRefreshPayload(
                         books = books,
+                        allBooksSnapshot = allBooks,
                         allBookCount = allBooks.size,
                         ungroupedCount = allBooks.count { it.groupName.isNullOrBlank() },
                         groupCounts = groupCounts,
@@ -140,6 +146,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         val nextGroup = if (sameSelection) payload.effectiveGroup else s.groupFilter
                         s.copy(
                             books = payload.books,
+                            allBooksSnapshot = payload.allBooksSnapshot,
                             allBookCount = payload.allBookCount,
                             ungroupedCount = payload.ungroupedCount,
                             groupCounts = payload.groupCounts,

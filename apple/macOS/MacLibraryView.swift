@@ -46,7 +46,9 @@ struct MacLibraryView: View {
         case .all:
             return allSnapshot.count
         case .shelf(let grp):
-            return allSnapshot.filter { $0.groupName == grp }.count
+            return allSnapshot.filter {
+                $0.groupName?.trimmingCharacters(in: .whitespacesAndNewlines) == grp
+            }.count
         case .ungrouped:
             return vm.ungroupedBookCount
         }

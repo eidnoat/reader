@@ -97,11 +97,17 @@ final class LibraryViewModel: ObservableObject {
                 sort: sortSnapshot
             )
             let fetchedBooks = try await engine.listBooksFiltered(filter: filter)
+            // The sidebar counts must never depend on the active search or shelf selection,
+            // so always derive them from an unfiltered snapshot.
             let fetchedAllBooks: [BookSummaryDto]
             if querySnapshot.isEmpty && effectiveGroup == nil && !ungroupedSnapshot {
                 fetchedAllBooks = fetchedBooks
+            } else if let snapshot = try? await engine.listBooks(query: nil) {
+                fetchedAllBooks = snapshot
             } else {
-                fetchedAllBooks = (try? await engine.listBooks(query: nil)) ?? fetchedBooks
+                // Keep the last known snapshot rather than the filtered result; using the
+                // filtered list here would zero out every sidebar count while filtered.
+                fetchedAllBooks = self.allBooksSnapshot.isEmpty ? fetchedBooks : self.allBooksSnapshot
             }
             let syncOn = await WebDavActions.isCloudSyncEnabled()
 
