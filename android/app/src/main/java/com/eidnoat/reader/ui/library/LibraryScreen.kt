@@ -566,6 +566,16 @@ private fun LibrarySearchField(
     )
 }
 
+/** Checkmark used by the expanded sub-menus, sized to match the smaller sub-menu text. */
+@Composable
+private fun SubMenuCheckIcon() {
+    Icon(
+        imageVector = Icons.Outlined.Check,
+        contentDescription = null,
+        modifier = Modifier.size(18.dp),
+    )
+}
+
 /** Secondary shelf label rendered as "Name(count)" under the shelf filter group. */
 @Composable
 private fun ShelfLabel(
@@ -575,7 +585,7 @@ private fun ShelfLabel(
 ) {
     Text(
         text = "$name($count)",
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodyMedium,
         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -684,7 +694,7 @@ private fun LibraryNavigationDrawerSheet(
                             )
                         },
                         badge = if (allSelected) {
-                            { Icon(Icons.Outlined.Check, contentDescription = null) }
+                            { SubMenuCheckIcon() }
                         } else {
                             null
                         },
@@ -703,7 +713,7 @@ private fun LibraryNavigationDrawerSheet(
                                 )
                             },
                             badge = if (isSelected) {
-                                { Icon(Icons.Outlined.Check, contentDescription = null) }
+                                { SubMenuCheckIcon() }
                             } else {
                                 null
                             },
@@ -721,7 +731,7 @@ private fun LibraryNavigationDrawerSheet(
                             )
                         },
                         badge = if (ungroupedSelected) {
-                            { Icon(Icons.Outlined.Check, contentDescription = null) }
+                            { SubMenuCheckIcon() }
                         } else {
                             null
                         },
@@ -774,12 +784,12 @@ private fun LibraryNavigationDrawerSheet(
                             label = {
                                 Text(
                                     text = stringResource(labelRes),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                             },
                             badge = if (isSelected) {
-                                { Icon(Icons.Outlined.Check, contentDescription = null) }
+                                { SubMenuCheckIcon() }
                             } else {
                                 null
                             },

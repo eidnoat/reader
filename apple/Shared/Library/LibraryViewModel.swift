@@ -46,9 +46,15 @@ final class LibraryViewModel: ObservableObject {
             .mapValues(\.count)
     }
 
+    /// Unfiltered list backing the sidebar counts. Falls back to `books` before the
+    /// first snapshot has been assigned (e.g. while the library is still loading).
+    private var countSnapshot: [BookSummaryDto] {
+        allBooksSnapshot.isEmpty ? books : allBooksSnapshot
+    }
+
     /// Number of books that do not belong to any shelf.
     var ungroupedBookCount: Int {
-        allBooksSnapshot.filter {
+        countSnapshot.filter {
             ($0.groupName?.trimmingCharacters(in: .whitespacesAndNewlines)).map(\.isEmpty) ?? true
         }.count
     }
@@ -97,16 +103,12 @@ final class LibraryViewModel: ObservableObject {
                 sort: sortSnapshot
             )
             let fetchedBooks = try await engine.listBooksFiltered(filter: filter)
-            // The sidebar counts must never depend on the active search or shelf selection,
-            // so always derive them from an unfiltered snapshot.
+            // Always derive the sidebar counts from an unfiltered snapshot; the filtered list
+            // must never be used here or the other shelves' counts would drop to zero.
             let fetchedAllBooks: [BookSummaryDto]
-            if querySnapshot.isEmpty && effectiveGroup == nil && !ungroupedSnapshot {
-                fetchedAllBooks = fetchedBooks
-            } else if let snapshot = try? await engine.listBooks(query: nil) {
+            if let snapshot = try? await engine.listBooks(query: nil) {
                 fetchedAllBooks = snapshot
             } else {
-                // Keep the last known snapshot rather than the filtered result; using the
-                // filtered list here would zero out every sidebar count while filtered.
                 fetchedAllBooks = self.allBooksSnapshot.isEmpty ? fetchedBooks : self.allBooksSnapshot
             }
             let syncOn = await WebDavActions.isCloudSyncEnabled()

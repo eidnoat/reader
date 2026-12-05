@@ -113,15 +113,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         sort = state.sortMode,
                     )
                     val books = engine.listBooksFiltered(filter)
-                    // The sidebar shows every shelf's book count regardless of the active search/group filter,
-                    // so keep an unfiltered snapshot to derive the counts from.
-                    val allBooks = if (state.searchQuery.isBlank() && effectiveGroup == null && !effectiveUngrouped) {
-                        books
-                    } else {
-                        // Never fall back to the filtered list here: it would zero out the other
-                        // shelves' counts. Keep the previous snapshot when the query fails.
-                        runCatching { engine.listBooks(null) }.getOrElse { state.allBooksSnapshot }
-                    }
+                    // Always derive counts from an unfiltered snapshot; never from the
+                    // filtered list, which would zero out the other shelves.
+                    val allBooks = engine.listBooks(null)
+                        .getOrElse { if (state.allBooksSnapshot.isEmpty()) books else state.allBooksSnapshot }
                     val groupCounts = allBooks.groupingBy { it.groupName?.trim().orEmpty() }
                         .eachCount()
                         .filterKeys { it.isNotEmpty() }
