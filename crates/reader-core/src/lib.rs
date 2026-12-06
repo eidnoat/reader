@@ -146,6 +146,40 @@ fn sanitize_filename_component(raw: &str) -> String {
         .to_string()
 }
 
+/// Upper bound for export file names in UTF-8 bytes, kept below the 255-byte file-name limit of
+/// the destination filesystems and the stricter character limits of other platforms.
+const MAX_EXPORT_FILENAME_BYTES: usize = 200;
+
+/// Truncates `name` to `max_bytes` UTF-8 bytes on a character boundary, keeping the extension.
+fn truncate_filename_bytes(name: &str, max_bytes: usize) -> String {
+    if name.len() <= max_bytes {
+        return name.to_string();
+    }
+    let ext_start = name.rfind('.').filter(|&i| {
+        i > 0
+            && (1..=10).contains(&(name.len() - i - 1))
+            && name.as_bytes()[i + 1..]
+                .iter()
+                .all(u8::is_ascii_alphanumeric)
+    });
+    let (stem, ext) = match ext_start {
+        Some(i) => (&name[..i], &name[i..]),
+        None => (name, ""),
+    };
+    let budget = max_bytes.saturating_sub(ext.len());
+    let mut used = 0usize;
+    let mut end = 0usize;
+    for (i, ch) in stem.char_indices() {
+        let len = ch.len_utf8();
+        if used + len > budget {
+            break;
+        }
+        used += len;
+        end = i + len;
+    }
+    format!("{}{ext}", &stem[..end])
+}
+
 fn build_export_filename(original_filename: &str, title: &str, ext: &str) -> String {
     let suffix = format!(".{ext}");
     let raw_name = Path::new(original_filename)
@@ -163,14 +197,15 @@ fn build_export_filename(original_filename: &str, title: &str, ext: &str) -> Str
             safe_title
         }
     };
-    if candidate
+    let name = if candidate
         .to_ascii_lowercase()
         .ends_with(&suffix.to_ascii_lowercase())
     {
         candidate
     } else {
         format!("{candidate}{suffix}")
-    }
+    };
+    truncate_filename_bytes(&name, MAX_EXPORT_FILENAME_BYTES)
 }
 
 fn atomic_copy_if_missing(src: &Path, dst: &Path, expected_size: u64) -> ReaderResult<()> {
@@ -2502,6 +2537,57 @@ mod tests {
             resolve_note_section_title(BookFormat::Pdf, 39, &[], &[]),
             "第 40 页"
         );
+    }
+
+    #[test]
+    fn build_export_filename_keeps_short_names_untouched() {
+        assert_eq!(
+            build_export_filename("三体.epub", "ignored", "epub"),
+            "三体.epub"
+        );
+        assert_eq!(
+            build_export_filename("三体", "ignored", "epub"),
+            "三体.epub"
+        );
+        assert_eq!(
+            build_export_filename("", "书名/子书", "txt"),
+            "书名_子书.txt"
+        );
+    }
+
+    #[test]
+    fn build_export_filename_caps_long_names_in_utf8_bytes() {
+        let long_chinese = format!("{}.txt", "三体".repeat(120));
+        let out = build_export_filename(&long_chinese, "", "txt");
+        assert!(
+            out.len() <= MAX_EXPORT_FILENAME_BYTES,
+            "{} bytes",
+            out.len()
+        );
+        assert!(out.ends_with(".txt"));
+        assert!(out.starts_with("三体"));
+
+        let long_ascii = format!("{}.epub", "a".repeat(300));
+        let out = build_export_filename(&long_ascii, "", "epub");
+        assert!(out.len() <= MAX_EXPORT_FILENAME_BYTES);
+        assert!(out.ends_with(".epub"));
+    }
+
+    #[test]
+    fn build_export_filename_falls_back_to_title_when_capped() {
+        let long_title = "长".repeat(100);
+        let out = build_export_filename("", &long_title, "txt");
+        assert!(out.len() <= MAX_EXPORT_FILENAME_BYTES);
+        assert!(out.ends_with(".txt"));
+        assert!(out.starts_with('长'));
+    }
+
+    #[test]
+    fn truncate_filename_bytes_never_splits_a_code_point() {
+        // "é" is 2 UTF-8 bytes: a 9-byte budget must leave a 5-byte stem of 2 chars, not a broken one.
+        let out = truncate_filename_bytes(&format!("{}.pdf", "é".repeat(10)), 9);
+        assert_eq!(out, "éé.pdf");
+        assert!(std::str::from_utf8(out.as_bytes()).is_ok());
     }
 
     #[test]

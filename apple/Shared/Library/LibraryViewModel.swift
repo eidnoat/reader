@@ -6,6 +6,76 @@ import UniformTypeIdentifiers
 import AppKit
 #endif
 
+/// Upper bound for import file names in UTF-8 bytes. The engine keeps only the basename but
+/// persists it as metadata that is synced and later reused as a suggested export name, so it is
+/// capped well below the 255-byte file-name limit of the platforms it travels to.
+let maxImportFilenameBytes = 200
+
+private let knownImportExtensions: Set<String> = [".txt", ".epub", ".pdf"]
+
+/// Mirrors the Android import-name sanitizer: replaces path separators and file-illegal
+/// characters, infers a missing extension, then caps the stem at `maxBytes - extension length`
+/// UTF-8 bytes without splitting a code point.
+func sanitizedImportFilename(_ rawName: String, maxBytes: Int = maxImportFilenameBytes) -> String {
+    let basename = rawName.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+    let mapped = String(basename.trimmingCharacters(in: .whitespacesAndNewlines).map { ch in
+        ch.unicodeScalars.contains { $0.value < 0x20 } || "\\:*?\"<>|".contains(ch) ? "_" : ch
+    })
+    let base = mapped.isEmpty ? "imported_book" : mapped
+    let existingExt = knownImportExtensions.first { base.lowercased().hasSuffix($0) }
+    let ext = existingExt ?? ".txt"
+    let stemSource = existingExt.map { String(base.dropLast($0.count)) } ?? base
+    let budget = max(maxBytes - ext.utf8.count, 0)
+    var used = 0
+    var stem = ""
+    for ch in stemSource {
+        let bytes = String(ch).utf8.count
+        if used + bytes > budget { break }
+        stem.append(ch)
+        used += bytes
+    }
+    return (stem.isEmpty ? "imported_book" : stem) + ext
+}
+
+/// Name for a custom font/texture import. The Rust engine rejects the file unless the path carries
+/// a supported extension, so callers must keep the extension for the temp file; the same name is
+/// stored as the asset's display name.
+func sanitizedAssetImportName(kind: String, rawName: String, maxBytes: Int = maxImportFilenameBytes) -> String {
+    let basename = rawName.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+    let mapped = String(basename.trimmingCharacters(in: .whitespacesAndNewlines).map { ch in
+        ch.unicodeScalars.contains { $0.value < 0x20 } || "\\:*?\"<>|".contains(ch) ? "_" : ch
+    })
+    let fallback = kind == "font" ? ".ttf" : ".png"
+    let base = mapped.isEmpty ? "custom\(fallback)" : mapped
+    let hasExtension = base.lastIndex(of: ".").map { base.distance(from: base.startIndex, to: $0) > 0 } ?? false
+    return truncateFilename(base + (hasExtension ? "" : fallback), maxBytes: maxBytes)
+}
+
+/// Truncates `name` to `maxBytes` UTF-8 bytes, keeping a trailing extension when present.
+private func truncateFilename(_ name: String, maxBytes: Int) -> String {
+    guard name.utf8.count > maxBytes else { return name }
+    var keptExt = ""
+    var stem = name
+    if let dot = name.lastIndex(of: "."), dot > name.startIndex {
+        let ext = String(name[dot...])
+        let extBody = ext.dropFirst()
+        if (1...10).contains(extBody.count), extBody.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) {
+            keptExt = ext
+            stem = String(name[..<dot])
+        }
+    }
+    let budget = max(maxBytes - keptExt.utf8.count, 0)
+    var used = 0
+    var out = ""
+    for ch in stem {
+        let bytes = String(ch).utf8.count
+        if used + bytes > budget { break }
+        out.append(ch)
+        used += bytes
+    }
+    return out + keptExt
+}
+
 struct ExportedBookFile: Identifiable {
     let id = UUID()
     let url: URL
@@ -296,12 +366,16 @@ final class LibraryViewModel: ObservableObject {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     let filename = url.lastPathComponent.isEmpty ? "book.txt" : url.lastPathComponent
-                    let tmpFile = tmpDir.appendingPathComponent("\(UUID().uuidString)_\(filename)")
+                    // The engine only reads these bytes and stores the book as `{bookId}.{ext}`,
+                    // so a fixed-length temp name keeps long book names (which overflowed the
+                    // file-name limit) out of the path.
+                    let tmpFile = tmpDir.appendingPathComponent("import_\(UUID().uuidString).tmp")
                     defer { try? FileManager.default.removeItem(at: tmpFile) }
                     do {
                         let data = try Data(contentsOf: url)
                         try data.write(to: tmpFile, options: .atomic)
-                        _ = try await engine.importBook(sourcePath: tmpFile.path, originalFilename: filename)
+                        let engineName = sanitizedImportFilename(filename)
+                        _ = try await engine.importBook(sourcePath: tmpFile.path, originalFilename: engineName)
                         count += 1
                     } catch {
                         lastErr = error.localizedDescription

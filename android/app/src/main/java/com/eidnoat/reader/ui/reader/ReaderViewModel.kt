@@ -12,6 +12,7 @@ import com.eidnoat.reader.R
 import com.eidnoat.reader.core.AppLocaleManager
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.tts.TtsPlayer
+import com.eidnoat.reader.ui.library.sanitizeAssetImportName
 import com.eidnoat.reader.ui.webdav.WebDavActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1471,9 +1472,11 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    val name = resolveFileName(appContext, uri) ?: "custom.$kind"
+                    val name = sanitizeAssetImportName(kind, resolveFileName(appContext, uri))
                     val tmpDir = File(appContext.cacheDir, "asset_tmp").apply { mkdirs() }
-                    val tmpFile = File(tmpDir, "${UUID.randomUUID()}_$name")
+                    // The engine derives the stored format from this path's extension, so the
+                    // fixed-length temp name must carry it instead of the long title.
+                    val tmpFile = File(tmpDir, "${UUID.randomUUID()}.${name.substringAfterLast('.')}")
                     try {
                         val input = appContext.contentResolver.openInputStream(uri)
                             ?: error(str(R.string.library_unreadable_file))
