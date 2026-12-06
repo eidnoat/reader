@@ -885,7 +885,7 @@ final class ReaderViewModel: ObservableObject {
                 _ = try? await engine.deleteNote(noteId: existing.noteId)
                 await refreshNotes(bookId: book.bookId)
                 snackbarMessage = L10n.string("reader_bookmark_removed")
-                WebDavActions.triggerBackgroundSync()
+                WebDavActions.triggerDebouncedBookStateSync(bookId: book.bookId)
             } else {
                 let label = isPdf
                     ? L10n.format("reader_pdf_bookmark_fmt", pdfPageIndex + 1)
@@ -906,7 +906,7 @@ final class ReaderViewModel: ObservableObject {
                 _ = try? await engine.upsertNote(note: dto)
                 await refreshNotes(bookId: book.bookId)
                 snackbarMessage = L10n.string("reader_bookmark_added")
-                WebDavActions.triggerBackgroundSync()
+                WebDavActions.triggerDebouncedBookStateSync(bookId: book.bookId)
             }
         }
     }
@@ -937,7 +937,7 @@ final class ReaderViewModel: ObservableObject {
                 self.hasTextSelection = false
                 self.pendingNoteEdit = nil
                 self.snackbarMessage = L10n.string(finalNote == nil ? "reader_highlight_added" : "reader_note_saved")
-                WebDavActions.triggerBackgroundSync()
+                WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
             }
         }
     }
@@ -964,7 +964,7 @@ final class ReaderViewModel: ObservableObject {
                 await refreshNotes(bookId: bookId)
                 self.hasTextSelection = false
                 self.snackbarMessage = L10n.string("reader_note_deleted")
-                WebDavActions.triggerBackgroundSync()
+                WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
             }
         }
     }
@@ -1013,7 +1013,7 @@ final class ReaderViewModel: ObservableObject {
                 await refreshNotes(bookId: bookId)
                 self.pendingNoteEdit = nil
                 self.snackbarMessage = L10n.string("reader_note_saved")
-                WebDavActions.triggerBackgroundSync()
+                WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
             }
         }
     }
@@ -1039,7 +1039,7 @@ final class ReaderViewModel: ObservableObject {
                 await refreshNotes(bookId: note.bookId)
                 self.pendingNoteEdit = nil
                 self.snackbarMessage = L10n.string("reader_note_updated")
-                WebDavActions.triggerBackgroundSync()
+                WebDavActions.triggerDebouncedBookStateSync(bookId: note.bookId)
             }
         }
     }
@@ -1050,7 +1050,7 @@ final class ReaderViewModel: ObservableObject {
                 try? await engine.deleteNote(noteId: note.noteId)
                 await refreshNotes(bookId: note.bookId)
                 self.snackbarMessage = L10n.string("reader_note_deleted")
-                WebDavActions.triggerBackgroundSync()
+                WebDavActions.triggerDebouncedBookStateSync(bookId: note.bookId)
             }
         }
     }

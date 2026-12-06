@@ -1117,7 +1117,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 refreshNotes(book.bookId)
                 _uiState.update { it.copy(snackbarMessage = str(R.string.reader_bookmark_removed)) }
-                WebDavActions.triggerBackgroundSync(getApplication())
+                WebDavActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
             } else {
                 val label = if (isPdf) {
                     str(R.string.reader_pdf_bookmark_fmt, state.pdfPageIndex + 1)
@@ -1142,7 +1142,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 refreshNotes(book.bookId)
                 _uiState.update { it.copy(snackbarMessage = str(R.string.reader_bookmark_added)) }
-                WebDavActions.triggerBackgroundSync(getApplication())
+                WebDavActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
             }
         }
     }
@@ -1184,7 +1184,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     ),
                 )
             }
-            WebDavActions.triggerBackgroundSync(getApplication())
+            WebDavActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
         }
     }
 
@@ -1237,7 +1237,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     snackbarMessage = str(R.string.reader_note_saved),
                 )
             }
-            WebDavActions.triggerBackgroundSync(getApplication())
+            WebDavActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
         }
     }
 
@@ -1268,7 +1268,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             }
             refreshNotes(note.bookId)
             _uiState.update { it.copy(pendingNoteEdit = null, snackbarMessage = str(R.string.reader_note_updated)) }
-            WebDavActions.triggerBackgroundSync(getApplication())
+            WebDavActions.triggerDebouncedBookStateSync(getApplication(), note.bookId)
         }
     }
 
@@ -1308,7 +1308,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     snackbarMessage = str(R.string.reader_note_deleted),
                 )
             }
-            WebDavActions.triggerBackgroundSync(getApplication())
+            WebDavActions.triggerDebouncedBookStateSync(getApplication(), bookId)
         }
     }
 
@@ -1319,7 +1319,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             }
             refreshNotes(note.bookId)
             _uiState.update { it.copy(snackbarMessage = str(R.string.reader_note_deleted)) }
-            WebDavActions.triggerBackgroundSync(getApplication())
+            WebDavActions.triggerDebouncedBookStateSync(getApplication(), note.bookId)
         }
     }
 

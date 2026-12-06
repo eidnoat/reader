@@ -6,6 +6,7 @@ import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.core.SecureCredentialStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -16,11 +17,162 @@ import uniffi.reader_ffi.BookSummaryDto
 import uniffi.reader_ffi.SyncOutcomeDto
 import uniffi.reader_ffi.WebDavConfigDto
 
+/** Per-book debounced & coalesced sync runner that merges rapid edits and supports immediate flushes. */
+internal class BookStateSyncCoalescer(
+    private val scope: CoroutineScope,
+    private val debounceMs: Long = 500L,
+    private val dispatchCallbacksOnMain: Boolean = true,
+) {
+    private class BookSlot(
+        var syncAction: suspend () -> Unit,
+    ) {
+        var running: Boolean = false
+        var pending: Boolean = false
+        var immediate: Boolean = false
+        var generation: Long = 0L
+        var delayJob: Job? = null
+        val callbacks = mutableListOf<() -> Unit>()
+    }
+
+    private val lock = Any()
+    private val slots = HashMap<String, BookSlot>()
+
+    fun trigger(
+        bookId: String,
+        debounced: Boolean,
+        onSynced: (() -> Unit)? = null,
+        syncAction: suspend () -> Unit,
+    ) {
+        val jobToCancel: Job?
+        val shouldStart: Boolean
+        synchronized(lock) {
+            val slot = slots.getOrPut(bookId) { BookSlot(syncAction) }
+            slot.syncAction = syncAction
+            slot.pending = true
+            if (!debounced) {
+                slot.immediate = true
+            }
+            slot.generation += 1L
+            if (onSynced != null) {
+                slot.callbacks.add(onSynced)
+            }
+            jobToCancel = slot.delayJob
+            slot.delayJob = null
+            shouldStart = !slot.running
+            if (shouldStart) {
+                slot.running = true
+            }
+        }
+        jobToCancel?.cancel()
+        if (shouldStart) {
+            scope.launch {
+                drain(bookId)
+            }
+        }
+    }
+
+    private suspend fun drain(bookId: String) {
+        try {
+            while (true) {
+                var slotMissing = false
+                var action: (suspend () -> Unit)? = null
+                var waitMs = 0L
+                var sleepGen = 0L
+                var doneCallbacks: List<() -> Unit>? = null
+
+                synchronized(lock) {
+                    val slot = slots[bookId]
+                    if (slot == null) {
+                        slotMissing = true
+                    } else if (!slot.pending) {
+                        doneCallbacks = if (slot.callbacks.isEmpty()) {
+                            emptyList()
+                        } else {
+                            slot.callbacks.toList()
+                        }
+                        slots.remove(bookId)
+                    } else {
+                        action = slot.syncAction
+                        waitMs = if (slot.immediate) 0L else debounceMs
+                        sleepGen = slot.generation
+                        slot.pending = false
+                        slot.immediate = false
+                    }
+                }
+                if (slotMissing) return
+
+                val finishedCallbacks = doneCallbacks
+                if (finishedCallbacks != null) {
+                    if (finishedCallbacks.isNotEmpty()) {
+                        if (dispatchCallbacksOnMain) {
+                            withContext(Dispatchers.Main.immediate) {
+                                for (cb in finishedCallbacks) {
+                                    cb()
+                                }
+                            }
+                        } else {
+                            for (cb in finishedCallbacks) {
+                                cb()
+                            }
+                        }
+                    }
+                    return
+                }
+
+                if (waitMs > 0L) {
+                    val sleeper = scope.launch { delay(waitMs) }
+                    var obsolete = false
+                    synchronized(lock) {
+                        val slot = slots[bookId]
+                        if (slot == null || slot.generation != sleepGen) {
+                            obsolete = true
+                        } else {
+                            slot.delayJob = sleeper
+                        }
+                    }
+                    if (obsolete) {
+                        sleeper.cancel()
+                        continue
+                    }
+                    sleeper.join()
+                    var slotMissingAfterSleep = false
+                    var shouldContinue = false
+                    synchronized(lock) {
+                        val slot = slots[bookId]
+                        if (slot == null) {
+                            slotMissingAfterSleep = true
+                        } else {
+                            if (slot.generation == sleepGen) {
+                                slot.delayJob = null
+                            }
+                            if (slot.pending) {
+                                shouldContinue = true
+                            }
+                        }
+                    }
+                    if (slotMissingAfterSleep) return
+                    if (shouldContinue) {
+                        continue
+                    }
+                }
+
+                action?.invoke()
+            }
+        } catch (t: Throwable) {
+            synchronized(lock) {
+                slots.remove(bookId)
+            }
+            throw t
+        }
+    }
+}
+
 /** Glue between the Rust sync engine and the Keystore-encrypted password. */
 object WebDavActions {
     const val FOREGROUND_SYNC_COOLDOWN_MS = 45_000L
 
     private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val bookStateCoalescer = BookStateSyncCoalescer(scope = backgroundScope, debounceMs = 500L)
     private val syncRunning = AtomicBoolean(false)
     private val syncPending = AtomicBoolean(false)
     private val foregroundSyncInFlight = AtomicBoolean(false)
@@ -100,13 +252,16 @@ object WebDavActions {
     /** Fire-and-forget lightweight single-book state sync on backgroundScope (survives reader exit). */
     fun triggerBookStateSync(ctx: Context, bookId: String, onSynced: (() -> Unit)? = null) {
         val appCtx = ctx.applicationContext
-        backgroundScope.launch {
+        bookStateCoalescer.trigger(bookId, debounced = false, onSynced = onSynced) {
             syncBookStateIfEnabled(appCtx, bookId)
-            if (onSynced != null) {
-                withContext(Dispatchers.Main.immediate) {
-                    onSynced()
-                }
-            }
+        }
+    }
+
+    /** Debounced, coalesced single-book state sync after reader-local bookmark/highlight/note edits. */
+    fun triggerDebouncedBookStateSync(ctx: Context, bookId: String, onSynced: (() -> Unit)? = null) {
+        val appCtx = ctx.applicationContext
+        bookStateCoalescer.trigger(bookId, debounced = true, onSynced = onSynced) {
+            syncBookStateIfEnabled(appCtx, bookId)
         }
     }
 
@@ -144,7 +299,7 @@ object WebDavActions {
         }
     }
 
-    /** Debounced, coalesced background sync used after local edits (bookmarks, shelf, notes). */
+    /** Debounced, coalesced background sync used after local edits (imports, covers, metadata). */
     fun triggerBackgroundSync(ctx: Context, onSynced: (() -> Unit)? = null) {
         val appCtx = ctx.applicationContext
         syncPending.set(true)
