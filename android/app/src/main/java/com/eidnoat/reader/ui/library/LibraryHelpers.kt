@@ -74,10 +74,14 @@ fun sanitizeAssetImportName(kind: String, rawName: String?): String {
     return truncateFileNameBytes(base, MAX_IMPORT_FILENAME_BYTES)
 }
 
-/** Truncates [name] to [maxBytes] UTF-8 bytes, keeping its extension and never splitting a code point. */
+/**
+ * Truncates [name] to [maxBytes] UTF-8 bytes, keeping its extension and never splitting a code point.
+ * Any extension-like suffix is kept, not just the book formats: fonts and textures carry `.ttf`,
+ * `.otf`, `.woff2` and similar, and dropping them would leave the engine unable to detect a format.
+ */
 fun truncateFileNameBytes(name: String, maxBytes: Int): String {
     if (name.toByteArray(Charsets.UTF_8).size <= maxBytes) return name
-    val extMatch = knownExtensionMatch(name)
+    val extMatch = IMPORT_EXTENSION_REGEX.find(name)?.takeIf { it.range.first > 0 }
     val ext = extMatch?.value.orEmpty()
     val stem = if (extMatch != null) name.substring(0, extMatch.range.first) else name
     val stemBudget = maxBytes - ext.toByteArray(Charsets.UTF_8).size
