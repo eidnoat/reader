@@ -77,11 +77,11 @@ class LibraryHelpersTest {
 
     @Test
     fun sanitizeAssetImportNameKeepsExtensionAndCapsLength() {
-        assertEquals("思源宋体.ttf", sanitizeAssetImportName("font", "思源宋体.ttf"))
-        assertEquals("tex:png.png", sanitizeAssetImportName("texture", "tex:png"))
-        assertEquals("imported.ttf", sanitizeAssetImportName("font", "imported"))
-        assertEquals("custom.ttf", sanitizeAssetImportName("font", null))
-        assertEquals("custom.png", sanitizeAssetImportName("texture", "   "))
+        assertEquals("font ttf", "思源宋体.ttf", sanitizeAssetImportName("font", "思源宋体.ttf"))
+        assertEquals("texture tex:png", "tex_png.png", sanitizeAssetImportName("texture", "tex:png"))
+        assertEquals("font imported", "imported.ttf", sanitizeAssetImportName("font", "imported"))
+        assertEquals("font null", "custom.ttf", sanitizeAssetImportName("font", null))
+        assertEquals("texture blank", "custom.png", sanitizeAssetImportName("texture", "   "))
 
         val long = "字体".repeat(120) + ".otf"
         val result = sanitizeAssetImportName("font", long)
