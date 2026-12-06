@@ -47,6 +47,7 @@ import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.library.formatFileSize
+import com.eidnoat.reader.ui.library.sanitizeAssetImportName
 import com.eidnoat.reader.ui.reader.ViewSettingsEditor
 import com.eidnoat.reader.ui.reader.BUILTIN_THEME_PRESETS
 import com.eidnoat.reader.ui.reader.ViewSettingsState
@@ -416,9 +417,11 @@ fun DefaultReadingLayoutScreen(
                 scope.launch {
                     val res = withContext(Dispatchers.IO) {
                         runCatching {
-                            val name = resolveAssetDisplayName(appCtx, uri) ?: "custom.$kind"
+                            val name = sanitizeAssetImportName(kind, resolveAssetDisplayName(appCtx, uri))
                             val tmpDir = File(appCtx.cacheDir, "asset_tmp").apply { mkdirs() }
-                            val tmpFile = File(tmpDir, "${UUID.randomUUID()}_$name")
+                            // The engine derives the stored format from this path's extension, so
+                            // the fixed-length temp name must carry it instead of the long title.
+                            val tmpFile = File(tmpDir, "${UUID.randomUUID()}.${name.substringAfterLast('.')}")
                             try {
                                 val input = appCtx.contentResolver.openInputStream(uri)
                                     ?: error(appCtx.getString(R.string.library_unreadable_file))

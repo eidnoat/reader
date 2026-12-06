@@ -1158,8 +1158,11 @@ final class ReaderViewModel: ObservableObject {
             do {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let name = url.lastPathComponent.isEmpty ? "custom.\(kind)" : url.lastPathComponent
-                let tmpFile = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)_\(name)")
+                let name = sanitizedAssetImportName(kind: kind, rawName: url.lastPathComponent)
+                // The engine derives the stored format from this path's extension, so the
+                // fixed-length temp name must carry it instead of the long title.
+                let tmpFile = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("\(UUID().uuidString).\((name as NSString).pathExtension)")
                 defer { try? FileManager.default.removeItem(at: tmpFile) }
                 let data = try Data(contentsOf: url)
                 try data.write(to: tmpFile, options: .atomic)

@@ -391,16 +391,19 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
                 for (uri in uris) {
                     val mime = appContext.contentResolver.getType(uri)
-                    val displayName = resolveDisplayName(appContext, uri)
-                    val safeName = sanitizeImportFileName(displayName, mime)
-                    val tmpFile = File(tmpDir, "${UUID.randomUUID()}_$safeName")
+                    val originalName = resolveDisplayName(appContext, uri)
+                    val engineName = sanitizeImportFileName(originalName, mime)
+                    // Fixed-length temp name: the engine only reads the bytes and the book is
+                    // stored as `{bookId}.{ext}`, so carrying the full name here only risked
+                    // exceeding the file-name limit.
+                    val tmpFile = File.createTempFile("import_", ".tmp", tmpDir)
                     try {
                         val input = appContext.contentResolver.openInputStream(uri)
                             ?: error(str(R.string.library_unreadable_file))
                         input.use { src ->
                             tmpFile.outputStream().use { dst -> src.copyTo(dst) }
                         }
-                        engine.importBook(tmpFile.absolutePath, safeName)
+                        engine.importBook(tmpFile.absolutePath, engineName)
                         count += 1
                     } catch (t: Throwable) {
                         lastError = t.message ?: t.javaClass.simpleName
