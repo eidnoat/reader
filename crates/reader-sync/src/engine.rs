@@ -162,6 +162,26 @@ struct CachedStateEntry {
     remote: Option<RemoteState>,
 }
 
+fn is_backend_configured(cfg: &WebDavConfig) -> bool {
+    if cfg.backend.trim().eq_ignore_ascii_case("s3") {
+        !cfg.s3_endpoint.trim().is_empty()
+            && !cfg.s3_bucket.trim().is_empty()
+            && !cfg.s3_access_key.trim().is_empty()
+            && !cfg.s3_secret_key.is_empty()
+    } else {
+        !cfg.server_url.trim().is_empty()
+    }
+}
+
+fn state_cache_entry_changed(old: Option<&CachedStateEntry>, new: &CachedStateEntry) -> bool {
+    old.map(|old| {
+        old.etag != new.etag
+            || old.local_sig != new.local_sig
+            || old.remote.is_none() != new.remote.is_none()
+    })
+    .unwrap_or(true)
+}
+
 fn cache_scope_id(cfg: &WebDavConfig, base: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(cfg.backend.trim().to_ascii_lowercase().as_bytes());
@@ -472,7 +492,17 @@ pub fn delete_remote_book(
     book_id: &str,
 ) -> ReaderResult<()> {
     let client = RemoteClient::new(cfg)?;
+    delete_remote_book_with_client(storage, cfg, &client, book_id)
+}
+
+pub fn delete_remote_book_with_client(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    book_id: &str,
+) -> ReaderResult<()> {
     let base = build_sync_base_path(cfg);
+    let scope = cache_scope_id(cfg, &base);
     let index_path = format!("{base}/index.json");
     let mut index = match client.get_opt(&index_path)? {
         Some(b) => Some(parse_remote_index(&b)?),
@@ -486,7 +516,7 @@ pub fn delete_remote_book(
         .map(|e| e.format);
     let known_fmt = local_fmt.or(remote_fmt);
 
-    delete_remote_book_files(&client, &base, book_id, known_fmt)?;
+    delete_remote_book_files(client, &base, book_id, known_fmt)?;
 
     if let Some(ref mut idx) = index {
         if let Some(entry) = idx.books.iter_mut().find(|e| e.book_id == book_id) {
@@ -499,10 +529,14 @@ pub fn delete_remote_book(
             entry.has_file = false;
             entry.cover_sha256 = None;
             client.mkcol_all(&base)?;
-            client.put(&index_path, serde_json::to_vec_pretty(idx)?)?;
+            let new_etag = client.put_with_etag(&index_path, serde_json::to_vec(idx)?)?;
+            save_index_cache(storage, &scope, new_etag, idx);
         }
     }
 
+    if load_book_state_cache(storage, &scope, book_id).is_some() {
+        save_book_state_cache(storage, &scope, book_id, None);
+    }
     remove_pending_cloud_delete(storage, book_id)?;
     let _ = remove_pending_cloud_state_reset(storage, book_id);
     Ok(())
@@ -621,12 +655,20 @@ where
     std::fs::rename(&part_dest, &dest)?;
 
     let data_dir = books_dir.parent().unwrap_or(books_dir);
-    if let Ok(Some(cover)) = client.get_opt(&format!("{}/cover.jpg", book_dir(&base, book_id))) {
-        if let Some(cp) = save_cover_to_disk(data_dir, book_id, &cover) {
-            if let Ok(sha) = compute_file_sha256(Path::new(&cp)) {
-                book.cover_sha256 = Some(sha);
+    let missing_local_cover = book
+        .cover_path
+        .as_deref()
+        .map(|p| !resolve_path(data_dir, p).is_file())
+        .unwrap_or(true);
+    if book.cover_sha256.is_some() && missing_local_cover {
+        if let Ok(Some(cover)) = client.get_opt(&format!("{}/cover.jpg", book_dir(&base, book_id)))
+        {
+            if let Some(cp) = save_cover_to_disk(data_dir, book_id, &cover) {
+                if let Ok(sha) = compute_file_sha256(Path::new(&cp)) {
+                    book.cover_sha256 = Some(sha);
+                }
+                book.cover_path = Some(cp);
             }
-            book.cover_path = Some(cp);
         }
     }
     book.local_path = Some(dest.to_string_lossy().to_string());
@@ -991,7 +1033,7 @@ pub fn sync_all_with_client(
                 storage.upsert_book(&b)?;
                 local_map.insert(e.book_id.clone(), b);
                 out.result.books_added += 1;
-                if e.has_file {
+                if e.has_file && e.cover_sha256.is_some() {
                     cover_tasks.push(CoverDownloadTask {
                         book_id: e.book_id.clone(),
                         remote_cover_sha256: e.cover_sha256.clone(),
@@ -1086,15 +1128,7 @@ pub fn sync_all_with_client(
             out.conflicts.extend(local_out.conflicts);
             match res {
                 Ok(Some(new_entry)) => {
-                    let changed = old_entry
-                        .as_ref()
-                        .map(|old| {
-                            old.etag != new_entry.etag
-                                || old.local_sig != new_entry.local_sig
-                                || old.remote.is_none() != new_entry.remote.is_none()
-                        })
-                        .unwrap_or(true);
-                    if changed {
+                    if state_cache_entry_changed(old_entry.as_ref(), &new_entry) {
                         save_book_state_cache(storage, &scope, &book_id, Some(&new_entry));
                     }
                 }
@@ -1321,6 +1355,9 @@ pub fn sync_book_state(
     cfg: &WebDavConfig,
     book_id: &str,
 ) -> ReaderResult<SyncOutcome> {
+    if !cfg.enabled || !is_backend_configured(cfg) {
+        return Ok(SyncOutcome::default());
+    }
     let client = RemoteClient::new(cfg)?;
     sync_book_state_with_client(storage, cfg, &client, book_id)
 }
@@ -1332,7 +1369,7 @@ pub fn sync_book_state_with_client(
     book_id: &str,
 ) -> ReaderResult<SyncOutcome> {
     let mut out = SyncOutcome::default();
-    if !cfg.enabled || cfg.server_url.trim().is_empty() {
+    if !cfg.enabled || !is_backend_configured(cfg) {
         return Ok(out);
     }
     let Some(book) = storage.get_book(book_id)? else {
@@ -1366,7 +1403,11 @@ pub fn sync_book_state_with_client(
             &mut out,
         )?;
         match new_entry {
-            Some(entry) => save_book_state_cache(storage, &scope, &book.book_id, Some(&entry)),
+            Some(entry) => {
+                if state_cache_entry_changed(cached.as_ref(), &entry) {
+                    save_book_state_cache(storage, &scope, &book.book_id, Some(&entry));
+                }
+            }
             None if cached.is_some() => save_book_state_cache(storage, &scope, &book.book_id, None),
             None => {}
         }
@@ -1485,8 +1526,8 @@ fn sync_state_cached(
                                     remote,
                                     progress_for_remote,
                                     had_remote,
-                                    upload,
-                                    downloaded,
+                                    &mut upload,
+                                    &mut downloaded,
                                     reset_remote_state,
                                     out,
                                 )?;
@@ -1529,8 +1570,8 @@ fn sync_state_cached(
         remote,
         progress_for_remote,
         had_remote,
-        upload,
-        downloaded,
+        &mut upload,
+        &mut downloaded,
         reset_remote_state,
         out,
     )?;
@@ -1613,9 +1654,7 @@ fn sync_note_partition(
         remote_changed = true;
     }
     if local_changed {
-        for n in &merged {
-            storage.upsert_note(n)?;
-        }
+        storage.upsert_notes(&merged)?;
         *downloaded = true;
     }
     if remote_changed {
@@ -1634,8 +1673,8 @@ fn finish_notes(
     remote: RemoteState,
     progress_for_remote: Option<BookProgress>,
     had_remote: bool,
-    mut upload: bool,
-    mut downloaded: bool,
+    upload: &mut bool,
+    downloaded: &mut bool,
     reset_remote_state: bool,
     out: &mut SyncOutcome,
 ) -> ReaderResult<(Option<String>, Option<RemoteState>)> {
@@ -1651,8 +1690,8 @@ fn finish_notes(
             &local_bookmarks,
             &remote_bookmarks,
             true,
-            &mut downloaded,
-            &mut upload,
+            downloaded,
+            upload,
         )?
     } else {
         remote_bookmarks
@@ -1663,8 +1702,8 @@ fn finish_notes(
             &local_other,
             &remote_other,
             false,
-            &mut downloaded,
-            &mut upload,
+            downloaded,
+            upload,
         )?
     } else {
         remote_other
@@ -1676,14 +1715,14 @@ fn finish_notes(
     notes_for_remote.sort_by(|a, b| a.note_id.cmp(&b.note_id));
 
     if !had_remote && (progress_for_remote.is_some() || !notes_for_remote.is_empty()) {
-        upload = true;
+        *upload = true;
     }
-    if downloaded {
+    if *downloaded {
         out.result.states_downloaded += 1;
     }
     let mut uploaded_etag = None;
     let mut uploaded_state = None;
-    if upload {
+    if *upload {
         let state = RemoteState {
             progress: progress_for_remote,
             notes: notes_for_remote,
@@ -1696,4 +1735,299 @@ fn finish_notes(
         let _ = remove_pending_cloud_state_reset(storage, &book.book_id);
     }
     Ok((uploaded_etag, uploaded_state))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reader_model::HighlightStyle;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    fn sample_cfg(url: &str) -> WebDavConfig {
+        WebDavConfig {
+            enabled: true,
+            server_url: url.into(),
+            username: "u".into(),
+            password: "p".into(),
+            root_path: "/sync".into(),
+            sync_progress: true,
+            sync_bookmarks: true,
+            sync_notes: true,
+            sync_shelf: true,
+            sync_books: true,
+            conflict_policy: ConflictPolicy::Silent,
+            device_id: "dev1".into(),
+            ..WebDavConfig::default()
+        }
+    }
+
+    fn sample_book(id: &str) -> Book {
+        Book {
+            book_id: id.into(),
+            format: BookFormat::Txt,
+            title: "Title".into(),
+            author: "Author".into(),
+            language: None,
+            description: None,
+            page_count: None,
+            file_size: 10,
+            original_filename: "book.txt".into(),
+            local_path: None,
+            cover_path: None,
+            cover_sha256: None,
+            reading_status: ReadingStatus::Unread,
+            group_name: None,
+            progress_fraction: 0.0,
+            has_file_on_remote: true,
+            created_at: 10,
+            updated_at: 10,
+            meta_updated_at: 10,
+            status_updated_at: 0,
+            deleted_at: None,
+        }
+    }
+
+    #[test]
+    fn is_backend_configured_checks_webdav_and_s3_fields() {
+        let mut dav = WebDavConfig::default();
+        assert!(!is_backend_configured(&dav));
+        dav.server_url = "  ".into();
+        assert!(!is_backend_configured(&dav));
+        dav.server_url = "https://dav.example.com/dav".into();
+        assert!(is_backend_configured(&dav));
+
+        let mut s3 = WebDavConfig {
+            backend: " S3 ".into(),
+            s3_endpoint: "https://s3.example.com".into(),
+            s3_bucket: "reader".into(),
+            s3_access_key: "ak".into(),
+            s3_secret_key: "sk".into(),
+            ..WebDavConfig::default()
+        };
+        assert!(is_backend_configured(&s3));
+
+        s3.s3_endpoint = " ".into();
+        assert!(!is_backend_configured(&s3));
+        s3.s3_endpoint = "https://s3.example.com".into();
+
+        s3.s3_bucket = String::new();
+        assert!(!is_backend_configured(&s3));
+        s3.s3_bucket = "reader".into();
+
+        s3.s3_access_key = "   ".into();
+        assert!(!is_backend_configured(&s3));
+        s3.s3_access_key = "ak".into();
+
+        s3.s3_secret_key = String::new();
+        assert!(!is_backend_configured(&s3));
+    }
+
+    type StateRequestLog = Arc<Mutex<Vec<(String, Option<String>, u16)>>>;
+
+    fn start_state_mock_server(
+        initial_state: RemoteState,
+        emit_put_etag: bool,
+    ) -> (String, StateRequestLog) {
+        struct Store {
+            body: Vec<u8>,
+            etag: String,
+            seq: u64,
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let log: StateRequestLog = Arc::new(Mutex::new(Vec::new()));
+        let store = Arc::new(Mutex::new(Store {
+            body: serde_json::to_vec(&initial_state).unwrap(),
+            etag: "\"1\"".to_string(),
+            seq: 1,
+        }));
+        let store_srv = Arc::clone(&store);
+        let log_srv = Arc::clone(&log);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let store = Arc::clone(&store_srv);
+                let log = Arc::clone(&log_srv);
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let header_end;
+                    loop {
+                        let n = stream.read(&mut tmp).unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = p + 4;
+                            break;
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+                    let method = head
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split(' ').next())
+                        .unwrap_or("")
+                        .to_string();
+                    let len: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse().ok())
+                        })
+                        .unwrap_or(0);
+                    while buf.len() < header_end + len {
+                        let n = stream.read(&mut tmp).unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                    }
+                    let inm = head.lines().find_map(|l| {
+                        l.to_lowercase()
+                            .strip_prefix("if-none-match:")
+                            .and_then(|_| l.split_once(':').map(|(_, v)| v.trim().to_string()))
+                    });
+
+                    let mut st = store.lock().unwrap();
+                    let (status_code, status_line, resp_etag, resp_body) = match method.as_str() {
+                        "GET" => {
+                            if inm.as_deref() == Some(st.etag.as_str()) {
+                                (304u16, "304 Not Modified", None, Vec::new())
+                            } else {
+                                (200u16, "200 OK", Some(st.etag.clone()), st.body.clone())
+                            }
+                        }
+                        "PUT" => {
+                            st.seq += 1;
+                            st.etag = format!("\"{}\"", st.seq);
+                            st.body = buf[header_end..header_end + len].to_vec();
+                            let etag = emit_put_etag.then(|| st.etag.clone());
+                            (201u16, "201 Created", etag, Vec::new())
+                        }
+                        _ => (405u16, "405 Method Not Allowed", None, Vec::new()),
+                    };
+                    log.lock().unwrap().push((method, inm, status_code));
+                    let etag_hdr = resp_etag
+                        .map(|t| format!("ETag: {t}\r\n"))
+                        .unwrap_or_default();
+                    let reply_head = format!(
+                        "HTTP/1.1 {status_line}\r\n{etag_hdr}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                        resp_body.len()
+                    );
+                    let _ = stream.write_all(reply_head.as_bytes());
+                    let _ = stream.write_all(&resp_body);
+                });
+            }
+        });
+        (format!("http://127.0.0.1:{port}/dav"), log)
+    }
+
+    #[test]
+    fn note_only_download_updates_cached_local_sig_and_hits_304_fast_path() {
+        let note = BookNote {
+            note_id: "n1".into(),
+            book_id: "bk1".into(),
+            note_type: NoteType::Note,
+            section_index: 0,
+            locator: "range:1:5".into(),
+            quote_text: Some("quote".into()),
+            note_text: Some("note".into()),
+            color: "yellow".into(),
+            style: HighlightStyle::Highlight,
+            created_at: 100,
+            updated_at: 100,
+            deleted_at: None,
+        };
+        let (url, log) = start_state_mock_server(
+            RemoteState {
+                progress: None,
+                notes: vec![note],
+            },
+            true,
+        );
+        let storage = Storage::open_in_memory().unwrap();
+        storage.upsert_book(&sample_book("bk1")).unwrap();
+        let cfg = sample_cfg(&url);
+        let base = build_sync_base_path(&cfg);
+        let scope = cache_scope_id(&cfg, &base);
+
+        let first = sync_book_state(&storage, &cfg, "bk1").unwrap();
+        assert_eq!(first.result.states_downloaded, 1);
+        assert_eq!(first.result.states_uploaded, 0);
+        assert_eq!(storage.list_notes("bk1", false).unwrap().len(), 1);
+
+        let cached = load_book_state_cache(&storage, &scope, "bk1").unwrap();
+        let expected_sig = compute_local_state_sig(&storage, &cfg, "bk1").unwrap();
+        assert_eq!(cached.local_sig, expected_sig);
+
+        log.lock().unwrap().clear();
+        let second = sync_book_state(&storage, &cfg, "bk1").unwrap();
+        assert_eq!(second.result.states_downloaded, 0);
+        assert_eq!(second.result.states_uploaded, 0);
+        let reqs = log.lock().unwrap().clone();
+        assert_eq!(reqs, vec![("GET".into(), Some("\"1\"".into()), 304)]);
+    }
+
+    #[test]
+    fn note_only_upload_without_put_etag_clears_stale_cache_and_recovers() {
+        let (url, log) = start_state_mock_server(RemoteState::default(), false);
+        let storage = Storage::open_in_memory().unwrap();
+        storage.upsert_book(&sample_book("bk1")).unwrap();
+        let cfg = sample_cfg(&url);
+        let base = build_sync_base_path(&cfg);
+        let scope = cache_scope_id(&cfg, &base);
+
+        // Initial GET returns 200 + ETag "1" and caches it.
+        sync_book_state(&storage, &cfg, "bk1").unwrap();
+        assert_eq!(
+            load_book_state_cache(&storage, &scope, "bk1").unwrap().etag,
+            "\"1\""
+        );
+
+        // Local note-only addition triggers PUT whose response omits ETag.
+        storage
+            .upsert_note(&BookNote {
+                note_id: "n2".into(),
+                book_id: "bk1".into(),
+                note_type: NoteType::Highlight,
+                section_index: 1,
+                locator: "range:2:8".into(),
+                quote_text: Some("text".into()),
+                note_text: None,
+                color: "yellow".into(),
+                style: HighlightStyle::Highlight,
+                created_at: 200,
+                updated_at: 200,
+                deleted_at: None,
+            })
+            .unwrap();
+        log.lock().unwrap().clear();
+        let up = sync_book_state(&storage, &cfg, "bk1").unwrap();
+        assert_eq!(up.result.states_uploaded, 1);
+        assert!(
+            load_book_state_cache(&storage, &scope, "bk1").is_none(),
+            "stale ETag must not remain cached after a note-only PUT without response ETag"
+        );
+
+        // Next sync fetches fresh ETag without sending stale If-None-Match, then 304 hits.
+        log.lock().unwrap().clear();
+        sync_book_state(&storage, &cfg, "bk1").unwrap();
+        assert_eq!(log.lock().unwrap().clone(), vec![("GET".into(), None, 200)]);
+        assert_eq!(
+            load_book_state_cache(&storage, &scope, "bk1").unwrap().etag,
+            "\"2\""
+        );
+
+        log.lock().unwrap().clear();
+        sync_book_state(&storage, &cfg, "bk1").unwrap();
+        assert_eq!(
+            log.lock().unwrap().clone(),
+            vec![("GET".into(), Some("\"2\"".into()), 304)]
+        );
+    }
 }

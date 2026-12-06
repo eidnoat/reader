@@ -1609,7 +1609,8 @@ impl AppCore {
             .lock()
             .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
-        reader_sync::delete_remote_book(&self.storage, &cfg, book_id)
+        let client = self.get_or_create_sync_client(&cfg)?;
+        reader_sync::delete_remote_book_with_client(&self.storage, &cfg, &client, book_id)
     }
 
     pub fn webdav_resolve_conflict(

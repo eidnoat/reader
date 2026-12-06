@@ -374,37 +374,56 @@ impl Storage {
     }
 
     pub fn upsert_note(&self, note: &BookNote) -> ReaderResult<()> {
-        let conn = self.lock()?;
-        conn.execute(
-            r#"
-            INSERT INTO book_notes(note_id, book_id, note_type, section_index, locator, quote_text, note_text, color, style, created_at, updated_at, deleted_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-            ON CONFLICT(note_id) DO UPDATE SET
-                section_index = excluded.section_index,
-                locator = excluded.locator,
-                quote_text = excluded.quote_text,
-                note_text = excluded.note_text,
-                color = excluded.color,
-                style = excluded.style,
-                updated_at = excluded.updated_at,
-                deleted_at = excluded.deleted_at
-            "#,
-            params![
-                note.note_id,
-                note.book_id,
-                note.note_type.as_str(),
-                note.section_index,
-                note.locator,
-                note.quote_text,
-                note.note_text,
-                note.color,
-                note.style.as_str(),
-                note.created_at,
-                note.updated_at,
-                note.deleted_at,
-            ],
-        )
-        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        self.upsert_notes(std::slice::from_ref(note))
+    }
+
+    /// Insert or update multiple notes atomically within a single SQLite transaction.
+    pub fn upsert_notes(&self, notes: &[BookNote]) -> ReaderResult<()> {
+        if notes.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    r#"
+                    INSERT INTO book_notes(note_id, book_id, note_type, section_index, locator, quote_text, note_text, color, style, created_at, updated_at, deleted_at)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                    ON CONFLICT(note_id) DO UPDATE SET
+                        section_index = excluded.section_index,
+                        locator = excluded.locator,
+                        quote_text = excluded.quote_text,
+                        note_text = excluded.note_text,
+                        color = excluded.color,
+                        style = excluded.style,
+                        updated_at = excluded.updated_at,
+                        deleted_at = excluded.deleted_at
+                    "#,
+                )
+                .map_err(|e| ReaderError::Storage(e.to_string()))?;
+            for note in notes {
+                stmt.execute(params![
+                    note.note_id,
+                    note.book_id,
+                    note.note_type.as_str(),
+                    note.section_index,
+                    note.locator,
+                    note.quote_text,
+                    note.note_text,
+                    note.color,
+                    note.style.as_str(),
+                    note.created_at,
+                    note.updated_at,
+                    note.deleted_at,
+                ])
+                .map_err(|e| ReaderError::Storage(e.to_string()))?;
+            }
+        }
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
         Ok(())
     }
 
@@ -1414,5 +1433,71 @@ mod tests {
         assert_eq!(ch1.end_byte, 450);
         assert!(db.get_txt_chapter("b_txt", 99).unwrap().is_none());
         assert!(db.get_txt_chapter("nonexistent", 0).unwrap().is_none());
+    }
+
+    #[test]
+    fn upsert_notes_inserts_and_updates_atomically() {
+        let db = Storage::open_in_memory().unwrap();
+        db.upsert_book(&sample_book("b_notes")).unwrap();
+
+        db.upsert_notes(&[]).unwrap();
+        assert!(db.list_notes("b_notes", true).unwrap().is_empty());
+
+        let n1 = BookNote {
+            note_id: "n1".into(),
+            book_id: "b_notes".into(),
+            note_type: NoteType::Highlight,
+            section_index: 0,
+            locator: "range:1:4".into(),
+            quote_text: Some("first".into()),
+            note_text: None,
+            color: "yellow".into(),
+            style: HighlightStyle::Highlight,
+            created_at: 100,
+            updated_at: 100,
+            deleted_at: None,
+        };
+        let n2 = BookNote {
+            note_id: "n2".into(),
+            book_id: "b_notes".into(),
+            note_type: NoteType::Bookmark,
+            section_index: 2,
+            locator: "char:10".into(),
+            quote_text: Some("bm".into()),
+            note_text: None,
+            color: "yellow".into(),
+            style: HighlightStyle::Highlight,
+            created_at: 200,
+            updated_at: 200,
+            deleted_at: None,
+        };
+        db.upsert_notes(&[n1.clone(), n2]).unwrap();
+        assert_eq!(db.list_notes("b_notes", false).unwrap().len(), 2);
+
+        let mut n1_updated = n1;
+        n1_updated.note_type = NoteType::Note;
+        n1_updated.note_text = Some("edited".into());
+        n1_updated.updated_at = 300;
+        let n3 = BookNote {
+            note_id: "n3".into(),
+            book_id: "b_notes".into(),
+            note_type: NoteType::Note,
+            section_index: 3,
+            locator: "range:2:8".into(),
+            quote_text: Some("third".into()),
+            note_text: Some("added".into()),
+            color: "blue".into(),
+            style: HighlightStyle::Underline,
+            created_at: 300,
+            updated_at: 300,
+            deleted_at: None,
+        };
+        db.upsert_notes(&[n1_updated, n3]).unwrap();
+
+        let all = db.list_notes("b_notes", false).unwrap();
+        assert_eq!(all.len(), 3);
+        let got_n1 = all.iter().find(|n| n.note_id == "n1").unwrap();
+        assert_eq!(got_n1.note_text.as_deref(), Some("edited"));
+        assert_eq!(got_n1.updated_at, 300);
     }
 }

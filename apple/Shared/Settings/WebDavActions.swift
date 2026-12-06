@@ -36,6 +36,104 @@ private actor BackgroundSyncCoalescer {
     }
 }
 
+actor BookStateSyncCoalescer {
+    private struct BookSlot {
+        var running = false
+        var pending = false
+        var immediate = false
+        var generation: UInt64 = 0
+        var delayTask: Task<Void, Never>? = nil
+        var callbacks: [@MainActor @Sendable () -> Void] = []
+    }
+
+    private let debounceNanoseconds: UInt64
+    private let syncBook: @Sendable (String) async -> Void
+    private var slots: [String: BookSlot] = [:]
+
+    init(
+        debounceNanoseconds: UInt64 = 500_000_000,
+        syncBook: @escaping @Sendable (String) async -> Void
+    ) {
+        self.debounceNanoseconds = debounceNanoseconds
+        self.syncBook = syncBook
+    }
+
+    func trigger(
+        bookId: String,
+        debounced: Bool,
+        onSynced: (@MainActor @Sendable () -> Void)? = nil
+    ) {
+        var slot = slots[bookId] ?? BookSlot()
+        slot.pending = true
+        if !debounced {
+            slot.immediate = true
+        }
+        slot.generation &+= 1
+        if let onSynced {
+            slot.callbacks.append(onSynced)
+        }
+        slot.delayTask?.cancel()
+        slot.delayTask = nil
+
+        let shouldStart = !slot.running
+        if shouldStart {
+            slot.running = true
+        }
+        slots[bookId] = slot
+
+        if shouldStart {
+            Task.detached(priority: .utility) {
+                await self.drain(bookId: bookId)
+            }
+        }
+    }
+
+    private func drain(bookId: String) async {
+        while true {
+            guard var slot = slots[bookId] else { return }
+            if !slot.pending {
+                let pendingCallbacks = slot.callbacks
+                slots.removeValue(forKey: bookId)
+                if !pendingCallbacks.isEmpty {
+                    await MainActor.run {
+                        for cb in pendingCallbacks {
+                            cb()
+                        }
+                    }
+                }
+                return
+            }
+
+            let waitNs = slot.immediate ? 0 : debounceNanoseconds
+            let sleepGen = slot.generation
+            slot.pending = false
+            slot.immediate = false
+
+            if waitNs > 0 {
+                let sleeper = Task<Void, Never> {
+                    try? await Task.sleep(nanoseconds: waitNs)
+                }
+                slot.delayTask = sleeper
+                slots[bookId] = slot
+                await sleeper.value
+
+                guard var afterWait = slots[bookId] else { return }
+                if afterWait.generation == sleepGen {
+                    afterWait.delayTask = nil
+                    slots[bookId] = afterWait
+                }
+                if afterWait.pending {
+                    continue
+                }
+            } else {
+                slots[bookId] = slot
+            }
+
+            await syncBook(bookId)
+        }
+    }
+}
+
 private actor ForegroundSyncGate {
     private var inFlight = false
     private var lastSyncUptime: TimeInterval? = nil
@@ -67,6 +165,9 @@ enum WebDavActions {
     static let foregroundSyncCooldown: TimeInterval = 45
 
     private static let coalescer = BackgroundSyncCoalescer()
+    private static let bookStateCoalescer = BookStateSyncCoalescer { bookId in
+        _ = await syncBookStateIfEnabled(bookId: bookId)
+    }
     private static let foregroundGate = ForegroundSyncGate()
 
     static func isSyncConfigured(_ cfg: WebDavConfigDto) -> Bool {
@@ -148,13 +249,15 @@ enum WebDavActions {
 
     /// Fire-and-forget lightweight single-book state sync for reader exit/backgrounding.
     static func triggerBookStateSync(bookId: String, onSynced: (@MainActor @Sendable () -> Void)? = nil) {
-        Task.detached(priority: .utility) {
-            _ = await syncBookStateIfEnabled(bookId: bookId)
-            if let onSynced {
-                await MainActor.run {
-                    onSynced()
-                }
-            }
+        Task {
+            await bookStateCoalescer.trigger(bookId: bookId, debounced: false, onSynced: onSynced)
+        }
+    }
+
+    /// Debounced, coalesced single-book state sync after reader-local bookmark/highlight/note edits.
+    static func triggerDebouncedBookStateSync(bookId: String, onSynced: (@MainActor @Sendable () -> Void)? = nil) {
+        Task {
+            await bookStateCoalescer.trigger(bookId: bookId, debounced: true, onSynced: onSynced)
         }
     }
 
@@ -200,7 +303,7 @@ enum WebDavActions {
         try await ReaderEngineHolder.shared.engine().deleteRemoteBook(cfg: cfg, bookId: bookId)
     }
 
-    /// Debounced, coalesced background sync after local edits (progress, bookmarks, notes, shelf, covers).
+    /// Debounced, coalesced background sync after local edits (imports, covers, metadata).
     static func triggerBackgroundSync(onSynced: (@MainActor @Sendable () -> Void)? = nil) {
         Task {
             await coalescer.trigger(onSynced: onSynced)
