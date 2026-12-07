@@ -305,6 +305,9 @@ fun ReaderScreen(
                 ttsState.section == state.sectionIndex &&
                 ttsState.currentText.isNotBlank()
             ) {
+                if (ttsState.autoFollow) {
+                    viewModel.markUserNavigated()
+                }
                 webController.highlightTtsText(ttsState.currentText, ttsState.autoFollow)
             }
         } else if (!isPdf && webController.bridgeReady) {
@@ -333,6 +336,9 @@ fun ReaderScreen(
                     if (liveTts.autoFollow && liveTts.section != latestSectionIdx) {
                         viewModel.jumpToSection(liveTts.section, pendingAnchor = null)
                     } else if (!isPdf && webController.bridgeReady && liveTts.section == latestSectionIdx && liveTts.currentText.isNotBlank()) {
+                        if (liveTts.autoFollow) {
+                            viewModel.markUserNavigated()
+                        }
                         webController.highlightTtsText(liveTts.currentText, liveTts.autoFollow)
                     }
                 }

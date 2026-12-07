@@ -21,8 +21,9 @@ use reader_formats::{
 };
 use reader_model::{
     compute_file_book_id, compute_file_sha256, AssetKind, Book, BookFormat, BookNote, BookProgress,
-    ChineseConversionMode, CustomAsset, DeviceFormFactor, ReaderError, ReaderResult, ReadingStatus,
-    SearchHit, ShelfState, TocItem, TxtChapterSpan, ViewSettings, WebDavConfig, WebDavEntry,
+    ChineseConversionMode, CustomAsset, DeviceFormFactor, PdfCropInsets, ReaderError, ReaderResult,
+    ReadingStatus, SearchHit, ShelfState, TocItem, TxtChapterSpan, ViewSettings, WebDavConfig,
+    WebDavEntry,
 };
 use reader_storage::Storage;
 pub use reader_storage::{LibraryQuery, LibrarySort};
@@ -2069,6 +2070,76 @@ impl AppCore {
             .save_book_tts_rate(book_id, sanitized, now_epoch_ms())
     }
 
+    fn is_active_book(&self, book_id: &str) -> ReaderResult<bool> {
+        Ok(self
+            .storage
+            .get_book(book_id)?
+            .is_some_and(|b| b.deleted_at.is_none()))
+    }
+
+    pub fn get_book_chinese_conversion(
+        &self,
+        book_id: &str,
+    ) -> ReaderResult<Option<ChineseConversionMode>> {
+        Ok(self
+            .storage
+            .get_book_chinese_conversion(book_id)?
+            .map(|(mode, _)| mode))
+    }
+
+    pub fn set_book_chinese_conversion(
+        &self,
+        book_id: &str,
+        mode: ChineseConversionMode,
+    ) -> ReaderResult<()> {
+        if !self.is_active_book(book_id)? {
+            return Ok(());
+        }
+        self.storage
+            .save_book_chinese_conversion(book_id, mode, now_epoch_ms())
+    }
+
+    pub fn get_book_pdf_crop(
+        &self,
+        book_id: &str,
+        is_scrolled: bool,
+    ) -> ReaderResult<Option<PdfCropInsets>> {
+        Ok(self
+            .storage
+            .get_book_pdf_crop(book_id, is_scrolled)?
+            .map(|(crop, _)| crop.clamped()))
+    }
+
+    pub fn set_book_pdf_crop(
+        &self,
+        book_id: &str,
+        is_scrolled: bool,
+        crop: PdfCropInsets,
+    ) -> ReaderResult<()> {
+        if !self.is_active_book(book_id)? {
+            return Ok(());
+        }
+        self.storage
+            .save_book_pdf_crop(book_id, is_scrolled, crop.clamped(), now_epoch_ms())
+    }
+
+    pub fn migrate_book_pdf_crop(
+        &self,
+        book_id: &str,
+        is_scrolled: bool,
+        crop: PdfCropInsets,
+    ) -> ReaderResult<()> {
+        if !self.is_active_book(book_id)? {
+            return Ok(());
+        }
+        let clamped = crop.clamped();
+        if clamped.is_empty() {
+            return Ok(());
+        }
+        self.storage
+            .migrate_book_pdf_crop_if_absent(book_id, is_scrolled, clamped)
+    }
+
     /// Plain text of a reading section (TXT chapter / EPUB spine item / PDF page) split into sentences.
     pub fn tts_section_sentences(
         &self,
@@ -2203,7 +2274,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
         let health = core.health_check().unwrap();
-        assert_eq!(health.schema_version, 2);
+        assert_eq!(health.schema_version, 3);
         assert_eq!(health.active_books, 0);
         assert!(root.join("data/reader.db").exists());
         assert!(root.join("data/books").exists());
@@ -3142,6 +3213,84 @@ mod tests {
             assert!(std::time::Instant::now() < deadline_del);
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn per_book_chinese_conversion_and_pdf_crop_persist_and_overlay_settings() {
+        let root = test_root("book_prefs_sync");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+
+        let txt_src = root.join("sample.txt");
+        std::fs::write(&txt_src, "第一章\n我们在图书馆读书。\n").unwrap();
+        let book = core.import_book(&txt_src, "sample.txt").unwrap();
+
+        // Synced Chinese conversion overlays global defaults without creating a layout override.
+        assert_eq!(
+            core.get_book_chinese_conversion(&book.book_id).unwrap(),
+            None
+        );
+        core.set_book_chinese_conversion(&book.book_id, ChineseConversionMode::S2T)
+            .unwrap();
+        assert!(!core.has_book_view_settings(&book.book_id).unwrap());
+        assert_eq!(
+            core.get_book_chinese_conversion(&book.book_id).unwrap(),
+            Some(ChineseConversionMode::S2T)
+        );
+        let eff = core
+            .get_effective_view_settings(DeviceFormFactor::Phone, Some(&book.book_id))
+            .unwrap();
+        assert_eq!(eff.chinese_conversion, ChineseConversionMode::S2T);
+
+        // Clearing device-local book view settings preserves synced Chinese conversion.
+        core.save_view_settings(
+            &format!("book:{}", book.book_id),
+            &ViewSettings::default_for_phone(),
+        )
+        .unwrap();
+        core.clear_book_view_settings(&book.book_id).unwrap();
+        assert_eq!(
+            core.get_effective_view_settings(DeviceFormFactor::Phone, Some(&book.book_id))
+                .unwrap()
+                .chinese_conversion,
+            ChineseConversionMode::S2T
+        );
+
+        // PDF crop migration & overwrite round-trip cleanly.
+        assert_eq!(core.get_book_pdf_crop(&book.book_id, false).unwrap(), None);
+        let migrated = PdfCropInsets {
+            top: 0.1,
+            bottom: 0.05,
+            left: 0.02,
+            right: 0.03,
+        };
+        core.migrate_book_pdf_crop(&book.book_id, false, migrated)
+            .unwrap();
+        assert_eq!(
+            core.get_book_pdf_crop(&book.book_id, false).unwrap(),
+            Some(migrated)
+        );
+        let updated = PdfCropInsets {
+            top: 0.9,
+            bottom: 0.4,
+            left: 0.1,
+            right: 0.1,
+        };
+        core.set_book_pdf_crop(&book.book_id, false, updated)
+            .unwrap();
+        assert_eq!(
+            core.get_book_pdf_crop(&book.book_id, false).unwrap(),
+            Some(updated.clamped())
+        );
+
+        // Soft-deleted or missing books safely no-op.
+        core.set_book_chinese_conversion("missing-id", ChineseConversionMode::T2S)
+            .unwrap();
+        core.set_book_pdf_crop("missing-id", true, migrated)
+            .unwrap();
 
         let _ = std::fs::remove_dir_all(&root);
     }

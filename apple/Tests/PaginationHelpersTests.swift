@@ -552,4 +552,9 @@ final class PaginationHelpersTests: XCTestCase {
         XCTAssertNil(computePdfChapterRemainingPages(pdfPageIndex: 2, pdfPageCount: 141, currentTocIdx: -1, toc: Array(toc.prefix(2))))
         XCTAssertNil(computePdfChapterRemainingPages(pdfPageIndex: 10, pdfPageCount: 141, currentTocIdx: -1, toc: []))
     }
+
+    func testShouldScheduleProgressSaveRequiresUserNavigation() {
+        XCTAssertFalse(shouldScheduleProgressSave(userNavigatedSinceOpen: false))
+        XCTAssertTrue(shouldScheduleProgressSave(userNavigatedSinceOpen: true))
+    }
 }

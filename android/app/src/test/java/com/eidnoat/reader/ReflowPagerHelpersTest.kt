@@ -3,6 +3,7 @@ package com.eidnoat.reader
 import com.eidnoat.reader.ui.reader.PdfCropInsets
 import com.eidnoat.reader.ui.reader.PdfNormRect
 import com.eidnoat.reader.ui.reader.PdfRenderedHighlight
+import com.eidnoat.reader.ui.reader.PdfSpread
 import com.eidnoat.reader.ui.reader.buildChapterUrl
 import com.eidnoat.reader.ui.reader.computeCrossChapterDragTranslation
 import com.eidnoat.reader.ui.reader.computePageTurnDurationMs
@@ -13,7 +14,9 @@ import com.eidnoat.reader.ui.reader.mapPdfRectToCroppedView
 import com.eidnoat.reader.ui.reader.parseNoteCharRange
 import com.eidnoat.reader.ui.reader.patchBridgeConfigChapterFlags
 import com.eidnoat.reader.ui.reader.pdfHighlightHitTest
+import com.eidnoat.reader.ui.reader.resolvePdfSpreadPageChange
 import com.eidnoat.reader.ui.reader.shouldCommitHorizontalPageTurn
+import com.eidnoat.reader.ui.reader.shouldScheduleProgressSave
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -224,5 +227,20 @@ class ReflowPagerHelpersTest {
         assertEquals("n1", pdfHighlightHitTest(40f, 40f, 400f, 800f, crop, highlights))
         assertEquals("n2", pdfHighlightHitTest(150f, 150f, 400f, 800f, crop, highlights))
         assertNull(pdfHighlightHitTest(350f, 700f, 400f, 800f, crop, highlights))
+    }
+
+    @Test
+    fun resolvePdfSpreadPageChangeIgnoresMatchingLeftOrRightPage() {
+        assertNull(resolvePdfSpreadPageChange(null, currentPage = 0))
+        assertNull(resolvePdfSpreadPageChange(PdfSpread(leftPage = 0, rightPage = null), currentPage = 0))
+        assertNull(resolvePdfSpreadPageChange(PdfSpread(leftPage = 1, rightPage = 2), currentPage = 1))
+        assertNull(resolvePdfSpreadPageChange(PdfSpread(leftPage = 1, rightPage = 2), currentPage = 2))
+        assertEquals(3, resolvePdfSpreadPageChange(PdfSpread(leftPage = 3, rightPage = 4), currentPage = 1))
+    }
+
+    @Test
+    fun shouldScheduleProgressSaveRequiresUserNavigation() {
+        assertFalse(shouldScheduleProgressSave(userNavigatedSinceOpen = false))
+        assertTrue(shouldScheduleProgressSave(userNavigatedSinceOpen = true))
     }
 }
