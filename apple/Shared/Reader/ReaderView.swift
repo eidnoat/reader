@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 
 #if canImport(UIKit)
@@ -1867,12 +1868,74 @@ private struct ReaderModalDismissGuard: UIViewControllerRepresentable {
 }
 #endif
 
+private final class PaperTextureImageCache: @unchecked Sendable {
+    static let shared = PaperTextureImageCache()
+
+    #if canImport(UIKit)
+    private let cache = NSCache<NSString, UIImage>()
+    #elseif canImport(AppKit)
+    private let cache = NSCache<NSString, NSImage>()
+    #endif
+
+    private init() {
+        cache.countLimit = 6
+        cache.totalCostLimit = 12 * 1024 * 1024
+    }
+
+    func cachedImage(for key: String) -> Image? {
+        #if canImport(UIKit)
+        return cache.object(forKey: key as NSString).map { Image(uiImage: $0) }
+        #elseif canImport(AppKit)
+        return cache.object(forKey: key as NSString).map { Image(nsImage: $0) }
+        #else
+        return nil
+        #endif
+    }
+
+    private func downsampleCGImage(data: Data, maxPixelSize: CGFloat = 512) -> CGImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+
+    func decodeAndCache(data: Data, key: String) -> Image? {
+        if let hit = cachedImage(for: key) {
+            return hit
+        }
+        #if canImport(UIKit)
+        let img: UIImage? = downsampleCGImage(data: data).map { UIImage(cgImage: $0) } ?? UIImage(data: data)
+        guard let img else { return nil }
+        let cost = img.cgImage.map { $0.bytesPerRow * $0.height } ?? data.count
+        cache.setObject(img, forKey: key as NSString, cost: cost)
+        return Image(uiImage: img)
+        #elseif canImport(AppKit)
+        let img: NSImage? = downsampleCGImage(data: data).map {
+            NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height))
+        } ?? NSImage(data: data)
+        guard let img else { return nil }
+        let cost = img
+            .cgImage(forProposedRect: nil, context: nil, hints: nil)
+            .map { $0.bytesPerRow * $0.height } ?? data.count
+        cache.setObject(img, forKey: key as NSString, cost: cost)
+        return Image(nsImage: img)
+        #else
+        return nil
+        #endif
+    }
+}
+
 private struct PaperTextureBackground: View {
     let textureId: String
     let opacity: Double
 
     @State private var customImage: Image?
-    @MainActor private static var customCache: [String: Image] = [:]
 
     private var builtinAssetName: String? {
         switch textureId {
@@ -1906,26 +1969,14 @@ private struct PaperTextureBackground: View {
                 customImage = nil
                 return
             }
-            if let cached = Self.customCache[textureId] {
+            if let cached = PaperTextureImageCache.shared.cachedImage(for: textureId) {
                 customImage = cached
                 return
             }
             do {
                 let engine = try ReaderEngineHolder.shared.engine()
                 let asset = try await engine.readCustomAssetBytes(assetId: textureId)
-                let img: Image? = {
-                    #if canImport(UIKit)
-                    return UIImage(data: asset.bytes).map { Image(uiImage: $0) }
-                    #elseif canImport(AppKit)
-                    return NSImage(data: asset.bytes).map { Image(nsImage: $0) }
-                    #else
-                    return nil
-                    #endif
-                }()
-                if let img {
-                    Self.customCache[textureId] = img
-                }
-                customImage = img
+                customImage = PaperTextureImageCache.shared.decodeAndCache(data: asset.bytes, key: textureId)
             } catch {
                 customImage = nil
             }

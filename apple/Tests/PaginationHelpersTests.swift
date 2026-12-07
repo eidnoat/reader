@@ -389,7 +389,7 @@ final class PaginationHelpersTests: XCTestCase {
                 visibleWidthFraction: 1.0,
                 maxWidthPx: 3840
             ),
-            1600
+            1280
         )
         XCTAssertEqual(
             computePdfRenderWidthBucket(
@@ -411,7 +411,7 @@ final class PaginationHelpersTests: XCTestCase {
                 visibleWidthFraction: 1.0,
                 maxWidthPx: 3840
             ),
-            1280
+            960
         )
         XCTAssertEqual(
             computePdfRenderWidthBucket(
@@ -422,7 +422,7 @@ final class PaginationHelpersTests: XCTestCase {
                 visibleWidthFraction: 1.0,
                 maxWidthPx: 3072
             ),
-            1600
+            1280
         )
         XCTAssertEqual(
             computePdfRenderWidthBucket(

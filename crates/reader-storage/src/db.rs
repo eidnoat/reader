@@ -777,20 +777,44 @@ impl Storage {
     }
 
     pub fn list_book_fts_sections(&self, book_id: &str) -> ReaderResult<Vec<(u32, String)>> {
+        let mut out = Vec::new();
+        self.visit_book_fts_sections(book_id, |sec_idx, content| {
+            out.push((sec_idx, content.to_string()));
+            true
+        })?;
+        Ok(out)
+    }
+
+    pub fn visit_book_fts_sections<F>(&self, book_id: &str, mut on_section: F) -> ReaderResult<()>
+    where
+        F: FnMut(u32, &str) -> bool,
+    {
         let conn = self.lock()?;
         let mut stmt = conn
             .prepare(
                 "SELECT section_index, content FROM book_fts WHERE book_id = ?1 ORDER BY section_index ASC",
             )
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
-        let rows = stmt
-            .query_map(params![book_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        let mut rows = stmt
+            .query(params![book_id])
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
+        while let Some(row) = rows
+            .next()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?
+        {
+            let sec_idx: u32 = row
+                .get(0)
+                .map_err(|e| ReaderError::Storage(e.to_string()))?;
+            let content = row
+                .get_ref(1)
+                .map_err(|e| ReaderError::Storage(e.to_string()))?
+                .as_str()
+                .map_err(|e| ReaderError::Storage(e.to_string()))?;
+            if !on_section(sec_idx, content) {
+                break;
+            }
         }
-        Ok(out)
+        Ok(())
     }
 
     pub fn get_sync_kv(&self, key: &str) -> ReaderResult<Option<String>> {
@@ -985,30 +1009,52 @@ impl Storage {
         book_id: &str,
         sections: &[(u32, String)],
     ) -> ReaderResult<()> {
+        self.replace_book_fts_sections_streaming(book_id, |push| {
+            for (idx, content) in sections {
+                push(*idx, content)?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    pub fn replace_book_fts_sections_streaming<F>(
+        &self,
+        book_id: &str,
+        feed: F,
+    ) -> ReaderResult<usize>
+    where
+        F: FnOnce(&mut dyn FnMut(u32, &str) -> ReaderResult<()>) -> ReaderResult<()>,
+    {
         let mut conn = self.lock()?;
         let tx = conn
             .transaction()
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         tx.execute("DELETE FROM book_fts WHERE book_id = ?1", params![book_id])
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let mut inserted = 0usize;
         {
             let mut stmt = tx
                 .prepare(
                     "INSERT INTO book_fts(book_id, section_index, content) VALUES (?1, ?2, ?3)",
                 )
                 .map_err(|e| ReaderError::Storage(e.to_string()))?;
-            for (idx, content) in sections {
+            let mut push = |idx: u32, content: &str| -> ReaderResult<()> {
                 let trimmed = content.trim();
                 if trimmed.is_empty() {
-                    continue;
+                    return Ok(());
                 }
                 stmt.execute(params![book_id, idx, trimmed])
                     .map_err(|e| ReaderError::Storage(e.to_string()))?;
-            }
+                inserted += 1;
+                Ok(())
+            };
+            feed(&mut push)?;
         }
         tx.commit()
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
-        Ok(())
+        let _ = conn.execute_batch("PRAGMA shrink_memory;");
+        Ok(inserted)
     }
 
     pub fn soft_delete_note(&self, note_id: &str, now_ms: i64) -> ReaderResult<()> {
@@ -1531,5 +1577,37 @@ mod tests {
         let got_n1 = all.iter().find(|n| n.note_id == "n1").unwrap();
         assert_eq!(got_n1.note_text.as_deref(), Some("edited"));
         assert_eq!(got_n1.updated_at, 300);
+    }
+
+    #[test]
+    fn fts_streaming_index_and_visit_supports_early_exit() {
+        let db = Storage::open_in_memory().unwrap();
+        let b = sample_book("b_stream_fts");
+        db.upsert_book(&b).unwrap();
+
+        let count = db
+            .replace_book_fts_sections_streaming(&b.book_id, |push| {
+                push(0, "  ")?;
+                push(1, "Alpha chapter text")?;
+                push(2, "Beta chapter text")?;
+                push(3, "Gamma chapter text")?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(count, 3);
+
+        let mut visited = Vec::new();
+        db.visit_book_fts_sections(&b.book_id, |sec, content| {
+            visited.push((sec, content.to_string()));
+            sec < 2
+        })
+        .unwrap();
+        assert_eq!(
+            visited,
+            vec![
+                (1, "Alpha chapter text".to_string()),
+                (2, "Beta chapter text".to_string()),
+            ]
+        );
     }
 }

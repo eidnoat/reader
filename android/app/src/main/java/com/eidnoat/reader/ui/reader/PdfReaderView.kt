@@ -491,8 +491,8 @@ fun PdfReaderView(
         val viewportWidthPx = with(density) { maxWidth.roundToPx() }.coerceAtLeast(360)
         val perPageWidthPx = if (isTwoPageSpread) viewportWidthPx / 2 else viewportWidthPx
         val cropBoost = 1f / cropInsets.visibleWidthFraction.coerceAtLeast(0.35f)
-        val baseRenderBucketPx = snapRenderWidthBucket((perPageWidthPx * 1.25f * cropBoost).roundToInt())
-        val activeRenderBucketPx = snapRenderWidthBucket((perPageWidthPx * maxOf(scale, 1.25f) * cropBoost).roundToInt())
+        val baseRenderBucketPx = snapRenderWidthBucket((perPageWidthPx * cropBoost).roundToInt())
+        val activeRenderBucketPx = snapRenderWidthBucket((perPageWidthPx * maxOf(scale, 1.0f) * cropBoost).roundToInt())
 
         if (true) {
             val spreads = remember(pageCount, isTwoPageSpread, keepCoverSolo) {

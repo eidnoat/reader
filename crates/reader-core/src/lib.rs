@@ -28,27 +28,27 @@ use reader_storage::Storage;
 pub use reader_storage::{LibraryQuery, LibrarySort};
 pub use reader_sync::SyncOutcome;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once, OnceLock};
+use std::sync::{Arc, Once};
 
 static CRYPTO_INIT: Once = Once::new();
-static TTS_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
-fn tts_runtime() -> ReaderResult<&'static tokio::runtime::Runtime> {
-    if let Some(rt) = TTS_RUNTIME.get() {
-        return Ok(rt);
+fn run_tts_future<F>(fut: F) -> ReaderResult<F::Output>
+where
+    F: std::future::Future,
+{
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
+            return Ok(tokio::task::block_in_place(|| handle.block_on(fut)));
+        }
     }
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+    let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| ReaderError::Tts(e.to_string()))?;
-    let _ = TTS_RUNTIME.set(rt);
-    TTS_RUNTIME
-        .get()
-        .ok_or_else(|| ReaderError::Tts("failed to initialize TTS runtime".to_string()))
+    Ok(rt.block_on(fut))
 }
 const MAX_TXT_FTS_CHAPTERS: usize = 5000;
 const MAX_EPUB_FTS_SPINES: usize = 2000;
@@ -504,7 +504,7 @@ impl AppCore {
         let mut cover_path: Option<String> = None;
         let mut cover_sha256: Option<String> = None;
         let mut pending_txt: Option<(String, Vec<TxtChapterSpan>)> = None;
-        let mut fts_sections: Vec<(u32, String)> = Vec::new();
+        let mut pdf_pages_for_fts: u32 = 0;
 
         match format {
             BookFormat::Txt => {
@@ -513,11 +513,6 @@ impl AppCore {
                 author = indexed.author;
                 description = indexed.description;
                 page_count = Some(indexed.chapters.len() as u32);
-                for ch in indexed.chapters.iter().take(MAX_TXT_FTS_CHAPTERS) {
-                    if let Ok(plain) = read_txt_chapter_plain(&dest_path, &indexed.encoding, ch) {
-                        fts_sections.push((ch.chapter_index, plain));
-                    }
-                }
                 pending_txt = Some((indexed.encoding, indexed.chapters));
             }
             BookFormat::Epub => {
@@ -532,14 +527,6 @@ impl AppCore {
                     cover_path = Some(p);
                     cover_sha256 = Some(sha);
                 }
-                let empty_skip = BTreeMap::new();
-                let _ = visit_epub_spine_texts(&dest_path, &empty_skip, |sec_idx, plain| {
-                    if (sec_idx as usize) >= MAX_EPUB_FTS_SPINES {
-                        return false;
-                    }
-                    fts_sections.push((sec_idx, plain));
-                    true
-                });
             }
             BookFormat::Pdf => {
                 if !is_valid_pdf_header(&dest_path)? {
@@ -564,11 +551,7 @@ impl AppCore {
                         cover_path = Some(p);
                         cover_sha256 = Some(sha);
                     }
-                    for page_idx in 0..pdf_meta.page_count.min(MAX_PDF_FTS_PAGES) {
-                        if let Ok(full_text) = extract_pdf_page_plain_text(&dest_path, page_idx) {
-                            fts_sections.push((page_idx, full_text));
-                        }
-                    }
+                    pdf_pages_for_fts = pdf_meta.page_count.min(MAX_PDF_FTS_PAGES);
                 }
             }
         }
@@ -626,15 +609,86 @@ impl AppCore {
             let _ = reader_sync::remove_pending_cloud_delete(&self.storage, &book_id);
             let _ = reader_sync::add_pending_cloud_state_reset(&self.storage, &book_id);
         }
-        if let Some((encoding, chapters)) = pending_txt {
+        if let Some((ref encoding, ref chapters)) = pending_txt {
             self.storage
-                .save_txt_index(&book_id, &encoding, None, &chapters)?;
-        }
-        if !fts_sections.is_empty() || format != BookFormat::Pdf {
-            self.storage
-                .replace_book_fts_sections(&book_id, &fts_sections)?;
+                .save_txt_index(&book_id, encoding, None, chapters)?;
+            self.index_txt_fts_streaming(&book_id, &dest_path, encoding, chapters)?;
+        } else {
+            match format {
+                BookFormat::Epub => {
+                    self.index_epub_fts_streaming(&book_id, &dest_path)?;
+                }
+                BookFormat::Pdf if pdf_pages_for_fts > 0 => {
+                    self.index_pdf_fts_streaming(&book_id, &dest_path, pdf_pages_for_fts)?;
+                }
+                BookFormat::Txt | BookFormat::Pdf => {}
+            }
         }
         Ok(book)
+    }
+
+    fn index_txt_fts_streaming(
+        &self,
+        book_id: &str,
+        path: &Path,
+        encoding: &str,
+        chapters: &[TxtChapterSpan],
+    ) -> ReaderResult<()> {
+        self.storage
+            .replace_book_fts_sections_streaming(book_id, |push| {
+                for ch in chapters.iter().take(MAX_TXT_FTS_CHAPTERS) {
+                    if let Ok(plain) = read_txt_chapter_plain(path, encoding, ch) {
+                        push(ch.chapter_index, &plain)?;
+                    }
+                }
+                Ok(())
+            })?;
+        Ok(())
+    }
+
+    fn index_epub_fts_streaming(&self, book_id: &str, path: &Path) -> ReaderResult<()> {
+        self.storage
+            .replace_book_fts_sections_streaming(book_id, |push| {
+                let empty_skip = BTreeSet::new();
+                let mut push_err: Option<ReaderError> = None;
+                let _ = visit_epub_spine_texts(path, &empty_skip, |sec_idx, plain| {
+                    if (sec_idx as usize) >= MAX_EPUB_FTS_SPINES {
+                        return false;
+                    }
+                    if let Err(err) = push(sec_idx, &plain) {
+                        push_err = Some(err);
+                        return false;
+                    }
+                    true
+                });
+                if let Some(err) = push_err {
+                    return Err(err);
+                }
+                Ok(())
+            })?;
+        Ok(())
+    }
+
+    fn index_pdf_fts_streaming(
+        &self,
+        book_id: &str,
+        path: &Path,
+        page_count: u32,
+    ) -> ReaderResult<()> {
+        let total = page_count.min(MAX_PDF_FTS_PAGES);
+        if total == 0 {
+            return Ok(());
+        }
+        self.storage
+            .replace_book_fts_sections_streaming(book_id, |push| {
+                for page_idx in 0..total {
+                    if let Ok(full_text) = extract_pdf_page_plain_text(path, page_idx) {
+                        push(page_idx, &full_text)?;
+                    }
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 
     pub fn list_books(&self, search: Option<String>) -> ReaderResult<Vec<Book>> {
@@ -901,14 +955,7 @@ impl AppCore {
             existing_regex.as_deref(),
             &indexed.chapters,
         )?;
-        let mut fts_sections = Vec::new();
-        for ch in indexed.chapters.iter().take(MAX_TXT_FTS_CHAPTERS) {
-            if let Ok(plain) = read_txt_chapter_plain(&path, &indexed.encoding, ch) {
-                fts_sections.push((ch.chapter_index, plain));
-            }
-        }
-        self.storage
-            .replace_book_fts_sections(book_id, &fts_sections)?;
+        self.index_txt_fts_streaming(book_id, &path, &indexed.encoding, &indexed.chapters)?;
 
         Ok(indexed
             .chapters
@@ -942,14 +989,7 @@ impl AppCore {
         self.storage
             .save_txt_index(book_id, &indexed.encoding, clean_regex, &indexed.chapters)?;
 
-        let mut fts_sections = Vec::new();
-        for ch in indexed.chapters.iter().take(MAX_TXT_FTS_CHAPTERS) {
-            if let Ok(plain) = read_txt_chapter_plain(&path, &indexed.encoding, ch) {
-                fts_sections.push((ch.chapter_index, plain));
-            }
-        }
-        self.storage
-            .replace_book_fts_sections(book_id, &fts_sections)?;
+        self.index_txt_fts_streaming(book_id, &path, &indexed.encoding, &indexed.chapters)?;
 
         Ok(indexed
             .chapters
@@ -1134,21 +1174,19 @@ impl AppCore {
 
         let mut hits = Vec::new();
         let Ok((book, path)) = self.require_local_book(book_id) else {
-            let cached = self.storage.list_book_fts_sections(book_id)?;
-            for (sec_idx, plain) in cached {
-                collect_section_matches(
-                    sec_idx,
-                    &plain,
-                    trimmed,
-                    &needle_lower,
-                    case_invariant,
-                    &needle_chars,
-                    &mut hits,
-                );
-                if hits.len() >= MAX_SEARCH_HITS {
-                    break;
-                }
-            }
+            self.storage
+                .visit_book_fts_sections(book_id, |sec_idx, plain| {
+                    collect_section_matches(
+                        sec_idx,
+                        plain,
+                        trimmed,
+                        &needle_lower,
+                        case_invariant,
+                        &needle_chars,
+                        &mut hits,
+                    );
+                    hits.len() < MAX_SEARCH_HITS
+                })?;
             return Ok(hits);
         };
 
@@ -1197,30 +1235,28 @@ impl AppCore {
                 }
             }
             BookFormat::Epub => {
-                let cached: BTreeMap<u32, String> = self
-                    .storage
-                    .list_book_fts_sections(book_id)?
-                    .into_iter()
-                    .collect();
-                for (&sec_idx, plain) in &cached {
-                    collect_section_matches(
-                        sec_idx,
-                        plain,
-                        trimmed,
-                        &needle_lower,
-                        case_invariant,
-                        &needle_chars,
-                        &mut hits,
-                    );
-                    if hits.len() >= MAX_SEARCH_HITS {
-                        break;
-                    }
-                }
+                let mut seen_sections = BTreeSet::new();
+                self.storage
+                    .visit_book_fts_sections(book_id, |sec_idx, plain| {
+                        seen_sections.insert(sec_idx);
+                        collect_section_matches(
+                            sec_idx,
+                            plain,
+                            trimmed,
+                            &needle_lower,
+                            case_invariant,
+                            &needle_chars,
+                            &mut hits,
+                        );
+                        hits.len() < MAX_SEARCH_HITS
+                    })?;
                 let expected_spines = book.page_count.unwrap_or(0) as usize;
                 if hits.len() < MAX_SEARCH_HITS
-                    && (cached.is_empty() || expected_spines == 0 || cached.len() < expected_spines)
+                    && (seen_sections.is_empty()
+                        || expected_spines == 0
+                        || seen_sections.len() < expected_spines)
                 {
-                    let _ = visit_epub_spine_texts(&path, &cached, |sec_idx, plain| {
+                    let _ = visit_epub_spine_texts(&path, &seen_sections, |sec_idx, plain| {
                         collect_section_matches(
                             sec_idx,
                             &plain,
@@ -1236,29 +1272,25 @@ impl AppCore {
                 }
             }
             BookFormat::Pdf => {
-                let cached: BTreeMap<u32, String> = self
-                    .storage
-                    .list_book_fts_sections(book_id)?
-                    .into_iter()
-                    .collect();
-                for (&page_idx, plain) in &cached {
-                    collect_section_matches(
-                        page_idx,
-                        plain,
-                        trimmed,
-                        &needle_lower,
-                        case_invariant,
-                        &needle_chars,
-                        &mut hits,
-                    );
-                    if hits.len() >= MAX_SEARCH_HITS {
-                        break;
-                    }
-                }
+                let mut seen_sections = BTreeSet::new();
+                self.storage
+                    .visit_book_fts_sections(book_id, |page_idx, plain| {
+                        seen_sections.insert(page_idx);
+                        collect_section_matches(
+                            page_idx,
+                            plain,
+                            trimmed,
+                            &needle_lower,
+                            case_invariant,
+                            &needle_chars,
+                            &mut hits,
+                        );
+                        hits.len() < MAX_SEARCH_HITS
+                    })?;
                 let total_pages = book.page_count.unwrap_or(0).min(MAX_PDF_FTS_PAGES);
                 if hits.len() < MAX_SEARCH_HITS {
                     for page_idx in 0..total_pages {
-                        if cached.contains_key(&page_idx) {
+                        if seen_sections.contains(&page_idx) {
                             continue;
                         }
                         if let Ok(text_data) = extract_pdf_page_text(&path, page_idx) {
@@ -1700,23 +1732,19 @@ impl AppCore {
                 if self.storage.list_txt_chapters(book_id)?.is_empty() {
                     let indexed = index_txt_file(&local_path, &book.original_filename, None)?;
                     let chapter_count = indexed.chapters.len() as u32;
-                    let mut fts_sections = Vec::new();
-                    for ch in indexed.chapters.iter().take(MAX_TXT_FTS_CHAPTERS) {
-                        if let Ok(plain) =
-                            read_txt_chapter_plain(&local_path, &indexed.encoding, ch)
-                        {
-                            fts_sections.push((ch.chapter_index, plain));
-                        }
-                    }
                     self.storage.save_txt_index(
                         book_id,
                         &indexed.encoding,
                         None,
                         &indexed.chapters,
                     )?;
-                    if !fts_sections.is_empty() {
-                        self.storage
-                            .replace_book_fts_sections(book_id, &fts_sections)?;
+                    if !indexed.chapters.is_empty() {
+                        self.index_txt_fts_streaming(
+                            book_id,
+                            &local_path,
+                            &indexed.encoding,
+                            &indexed.chapters,
+                        )?;
                     }
                     if book.page_count.is_none() {
                         book.page_count = Some(chapter_count);
@@ -1726,18 +1754,8 @@ impl AppCore {
             }
             BookFormat::Epub => {
                 if let Ok(spine) = read_epub_spine(&local_path) {
-                    let mut fts_sections = Vec::new();
-                    let empty_skip = BTreeMap::new();
-                    let _ = visit_epub_spine_texts(&local_path, &empty_skip, |sec_idx, plain| {
-                        if (sec_idx as usize) >= MAX_EPUB_FTS_SPINES {
-                            return false;
-                        }
-                        fts_sections.push((sec_idx, plain));
-                        true
-                    });
-                    if !fts_sections.is_empty() {
-                        self.storage
-                            .replace_book_fts_sections(book_id, &fts_sections)?;
+                    if !spine.is_empty() {
+                        self.index_epub_fts_streaming(book_id, &local_path)?;
                     }
                     if book.page_count.is_none() {
                         book.page_count = Some(spine.len() as u32);
@@ -1747,16 +1765,7 @@ impl AppCore {
             }
             BookFormat::Pdf => {
                 if let Ok(pdf_meta) = inspect_pdf_without_cover(&local_path) {
-                    let mut fts_sections = Vec::new();
-                    for page_idx in 0..pdf_meta.page_count.min(MAX_PDF_FTS_PAGES) {
-                        if let Ok(full_text) = extract_pdf_page_plain_text(&local_path, page_idx) {
-                            fts_sections.push((page_idx, full_text));
-                        }
-                    }
-                    if !fts_sections.is_empty() {
-                        self.storage
-                            .replace_book_fts_sections(book_id, &fts_sections)?;
-                    }
+                    self.index_pdf_fts_streaming(book_id, &local_path, pdf_meta.page_count)?;
                     if book.page_count.is_none() {
                         book.page_count = Some(pdf_meta.page_count);
                         self.storage.upsert_book(&book)?;
@@ -1957,17 +1966,16 @@ impl AppCore {
                 return Ok(hit);
             }
         }
-        let rt = tts_runtime()?;
         const BACKOFF_MS: [u64; 2] = [250, 600];
         let mut last_err = None;
         let mut audio = None;
         for attempt in 0..3 {
-            match rt.block_on(reader_tts::synthesize(text, voice_id, lang, 1.0)) {
-                Ok(a) => {
+            match run_tts_future(reader_tts::synthesize(text, voice_id, lang, 1.0)) {
+                Ok(Ok(a)) => {
                     audio = Some(a);
                     break;
                 }
-                Err(e) => {
+                Ok(Err(e)) | Err(e) => {
                     last_err = Some(e);
                     if let Some(&delay_ms) = BACKOFF_MS.get(attempt) {
                         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
@@ -2669,5 +2677,27 @@ mod tests {
         assert!(md.contains("## 第一章 为什么我们是人？"));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn run_tts_future_executes_without_runtime_or_inside_tokio_runtime() {
+        let plain = run_tts_future(async { 42u32 }).unwrap();
+        assert_eq!(plain, 42);
+
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let from_blocking = rt.block_on(async {
+            tokio::task::spawn_blocking(|| run_tts_future(async { 99u32 }).unwrap())
+                .await
+                .unwrap()
+        });
+        assert_eq!(from_blocking, 99);
+
+        let from_worker = rt.block_on(async { run_tts_future(async { 7u32 }).unwrap() });
+        assert_eq!(from_worker, 7);
     }
 }
