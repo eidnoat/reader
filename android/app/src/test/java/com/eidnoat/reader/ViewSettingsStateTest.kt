@@ -595,6 +595,7 @@ class ViewSettingsStateTest {
         val crop = PdfCropInsets(top = 0.2f, bottom = 0.2f, left = 0.1f, right = 0.1f)
         // Raw x=0.35 -> cropped (0.35 - 0.1)/0.8 = 0.3125; raw y=0.32 -> (0.32 - 0.2)/0.6 = 0.20
         assertTrue(pdfActiveSelectionHitTest(312.5f, 200f, 1000f, 1000f, crop, rects))
-        assertFalse(pdfActiveSelectionHitTest(350f, 320f, 1000f, 1000f, crop, rects))
+        // Both cropped rect Y ranges end at (0.40 - 0.2)/0.6 = 0.3333 (+ 0.015 pad = 0.3483 < 0.45)
+        assertFalse(pdfActiveSelectionHitTest(350f, 450f, 1000f, 1000f, crop, rects))
     }
 }
