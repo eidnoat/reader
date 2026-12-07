@@ -823,6 +823,14 @@ impl ReaderEngine {
         Ok(self.core.clear_book_view_settings(&book_id)?)
     }
 
+    pub fn get_book_tts_rate(&self, book_id: String) -> Result<f64, FfiError> {
+        Ok(self.core.get_book_tts_rate(&book_id)?)
+    }
+
+    pub fn set_book_tts_rate(&self, book_id: String, rate: f64) -> Result<(), FfiError> {
+        Ok(self.core.set_book_tts_rate(&book_id, rate)?)
+    }
+
     pub async fn import_custom_asset(
         &self,
         kind: String,

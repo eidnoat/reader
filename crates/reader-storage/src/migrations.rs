@@ -1,7 +1,7 @@
 use reader_model::{ReaderError, ReaderResult};
 use rusqlite::Connection;
 
-const LATEST_SCHEMA_VERSION: u32 = 1;
+const LATEST_SCHEMA_VERSION: u32 = 2;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS books (
@@ -113,6 +113,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS book_fts USING fts5(
 );
 "#;
 
+const MIGRATION_V2: &str = r#"
+CREATE TABLE IF NOT EXISTS book_tts_settings (
+    book_id TEXT PRIMARY KEY NOT NULL REFERENCES books(book_id) ON DELETE CASCADE,
+    rate REAL NOT NULL DEFAULT 1.0,
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+"#;
+
 pub fn apply_migrations(conn: &mut Connection) -> ReaderResult<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = ON;",
@@ -128,6 +136,17 @@ pub fn apply_migrations(conn: &mut Connection) -> ReaderResult<()> {
             .transaction()
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         tx.execute_batch(MIGRATION_V1)
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.pragma_update(None, "user_version", 1u32)
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+    }
+    if current < 2 {
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute_batch(MIGRATION_V2)
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         tx.pragma_update(None, "user_version", LATEST_SCHEMA_VERSION)
             .map_err(|e| ReaderError::Storage(e.to_string()))?;

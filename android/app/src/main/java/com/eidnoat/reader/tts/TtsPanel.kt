@@ -100,10 +100,15 @@ fun TtsPanel(
     ) {}
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
 
-    LaunchedEffect(Unit) {
-        voices = withContext(Dispatchers.IO) {
-            runCatching { ReaderCoreHolder.engine().ttsListVoices() }.getOrDefault(emptyList())
+    LaunchedEffect(bookId) {
+        val loaded = withContext(Dispatchers.IO) {
+            val bookSettings = TtsPlayer.loadBookSettings(ctx, bookId)
+            val voiceList = runCatching { ReaderCoreHolder.engine().ttsListVoices() }.getOrDefault(emptyList())
+            bookSettings to voiceList
         }
+        val activeForBook = st.active && st.bookId == bookId
+        settings = if (activeForBook) loaded.first.copy(rate = st.rate) else loaded.first
+        voices = loaded.second
     }
 
     val filteredVoices = remember(voices, selectedGroup) {
@@ -231,7 +236,7 @@ fun TtsPanel(
                                 TtsPlayer.setPlaybackSpeed(ctx, settings.rate)
                             },
                             valueRange = MIN_TTS_RATE.toFloat()..MAX_TTS_RATE.toFloat(),
-                            onValueChangeFinished = { TtsPlayer.saveSettings(ctx, settings) },
+                            onValueChangeFinished = { TtsPlayer.saveBookRate(ctx, bookId, settings.rate) },
                         )
 
                         Text(stringResource(R.string.tts_sleep_timer), style = MaterialTheme.typography.labelLarge)

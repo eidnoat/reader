@@ -528,6 +528,38 @@ impl Storage {
         Ok(ViewSettings::default_for(form_factor))
     }
 
+    pub fn get_book_tts_rate(&self, book_id: &str) -> ReaderResult<Option<(f64, i64)>> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT rate, updated_at FROM book_tts_settings WHERE book_id = ?1",
+            params![book_id],
+            |row| Ok((row.get::<_, f64>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()
+        .map_err(|e| ReaderError::Storage(e.to_string()))
+    }
+
+    pub fn save_book_tts_rate(
+        &self,
+        book_id: &str,
+        rate: f64,
+        updated_at: i64,
+    ) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            r#"
+            INSERT INTO book_tts_settings(book_id, rate, updated_at)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT(book_id) DO UPDATE SET
+                rate = excluded.rate,
+                updated_at = excluded.updated_at
+            "#,
+            params![book_id, rate, updated_at],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
     pub fn upsert_custom_asset(&self, asset: &CustomAsset) -> ReaderResult<()> {
         let conn = self.lock()?;
         conn.execute(
@@ -1188,7 +1220,7 @@ mod tests {
     #[test]
     fn migration_and_book_crud_work() {
         let db = Storage::open_in_memory().unwrap();
-        assert_eq!(db.schema_version().unwrap(), 1);
+        assert_eq!(db.schema_version().unwrap(), 2);
         let book = sample_book("0123456789abcdef0123456789abcdef");
         db.upsert_book(&book).unwrap();
         let loaded = db.get_book(&book.book_id).unwrap().unwrap();

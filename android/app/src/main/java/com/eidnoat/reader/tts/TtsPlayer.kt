@@ -28,6 +28,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
+import com.eidnoat.reader.ui.webdav.WebDavActions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -427,10 +428,22 @@ object TtsPlayer {
             .apply()
     }
 
+    fun loadBookSettings(ctx: Context, bookId: String): TtsSettings {
+        val base = loadSettings(ctx)
+        val bookRate = runCatching { ReaderCoreHolder.engine().getBookTtsRate(bookId) }.getOrDefault(1.0)
+        return base.copy(rate = clampTtsRate(bookRate))
+    }
+
+    fun saveBookRate(ctx: Context, bookId: String, rate: Double) {
+        val clamped = clampTtsRate(rate)
+        scope.launch(Dispatchers.IO) {
+            runCatching { ReaderCoreHolder.engine().setBookTtsRate(bookId, clamped) }
+            WebDavActions.triggerDebouncedBookStateSync(ctx.applicationContext, bookId)
+        }
+    }
+
     fun setPlaybackSpeed(ctx: Context, rate: Double) {
         val clamped = clampTtsRate(rate)
-        val cur = loadSettings(ctx)
-        saveSettings(ctx, cur.copy(rate = clamped))
         _state.update { it.copy(rate = clamped) }
         val p = playerFlow.value ?: return
         scope.launch(Dispatchers.Main) { p.setPlaybackSpeed(clamped.toFloat()) }

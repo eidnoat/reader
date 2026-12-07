@@ -326,7 +326,7 @@ struct ReaderView: View {
                                     onReadFromHere: {
                                         extractActiveSelection { payload in
                                             guard let payload else { return }
-                                            let ttsSettings = TtsUserSettings.load()
+                                            let ttsSettings = AppleTtsPlayer.loadBookSettings(bookId: book.bookId)
                                             let snippet = payload.readSnippet.isEmpty ? payload.quote : payload.readSnippet
                                             let targetSection = payload.sectionIndex ?? (isPdf ? vm.pdfPageIndex : vm.sectionIndex)
                                             clearActiveSelection()

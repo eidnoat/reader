@@ -827,7 +827,7 @@ fun ReaderScreen(
                                     onReadFromHere = {
                                         extractActiveSelection { payload ->
                                             if (payload != null) {
-                                                val ttsSettings = TtsPlayer.loadSettings(context)
+                                                val ttsSettings = TtsPlayer.loadBookSettings(context, book.bookId)
                                                 val snippet = payload.readSnippet.ifBlank { payload.quote }
                                                 val targetSection = payload.sectionIndex
                                                     ?: if (isPdf) state.pdfPageIndex else state.sectionIndex
