@@ -140,9 +140,9 @@ struct LibraryView: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
+                .frame(width: 42, height: 42)
                 .contentShape(Circle())
                 .iosCircleChromeSurface()
         }
@@ -819,11 +819,7 @@ private extension View {
     #if os(iOS)
     @ViewBuilder
     func iosCircleChromeSurface() -> some View {
-        if #available(iOS 26.0, *) {
-            self.glassEffect(.regular, in: Circle())
-        } else {
-            self.background(Circle().fill(Color(uiColor: .secondarySystemFill)))
-        }
+        self.background(Circle().fill(Color(uiColor: .secondarySystemFill)))
     }
 
     @ViewBuilder

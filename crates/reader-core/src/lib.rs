@@ -1887,6 +1887,31 @@ impl AppCore {
         reader_tts::curated_default_voices()
     }
 
+    /// Returns the per-book TTS playback rate, defaulting to `1.0`.
+    pub fn get_book_tts_rate(&self, book_id: &str) -> ReaderResult<f64> {
+        let rate = self
+            .storage
+            .get_book_tts_rate(book_id)?
+            .map(|(r, _)| r)
+            .unwrap_or(1.0);
+        if rate.is_finite() {
+            Ok(rate.clamp(0.5, 3.0))
+        } else {
+            Ok(1.0)
+        }
+    }
+
+    /// Persists the per-book TTS playback rate (clamped to `[0.5, 3.0]`).
+    pub fn set_book_tts_rate(&self, book_id: &str, rate: f64) -> ReaderResult<()> {
+        let sanitized = if rate.is_finite() {
+            rate.clamp(0.5, 3.0)
+        } else {
+            1.0
+        };
+        self.storage
+            .save_book_tts_rate(book_id, sanitized, now_epoch_ms())
+    }
+
     /// Plain text of a reading section (TXT chapter / EPUB spine item / PDF page) split into sentences.
     pub fn tts_section_sentences(
         &self,
@@ -2022,7 +2047,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
         let health = core.health_check().unwrap();
-        assert_eq!(health.schema_version, 1);
+        assert_eq!(health.schema_version, 2);
         assert_eq!(health.active_books, 0);
         assert!(root.join("data/reader.db").exists());
         assert!(root.join("data/books").exists());

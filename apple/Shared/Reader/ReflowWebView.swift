@@ -515,6 +515,16 @@ private final class ReaderPlatformWebView: WKWebView {
         // Suppress system floating Callout menu so custom SelectionActionPill handles highlight/note/copy.
         return false
     }
+
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        // Remove system edit menus (including "Speak" / "朗读") on iOS 16+ UIEditMenuInteraction.
+        builder.remove(menu: .speech)
+        builder.remove(menu: .lookup)
+        builder.remove(menu: .share)
+        builder.remove(menu: .replace)
+        builder.remove(menu: .standardEdit)
+    }
 }
 
 private typealias PlatformSlotWebView = ReaderPlatformWebView
@@ -953,6 +963,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private var onExactPaginationPending: (String) -> Void = { _ in }
     private var onExactPaginationReady: (String, [Int]) -> Void = { _, _ in }
     private var onUserNavigate: () -> Void = {}
+    private var onTtsMarkVisible: () -> Void = {}
     var suppressScrollMomentumUntil: TimeInterval = 0
 
     func notifyUserNavigate() {
@@ -1176,7 +1187,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         onSearchHighlightApplied: @escaping () -> Void,
         onExactPaginationPending: @escaping (String) -> Void,
         onExactPaginationReady: @escaping (String, [Int]) -> Void,
-        onUserNavigate: @escaping () -> Void = {}
+        onUserNavigate: @escaping () -> Void = {},
+        onTtsMarkVisible: @escaping () -> Void = {}
     ) {
         guard !destroyed, activeSlot != nil else { return }
 
@@ -1216,6 +1228,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         self.onExactPaginationPending = onExactPaginationPending
         self.onExactPaginationReady = onExactPaginationReady
         self.onUserNavigate = onUserNavigate
+        self.onTtsMarkVisible = onTtsMarkVisible
 
         schemeHandler.bookId = bookId
         schemeHandler.bookTitle = bookTitle
@@ -2117,6 +2130,9 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         case "onUserNavigate":
             guard slot === activeSlot else { return }
             onUserNavigate()
+        case "onTtsMarkVisible":
+            guard slot === activeSlot else { return }
+            onTtsMarkVisible()
         case "onPositionChanged":
             let cur = (args.count > 0 ? (args[0] as? NSNumber)?.intValue : nil) ?? 1
             let tot = (args.count > 1 ? (args[1] as? NSNumber)?.intValue : nil) ?? 1
@@ -2365,6 +2381,7 @@ struct ReflowWebView: View {
     var onExactPaginationPending: (String) -> Void = { _ in }
     var onExactPaginationReady: (String, [Int]) -> Void = { _, _ in }
     var onUserNavigate: () -> Void = {}
+    var onTtsMarkVisible: () -> Void = {}
 
     var body: some View {
         PlatformReflowWebViewRepresentable(
@@ -2401,7 +2418,8 @@ struct ReflowWebView: View {
             onSearchHighlightApplied: onSearchHighlightApplied,
             onExactPaginationPending: onExactPaginationPending,
             onExactPaginationReady: onExactPaginationReady,
-            onUserNavigate: onUserNavigate
+            onUserNavigate: onUserNavigate,
+            onTtsMarkVisible: onTtsMarkVisible
         )
     }
 }
@@ -2443,6 +2461,7 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
     var onExactPaginationPending: (String) -> Void
     var onExactPaginationReady: (String, [Int]) -> Void
     var onUserNavigate: () -> Void
+    var onTtsMarkVisible: () -> Void
 
     func makeCoordinator() -> ReflowWebPagerCoordinator {
         ReflowWebPagerCoordinator(controller: controller)
@@ -2488,7 +2507,8 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
             onSearchHighlightApplied: onSearchHighlightApplied,
             onExactPaginationPending: onExactPaginationPending,
             onExactPaginationReady: onExactPaginationReady,
-            onUserNavigate: onUserNavigate
+            onUserNavigate: onUserNavigate,
+            onTtsMarkVisible: onTtsMarkVisible
         )
     }
 
@@ -2533,6 +2553,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     var onExactPaginationPending: (String) -> Void
     var onExactPaginationReady: (String, [Int]) -> Void
     var onUserNavigate: () -> Void
+    var onTtsMarkVisible: () -> Void
 
     func makeCoordinator() -> ReflowWebPagerCoordinator {
         ReflowWebPagerCoordinator(controller: controller)
@@ -2578,7 +2599,8 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
             onSearchHighlightApplied: onSearchHighlightApplied,
             onExactPaginationPending: onExactPaginationPending,
             onExactPaginationReady: onExactPaginationReady,
-            onUserNavigate: onUserNavigate
+            onUserNavigate: onUserNavigate,
+            onTtsMarkVisible: onTtsMarkVisible
         )
     }
 

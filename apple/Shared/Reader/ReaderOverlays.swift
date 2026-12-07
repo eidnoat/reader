@@ -457,7 +457,7 @@ struct SelectionActionPillView: View {
     var hasOverlappingHighlight: Bool = false
     var onHighlightColor: (_ colorId: String, _ style: String) -> Void
     var onAddNote: () -> Void
-    var onReadFromHere: () -> Void
+    var onReadFromHere: (() -> Void)? = nil
     var onCopy: () -> Void
     var onDeleteHighlight: () -> Void = {}
     var onDismiss: () -> Void
@@ -494,11 +494,13 @@ struct SelectionActionPillView: View {
             }
 
             HStack(spacing: 14) {
-                Button(action: onReadFromHere) {
-                    Image(systemName: "speaker.wave.2")
+                if let onReadFromHere {
+                    Button(action: onReadFromHere) {
+                        Image(systemName: "speaker.wave.2")
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.string("selection_read_from_here"))
                 }
-                .buttonStyle(.plain)
-                .help(L10n.string("selection_read_from_here"))
 
                 Button(action: onAddNote) {
                     Image(systemName: "square.and.pencil")

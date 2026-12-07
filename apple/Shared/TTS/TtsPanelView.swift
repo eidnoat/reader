@@ -264,7 +264,9 @@ struct TtsPanelView: View {
                             ),
                             in: MIN_TTS_RATE...MAX_TTS_RATE,
                             onEditingChanged: { editing in
-                                if !editing { settings.save() }
+                                if !editing {
+                                    AppleTtsPlayer.saveBookRate(bookId: bookId, rate: settings.rate)
+                                }
                             }
                         )
                     }
@@ -352,6 +354,12 @@ struct TtsPanelView: View {
                 }
             }
             .task {
+                let bookSettings = AppleTtsPlayer.loadBookSettings(bookId: bookId)
+                if tts.state.active && tts.state.bookId == bookId {
+                    settings.rate = tts.state.rate
+                } else {
+                    settings.rate = bookSettings.rate
+                }
                 voices = (try? await ReaderEngineHolder.shared.engine().ttsListVoices()) ?? []
             }
         }

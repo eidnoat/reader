@@ -300,6 +300,9 @@ struct ReaderView: View {
                                     },
                                     onUserNavigate: {
                                         pauseAutoFollowIfTtsActive()
+                                    },
+                                    onTtsMarkVisible: {
+                                        resumeAutoFollowIfOnTtsPage()
                                     }
                                 )
                             }
@@ -323,12 +326,12 @@ struct ReaderView: View {
                                             clearActiveSelection()
                                         }
                                     },
-                                    onReadFromHere: {
+                                    onReadFromHere: isPdf ? nil : {
                                         extractActiveSelection { payload in
                                             guard let payload else { return }
-                                            let ttsSettings = TtsUserSettings.load()
+                                            let ttsSettings = AppleTtsPlayer.loadBookSettings(bookId: book.bookId)
                                             let snippet = payload.readSnippet.isEmpty ? payload.quote : payload.readSnippet
-                                            let targetSection = payload.sectionIndex ?? (isPdf ? vm.pdfPageIndex : vm.sectionIndex)
+                                            let targetSection = payload.sectionIndex ?? vm.sectionIndex
                                             clearActiveSelection()
                                             tts.start(
                                                 bookId: book.bookId,
@@ -540,7 +543,7 @@ struct ReaderView: View {
                     #endif
 
                     // Always-visible bottom-left circular TTS control button whenever Read Aloud is active
-                    if tts.state.active && tts.state.bookId == book.bookId {
+                    if !isPdf && tts.state.active && tts.state.bookId == book.bookId {
                         let activeSec = isPdf ? vm.pdfPageIndex : vm.sectionIndex
                         let detached = !tts.state.autoFollow || tts.state.section != activeSec
                         VStack {
@@ -798,6 +801,9 @@ struct ReaderView: View {
             if pdfSelection != nil {
                 pdfSelection = nil
             }
+            if isPdf {
+                resumeAutoFollowIfOnTtsPage()
+            }
         }
         .onChange(of: vm.activePdfCrop) { _ in
             if pdfSelection != nil {
@@ -920,12 +926,7 @@ struct ReaderView: View {
                     }
                 },
                 onDelete: { vm.deleteNote($0) },
-                onAddPageNote: isPdf ? {
-                    vm.showNotes = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        vm.openPdfPageNoteEditor()
-                    }
-                } : nil,
+                onAddPageNote: nil,
                 onExportMarkdown: { vm.exportNotesMarkdown() },
                 onCopyExported: { text in
                     copyToPlatformClipboard(text)
@@ -1117,6 +1118,15 @@ struct ReaderView: View {
         let activeBookId = vm.book?.bookId ?? initialBook.bookId
         if tts.state.active && tts.state.bookId == activeBookId && tts.state.autoFollow {
             tts.setAutoFollow(false)
+        }
+    }
+
+    private func resumeAutoFollowIfOnTtsPage() {
+        let activeBookId = vm.book?.bookId ?? initialBook.bookId
+        guard tts.state.active, tts.state.bookId == activeBookId, !tts.state.autoFollow else { return }
+        let activeSec = isPdf ? vm.pdfPageIndex : vm.sectionIndex
+        if tts.state.section == activeSec {
+            tts.setAutoFollow(true)
         }
     }
 
@@ -1584,16 +1594,6 @@ private struct ReaderHudOverlayView: View {
                     }
 
                     if isPdf {
-                        Button { vm.openPdfPageNoteEditor() } label: {
-                            Image(systemName: "square.and.pencil")
-                                .font(.system(size: 15.5, weight: .medium))
-                                .foregroundStyle(barFgColor)
-                                .frame(width: 38, height: 38)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(ReaderHudPressStyle())
-                        .help(L10n.string("reader_add_page_note"))
-
                         let hasCrop = !vm.activePdfCrop.isEmpty
                         Button { vm.showPdfCropEditor = true } label: {
                             Image(systemName: "crop")

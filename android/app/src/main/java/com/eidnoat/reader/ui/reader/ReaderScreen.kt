@@ -429,6 +429,14 @@ fun ReaderScreen(
         }
     }
 
+    val resumeAutoFollowIfOnTtsPage = {
+        val liveTts = TtsPlayer.state.value
+        val activeSec = if (isPdf) state.pdfPageIndex else state.sectionIndex
+        if (liveTts.active && liveTts.bookId == book.bookId && !liveTts.autoFollow && liveTts.section == activeSec) {
+            TtsPlayer.setAutoFollow(true)
+        }
+    }
+
     val locateTtsReadingPosition = {
         val liveTts = TtsPlayer.state.value
         if (liveTts.active && liveTts.bookId == book.bookId) {
@@ -519,6 +527,9 @@ fun ReaderScreen(
         if (isPdf && pdfSelection != null) {
             pdfSelection = null
             viewModel.onSelectionChanged(false)
+        }
+        if (isPdf) {
+            resumeAutoFollowIfOnTtsPage()
         }
     }
 
@@ -750,6 +761,7 @@ fun ReaderScreen(
                                 onExactPaginationPending = viewModel::onExactPaginationPending,
                                 onExactPaginationReady = viewModel::onExactPaginationReady,
                                 onUserNavigate = pauseAutoFollowIfTtsActive,
+                                onTtsMarkVisible = resumeAutoFollowIfOnTtsPage,
                             )
                         }
 
@@ -824,22 +836,23 @@ fun ReaderScreen(
                                             }
                                         }
                                     },
-                                    onReadFromHere = {
-                                        extractActiveSelection { payload ->
-                                            if (payload != null) {
-                                                val ttsSettings = TtsPlayer.loadSettings(context)
-                                                val snippet = payload.readSnippet.ifBlank { payload.quote }
-                                                val targetSection = payload.sectionIndex
-                                                    ?: if (isPdf) state.pdfPageIndex else state.sectionIndex
-                                                clearActiveSelection()
-                                                TtsPlayer.start(
-                                                    context,
-                                                    book.bookId,
-                                                    book.title,
-                                                    targetSection,
-                                                    ttsSettings,
-                                                    snippet,
-                                                )
+                                    onReadFromHere = if (isPdf) null else {
+                                        {
+                                            extractActiveSelection { payload ->
+                                                if (payload != null) {
+                                                    val ttsSettings = TtsPlayer.loadBookSettings(context, book.bookId)
+                                                    val snippet = payload.readSnippet.ifBlank { payload.quote }
+                                                    val targetSection = payload.sectionIndex ?: state.sectionIndex
+                                                    clearActiveSelection()
+                                                    TtsPlayer.start(
+                                                        context,
+                                                        book.bookId,
+                                                        book.title,
+                                                        targetSection,
+                                                        ttsSettings,
+                                                        snippet,
+                                                    )
+                                                }
                                             }
                                         }
                                     },
@@ -961,7 +974,6 @@ fun ReaderScreen(
                         },
                         onDismissUndo = viewModel::dismissUndoJump,
                         onOpenPdfCrop = { viewModel.setShowPdfCropEditor(true) },
-                        onAddPageNote = viewModel::openPdfPageNoteEditor,
                     )
                 }
 
@@ -1001,7 +1013,7 @@ fun ReaderScreen(
                     }
                 }
 
-                if (ttsState.active && ttsState.bookId == book.bookId) {
+                if (!isPdf && ttsState.active && ttsState.bookId == book.bookId) {
                     val activeSec = if (isPdf) state.pdfPageIndex else state.sectionIndex
                     val detached = !ttsState.autoFollow || ttsState.section != activeSec
                     val ttsBottomPadding by animateDpAsState(
@@ -1136,14 +1148,7 @@ fun ReaderScreen(
                     viewModel.onHighlightTap(note.noteId)
                 },
                 onDelete = viewModel::deleteNote,
-                onAddPageNote = if (isPdf) {
-                    {
-                        viewModel.setShowNotes(false)
-                        viewModel.openPdfPageNoteEditor()
-                    }
-                } else {
-                    null
-                },
+                onAddPageNote = null,
                 onExportMarkdown = viewModel::exportNotesMarkdown,
                 onDismiss = { viewModel.setShowNotes(false) },
             )
@@ -1431,7 +1436,6 @@ private fun ReaderHudOverlay(
     onUndoJump: () -> Unit,
     onDismissUndo: () -> Unit,
     onOpenPdfCrop: () -> Unit,
-    onAddPageNote: () -> Unit,
 ) {
     val isBookmarked = state.notes.any {
         val sec = if (isPdf) state.pdfPageIndex.toUInt() else state.sectionIndex.toUInt()
@@ -1501,12 +1505,6 @@ private fun ReaderHudOverlay(
                             }
                         }
                         if (isPdf) {
-                            IconButton(onClick = onAddPageNote) {
-                                Icon(
-                                    Icons.Outlined.EditNote,
-                                    contentDescription = stringResource(R.string.reader_add_page_note),
-                                )
-                            }
                             val activePdfCrop = if (state.settings.readingFlow == "scrolled") state.pdfCropScrolled else state.pdfCropPaginated
                             IconButton(onClick = onOpenPdfCrop) {
                                 Icon(

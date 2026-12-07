@@ -560,7 +560,7 @@ fun SelectionActionPill(
     hasOverlappingHighlight: Boolean = false,
     onHighlightColor: (String, String) -> Unit,
     onAddNote: () -> Unit,
-    onReadFromHere: () -> Unit,
+    onReadFromHere: (() -> Unit)? = null,
     onCopy: () -> Unit,
     onDeleteHighlight: () -> Unit = {},
     onDismiss: () -> Unit,
@@ -602,11 +602,13 @@ fun SelectionActionPill(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                IconButton(onClick = onReadFromHere, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        Icons.Outlined.RecordVoiceOver,
-                        contentDescription = stringResource(R.string.selection_read_from_here),
-                    )
+                if (onReadFromHere != null) {
+                    IconButton(onClick = onReadFromHere, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.Outlined.RecordVoiceOver,
+                            contentDescription = stringResource(R.string.selection_read_from_here),
+                        )
+                    }
                 }
                 IconButton(onClick = onAddNote, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Outlined.EditNote, contentDescription = stringResource(R.string.selection_add_note))

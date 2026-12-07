@@ -60,6 +60,10 @@ pub struct RemoteState {
     pub progress: Option<BookProgress>,
     #[serde(default)]
     pub notes: Vec<BookNote>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tts_rate: Option<f64>,
+    #[serde(default)]
+    pub tts_rate_updated_at: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -308,6 +312,10 @@ fn compute_local_state_sig(
             fnv1a_step(&mut h, n.quote_text.as_deref().unwrap_or("").as_bytes());
             fnv1a_step(&mut h, n.note_text.as_deref().unwrap_or("").as_bytes());
         }
+    }
+    if let Some((rate, updated_at)) = storage.get_book_tts_rate(book_id)? {
+        fnv1a_step(&mut h, &updated_at.to_le_bytes());
+        fnv1a_step(&mut h, &rate.to_bits().to_le_bytes());
     }
     Ok(h)
 }
@@ -1487,6 +1495,50 @@ fn sync_state_cached(
     let mut upload = false;
     let mut downloaded = false;
 
+    // per-book TTS playback rate
+    let mut tts_rate_for_remote = remote.tts_rate.map(|r| {
+        if r.is_finite() {
+            r.clamp(0.5, 3.0)
+        } else {
+            1.0
+        }
+    });
+    let mut tts_rate_updated_at_for_remote = remote.tts_rate_updated_at;
+    let local_tts = storage.get_book_tts_rate(&book.book_id)?;
+    match (local_tts, tts_rate_for_remote) {
+        (Some((lr, lts)), Some(rr)) => {
+            let rts = remote.tts_rate_updated_at;
+            if (lr - rr).abs() > 0.001 {
+                let remote_wins = match cfg.conflict_policy {
+                    ConflictPolicy::Send => false,
+                    ConflictPolicy::Receive => true,
+                    ConflictPolicy::Silent | ConflictPolicy::Prompt => rts > lts,
+                };
+                if remote_wins {
+                    storage.save_book_tts_rate(&book.book_id, rr, rts)?;
+                    downloaded = true;
+                } else {
+                    tts_rate_for_remote = Some(lr);
+                    tts_rate_updated_at_for_remote = lts;
+                    upload = true;
+                }
+            } else if lts > rts {
+                tts_rate_for_remote = Some(lr);
+                tts_rate_updated_at_for_remote = lts;
+            }
+        }
+        (Some((lr, lts)), None) => {
+            tts_rate_for_remote = Some(lr);
+            tts_rate_updated_at_for_remote = lts;
+            upload = true;
+        }
+        (None, Some(rr)) => {
+            storage.save_book_tts_rate(&book.book_id, rr, remote.tts_rate_updated_at)?;
+            downloaded = true;
+        }
+        (None, None) => {}
+    }
+
     // progress
     let mut progress_for_remote = remote.progress.clone();
     if cfg.sync_progress {
@@ -1525,6 +1577,8 @@ fn sync_state_cached(
                                     book,
                                     remote,
                                     progress_for_remote,
+                                    tts_rate_for_remote,
+                                    tts_rate_updated_at_for_remote,
                                     had_remote,
                                     &mut upload,
                                     &mut downloaded,
@@ -1569,6 +1623,8 @@ fn sync_state_cached(
         book,
         remote,
         progress_for_remote,
+        tts_rate_for_remote,
+        tts_rate_updated_at_for_remote,
         had_remote,
         &mut upload,
         &mut downloaded,
@@ -1672,6 +1728,8 @@ fn finish_notes(
     book: &Book,
     remote: RemoteState,
     progress_for_remote: Option<BookProgress>,
+    tts_rate_for_remote: Option<f64>,
+    tts_rate_updated_at_for_remote: i64,
     had_remote: bool,
     upload: &mut bool,
     downloaded: &mut bool,
@@ -1714,7 +1772,11 @@ fn finish_notes(
     notes_for_remote.extend(other_for_remote);
     notes_for_remote.sort_by(|a, b| a.note_id.cmp(&b.note_id));
 
-    if !had_remote && (progress_for_remote.is_some() || !notes_for_remote.is_empty()) {
+    if !had_remote
+        && (progress_for_remote.is_some()
+            || !notes_for_remote.is_empty()
+            || tts_rate_for_remote.is_some())
+    {
         *upload = true;
     }
     if *downloaded {
@@ -1726,6 +1788,8 @@ fn finish_notes(
         let state = RemoteState {
             progress: progress_for_remote,
             notes: notes_for_remote,
+            tts_rate: tts_rate_for_remote,
+            tts_rate_updated_at: tts_rate_updated_at_for_remote,
         };
         uploaded_etag = client.put_with_etag(path, serde_json::to_vec(&state)?)?;
         uploaded_state = Some(state);
@@ -1947,6 +2011,7 @@ mod tests {
             RemoteState {
                 progress: None,
                 notes: vec![note],
+                ..Default::default()
             },
             true,
         );
@@ -2028,6 +2093,42 @@ mod tests {
         assert_eq!(
             log.lock().unwrap().clone(),
             vec![("GET".into(), Some("\"2\"".into()), 304)]
+        );
+    }
+
+    #[test]
+    fn sync_book_state_syncs_per_book_tts_rate() {
+        let (url, _log) = start_state_mock_server(RemoteState::default(), true);
+        let cfg = sample_cfg(&url);
+
+        // Device A saves a per-book TTS rate of 1.5x and uploads it.
+        let storage_a = Storage::open_in_memory().unwrap();
+        storage_a.upsert_book(&sample_book("bk1")).unwrap();
+        storage_a.save_book_tts_rate("bk1", 1.5, 1000).unwrap();
+        let up = sync_book_state(&storage_a, &cfg, "bk1").unwrap();
+        assert_eq!(up.result.states_uploaded, 1);
+
+        // Device B has no local rate yet and downloads 1.5x from remote.
+        let storage_b = Storage::open_in_memory().unwrap();
+        storage_b.upsert_book(&sample_book("bk1")).unwrap();
+        let down = sync_book_state(&storage_b, &cfg, "bk1").unwrap();
+        assert_eq!(down.result.states_downloaded, 1);
+        assert_eq!(
+            storage_b.get_book_tts_rate("bk1").unwrap(),
+            Some((1.5, 1000))
+        );
+
+        // Device B updates rate to 1.8x with newer timestamp and uploads it.
+        storage_b.save_book_tts_rate("bk1", 1.8, 2000).unwrap();
+        let up2 = sync_book_state(&storage_b, &cfg, "bk1").unwrap();
+        assert_eq!(up2.result.states_uploaded, 1);
+
+        // Device A syncs and receives 1.8x.
+        let down2 = sync_book_state(&storage_a, &cfg, "bk1").unwrap();
+        assert_eq!(down2.result.states_downloaded, 1);
+        assert_eq!(
+            storage_a.get_book_tts_rate("bk1").unwrap(),
+            Some((1.8, 2000))
         );
     }
 }

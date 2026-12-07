@@ -381,6 +381,7 @@ class NativeJsCallbacks(
     private val onInternalLinkCallback: (String) -> Unit,
     private val onTouchHeartbeatCallback: () -> Unit = {},
     private val onUserNavigateCallback: () -> Unit = {},
+    private val onTtsMarkVisibleCallback: () -> Unit = {},
 ) {
     constructor(
         mainHandler: Handler,
@@ -395,6 +396,7 @@ class NativeJsCallbacks(
         onInternalLinkCallback: (String) -> Unit,
         onTouchHeartbeatCallback: () -> Unit = {},
         onUserNavigateCallback: () -> Unit = {},
+        onTtsMarkVisibleCallback: () -> Unit = {},
     ) : this(
         dispatch = { block -> mainHandler.post(block) },
         onReadyCallback = onReadyCallback,
@@ -408,6 +410,7 @@ class NativeJsCallbacks(
         onInternalLinkCallback = onInternalLinkCallback,
         onTouchHeartbeatCallback = onTouchHeartbeatCallback,
         onUserNavigateCallback = onUserNavigateCallback,
+        onTtsMarkVisibleCallback = onTtsMarkVisibleCallback,
     )
 
     @JavascriptInterface
@@ -418,6 +421,11 @@ class NativeJsCallbacks(
     @JavascriptInterface
     fun onUserNavigate() {
         dispatch { onUserNavigateCallback() }
+    }
+
+    @JavascriptInterface
+    fun onTtsMarkVisible() {
+        dispatch { onTtsMarkVisibleCallback() }
     }
 
     @JavascriptInterface
@@ -1121,6 +1129,7 @@ internal class ReflowPagerContainer(
     private var onExactPaginationPending: (String) -> Unit = {}
     private var onExactPaginationReady: (String, List<Int>) -> Unit = { _, _ -> }
     private var onUserNavigate: () -> Unit = {}
+    private var onTtsMarkVisible: () -> Unit = {}
 
     private var prevSlot: WebViewSlot
     private var activeSlot: WebViewSlot
@@ -1278,6 +1287,9 @@ internal class ReflowPagerContainer(
                 },
                 onUserNavigateCallback = {
                     if (!destroyed && slot === activeSlot) onUserNavigate()
+                },
+                onTtsMarkVisibleCallback = {
+                    if (!destroyed && slot === activeSlot) onTtsMarkVisible()
                 },
             )
             addJavascriptInterface(bridgeObj, "AndroidReaderBridge")
@@ -1456,6 +1468,7 @@ internal class ReflowPagerContainer(
         onExactPaginationPending: (String) -> Unit,
         onExactPaginationReady: (String, List<Int>) -> Unit,
         onUserNavigate: () -> Unit = {},
+        onTtsMarkVisible: () -> Unit = {},
     ) {
         if (destroyed) return
         val wasPaginated = this.isHorizontalPaginated
@@ -1491,6 +1504,7 @@ internal class ReflowPagerContainer(
         this.onExactPaginationPending = onExactPaginationPending
         this.onExactPaginationReady = onExactPaginationReady
         this.onUserNavigate = onUserNavigate
+        this.onTtsMarkVisible = onTtsMarkVisible
 
         if (bgChanged) {
             setBackgroundColor(Color.TRANSPARENT)
@@ -2237,6 +2251,7 @@ fun ReflowReaderView(
     onExactPaginationPending: (String) -> Unit = {},
     onExactPaginationReady: (String, List<Int>) -> Unit = { _, _ -> },
     onUserNavigate: () -> Unit = {},
+    onTtsMarkVisible: () -> Unit = {},
 ) {
     val latestOnTap by rememberUpdatedState(onTap)
     val latestOnBoundary by rememberUpdatedState(onChapterBoundary)
@@ -2253,6 +2268,7 @@ fun ReflowReaderView(
     val latestOnExactPaginationPending by rememberUpdatedState(onExactPaginationPending)
     val latestOnExactPaginationReady by rememberUpdatedState(onExactPaginationReady)
     val latestOnUserNavigate by rememberUpdatedState(onUserNavigate)
+    val latestOnTtsMarkVisible by rememberUpdatedState(onTtsMarkVisible)
 
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val pagerContainerHolder = remember { arrayOfNulls<ReflowPagerContainer>(1) }
@@ -2352,6 +2368,7 @@ fun ReflowReaderView(
                 onExactPaginationPending = latestOnExactPaginationPending,
                 onExactPaginationReady = latestOnExactPaginationReady,
                 onUserNavigate = latestOnUserNavigate,
+                onTtsMarkVisible = latestOnTtsMarkVisible,
             )
         },
     )

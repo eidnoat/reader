@@ -65,6 +65,19 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         observeAudioSessionInterruptions()
     }
 
+    static func loadBookSettings(bookId: String) -> TtsUserSettings {
+        var settings = TtsUserSettings.load()
+        let bookRate = (try? ReaderEngineHolder.shared.engine().getBookTtsRate(bookId: bookId)) ?? 1.0
+        settings.rate = clampTtsRate(bookRate)
+        return settings
+    }
+
+    static func saveBookRate(bookId: String, rate: Double) {
+        let clamped = clampTtsRate(rate)
+        try? ReaderEngineHolder.shared.engine().setBookTtsRate(bookId: bookId, rate: clamped)
+        WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+    }
+
     func setAutoFollow(_ autoFollow: Bool) {
         if state.autoFollow != autoFollow {
             state.autoFollow = autoFollow
@@ -168,7 +181,6 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func setPlaybackSpeed(_ rate: Double) {
         let clamped = clampTtsRate(rate)
         currentSettings.rate = clamped
-        currentSettings.save()
         if let player = audioPlayer {
             player.enableRate = true
             player.rate = Float(clamped)
