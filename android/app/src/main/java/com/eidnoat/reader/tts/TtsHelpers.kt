@@ -55,7 +55,8 @@ fun formatRemainingTimer(ms: Long): String {
     return "$mm:$ss"
 }
 
-private val TTS_NORM_REGEX = Regex("[\\s\\u200B-\\u200D\\uFEFF]+")
+private val TTS_NORM_REGEX = Regex("[\\s\\u00AD\\u200B-\\u200D\\uFEFF]+")
+private val TTS_PUNCT_REGEX = Regex("[\\p{P}\\p{S}]+")
 
 fun findStartingSentenceIndex(sentences: List<String>, visibleSnippet: String?): Int {
     if (sentences.isEmpty() || visibleSnippet.isNullOrBlank()) return 0
@@ -69,6 +70,28 @@ fun findStartingSentenceIndex(sentences: List<String>, visibleSnippet: String?):
     for (probe in probes) {
         val exact = normSentences.indexOfFirst { it.contains(probe) }
         if (exact >= 0) return exact
+    }
+    if (normSentences.size >= 2) {
+        for (probe in probes.take(2)) {
+            for (i in 0 until normSentences.size - 1) {
+                val joined = normSentences[i] + normSentences[i + 1]
+                val offset = joined.indexOf(probe)
+                if (offset >= 0) {
+                    return if (offset < normSentences[i].length) i else i + 1
+                }
+            }
+        }
+    }
+    val strippedSnippet = normSnippet.replace(TTS_PUNCT_REGEX, "")
+    if (strippedSnippet.length >= 4) {
+        val strippedProbes = listOf(16, 10, 5)
+            .filter { strippedSnippet.length >= it }
+            .map { strippedSnippet.take(it) } + listOf(strippedSnippet)
+        val strippedSentences = normSentences.map { it.replace(TTS_PUNCT_REGEX, "") }
+        for (probe in strippedProbes) {
+            val exact = strippedSentences.indexOfFirst { it.contains(probe) }
+            if (exact >= 0) return exact
+        }
     }
     return 0
 }

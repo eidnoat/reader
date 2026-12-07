@@ -124,6 +124,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     private var initializedBookId: String? = null
     private var saveProgressJob: Job? = null
+    private var periodicProgressSyncJob: Job? = null
+    private var lastProgressCloudSyncElapsedMs: Long = -1L
     private var secondaryLoadJob: Job? = null
     private var deferredSyncFallbackJob: Job? = null
     private var bookStateSyncJob: Job? = null
@@ -2106,6 +2108,31 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         saveProgressJob = viewModelScope.launch {
             delay(600)
             persistCurrentProgress()
+            scheduleLowFreqProgressCloudSync()
+        }
+    }
+
+    private fun scheduleLowFreqProgressCloudSync() {
+        if (!userNavigatedSinceOpen) return
+        val bookId = _uiState.value.book?.bookId ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (lastProgressCloudSyncElapsedMs < 0L) {
+            lastProgressCloudSyncElapsedMs = now
+        }
+        val appCtx = getApplication<Application>()
+        if (now - lastProgressCloudSyncElapsedMs >= 60_000L) {
+            periodicProgressSyncJob?.cancel()
+            periodicProgressSyncJob = null
+            lastProgressCloudSyncElapsedMs = now
+            WebDavActions.triggerDebouncedBookStateSync(appCtx, bookId)
+            return
+        }
+        periodicProgressSyncJob?.cancel()
+        periodicProgressSyncJob = viewModelScope.launch {
+            delay(20_000L)
+            if (!userNavigatedSinceOpen || _uiState.value.book?.bookId != bookId) return@launch
+            lastProgressCloudSyncElapsedMs = SystemClock.elapsedRealtime()
+            WebDavActions.triggerDebouncedBookStateSync(appCtx, bookId)
         }
     }
 
@@ -2139,6 +2166,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         onSynced: (() -> Unit)? = null,
     ) {
         saveProgressJob?.cancel()
+        periodicProgressSyncJob?.cancel()
+        periodicProgressSyncJob = null
+        lastProgressCloudSyncElapsedMs = SystemClock.elapsedRealtime()
         secondaryLoadJob?.cancel()
         secondaryLoadJob = null
         deferredSyncFallbackJob?.cancel()

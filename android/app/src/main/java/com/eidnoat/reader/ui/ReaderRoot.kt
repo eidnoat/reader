@@ -260,6 +260,11 @@ fun ReaderRoot(
                 delay(80)
                 if (activeBook == null && !isTransitioningBook) {
                     libraryRefreshSignal += 1
+                    WebDavActions.triggerForegroundSyncIfNeeded(appContext) {
+                        if (latestActiveBook == null && !latestIsTransitioningBook) {
+                            libraryRefreshSignal += 1
+                        }
+                    }
                 }
             }
         }

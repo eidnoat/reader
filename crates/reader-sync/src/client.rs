@@ -82,6 +82,10 @@ impl WebDavClient {
             .basic_auth(&self.username, Some(&self.password))
     }
 
+    fn meta_req(&self, method: &str, path: &str) -> RequestBuilder {
+        self.req(method, path).timeout(Duration::from_secs(30))
+    }
+
     fn check(status: StatusCode, what: &str) -> ReaderResult<()> {
         if status.is_success() {
             return Ok(());
@@ -109,11 +113,14 @@ impl WebDavClient {
         path: &str,
         etag: Option<&str>,
     ) -> ReaderResult<ConditionalGet> {
-        let mut req = self.req("GET", path);
-        if let Some(tag) = etag.filter(|s| !s.trim().is_empty()) {
-            req = req.header(IF_NONE_MATCH, tag);
-        }
-        let resp = req.send().map_err(net)?;
+        let resp = crate::retry::send_with_retry(|| {
+            let mut req = self.meta_req("GET", path);
+            if let Some(tag) = etag.filter(|s| !s.trim().is_empty()) {
+                req = req.header(IF_NONE_MATCH, tag);
+            }
+            req.send()
+        })
+        .map_err(net)?;
         if resp.status() == StatusCode::NOT_MODIFIED {
             self.mark_ancestors_ensured(path);
             return Ok(ConditionalGet::NotModified);
@@ -183,7 +190,8 @@ impl WebDavClient {
         if cancel.load(Ordering::Relaxed) {
             return Err(ReaderError::Cancelled);
         }
-        let mut resp = self.req("GET", path).send().map_err(net)?;
+        let mut resp =
+            crate::retry::send_with_retry(|| self.req("GET", path).send()).map_err(net)?;
         if resp.status() == StatusCode::NOT_FOUND {
             return Err(ReaderError::NotFound(path.to_string()));
         }
@@ -219,16 +227,17 @@ impl WebDavClient {
             .map(|(p, _)| p)
             .unwrap_or("")
             .trim_end_matches('/');
-        let resp = self
-            .req("PUT", path)
-            .body(body.clone())
-            .send()
-            .map_err(net)?;
+        let resp =
+            crate::retry::send_with_retry(|| self.meta_req("PUT", path).body(body.clone()).send())
+                .map_err(net)?;
         let status = resp.status();
         if !parent.is_empty() && (status == StatusCode::NOT_FOUND || status == StatusCode::CONFLICT)
         {
             self.mkcol_all(parent)?;
-            let retry = self.req("PUT", path).body(body).send().map_err(net)?;
+            let retry = crate::retry::send_with_retry(|| {
+                self.meta_req("PUT", path).body(body.clone()).send()
+            })
+            .map_err(net)?;
             Self::check(retry.status(), &format!("PUT {path}"))?;
             self.mark_ancestors_ensured(path);
             return Ok(retry
@@ -253,12 +262,19 @@ impl WebDavClient {
                 self.mkcol_all(parent)?;
             }
         }
-        let file = std::fs::File::open(file_path)?;
-        let resp = self
-            .req("PUT", path)
-            .body(Body::from(file))
-            .send()
-            .map_err(net)?;
+        let _ = std::fs::File::open(file_path)?;
+        let mut open_err: Option<std::io::Error> = None;
+        let resp = crate::retry::send_with_retry(|| match std::fs::File::open(file_path) {
+            Ok(file) => self.req("PUT", path).body(Body::from(file)).send(),
+            Err(err) => {
+                open_err = Some(err);
+                self.req("PUT", path).body(Vec::new()).send()
+            }
+        });
+        if let Some(err) = open_err {
+            return Err(err.into());
+        }
+        let resp = resp.map_err(net)?;
         Self::check(resp.status(), &format!("PUT {path}"))?;
         self.mark_ancestors_ensured(path);
         Ok(())
@@ -269,7 +285,8 @@ impl WebDavClient {
     }
 
     pub fn delete(&self, path: &str) -> ReaderResult<()> {
-        let resp = self.req("DELETE", path).send().map_err(net)?;
+        let resp =
+            crate::retry::send_with_retry(|| self.meta_req("DELETE", path).send()).map_err(net)?;
         if resp.status() == StatusCode::NOT_FOUND {
             return Ok(());
         }
@@ -288,12 +305,13 @@ impl WebDavClient {
             format!("{dir_url_no_slash}/")
         };
         for url in [dir_url_slash, dir_url_no_slash] {
-            if let Ok(resp) = self
-                .http
-                .request(Method::DELETE, url)
-                .basic_auth(&self.username, Some(&self.password))
-                .send()
-            {
+            if let Ok(resp) = crate::retry::send_with_retry(|| {
+                self.http
+                    .request(Method::DELETE, &url)
+                    .timeout(Duration::from_secs(30))
+                    .basic_auth(&self.username, Some(&self.password))
+                    .send()
+            }) {
                 let st = resp.status();
                 if st.is_success() || st == StatusCode::NOT_FOUND {
                     break;
@@ -378,13 +396,14 @@ impl WebDavClient {
     /// List direct children of `path` (directories first, then by name).
     pub fn list(&self, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
         let body = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>"#;
-        let resp = self
-            .req("PROPFIND", path)
-            .header("Depth", "1")
-            .header("Content-Type", "application/xml")
-            .body(body)
-            .send()
-            .map_err(net)?;
+        let resp = crate::retry::send_with_retry(|| {
+            self.meta_req("PROPFIND", path)
+                .header("Depth", "1")
+                .header("Content-Type", "application/xml")
+                .body(body)
+                .send()
+        })
+        .map_err(net)?;
         let status = resp.status();
         if status != StatusCode::MULTI_STATUS && !status.is_success() {
             Self::check(status, &format!("PROPFIND {path}"))?;
@@ -412,13 +431,14 @@ impl WebDavClient {
             return Ok(None);
         }
         let body = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>"#;
-        let resp = self
-            .req("PROPFIND", books_dir_path)
-            .header("Depth", "infinity")
-            .header("Content-Type", "application/xml")
-            .body(body)
-            .send()
-            .map_err(net)?;
+        let resp = crate::retry::send_with_retry(|| {
+            self.meta_req("PROPFIND", books_dir_path)
+                .header("Depth", "infinity")
+                .header("Content-Type", "application/xml")
+                .body(body)
+                .send()
+        })
+        .map_err(net)?;
         let status = resp.status();
         if status == StatusCode::NOT_FOUND {
             return Ok(None);

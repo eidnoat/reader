@@ -335,13 +335,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             _uiState.update { it.copy(isSyncing = true) }
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
-                    val cfg = WebDavActions.loadConfig(appContext)
-                    if (!cfg.enabled || !WebDavActions.isSyncConfigured(cfg)) {
-                        return@runCatching null
-                    }
-                    ReaderCoreHolder.engine().syncWebdav(cfg).also {
-                        WebDavActions.recordFullSyncCompleted()
-                    }
+                    WebDavActions.runManualFullSync(appContext)
                 }
             }
             outcome

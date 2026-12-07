@@ -110,6 +110,8 @@ final class ReaderViewModel: ObservableObject {
 
     private var initializedBookId: String? = nil
     private var saveProgressTask: Task<Void, Never>? = nil
+    private var periodicProgressSyncTask: Task<Void, Never>? = nil
+    private var lastProgressCloudSyncUptime: TimeInterval? = nil
     private var secondaryLoadTask: Task<Void, Never>? = nil
     private var deferredSyncFallbackTask: Task<Void, Never>? = nil
     private var bookStateSyncTask: Task<Void, Never>? = nil
@@ -1629,8 +1631,39 @@ final class ReaderViewModel: ObservableObject {
         )
     }
 
+    /// Non-destructive progress save & cloud sync used when macOS app resigns active
+    /// without closing the reader window.
+    func flushProgressOnResignActive() {
+        saveProgressTask?.cancel()
+        periodicProgressSyncTask?.cancel()
+        periodicProgressSyncTask = nil
+        guard userNavigatedSinceOpen, let book else { return }
+        userNavigatedSinceOpen = false
+        lastProgressCloudSyncUptime = ProcessInfo.processInfo.systemUptime
+        let isPdf = book.format.caseInsensitiveCompare("PDF") == .orderedSame
+        let secIdx = UInt32(max(0, isPdf ? 0 : sectionIndex))
+        let loc = currentLocator
+        let frac = overallFraction
+        let cur = UInt32(max(1, pageCurrent))
+        let tot = UInt32(max(1, pageTotal))
+        Task.detached(priority: .utility) {
+            _ = try? await ReaderEngineHolder.shared.engine().saveProgress(
+                bookId: book.bookId,
+                sectionIndex: secIdx,
+                locator: loc,
+                fraction: frac,
+                pageCurrent: cur,
+                pageTotal: tot
+            )
+            WebDavActions.triggerBookStateSync(bookId: book.bookId)
+        }
+    }
+
     func flushProgress(onSaved: (@MainActor @Sendable () -> Void)? = nil, onSynced: (@MainActor @Sendable () -> Void)? = nil) {
         saveProgressTask?.cancel()
+        periodicProgressSyncTask?.cancel()
+        periodicProgressSyncTask = nil
+        lastProgressCloudSyncUptime = ProcessInfo.processInfo.systemUptime
         secondaryLoadTask?.cancel()
         secondaryLoadTask = nil
         deferredSyncFallbackTask?.cancel()
@@ -1688,6 +1721,29 @@ final class ReaderViewModel: ObservableObject {
                 pageCurrent: UInt32(max(1, self.pageCurrent)),
                 pageTotal: UInt32(max(1, self.pageTotal))
             )
+            guard !Task.isCancelled, self.userNavigatedSinceOpen, self.book?.bookId == book.bookId else { return }
+            self.scheduleLowFreqProgressCloudSync(bookId: book.bookId)
+        }
+    }
+
+    private func scheduleLowFreqProgressCloudSync(bookId: String) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if lastProgressCloudSyncUptime == nil {
+            lastProgressCloudSyncUptime = now
+        }
+        if let last = lastProgressCloudSyncUptime, now - last >= 60.0 {
+            periodicProgressSyncTask?.cancel()
+            periodicProgressSyncTask = nil
+            lastProgressCloudSyncUptime = now
+            WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+            return
+        }
+        periodicProgressSyncTask?.cancel()
+        periodicProgressSyncTask = Task {
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            guard !Task.isCancelled, self.userNavigatedSinceOpen, self.book?.bookId == bookId else { return }
+            self.lastProgressCloudSyncUptime = ProcessInfo.processInfo.systemUptime
+            WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
         }
     }
 

@@ -78,6 +78,7 @@
   let lastSelectionSig = "";
   let touchStartedInsideSelection = false;
   let savedRetapRange = null;
+  let lastRetapRange = null;
   let lastRetapSelectionMs = 0;
   let mediaRelayoutTimer = null;
   let lastTtsNormIdx = 0;
@@ -795,15 +796,36 @@
   }
 
   function findCharOffsetOfNode(targetNode, nodeOffset) {
+    if (!contentEl || !targetNode) return 0;
     const nodes = collectTextNodes(contentEl);
+    if (targetNode.nodeType === Node.TEXT_NODE) {
+      let acc = 0;
+      for (const n of nodes) {
+        if (n === targetNode) {
+          return acc + Math.max(0, Math.min(nodeOffset, n.nodeValue.length));
+        }
+        acc += n.nodeValue.length;
+      }
+      return 0;
+    }
+    const r = document.createRange();
+    try {
+      const maxOff = targetNode.childNodes ? targetNode.childNodes.length : 0;
+      r.setStart(targetNode, Math.max(0, Math.min(nodeOffset || 0, maxOff)));
+      r.collapse(true);
+    } catch (_) {
+      return 0;
+    }
     let acc = 0;
     for (const n of nodes) {
-      if (n === targetNode) {
-        return acc + Math.max(0, Math.min(nodeOffset, n.nodeValue.length));
+      const nr = document.createRange();
+      nr.selectNodeContents(n);
+      if (r.compareBoundaryPoints(Range.START_TO_START, nr) <= 0) {
+        return acc;
       }
       acc += n.nodeValue.length;
     }
-    return 0;
+    return acc;
   }
 
   function firstNonZeroRangeRect(range) {
@@ -1488,13 +1510,43 @@
   }
 
   function isTtsMarkVisibleInViewport() {
-    const hit = contentEl ? contentEl.querySelector("mark.reader-tts-active") : null;
-    if (!hit) return false;
-    const rect = hit.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+    if (!contentEl) return false;
+    const marks = contentEl.querySelectorAll("mark.reader-tts-active");
+    if (!marks || marks.length === 0) return false;
     const vw = window.innerWidth || document.documentElement.clientWidth || 0;
     const vh = window.innerHeight || document.documentElement.clientHeight || 0;
-    return rect.right > 2 && rect.left < vw - 2 && rect.bottom > 2 && rect.top < vh - 2;
+    let visLeft = 2;
+    let visTop = 2;
+    let visRight = vw - 2;
+    let visBottom = vh - 2;
+    if (clipEl) {
+      const cr = clipEl.getBoundingClientRect();
+      if (cr && cr.width > 0 && cr.height > 0) {
+        visLeft = Math.max(visLeft, cr.left + 2);
+        visTop = Math.max(visTop, cr.top + 2);
+        visRight = Math.min(visRight, cr.right - 2);
+        visBottom = Math.min(visBottom, cr.bottom - 2);
+      }
+    }
+    if (visRight <= visLeft || visBottom <= visTop) return false;
+    for (let i = 0; i < marks.length; i++) {
+      const rects = marks[i].getClientRects ? marks[i].getClientRects() : null;
+      if (rects && rects.length > 0) {
+        for (let j = 0; j < rects.length; j++) {
+          const r = rects[j];
+          if (r.width <= 0 || r.height <= 0) continue;
+          if (r.right > visLeft && r.left < visRight && r.bottom > visTop && r.top < visBottom) {
+            return true;
+          }
+        }
+      } else {
+        const r = marks[i].getBoundingClientRect();
+        if (r && r.width > 0 && r.height > 0 && r.right > visLeft && r.left < visRight && r.bottom > visTop && r.top < visBottom) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   function notifyPosition() {
@@ -1782,7 +1834,7 @@
       const s = n.nodeValue;
       for (let i = 0; i < s.length; i++) {
         const ch = s[i];
-        if (!/[\s\u200B-\u200D\uFEFF]/.test(ch)) {
+        if (!/[\s\u00AD\u200B-\u200D\uFEFF]/.test(ch)) {
           normAll += ch.toLowerCase();
           normToRawStart.push(rawPos + i);
           normToRawEnd.push(rawPos + i + 1);
@@ -1790,7 +1842,7 @@
       }
       rawPos += s.length;
     }
-    const target = String(snippet).replace(/[\s\u200B-\u200D\uFEFF]+/g, "").toLowerCase();
+    const target = String(snippet).replace(/[\s\u00AD\u200B-\u200D\uFEFF]+/g, "").toLowerCase();
     if (!target) return;
 
     const searchPrimary = target === lastTtsTarget
@@ -1801,6 +1853,26 @@
     if (idx < 0) idx = normAll.indexOf(target, searchNear);
     if (idx < 0) idx = normAll.indexOf(target);
     let matchLen = target.length;
+
+    if (idx < 0) {
+      const punctRe = /[\p{P}\p{S}\s\u00AD\u200B-\u200D\uFEFF]/u;
+      let strippedAll = "";
+      const strippedToNorm = [];
+      for (let i = 0; i < normAll.length; i++) {
+        if (!punctRe.test(normAll[i])) {
+          strippedAll += normAll[i];
+          strippedToNorm.push(i);
+        }
+      }
+      const strippedTarget = target.replace(/[\p{P}\p{S}\s\u00AD\u200B-\u200D\uFEFF]+/gu, "");
+      if (strippedTarget.length >= 2) {
+        let sIdx = strippedAll.indexOf(strippedTarget);
+        if (sIdx >= 0 && sIdx + strippedTarget.length <= strippedToNorm.length) {
+          idx = strippedToNorm[sIdx];
+          matchLen = strippedToNorm[sIdx + strippedTarget.length - 1] - idx + 1;
+        }
+      }
+    }
 
     if (idx < 0) {
       for (const probeLen of [18, 10, 5]) {
@@ -2187,6 +2259,16 @@
           } catch (_) {}
         }
         if (hasNonEmptySelection()) {
+          if (!retapRange) {
+            try {
+              const s = window.getSelection();
+              lastRetapRange = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : null;
+            } catch (_) {
+              lastRetapRange = null;
+            }
+          } else {
+            lastRetapRange = retapRange;
+          }
           lastRetapSelectionMs = Date.now();
           requestSelectionMenu();
           return;
@@ -2200,10 +2282,18 @@
         }
         if (hadSelAtStart && Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 340) {
           if (isPointInsideSelection(touch.clientX, touch.clientY, 16)) {
+            try {
+              const s = window.getSelection();
+              lastRetapRange = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : retapRange;
+            } catch (_) {
+              lastRetapRange = retapRange;
+            }
             lastRetapSelectionMs = Date.now();
             requestSelectionMenu();
             return;
           }
+          lastRetapRange = null;
+          lastRetapSelectionMs = 0;
           window.ReaderBridge.clearSelection();
           return;
         }
@@ -2223,6 +2313,10 @@
           triggerChapterBoundary(pullDir);
           return;
         }
+      }
+
+      if (!paginated && !isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
+        callNative("onTtsMarkVisible");
       }
 
       if (paginated && (hadHDrag || (Math.abs(dx) > 32 && Math.abs(dx) > Math.abs(dy) * 1.15 && dt < 1200))) {
@@ -2455,9 +2549,19 @@
       selectionTimer = setTimeout(() => {
         const sel = window.getSelection();
         if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !sel.toString().trim()) {
-          if (Date.now() - lastRetapSelectionMs < 400 && savedRetapRange) {
-            return;
+          if (Date.now() - lastRetapSelectionMs < 600 && lastRetapRange) {
+            try {
+              if (sel) {
+                sel.removeAllRanges();
+                sel.addRange(lastRetapRange);
+              }
+            } catch (_) {}
+            if (hasNonEmptySelection()) {
+              return;
+            }
           }
+          lastRetapRange = null;
+          lastRetapSelectionMs = 0;
           wasSelectionActive = false;
           lastSelectionSig = "";
           if (selectionMenuTimer) {
@@ -2722,6 +2826,10 @@
       const sel = window.getSelection();
       if (sel) sel.removeAllRanges();
       hadSelectionAtTouchStart = false;
+      touchStartedInsideSelection = false;
+      savedRetapRange = null;
+      lastRetapRange = null;
+      lastRetapSelectionMs = 0;
       wasSelectionActive = false;
       lastSelectionSig = "";
       if (selectionMenuTimer) {
@@ -2762,6 +2870,10 @@
         sel.removeAllRanges();
       }
       hadSelectionAtTouchStart = false;
+      touchStartedInsideSelection = false;
+      savedRetapRange = null;
+      lastRetapRange = null;
+      lastRetapSelectionMs = 0;
       pinnedToLast = !!pinToLast;
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
         pageIndex = pinnedToLast ? Math.max(0, pageTotal - 1) : 0;

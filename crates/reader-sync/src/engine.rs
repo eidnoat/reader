@@ -305,19 +305,20 @@ enum RemoteStateHint<'a> {
     Exists { etag: Option<&'a str> },
 }
 
+fn normalize_etag_opaque(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    let without_weak = trimmed
+        .strip_prefix("W/")
+        .or_else(|| trimmed.strip_prefix("w/"))
+        .unwrap_or(trimmed)
+        .trim();
+    without_weak.trim_matches('"')
+}
+
 fn etags_match(a: &str, b: &str) -> bool {
-    let a = a.trim();
-    let b = b.trim();
-    if a.is_empty() || b.is_empty() {
-        return false;
-    }
-    if a == b {
-        return true;
-    }
-    if a.starts_with("W/") || b.starts_with("W/") {
-        return false;
-    }
-    a.trim_matches('"') == b.trim_matches('"')
+    let norm_a = normalize_etag_opaque(a);
+    let norm_b = normalize_etag_opaque(b);
+    !norm_a.is_empty() && norm_a == norm_b
 }
 
 fn has_local_syncable_state(
@@ -2825,5 +2826,17 @@ mod tests {
         assert_eq!(parsed.chinese_conversion_updated_at, 0);
         assert_eq!(parsed.pdf_crop_paginated_updated_at, 0);
         assert_eq!(parsed.pdf_crop_scrolled_updated_at, 0);
+    }
+
+    #[test]
+    fn etags_match_supports_weak_and_strong_comparison() {
+        assert!(etags_match(r#""abc""#, r#""abc""#));
+        assert!(etags_match(r#"W/"abc""#, r#""abc""#));
+        assert!(etags_match(r#""abc""#, r#"W/"abc""#));
+        assert!(etags_match(r#"W/"abc""#, r#"W/"abc""#));
+        assert!(etags_match("abc", r#"W/"abc""#));
+        assert!(!etags_match(r#"W/"abc""#, r#""def""#));
+        assert!(!etags_match(r#"W/"""#, r#"W/"""#));
+        assert!(!etags_match("", r#""abc""#));
     }
 }

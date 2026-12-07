@@ -164,26 +164,62 @@ impl S3Client {
         query: &[(&str, &str)],
         body: Vec<u8>,
     ) -> ReaderResult<reqwest::blocking::Response> {
-        let now_secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(net)?
-            .as_secs();
-        self.send_signed_at(method, key, query, body, now_secs)
-    }
-
-    fn send_signed_at(
-        &self,
-        method: Method,
-        key: &str,
-        query: &[(&str, &str)],
-        body: Vec<u8>,
-        now_secs: u64,
-    ) -> ReaderResult<reqwest::blocking::Response> {
         let payload_hash = if body.is_empty() {
             EMPTY_SHA256_HEX.to_string()
         } else {
             sha256_hex(&body)
         };
+        let is_idempotent = matches!(
+            method,
+            Method::GET | Method::PUT | Method::DELETE | Method::HEAD
+        );
+        if is_idempotent {
+            let mut time_err: Option<ReaderError> = None;
+            let res = crate::retry::send_with_retry(|| {
+                let now_secs = match SystemTime::now().duration_since(UNIX_EPOCH) {
+                    Ok(d) => d.as_secs(),
+                    Err(e) => {
+                        time_err = Some(net(e));
+                        0
+                    }
+                };
+                if time_err.is_some() {
+                    return self
+                        .build_signed_request(
+                            method.clone(),
+                            key,
+                            query,
+                            &payload_hash,
+                            reqwest::blocking::Body::from(Vec::new()),
+                            &[],
+                            0,
+                        )
+                        .timeout(Duration::from_secs(30))
+                        .send();
+                }
+                let mut req = self.build_signed_request(
+                    method.clone(),
+                    key,
+                    query,
+                    &payload_hash,
+                    reqwest::blocking::Body::from(body.clone()),
+                    &[],
+                    now_secs,
+                );
+                if body.len() <= 256 * 1024 {
+                    req = req.timeout(Duration::from_secs(30));
+                }
+                req.send()
+            });
+            if let Some(err) = time_err {
+                return Err(err);
+            }
+            return res.map_err(net);
+        }
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(net)?
+            .as_secs();
         self.send_signed_at_inner(
             method,
             key,
@@ -196,7 +232,7 @@ impl S3Client {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn send_signed_at_inner(
+    fn build_signed_request(
         &self,
         method: Method,
         key: &str,
@@ -205,7 +241,7 @@ impl S3Client {
         body: reqwest::blocking::Body,
         extra_headers: &[(&str, &str)],
         now_secs: u64,
-    ) -> ReaderResult<reqwest::blocking::Response> {
+    ) -> reqwest::blocking::RequestBuilder {
         let (amz_date, date_stamp) = format_amz_datetime(now_secs);
         let host_hdr = self.host_header();
         let canonical_uri = self.canonical_uri_for_key(key);
@@ -268,7 +304,31 @@ impl S3Client {
         for (k, v) in extra_headers {
             req = req.header(*k, *v);
         }
-        req.body(body).send().map_err(net)
+        req.body(body)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send_signed_at_inner(
+        &self,
+        method: Method,
+        key: &str,
+        query: &[(&str, &str)],
+        payload_hash: &str,
+        body: reqwest::blocking::Body,
+        extra_headers: &[(&str, &str)],
+        now_secs: u64,
+    ) -> ReaderResult<reqwest::blocking::Response> {
+        self.build_signed_request(
+            method,
+            key,
+            query,
+            payload_hash,
+            body,
+            extra_headers,
+            now_secs,
+        )
+        .send()
+        .map_err(net)
     }
 
     fn check(status: StatusCode, what: &str) -> ReaderResult<()> {

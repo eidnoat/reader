@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.core.SecureCredentialStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -11,7 +12,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import uniffi.reader_ffi.BookSummaryDto
 import uniffi.reader_ffi.SyncOutcomeDto
@@ -173,13 +173,70 @@ object WebDavActions {
 
     private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val bookStateCoalescer = BookStateSyncCoalescer(scope = backgroundScope, debounceMs = 500L)
-    private val syncRunning = AtomicBoolean(false)
-    private val syncPending = AtomicBoolean(false)
-    private val foregroundSyncInFlight = AtomicBoolean(false)
+    private val libraryBgCoalescer = BookStateSyncCoalescer(scope = backgroundScope, debounceMs = 500L)
+    private val fullSyncLock = Any()
+    private var activeFullSync: CompletableDeferred<SyncOutcomeDto?>? = null
     private val lastFullSyncElapsedMs = AtomicLong(-1L)
 
-    fun recordFullSyncCompleted() {
-        lastFullSyncElapsedMs.set(SystemClock.elapsedRealtime())
+    fun recordFullSyncCompleted(partialFailure: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (partialFailure) {
+            val shortCooldownMs = 10_000L
+            lastFullSyncElapsedMs.set(now - (FOREGROUND_SYNC_COOLDOWN_MS - shortCooldownMs).coerceAtLeast(0L))
+        } else {
+            lastFullSyncElapsedMs.set(now)
+        }
+    }
+
+    private suspend fun runOrJoinFullSync(
+        joinIfInFlight: Boolean,
+        cooldownMs: Long,
+        operation: suspend () -> SyncOutcomeDto?,
+    ): SyncOutcomeDto? {
+        val existing: CompletableDeferred<SyncOutcomeDto?>?
+        val created: CompletableDeferred<SyncOutcomeDto?>?
+        synchronized(fullSyncLock) {
+            val current = activeFullSync
+            if (current != null) {
+                existing = current
+                created = null
+            } else {
+                val now = SystemClock.elapsedRealtime()
+                val last = lastFullSyncElapsedMs.get()
+                if (cooldownMs > 0L && last >= 0L && now - last < cooldownMs) {
+                    return null
+                }
+                val fresh = CompletableDeferred<SyncOutcomeDto?>()
+                activeFullSync = fresh
+                existing = null
+                created = fresh
+            }
+        }
+        if (existing != null) {
+            return if (joinIfInFlight) existing.await() else null
+        }
+        val deferred = created ?: return null
+        return try {
+            val outcome = withContext(Dispatchers.IO) { operation() }
+            if (outcome != null) {
+                recordFullSyncCompleted(partialFailure = outcome.failures.isNotEmpty())
+            }
+            synchronized(fullSyncLock) {
+                if (activeFullSync === deferred) {
+                    activeFullSync = null
+                }
+            }
+            deferred.complete(outcome)
+            outcome
+        } catch (t: Throwable) {
+            synchronized(fullSyncLock) {
+                if (activeFullSync === deferred) {
+                    activeFullSync = null
+                }
+            }
+            deferred.completeExceptionally(t)
+            throw t
+        }
     }
 
     fun hasRemoteChanges(outcome: SyncOutcomeDto): Boolean =
@@ -225,19 +282,34 @@ object WebDavActions {
     }
 
     suspend fun syncNow(ctx: Context): SyncOutcomeDto {
-        val cfg = loadConfig(ctx)
-        val outcome = ReaderCoreHolder.engine().syncWebdav(cfg)
-        recordFullSyncCompleted()
-        return outcome
+        val appCtx = ctx.applicationContext
+        return runOrJoinFullSync(joinIfInFlight = true, cooldownMs = 0L) {
+            val cfg = loadConfig(appCtx)
+            ReaderCoreHolder.engine().syncWebdav(cfg)
+        } ?: error("Sync returned no outcome")
+    }
+
+    suspend fun runManualFullSync(ctx: Context): SyncOutcomeDto? {
+        val appCtx = ctx.applicationContext
+        return runOrJoinFullSync(joinIfInFlight = true, cooldownMs = 0L) {
+            val cfg = loadConfig(appCtx)
+            if (!cfg.enabled || !isSyncConfigured(cfg)) {
+                return@runOrJoinFullSync null
+            }
+            ReaderCoreHolder.engine().syncWebdav(cfg)
+        }
     }
 
     /** Sync only when cloud sync is configured and enabled. Never throws. */
     suspend fun syncIfEnabled(ctx: Context): SyncOutcomeDto? {
-        val cfg = runCatching { loadConfig(ctx) }.getOrNull() ?: return null
-        if (!cfg.enabled || !isSyncConfigured(cfg)) return null
-        val outcome = runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }.getOrNull() ?: return null
-        recordFullSyncCompleted()
-        return outcome
+        val appCtx = ctx.applicationContext
+        return runCatching {
+            runOrJoinFullSync(joinIfInFlight = true, cooldownMs = 0L) {
+                val cfg = runCatching { loadConfig(appCtx) }.getOrNull() ?: return@runOrJoinFullSync null
+                if (!cfg.enabled || !isSyncConfigured(cfg)) return@runOrJoinFullSync null
+                runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }.getOrNull()
+            }
+        }.getOrNull()
     }
 
     /** Lightweight library-only sync (index/metadata/covers/files, without per-book state scan). */
@@ -278,26 +350,15 @@ object WebDavActions {
         cooldownMs: Long = FOREGROUND_SYNC_COOLDOWN_MS,
         onRemoteChanges: (() -> Unit)? = null,
     ) {
-        val now = SystemClock.elapsedRealtime()
-        val last = lastFullSyncElapsedMs.get()
-        if (last >= 0L && now - last < cooldownMs) return
-        if (!foregroundSyncInFlight.compareAndSet(false, true)) return
         val appCtx = ctx.applicationContext
         backgroundScope.launch {
-            var shouldRecordCooldown = false
-            var outcome: SyncOutcomeDto? = null
-            try {
-                val cfg = runCatching { loadConfig(appCtx) }.getOrNull()
-                if (cfg != null && cfg.enabled && isSyncConfigured(cfg)) {
-                    outcome = runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }.getOrNull()
-                    shouldRecordCooldown = outcome != null
+            val outcome = runCatching {
+                runOrJoinFullSync(joinIfInFlight = false, cooldownMs = cooldownMs) {
+                    val cfg = runCatching { loadConfig(appCtx) }.getOrNull() ?: return@runOrJoinFullSync null
+                    if (!cfg.enabled || !isSyncConfigured(cfg)) return@runOrJoinFullSync null
+                    runCatching { ReaderCoreHolder.engine().syncWebdav(cfg) }.getOrNull()
                 }
-            } finally {
-                if (shouldRecordCooldown) {
-                    recordFullSyncCompleted()
-                }
-                foregroundSyncInFlight.set(false)
-            }
+            }.getOrNull()
             if (outcome != null && hasRemoteChanges(outcome) && onRemoteChanges != null) {
                 withContext(Dispatchers.Main.immediate) {
                     onRemoteChanges()
@@ -309,18 +370,8 @@ object WebDavActions {
     /** Debounced, coalesced background sync used after local edits (imports, covers, metadata). */
     fun triggerBackgroundSync(ctx: Context, onSynced: (() -> Unit)? = null) {
         val appCtx = ctx.applicationContext
-        syncPending.set(true)
-        if (!syncRunning.compareAndSet(false, true)) return
-        backgroundScope.launch {
-            try {
-                while (syncPending.getAndSet(false)) {
-                    delay(500)
-                    syncLibraryIfEnabled(appCtx)
-                }
-            } finally {
-                syncRunning.set(false)
-            }
-            onSynced?.invoke()
+        libraryBgCoalescer.trigger(bookId = "__library__", debounced = true, onSynced = onSynced) {
+            syncLibraryIfEnabled(appCtx)
         }
     }
 

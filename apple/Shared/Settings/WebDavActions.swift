@@ -1,4 +1,28 @@
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
+
+#if os(iOS)
+@MainActor
+private final class IosBackgroundTaskToken {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    init(name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        if id != .invalid {
+            let current = id
+            id = .invalid
+            UIApplication.shared.endBackgroundTask(current)
+        }
+    }
+}
+#endif
 
 private actor BackgroundSyncCoalescer {
     private var running = false
@@ -49,6 +73,7 @@ actor BookStateSyncCoalescer {
     private let debounceNanoseconds: UInt64
     private let syncBook: @Sendable (String) async -> Void
     private var slots: [String: BookSlot] = [:]
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(
         debounceNanoseconds: UInt64 = 500_000_000,
@@ -88,12 +113,48 @@ actor BookStateSyncCoalescer {
         }
     }
 
+    var hasActiveSyncs: Bool {
+        !slots.isEmpty
+    }
+
+    func waitUntilIdle() async {
+        if slots.isEmpty { return }
+        await withCheckedContinuation { continuation in
+            if slots.isEmpty {
+                continuation.resume()
+            } else {
+                idleWaiters.append(continuation)
+            }
+        }
+    }
+
+    private func notifyIdleIfEmpty() {
+        guard slots.isEmpty, !idleWaiters.isEmpty else { return }
+        let waiters = idleWaiters
+        idleWaiters.removeAll()
+        for w in waiters {
+            w.resume()
+        }
+    }
+
     private func drain(bookId: String) async {
+        #if os(iOS)
+        let bgToken = await MainActor.run { IosBackgroundTaskToken(name: "reader.bookStateSync") }
+        defer {
+            Task { @MainActor in
+                bgToken.end()
+            }
+        }
+        #endif
         while true {
-            guard var slot = slots[bookId] else { return }
+            guard var slot = slots[bookId] else {
+                notifyIdleIfEmpty()
+                return
+            }
             if !slot.pending {
                 let pendingCallbacks = slot.callbacks
                 slots.removeValue(forKey: bookId)
+                notifyIdleIfEmpty()
                 if !pendingCallbacks.isEmpty {
                     await MainActor.run {
                         for cb in pendingCallbacks {
@@ -117,7 +178,10 @@ actor BookStateSyncCoalescer {
                 slots[bookId] = slot
                 await sleeper.value
 
-                guard var afterWait = slots[bookId] else { return }
+                guard var afterWait = slots[bookId] else {
+                    notifyIdleIfEmpty()
+                    return
+                }
                 if afterWait.generation == sleepGen {
                     afterWait.delayTask = nil
                     slots[bookId] = afterWait
@@ -135,27 +199,49 @@ actor BookStateSyncCoalescer {
 }
 
 private actor ForegroundSyncGate {
-    private var inFlight = false
+    private var activeTask: Task<SyncOutcomeDto?, Error>? = nil
     private var lastSyncUptime: TimeInterval? = nil
 
-    func recordFullSyncCompleted() {
-        lastSyncUptime = ProcessInfo.processInfo.systemUptime
-    }
-
-    func tryBegin(cooldown: TimeInterval) -> Bool {
-        guard !inFlight else { return false }
+    func recordFullSyncCompleted(partialFailure: Bool = false) {
         let now = ProcessInfo.processInfo.systemUptime
-        if let last = lastSyncUptime, now - last < cooldown {
-            return false
+        if partialFailure {
+            let shortCooldown: TimeInterval = 10
+            lastSyncUptime = now - max(0, WebDavActions.foregroundSyncCooldown - shortCooldown)
+        } else {
+            lastSyncUptime = now
         }
-        inFlight = true
-        return true
     }
 
-    func end(recordCooldown: Bool) {
-        inFlight = false
-        if recordCooldown {
-            lastSyncUptime = ProcessInfo.processInfo.systemUptime
+    func runOrJoin(
+        joinIfInFlight: Bool,
+        cooldown: TimeInterval,
+        operation: @escaping @Sendable () async throws -> SyncOutcomeDto?
+    ) async throws -> (executed: Bool, outcome: SyncOutcomeDto?) {
+        if let existing = activeTask {
+            guard joinIfInFlight else { return (false, nil) }
+            let outcome = try await existing.value
+            return (true, outcome)
+        }
+        if cooldown > 0 {
+            let now = ProcessInfo.processInfo.systemUptime
+            if let last = lastSyncUptime, now - last < cooldown {
+                return (false, nil)
+            }
+        }
+        let task = Task<SyncOutcomeDto?, Error> {
+            try await operation()
+        }
+        activeTask = task
+        do {
+            let outcome = try await task.value
+            activeTask = nil
+            if let outcome {
+                recordFullSyncCompleted(partialFailure: !outcome.failures.isEmpty)
+            }
+            return (true, outcome)
+        } catch {
+            activeTask = nil
+            throw error
         }
     }
 }
@@ -220,22 +306,36 @@ enum WebDavActions {
     }
 
     static func syncNow() async throws -> SyncOutcomeDto {
-        let cfg = try await loadConfig()
-        let outcome = try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
-        await foregroundGate.recordFullSyncCompleted()
+        let (_, outcome) = try await foregroundGate.runOrJoin(joinIfInFlight: true, cooldown: 0) {
+            let cfg = try await loadConfig()
+            return try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+        }
+        guard let outcome else {
+            throw NSError(domain: "Reader.WebDAV", code: 2, userInfo: [NSLocalizedDescriptionKey: "Sync returned no outcome"])
+        }
+        return outcome
+    }
+
+    static func runManualFullSync() async throws -> SyncOutcomeDto? {
+        let (_, outcome) = try await foregroundGate.runOrJoin(joinIfInFlight: true, cooldown: 0) {
+            let cfg = try await loadConfig()
+            guard cfg.enabled, isSyncConfigured(cfg) else {
+                return nil
+            }
+            return try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+        }
         return outcome
     }
 
     static func syncIfEnabled() async -> SyncOutcomeDto? {
-        guard let cfg = try? await loadConfig(),
-              cfg.enabled,
-              isSyncConfigured(cfg)
-        else { return nil }
-        guard let outcome = try? await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg) else {
-            return nil
+        let result = try? await foregroundGate.runOrJoin(joinIfInFlight: true, cooldown: 0) {
+            guard let cfg = try? await loadConfig(),
+                  cfg.enabled,
+                  isSyncConfigured(cfg)
+            else { return nil }
+            return try? await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
         }
-        await foregroundGate.recordFullSyncCompleted()
-        return outcome
+        return result?.outcome
     }
 
     /// Lightweight library-only sync (index/metadata/covers/files, without per-book state scan).
@@ -263,6 +363,21 @@ enum WebDavActions {
         }
     }
 
+    static func awaitPendingBookStateSyncs(timeoutSeconds: TimeInterval = 2.5) async {
+        let hasActive = await bookStateCoalescer.hasActiveSyncs
+        if !hasActive { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                await bookStateCoalescer.waitUntilIdle()
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(max(0.1, timeoutSeconds) * 1_000_000_000))
+            }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
     /// Debounced, coalesced single-book state sync after reader-local bookmark/highlight/note edits.
     static func triggerDebouncedBookStateSync(bookId: String, onSynced: (@MainActor @Sendable () -> Void)? = nil) {
         Task {
@@ -276,17 +391,14 @@ enum WebDavActions {
         onRemoteChanges: (@MainActor @Sendable () -> Void)? = nil
     ) {
         Task.detached(priority: .utility) {
-            guard await foregroundGate.tryBegin(cooldown: cooldown) else { return }
-            guard let cfg = try? await loadConfig(),
-                  cfg.enabled,
-                  isSyncConfigured(cfg)
-            else {
-                await foregroundGate.end(recordCooldown: false)
-                return
+            let result = try? await foregroundGate.runOrJoin(joinIfInFlight: false, cooldown: cooldown) {
+                guard let cfg = try? await loadConfig(),
+                      cfg.enabled,
+                      isSyncConfigured(cfg)
+                else { return nil }
+                return try? await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
             }
-            let outcome = try? await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
-            await foregroundGate.end(recordCooldown: outcome != nil)
-            if let outcome, hasRemoteChanges(outcome), let onRemoteChanges {
+            if let outcome = result?.outcome, hasRemoteChanges(outcome), let onRemoteChanges {
                 await MainActor.run {
                     onRemoteChanges()
                 }
