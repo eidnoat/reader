@@ -101,6 +101,11 @@ struct ReaderView: View {
     }
 
     var body: some View {
+        attachPresentationSheets(attachLifecycleHandlers(readerBaseBody))
+    }
+
+    @ViewBuilder
+    private var readerBaseBody: some View {
         let bgColor = Color(hex: palette.bgHex)
         let fgColor = Color(hex: palette.fgHex)
         let chromeColor = fgColor.opacity(0.62)
@@ -326,6 +331,18 @@ struct ReaderView: View {
                                         resumeAutoFollowIfOnTtsPage()
                                     }
                                 )
+                                #if os(macOS)
+                                if !isPdf && !webController.hasPaintedActiveSlot {
+                                    ZStack {
+                                        bgColor
+                                        PaperTextureBackground(
+                                            textureId: vm.settings.backgroundTextureId,
+                                            opacity: vm.settings.backgroundTextureOpacity
+                                        )
+                                    }
+                                    .allowsHitTesting(false)
+                                }
+                                #endif
                             }
 
                             if vm.hasTextSelection && vm.showSelectionMenu {
@@ -537,7 +554,7 @@ struct ReaderView: View {
                             barBgColor: barBgColor,
                             barFgColor: fgColor,
                             onBack: requestExitReader,
-                            onOpenTts: { showTts = true },
+                            onOpenTts: { if !isPdf { showTts = true } },
                             onUndoJump: {
                                 pauseAutoFollowIfTtsActive()
                                 vm.undoLastJump()
@@ -740,12 +757,22 @@ struct ReaderView: View {
         .background(ReaderModalDismissGuard())
         .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
         #endif
+    }
+
+    @ViewBuilder
+    private func attachLifecycleHandlers<Content: View>(_ content: Content) -> some View {
+        content
         .onAppear {
             let liveTts = tts.state
             let activeSec = (liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil
             if activeSec != nil { tts.setAutoFollow(true) }
             vm.isTtsPanelPresented = showTts
-            vm.openBook(initialBook, isTablet: ReaderEngineHolder.isTabletLike, activeTtsSection: activeSec)
+            vm.openBook(
+                initialBook,
+                isTablet: ReaderEngineHolder.isTabletLike,
+                activeTtsSection: activeSec,
+                initialSettings: initialSettings
+            )
             showDelayedSpinner = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                 if vm.isLoading { showDelayedSpinner = true }
@@ -791,6 +818,14 @@ struct ReaderView: View {
                 syncWebTtsHighlight(tts.state)
             }
         }
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            vm.flushProgressOnResignActive()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .readerAppWillTerminateFlush)) { _ in
+            flushMacProgressOnCloseOnce()
+        }
+        #endif
         .onChange(of: showTts) { presented in
             vm.isTtsPanelPresented = presented
         }
@@ -843,15 +878,17 @@ struct ReaderView: View {
             if pdfSelection != nil {
                 pdfSelection = nil
             }
-            if isPdf {
-                resumeAutoFollowIfOnTtsPage()
-            }
         }
         .onChange(of: vm.activePdfCrop) { _ in
             if pdfSelection != nil {
                 pdfSelection = nil
             }
         }
+    }
+
+    @ViewBuilder
+    private func attachPresentationSheets<Content: View>(_ content: Content) -> some View {
+        content
         #if os(iOS)
         .sheet(isPresented: $showTts) {
             let activeBook = vm.book ?? initialBook
@@ -1089,23 +1126,15 @@ struct ReaderView: View {
     }
 
     private func startTtsFromCurrentPage(activeBook: BookSummaryDto, ttsSettings: TtsUserSettings) {
-        if isPdf {
+        guard !isPdf else { return }
+        webController.getVisibleAnchorSnippet { snippet in
             tts.start(
                 bookId: activeBook.bookId,
                 bookTitle: activeBook.title,
-                startSection: vm.pdfPageIndex,
-                settings: ttsSettings
+                startSection: vm.sectionIndex,
+                settings: ttsSettings,
+                visibleSnippet: snippet
             )
-        } else {
-            webController.getVisibleAnchorSnippet { snippet in
-                tts.start(
-                    bookId: activeBook.bookId,
-                    bookTitle: activeBook.title,
-                    startSection: vm.sectionIndex,
-                    settings: ttsSettings,
-                    visibleSnippet: snippet
-                )
-            }
         }
     }
 
@@ -1157,6 +1186,7 @@ struct ReaderView: View {
 
     private func pauseAutoFollowIfTtsActive() {
         vm.markUserNavigated()
+        guard !isPdf else { return }
         let activeBookId = vm.book?.bookId ?? initialBook.bookId
         if tts.state.active && tts.state.bookId == activeBookId && tts.state.autoFollow {
             tts.setAutoFollow(false)
@@ -1164,22 +1194,22 @@ struct ReaderView: View {
     }
 
     private func resumeAutoFollowIfOnTtsPage() {
+        guard !isPdf else { return }
         let activeBookId = vm.book?.bookId ?? initialBook.bookId
         guard tts.state.active, tts.state.bookId == activeBookId, !tts.state.autoFollow else { return }
-        let activeSec = isPdf ? vm.pdfPageIndex : vm.sectionIndex
-        if tts.state.section == activeSec {
+        if tts.state.section == vm.sectionIndex {
             tts.setAutoFollow(true)
         }
     }
 
     private func locateTtsReadingPosition() {
+        guard !isPdf else { return }
         let activeBookId = vm.book?.bookId ?? initialBook.bookId
         guard tts.state.active && tts.state.bookId == activeBookId else { return }
         tts.setAutoFollow(true)
-        let activeSec = isPdf ? vm.pdfPageIndex : vm.sectionIndex
-        if tts.state.section != activeSec {
+        if tts.state.section != vm.sectionIndex {
             vm.jumpToSection(tts.state.section, pendingAnchor: nil)
-        } else if !isPdf && !tts.state.currentText.isEmpty {
+        } else if !tts.state.currentText.isEmpty {
             webController.highlightTtsText(tts.state.currentText, autoFollow: true)
         }
     }
@@ -1190,24 +1220,24 @@ struct ReaderView: View {
             (!vm.isLoading && vm.book != nil && (isPdf || webController.hasPaintedActiveSlot))
         if ready {
             didNotifyContentReady = true
+            vm.notifyFirstPaintReady()
             onContentReady()
         }
     }
 
     private func syncWebTtsHighlight(_ ttsState: TtsPlaybackState) {
-        guard !vm.isLoading else { return }
+        guard !isPdf, !vm.isLoading else { return }
         let activeBookId = vm.book?.bookId ?? initialBook.bookId
         if ttsState.active && ttsState.bookId == activeBookId {
-            let activeSec = isPdf ? vm.pdfPageIndex : vm.sectionIndex
-            if ttsState.autoFollow && ttsState.section != activeSec {
+            if ttsState.autoFollow && ttsState.section != vm.sectionIndex {
                 vm.jumpToSection(ttsState.section, pendingAnchor: nil)
-            } else if !isPdf && webController.bridgeReady && ttsState.section == vm.sectionIndex && !ttsState.currentText.isEmpty {
+            } else if webController.bridgeReady && ttsState.section == vm.sectionIndex && !ttsState.currentText.isEmpty {
                 if ttsState.autoFollow {
                     vm.markUserNavigated()
                 }
                 webController.highlightTtsText(ttsState.currentText, autoFollow: ttsState.autoFollow)
             }
-        } else if !isPdf && webController.bridgeReady {
+        } else if webController.bridgeReady {
             webController.clearTtsHighlight()
         }
     }

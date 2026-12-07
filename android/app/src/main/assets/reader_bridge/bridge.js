@@ -64,7 +64,13 @@
   let boundaryTimerId = null;
   let pendingRelayout = false;
   let lastRelayoutMetricsKey = "";
+  let lastRelayoutLoadedFontCount = -1;
   let hasDemotedTall = false;
+  let stageContentEnhanced = false;
+  let hasMediaInContent = false;
+  let imagesClassifiedOnce = false;
+  let leafDivsTagged = false;
+  let inlineLineHeightsStripped = false;
   let selectionTimer = null;
   let selectionMenuTimer = null;
   let wasSelectionActive = false;
@@ -72,6 +78,7 @@
   let lastSelectionSig = "";
   let touchStartedInsideSelection = false;
   let savedRetapRange = null;
+  let lastRetapRange = null;
   let lastRetapSelectionMs = 0;
   let mediaRelayoutTimer = null;
   let lastTtsNormIdx = 0;
@@ -274,8 +281,35 @@
       scrollHintEl.style.setProperty("margin", "0", "important");
       document.body.appendChild(scrollHintEl);
     }
-    classifyImages();
+  }
+
+  function tagLeafDivs() {
+    if (!contentEl || leafDivsTagged) return;
+    leafDivsTagged = true;
+    const divs = contentEl.getElementsByTagName("div");
+    for (let i = 0; i < divs.length; i++) {
+      const d = divs[i];
+      if (!d.querySelector("p, div, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, section, article")) {
+        d.classList.add("reader-leaf-div");
+      }
+    }
+  }
+
+  function enhanceStageContentOnce(isTxt) {
+    if (stageContentEnhanced || !contentEl) return;
+    stageContentEnhanced = true;
+    if (isTxt) {
+      hasMediaInContent = false;
+      imagesClassifiedOnce = true;
+      leafDivsTagged = true;
+      inlineLineHeightsStripped = true;
+      hasDemotedTall = true;
+      return;
+    }
+    hasMediaInContent = Boolean(contentEl.querySelector("img, svg"));
+    imagesClassifiedOnce = !hasMediaInContent;
     enhanceFootnotes();
+    tagLeafDivs();
   }
 
   function cleanFootnoteText(raw) {
@@ -697,28 +731,39 @@
   }
 
   function injectBuiltinFont(fontFamily) {
-    let styleEl = document.getElementById("reader-builtin-font");
-    if (!styleEl) {
-      styleEl = document.createElement("style");
-      styleEl.id = "reader-builtin-font";
-      document.head.appendChild(styleEl);
+    const oldStyle = document.getElementById("reader-builtin-font");
+    if (oldStyle && oldStyle.parentNode) {
+      oldStyle.parentNode.removeChild(oldStyle);
     }
+    const existingLink = document.getElementById("reader-builtin-font-link");
     if (fontFamily === "lxgw-wenkai") {
-      const url = READER_ORIGIN + "/bridge/fonts/LXGWWenKai.woff";
-      const css =
-        "@font-face { font-family: 'LXGWWenKai'; src: url('" +
-        url +
-        "') format('woff'); font-weight: 400; font-style: normal; font-display: swap; }";
-      if (styleEl.textContent !== css) {
-        styleEl.textContent = css;
-      }
-      try {
-        if (document.fonts && typeof document.fonts.load === "function") {
-          document.fonts.load("400 20px 'LXGWWenKai'").catch(() => {});
+      const href = READER_ORIGIN + "/bridge/fonts/lxgw-wenkai.css";
+      if (existingLink) {
+        if (existingLink.getAttribute("href") !== href) {
+          existingLink.setAttribute("href", href);
         }
-      } catch (_) {}
-    } else if (styleEl.textContent) {
-      styleEl.textContent = "";
+        return;
+      }
+      const linkEl = document.createElement("link");
+      linkEl.id = "reader-builtin-font-link";
+      linkEl.rel = "stylesheet";
+      linkEl.href = href;
+      document.head.appendChild(linkEl);
+    } else if (existingLink && existingLink.parentNode) {
+      existingLink.parentNode.removeChild(existingLink);
+    }
+  }
+
+  function countLoadedFonts() {
+    try {
+      if (!document.fonts) return -1;
+      let count = 0;
+      document.fonts.forEach((f) => {
+        if (f && f.status === "loaded") count += 1;
+      });
+      return count;
+    } catch (_) {
+      return -1;
     }
   }
 
@@ -751,15 +796,36 @@
   }
 
   function findCharOffsetOfNode(targetNode, nodeOffset) {
+    if (!contentEl || !targetNode) return 0;
     const nodes = collectTextNodes(contentEl);
+    if (targetNode.nodeType === Node.TEXT_NODE) {
+      let acc = 0;
+      for (const n of nodes) {
+        if (n === targetNode) {
+          return acc + Math.max(0, Math.min(nodeOffset, n.nodeValue.length));
+        }
+        acc += n.nodeValue.length;
+      }
+      return 0;
+    }
+    const r = document.createRange();
+    try {
+      const maxOff = targetNode.childNodes ? targetNode.childNodes.length : 0;
+      r.setStart(targetNode, Math.max(0, Math.min(nodeOffset || 0, maxOff)));
+      r.collapse(true);
+    } catch (_) {
+      return 0;
+    }
     let acc = 0;
     for (const n of nodes) {
-      if (n === targetNode) {
-        return acc + Math.max(0, Math.min(nodeOffset, n.nodeValue.length));
+      const nr = document.createRange();
+      nr.selectNodeContents(n);
+      if (r.compareBoundaryPoints(Range.START_TO_START, nr) <= 0) {
+        return acc;
       }
       acc += n.nodeValue.length;
     }
-    return 0;
+    return acc;
   }
 
   function firstNonZeroRangeRect(range) {
@@ -987,7 +1053,7 @@
   }
 
   function demoteTallUnfragmentable(maxHeightPx) {
-    if (!contentEl || hasDemotedTall) return;
+    if (!contentEl || hasDemotedTall || (currentCfg && currentCfg.isTxt)) return;
     hasDemotedTall = true;
     const map = {
       "inline-block": "block",
@@ -995,8 +1061,12 @@
       "inline-grid": "grid",
       "inline-table": "table",
     };
-    const candidates = contentEl.querySelectorAll("div, section, article, aside, table, figure, blockquote, p, span");
-    for (const el of candidates) {
+    const candidates = contentEl.querySelectorAll(
+      "div, section, article, aside, table, figure, blockquote, p[class], p[style], span[class], span[style]"
+    );
+    const toDemote = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
       if (
         el.classList.contains("reader-inline-img") ||
         el.classList.contains("reader-inline-link") ||
@@ -1007,8 +1077,11 @@
       const cs = window.getComputedStyle(el);
       const rep = map[cs.display];
       if (rep && el.getBoundingClientRect().height > maxHeightPx) {
-        el.style.setProperty("display", rep, "important");
+        toDemote.push([el, rep]);
       }
+    }
+    for (let i = 0; i < toDemote.length; i++) {
+      toDemote[i][0].style.setProperty("display", toDemote[i][1], "important");
     }
   }
 
@@ -1299,7 +1372,10 @@
       document.documentElement.style.setProperty("--reader-col-width", colWidthPx + "px");
       document.documentElement.style.setProperty("--reader-col-height", Math.max(80, exactClipH - 8) + "px");
 
-      classifyImages();
+      if (hasMediaInContent && !imagesClassifiedOnce) {
+        classifyImages();
+        imagesClassifiedOnce = true;
+      }
       demoteTallUnfragmentable(exactClipH);
 
       stridePx = activeCols === 1 ? winW : exactClipW + gapPx;
@@ -1327,6 +1403,7 @@
       );
       pageTotal = Math.max(1, Math.ceil(totalCols / activeCols));
       lastRelayoutMetricsKey = winW + "x" + winH + ":" + contentEl.scrollWidth + ":" + fontSizePx;
+      lastRelayoutLoadedFontCount = countLoadedFonts();
 
       if (pinnedToLast) {
         pageIndex = Math.max(0, pageTotal - 1);
@@ -1372,9 +1449,13 @@
       contentEl.style.setProperty("padding", mTop + "px " + mRightBase + "px " + mBottom + "px " + mLeftBase + "px", "important");
       document.documentElement.style.setProperty("--reader-col-width", Math.max(200, winW - mLeftBase - mRightBase) + "px");
       document.documentElement.style.setProperty("--reader-col-height", Math.max(160, winH - mTop - mBottom) + "px");
-      classifyImages();
+      if (hasMediaInContent && !imagesClassifiedOnce) {
+        classifyImages();
+        imagesClassifiedOnce = true;
+      }
       pageTotal = Math.max(1, Math.ceil((isVertical ? document.documentElement.scrollWidth : document.documentElement.scrollHeight) / winH));
       lastRelayoutMetricsKey = winW + "x" + winH + ":" + document.documentElement.scrollHeight + ":" + fontSizePx;
+      lastRelayoutLoadedFontCount = countLoadedFonts();
       if (!silent) notifyPosition();
     }
   }
@@ -1429,13 +1510,43 @@
   }
 
   function isTtsMarkVisibleInViewport() {
-    const hit = contentEl ? contentEl.querySelector("mark.reader-tts-active") : null;
-    if (!hit) return false;
-    const rect = hit.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+    if (!contentEl) return false;
+    const marks = contentEl.querySelectorAll("mark.reader-tts-active");
+    if (!marks || marks.length === 0) return false;
     const vw = window.innerWidth || document.documentElement.clientWidth || 0;
     const vh = window.innerHeight || document.documentElement.clientHeight || 0;
-    return rect.right > 2 && rect.left < vw - 2 && rect.bottom > 2 && rect.top < vh - 2;
+    let visLeft = 2;
+    let visTop = 2;
+    let visRight = vw - 2;
+    let visBottom = vh - 2;
+    if (clipEl) {
+      const cr = clipEl.getBoundingClientRect();
+      if (cr && cr.width > 0 && cr.height > 0) {
+        visLeft = Math.max(visLeft, cr.left + 2);
+        visTop = Math.max(visTop, cr.top + 2);
+        visRight = Math.min(visRight, cr.right - 2);
+        visBottom = Math.min(visBottom, cr.bottom - 2);
+      }
+    }
+    if (visRight <= visLeft || visBottom <= visTop) return false;
+    for (let i = 0; i < marks.length; i++) {
+      const rects = marks[i].getClientRects ? marks[i].getClientRects() : null;
+      if (rects && rects.length > 0) {
+        for (let j = 0; j < rects.length; j++) {
+          const r = rects[j];
+          if (r.width <= 0 || r.height <= 0) continue;
+          if (r.right > visLeft && r.left < visRight && r.bottom > visTop && r.top < visBottom) {
+            return true;
+          }
+        }
+      } else {
+        const r = marks[i].getBoundingClientRect();
+        if (r && r.width > 0 && r.height > 0 && r.right > visLeft && r.left < visRight && r.bottom > visTop && r.top < visBottom) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   function notifyPosition() {
@@ -1456,7 +1567,7 @@
     const charOffset = currentAnchorOffset();
     const locator = charOffset >= 0 ? "char:" + charOffset : "frac:" + frac.toFixed(6);
     callNative("onPositionChanged", cur, tot, frac, locator);
-    if (!isPointerDown && !contentAnimRaf && isTtsMarkVisibleInViewport()) {
+    if (!isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
       callNative("onTtsMarkVisible");
     }
   }
@@ -1468,6 +1579,7 @@
     }
     const cfg = typeof configJson === "string" ? JSON.parse(configJson) : configJson;
     currentCfg = cfg;
+    enhanceStageContentOnce(!!cfg.isTxt);
 
     const root = document.documentElement.style;
     root.setProperty("--reader-bg", cfg.bgHex || "#F6EFE1");
@@ -1528,7 +1640,8 @@
     body.classList.toggle("dark-dim-images", !!cfg.isDark && !!cfg.dimImagesInDark);
     body.classList.toggle("dark-invert-images", !!cfg.isDark && !!cfg.invertTransparentImagesInDark);
 
-    if (overrideLayout && contentEl) {
+    if (overrideLayout && !cfg.isTxt && !inlineLineHeightsStripped && contentEl) {
+      inlineLineHeightsStripped = true;
       const styled = contentEl.querySelectorAll("[style]");
       for (let i = 0; i < styled.length; i++) {
         const el = styled[i];
@@ -1721,7 +1834,7 @@
       const s = n.nodeValue;
       for (let i = 0; i < s.length; i++) {
         const ch = s[i];
-        if (!/[\s\u200B-\u200D\uFEFF]/.test(ch)) {
+        if (!/[\s\u00AD\u200B-\u200D\uFEFF]/.test(ch)) {
           normAll += ch.toLowerCase();
           normToRawStart.push(rawPos + i);
           normToRawEnd.push(rawPos + i + 1);
@@ -1729,7 +1842,7 @@
       }
       rawPos += s.length;
     }
-    const target = String(snippet).replace(/[\s\u200B-\u200D\uFEFF]+/g, "").toLowerCase();
+    const target = String(snippet).replace(/[\s\u00AD\u200B-\u200D\uFEFF]+/g, "").toLowerCase();
     if (!target) return;
 
     const searchPrimary = target === lastTtsTarget
@@ -1740,6 +1853,26 @@
     if (idx < 0) idx = normAll.indexOf(target, searchNear);
     if (idx < 0) idx = normAll.indexOf(target);
     let matchLen = target.length;
+
+    if (idx < 0) {
+      const punctRe = /[\p{P}\p{S}\s\u00AD\u200B-\u200D\uFEFF]/u;
+      let strippedAll = "";
+      const strippedToNorm = [];
+      for (let i = 0; i < normAll.length; i++) {
+        if (!punctRe.test(normAll[i])) {
+          strippedAll += normAll[i];
+          strippedToNorm.push(i);
+        }
+      }
+      const strippedTarget = target.replace(/[\p{P}\p{S}\s\u00AD\u200B-\u200D\uFEFF]+/gu, "");
+      if (strippedTarget.length >= 2) {
+        let sIdx = strippedAll.indexOf(strippedTarget);
+        if (sIdx >= 0 && sIdx + strippedTarget.length <= strippedToNorm.length) {
+          idx = strippedToNorm[sIdx];
+          matchLen = strippedToNorm[sIdx + strippedTarget.length - 1] - idx + 1;
+        }
+      }
+    }
 
     if (idx < 0) {
       for (const probeLen of [18, 10, 5]) {
@@ -1763,14 +1896,48 @@
       const rawEnd = normToRawEnd[idx + matchLen - 1];
       wrapCharRange(rawStart, rawEnd, "reader-tts-active", null);
       if (autoFollow) {
-        const hit = contentEl.querySelector("mark.reader-tts-active");
-        if (hit) {
-          const r = document.createRange();
-          r.selectNodeContents(hit);
-          jumpToRangeInternal(r, silent);
+        if (!isTtsMarkVisibleInViewport()) {
+          const hit = contentEl.querySelector("mark.reader-tts-active");
+          if (hit) {
+            const r = document.createRange();
+            r.selectNodeContents(hit);
+            jumpToRangeInternal(r, silent);
+          }
         }
-      } else if (!isPointerDown && !contentAnimRaf && isTtsMarkVisibleInViewport()) {
+      } else if (!isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
         callNative("onTtsMarkVisible");
+      }
+    }
+  }
+
+  function handleTouchCancel() {
+    const startedInsideSel = touchStartedInsideSelection;
+    const retapRange = savedRetapRange;
+    const dt = Date.now() - touchStartTime;
+    const moved = Math.abs(lastMoveX - touchStartX);
+    touchStartedInsideSelection = false;
+    savedRetapRange = null;
+    abortDragAndRestore();
+    if (startedInsideSel && dt < 360 && moved < 12) {
+      lastTouchEndMs = Date.now();
+      if (!hasNonEmptySelection() && retapRange) {
+        try {
+          const s = window.getSelection();
+          if (s) {
+            s.removeAllRanges();
+            s.addRange(retapRange);
+          }
+        } catch (_) {}
+      }
+      if (hasNonEmptySelection()) {
+        try {
+          const s = window.getSelection();
+          lastRetapRange = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : retapRange;
+        } catch (_) {
+          lastRetapRange = retapRange;
+        }
+        lastRetapSelectionMs = Date.now();
+        requestSelectionMenu();
       }
     }
   }
@@ -2126,6 +2293,16 @@
           } catch (_) {}
         }
         if (hasNonEmptySelection()) {
+          if (!retapRange) {
+            try {
+              const s = window.getSelection();
+              lastRetapRange = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : null;
+            } catch (_) {
+              lastRetapRange = null;
+            }
+          } else {
+            lastRetapRange = retapRange;
+          }
           lastRetapSelectionMs = Date.now();
           requestSelectionMenu();
           return;
@@ -2139,10 +2316,18 @@
         }
         if (hadSelAtStart && Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 340) {
           if (isPointInsideSelection(touch.clientX, touch.clientY, 16)) {
+            try {
+              const s = window.getSelection();
+              lastRetapRange = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : retapRange;
+            } catch (_) {
+              lastRetapRange = retapRange;
+            }
             lastRetapSelectionMs = Date.now();
             requestSelectionMenu();
             return;
           }
+          lastRetapRange = null;
+          lastRetapSelectionMs = 0;
           window.ReaderBridge.clearSelection();
           return;
         }
@@ -2162,6 +2347,10 @@
           triggerChapterBoundary(pullDir);
           return;
         }
+      }
+
+      if (!paginated && !isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
+        callNative("onTtsMarkVisible");
       }
 
       if (paginated && (hadHDrag || (Math.abs(dx) > 32 && Math.abs(dx) > Math.abs(dy) * 1.15 && dt < 1200))) {
@@ -2208,8 +2397,8 @@
       }
     }, { passive: true });
 
-    document.addEventListener("touchcancel", abortDragAndRestore, { passive: true });
-    document.addEventListener("pointercancel", abortDragAndRestore, { passive: true });
+    document.addEventListener("touchcancel", handleTouchCancel, { passive: true });
+    document.addEventListener("pointercancel", handleTouchCancel, { passive: true });
     window.addEventListener("blur", abortDragAndRestore);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden || !document.hidden) abortDragAndRestore();
@@ -2394,9 +2583,19 @@
       selectionTimer = setTimeout(() => {
         const sel = window.getSelection();
         if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !sel.toString().trim()) {
-          if (Date.now() - lastRetapSelectionMs < 400 && savedRetapRange) {
-            return;
+          if (Date.now() - lastRetapSelectionMs < 600 && lastRetapRange) {
+            try {
+              if (sel) {
+                sel.removeAllRanges();
+                sel.addRange(lastRetapRange);
+              }
+            } catch (_) {}
+            if (hasNonEmptySelection()) {
+              return;
+            }
           }
+          lastRetapRange = null;
+          lastRetapSelectionMs = 0;
           wasSelectionActive = false;
           lastSelectionSig = "";
           if (selectionMenuTimer) {
@@ -2471,14 +2670,13 @@
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(() => {
         if (!currentCfg || !contentEl) return;
-        const winW = Math.max(300, Math.floor(window.innerWidth));
-        const winH = Math.max(200, Math.floor(window.innerHeight));
+        const { winW, winH } = measureViewport();
         const fontSizePx = Math.max(12, Math.round(currentCfg.fontSizeSp || 20));
         const isPag = currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl";
         const metricVal = isPag ? contentEl.scrollWidth : document.documentElement.scrollHeight;
         const curKey = winW + "x" + winH + ":" + metricVal + ":" + fontSizePx;
-        const hasWebFont = Boolean(currentCfg.customFontId || currentCfg.fontFamily === "lxgw-wenkai");
-        if (!hasWebFont && curKey === lastRelayoutMetricsKey) return;
+        const loadedFonts = countLoadedFonts();
+        if (curKey === lastRelayoutMetricsKey && loadedFonts === lastRelayoutLoadedFontCount) return;
         if (isPointerDown || animRafId !== null) {
           pendingRelayout = true;
         } else {
@@ -2486,7 +2684,7 @@
         }
       });
     }
-    const imgs = contentEl ? contentEl.querySelectorAll("img") : [];
+    const imgs = contentEl && (hasMediaInContent || !stageContentEnhanced) ? contentEl.querySelectorAll("img") : [];
     for (const img of imgs) {
       if (!img.complete) {
         img.addEventListener("load", () => {
@@ -2662,6 +2860,10 @@
       const sel = window.getSelection();
       if (sel) sel.removeAllRanges();
       hadSelectionAtTouchStart = false;
+      touchStartedInsideSelection = false;
+      savedRetapRange = null;
+      lastRetapRange = null;
+      lastRetapSelectionMs = 0;
       wasSelectionActive = false;
       lastSelectionSig = "";
       if (selectionMenuTimer) {
@@ -2702,6 +2904,10 @@
         sel.removeAllRanges();
       }
       hadSelectionAtTouchStart = false;
+      touchStartedInsideSelection = false;
+      savedRetapRange = null;
+      lastRetapRange = null;
+      lastRetapSelectionMs = 0;
       pinnedToLast = !!pinToLast;
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
         pageIndex = pinnedToLast ? Math.max(0, pageTotal - 1) : 0;
@@ -2772,6 +2978,16 @@
     async applyMeasureHostConfig(configJson) {
       ensureStage();
       applySettingsInternal(configJson, false, true);
+      if (currentCfg && !currentCfg.customFontId && currentCfg.fontFamily === "lxgw-wenkai") {
+        try {
+          if (document.fonts && typeof document.fonts.load === "function") {
+            await Promise.race([
+              document.fonts.load("400 20px 'LXGWWenKai'", "Aa1，。的一中").catch(() => {}),
+              new Promise((r) => setTimeout(r, 1200)),
+            ]);
+          }
+        } catch (_) {}
+      }
       const hasWebFont = Boolean(currentCfg && (currentCfg.customFontId || currentCfg.fontFamily === "lxgw-wenkai"));
       if (hasWebFont && document.fonts && document.fonts.ready) {
         await Promise.race([
@@ -2783,7 +2999,13 @@
 
     measureHostHtml(innerHtml) {
       ensureStage();
-      hasDemotedTall = false;
+      const isTxt = Boolean(currentCfg && currentCfg.isTxt);
+      stageContentEnhanced = true;
+      hasMediaInContent = !isTxt;
+      imagesClassifiedOnce = isTxt;
+      leafDivsTagged = isTxt;
+      inlineLineHeightsStripped = isTxt;
+      hasDemotedTall = isTxt;
       if (contentEl) {
         contentEl.innerHTML = innerHtml || "";
       }
@@ -2891,17 +3113,47 @@
       notifyParentReady();
     }
   } else if (!isMeasureHostMode()) {
+    const bootOnDomReady = () => {
+      let booted = false;
+      let bootId = 0;
+      const bootEl = document.getElementById("reader-boot-data");
+      if (bootEl) {
+        const raw = bootEl.textContent || "";
+        if (bootEl.parentNode) bootEl.parentNode.removeChild(bootEl);
+        try {
+          const payload = JSON.parse(raw);
+          if (payload && typeof payload.configJson === "string" && payload.configJson.length > 0) {
+            bootId = Number(payload.bootId) || 0;
+            window.ReaderBridge.initChapter(
+              payload.configJson,
+              payload.notesJson || "[]",
+              payload.anchor || "",
+              payload.searchQuery || "",
+              payload.ttsSnippet || "",
+              payload.ttsAutoFollow !== false
+            );
+            booted = true;
+          }
+        } catch (_) {
+          booted = false;
+        }
+      }
+      if (!booted) {
+        ensureStage();
+      }
+      setupListeners();
+      if (booted) {
+        callNative("onBridgeBootReady", bootId);
+      } else {
+        callNative("onBridgeReady");
+      }
+    };
+
     revealTimerId = setTimeout(revealDocument, 1200);
     if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", () => {
-        ensureStage();
-        setupListeners();
-        callNative("onBridgeReady");
-      });
+      document.addEventListener("DOMContentLoaded", bootOnDomReady);
     } else {
-      ensureStage();
-      setupListeners();
-      callNative("onBridgeReady");
+      bootOnDomReady();
     }
   }
 })();

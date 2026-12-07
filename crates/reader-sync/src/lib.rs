@@ -1,5 +1,6 @@
 pub mod client;
 pub mod engine;
+mod retry;
 pub mod s3;
 
 pub use engine::{

@@ -264,7 +264,12 @@ fun ReaderScreen(
         } else {
             null
         }
-        viewModel.openBook(book, layoutClass.isTabletLike(), activeTtsSection = activeTtsSec)
+        viewModel.openBook(
+            book = book,
+            isTablet = layoutClass.isTabletLike(),
+            activeTtsSection = activeTtsSec,
+            initialSettings = initialSettings,
+        )
     }
 
     var didNotifyContentReady by remember(book.bookId, book.createdAt) { mutableStateOf(false) }
@@ -274,13 +279,14 @@ fun ReaderScreen(
         state.book?.bookId,
         state.errorMessage,
         isPdf,
-        webController.bridgeReadyTick,
+        webController.hasPaintedActiveSlot,
     ) {
         if (didNotifyContentReady) return@LaunchedEffect
         val ready = state.errorMessage != null ||
-            (!state.isLoading && state.book != null && (isPdf || webController.bridgeReadyTick > 0))
+            (!state.isLoading && state.book != null && (isPdf || webController.hasPaintedActiveSlot))
         if (ready) {
             didNotifyContentReady = true
+            viewModel.notifyFirstPaintReady()
             latestOnContentReady()
         }
     }
@@ -294,13 +300,14 @@ fun ReaderScreen(
         ttsState.sentence,
         ttsState.currentText,
         ttsState.autoFollow,
+        state.sectionIndex,
+        state.pdfPageIndex,
     ) {
-        if (state.isLoading) return@LaunchedEffect
+        if (state.isLoading || isPdf) return@LaunchedEffect
         if (ttsState.active && ttsState.bookId == book.bookId) {
-            val activeSection = if (isPdf) state.pdfPageIndex else state.sectionIndex
-            if (ttsState.autoFollow && ttsState.section != activeSection) {
+            if (ttsState.autoFollow && ttsState.section != state.sectionIndex) {
                 viewModel.jumpToSection(ttsState.section, pendingAnchor = null)
-            } else if (!isPdf &&
+            } else if (
                 webController.bridgeReady &&
                 ttsState.section == state.sectionIndex &&
                 ttsState.currentText.isNotBlank()
@@ -310,7 +317,7 @@ fun ReaderScreen(
                 }
                 webController.highlightTtsText(ttsState.currentText, ttsState.autoFollow)
             }
-        } else if (!isPdf && webController.bridgeReady) {
+        } else if (webController.bridgeReady) {
             webController.clearTtsHighlight()
         }
     }
@@ -435,31 +442,35 @@ fun ReaderScreen(
         }
     }
 
-    val pauseAutoFollowIfTtsActive = {
+    val pauseAutoFollowIfTtsActive: () -> Unit = {
         viewModel.markUserNavigated()
-        val liveTts = TtsPlayer.state.value
-        if (liveTts.active && liveTts.bookId == book.bookId && liveTts.autoFollow) {
-            TtsPlayer.setAutoFollow(false)
+        if (!isPdf) {
+            val liveTts = TtsPlayer.state.value
+            if (liveTts.active && liveTts.bookId == book.bookId && liveTts.autoFollow) {
+                TtsPlayer.setAutoFollow(false)
+            }
         }
     }
 
-    val resumeAutoFollowIfOnTtsPage = {
-        val liveTts = TtsPlayer.state.value
-        val activeSec = if (isPdf) state.pdfPageIndex else state.sectionIndex
-        if (liveTts.active && liveTts.bookId == book.bookId && !liveTts.autoFollow && liveTts.section == activeSec) {
-            TtsPlayer.setAutoFollow(true)
+    val resumeAutoFollowIfOnTtsPage: () -> Unit = {
+        if (!isPdf) {
+            val liveTts = TtsPlayer.state.value
+            if (liveTts.active && liveTts.bookId == book.bookId && !liveTts.autoFollow && liveTts.section == state.sectionIndex) {
+                TtsPlayer.setAutoFollow(true)
+            }
         }
     }
 
-    val locateTtsReadingPosition = {
-        val liveTts = TtsPlayer.state.value
-        if (liveTts.active && liveTts.bookId == book.bookId) {
-            TtsPlayer.setAutoFollow(true)
-            val activeSec = if (isPdf) state.pdfPageIndex else state.sectionIndex
-            if (liveTts.section != activeSec) {
-                viewModel.jumpToSection(liveTts.section, pendingAnchor = null)
-            } else if (!isPdf && webController.bridgeReady && liveTts.currentText.isNotBlank()) {
-                webController.highlightTtsText(liveTts.currentText, true)
+    val locateTtsReadingPosition: () -> Unit = {
+        if (!isPdf) {
+            val liveTts = TtsPlayer.state.value
+            if (liveTts.active && liveTts.bookId == book.bookId) {
+                TtsPlayer.setAutoFollow(true)
+                if (liveTts.section != state.sectionIndex) {
+                    viewModel.jumpToSection(liveTts.section, pendingAnchor = null)
+                } else if (webController.bridgeReady && liveTts.currentText.isNotBlank()) {
+                    webController.highlightTtsText(liveTts.currentText, true)
+                }
             }
         }
     }
@@ -544,9 +555,6 @@ fun ReaderScreen(
         if (isPdf && pdfSelection != null) {
             pdfSelection = null
             viewModel.onSelectionChanged(false)
-        }
-        if (isPdf) {
-            resumeAutoFollowIfOnTtsPage()
         }
     }
 
@@ -986,7 +994,7 @@ fun ReaderScreen(
                         onOpenNotes = { viewModel.setShowNotes(true) },
                         onOpenToc = { viewModel.setShowToc(true) },
                         onOpenSettings = { viewModel.setShowSettings(true) },
-                        onOpenTts = { showTts = true },
+                        onOpenTts = { if (!isPdf) showTts = true },
                         onUndoJump = {
                             pauseAutoFollowIfTtsActive()
                             viewModel.undoLastJump()
@@ -1065,7 +1073,7 @@ fun ReaderScreen(
             }
         }
 
-        if (showTts) {
+        if (showTts && !isPdf) {
             TtsPanel(
                 bookId = book.bookId,
                 bookTitle = book.title,

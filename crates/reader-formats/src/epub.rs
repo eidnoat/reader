@@ -18,47 +18,45 @@ type EpubCacheKey = (PathBuf, u64, Option<SystemTime>);
 struct EpubEntryIndex {
     exact: HashMap<String, usize>,
     ci: HashMap<String, usize>,
-    sizes: Vec<u64>,
 }
 
 impl EpubEntryIndex {
-    fn build(archive: &mut ZipArchive<File>) -> Self {
+    fn build(archive: &ZipArchive<File>) -> Self {
         let count = archive.len();
         let mut exact = HashMap::with_capacity(count);
         let mut ci = HashMap::with_capacity(count);
-        let mut sizes = vec![1u64; count];
 
-        for (i, size_slot) in sizes.iter_mut().enumerate() {
-            if let Ok(entry) = archive.by_index(i) {
-                *size_slot = entry.size().max(1);
-                let raw = entry.name().to_string();
-                let name_norm = raw.replace('\\', "/");
-                let name_dec = percent_decode_str(&name_norm)
-                    .decode_utf8_lossy()
-                    .into_owned();
-                let name_clean = normalize_zip_path("", &name_norm);
-                let clean_dec = percent_decode_str(&name_clean)
-                    .decode_utf8_lossy()
-                    .into_owned();
+        for i in 0..count {
+            let Some(raw_ref) = archive.name_for_index(i) else {
+                continue;
+            };
+            let raw = raw_ref.to_string();
+            let name_norm = raw.replace('\\', "/");
+            let name_dec = percent_decode_str(&name_norm)
+                .decode_utf8_lossy()
+                .into_owned();
+            let name_clean = normalize_zip_path("", &name_norm);
+            let clean_dec = percent_decode_str(&name_clean)
+                .decode_utf8_lossy()
+                .into_owned();
 
-                let candidates = [raw, name_norm, name_dec, name_clean, clean_dec];
-                let mut seen_exact: Vec<&str> = Vec::with_capacity(5);
-                let mut seen_ci: Vec<String> = Vec::with_capacity(5);
-                for cand in &candidates {
-                    if !seen_exact.contains(&cand.as_str()) {
-                        seen_exact.push(cand.as_str());
-                        exact.entry(cand.clone()).or_insert(i);
-                    }
-                    let lower = cand.to_ascii_lowercase();
-                    if !seen_ci.contains(&lower) {
-                        seen_ci.push(lower.clone());
-                        ci.entry(lower).or_insert(i);
-                    }
+            let candidates = [raw, name_norm, name_dec, name_clean, clean_dec];
+            let mut seen_exact: Vec<&str> = Vec::with_capacity(5);
+            let mut seen_ci: Vec<String> = Vec::with_capacity(5);
+            for cand in &candidates {
+                if !seen_exact.contains(&cand.as_str()) {
+                    seen_exact.push(cand.as_str());
+                    exact.entry(cand.clone()).or_insert(i);
+                }
+                let lower = cand.to_ascii_lowercase();
+                if !seen_ci.contains(&lower) {
+                    seen_ci.push(lower.clone());
+                    ci.entry(lower).or_insert(i);
                 }
             }
         }
 
-        Self { exact, ci, sizes }
+        Self { exact, ci }
     }
 
     fn resolve(&self, target: &str) -> Option<usize> {
@@ -75,11 +73,11 @@ impl EpubEntryIndex {
             .copied()
     }
 
-    fn entry_size(&self, target: &str) -> u64 {
+    fn entry_size(&self, archive: &mut ZipArchive<File>, target: &str) -> u64 {
         self.resolve(target)
-            .and_then(|idx| self.sizes.get(idx).copied())
+            .and_then(|idx| archive.by_index_raw(idx).ok())
+            .map(|entry| entry.size().max(1))
             .unwrap_or(1)
-            .max(1)
     }
 
     fn read_bytes(&self, archive: &mut ZipArchive<File>, target: &str) -> ReaderResult<Vec<u8>> {
@@ -113,9 +111,9 @@ struct CachedEpub {
 impl CachedEpub {
     fn open(path: &Path, key: EpubCacheKey) -> ReaderResult<Self> {
         let file = File::open(path)?;
-        let mut archive = ZipArchive::new(file)
+        let archive = ZipArchive::new(file)
             .map_err(|e| ReaderError::InvalidFormat(format!("invalid EPUB archive: {e}")))?;
-        let index = EpubEntryIndex::build(&mut archive);
+        let index = EpubEntryIndex::build(&archive);
         Ok(Self {
             key,
             archive,
@@ -216,10 +214,14 @@ impl CachedEpub {
 
     fn ensure_weights(&mut self) -> ReaderResult<&[u64]> {
         if self.weights.is_none() {
-            let spine = build_spine(self.ensure_opf()?);
-            let weights: Vec<u64> = spine
-                .into_iter()
-                .map(|item| self.index.entry_size(&item.href))
+            let hrefs: Vec<String> = self
+                .ensure_spine()?
+                .iter()
+                .map(|item| item.href.clone())
+                .collect();
+            let weights: Vec<u64> = hrefs
+                .iter()
+                .map(|href| self.index.entry_size(&mut self.archive, href))
                 .collect();
             self.weights = Some(weights);
         }
@@ -981,7 +983,7 @@ where
     let file = File::open(path)?;
     let mut archive = ZipArchive::new(file)
         .map_err(|e| ReaderError::InvalidFormat(format!("invalid EPUB archive: {e}")))?;
-    let index = EpubEntryIndex::build(&mut archive);
+    let index = EpubEntryIndex::build(&archive);
     let container_xml = index.read_text(&mut archive, "META-INF/container.xml")?;
     let opf_path = parse_container_rootfile(&container_xml)?;
     let opf_dir = dir_of(&opf_path).to_string();
@@ -1326,6 +1328,78 @@ mod tests {
 
         let plain = extract_epub_spine_plain_text(&path, 0).unwrap();
         assert_eq!(plain, "中文测试章节");
+
+        evict_epub_cache(&path);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn central_directory_index_reports_accurate_spine_weights_and_resolves_paths() {
+        let path = std::env::temp_dir().join(format!(
+            "reader-epub-cd-weights-{}.epub",
+            std::process::id()
+        ));
+        {
+            let f = std::fs::File::create(&path).unwrap();
+            let mut zip = ZipWriter::new(f);
+            let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let deflated =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+            zip.start_file("mimetype", stored).unwrap();
+            zip.write_all(b"application/epub+zip").unwrap();
+
+            zip.start_file("META-INF/container.xml", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            )
+            .unwrap();
+
+            zip.start_file("OEBPS/content.opf", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Multi Chapter EPUB</dc:title>
+    <dc:creator>Tester</dc:creator>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="Text/ch%201.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch2" href="Text/ch2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="ch1"/>
+    <itemref idref="ch2"/>
+  </spine>
+</package>"#,
+            )
+            .unwrap();
+
+            let short_ch = b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Short chapter.</p></body></html>";
+            let long_para = "这是一段用于测试压缩与精确字节权重的长文本。".repeat(200);
+            let long_ch = format!(
+                "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>{long_para}</p></body></html>"
+            );
+
+            zip.start_file("OEBPS/Text/ch 1.xhtml", deflated).unwrap();
+            zip.write_all(short_ch).unwrap();
+
+            zip.start_file("OEBPS/Text/ch2.xhtml", deflated).unwrap();
+            zip.write_all(long_ch.as_bytes()).unwrap();
+            zip.finish().unwrap();
+
+            let spine = read_epub_spine(&path).unwrap();
+            assert_eq!(spine.len(), 2);
+
+            let weights = epub_spine_section_weights(&path).unwrap();
+            assert_eq!(weights.len(), 2);
+            assert_eq!(weights[0], short_ch.len() as u64);
+            assert_eq!(weights[1], long_ch.len() as u64);
+            assert!(weights[1] > weights[0] * 10);
+
+            let (bytes_ci, _) = read_epub_resource(&path, "oebps/text/ch%201.xhtml").unwrap();
+            assert_eq!(bytes_ci, short_ch);
+        }
 
         evict_epub_cache(&path);
         let _ = std::fs::remove_file(&path);

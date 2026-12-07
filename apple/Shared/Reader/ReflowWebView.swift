@@ -237,26 +237,96 @@ final class ReflowWebController: ObservableObject {
 private let readerLocalScheme = "reader"
 private let readerLocalHost = "reader.local"
 
+fileprivate struct SlotBootPayload: Sendable {
+    let bootId: Int
+    let configJson: String
+    let notesJson: String
+    let anchor: String
+    let searchQuery: String
+    let ttsSnippet: String
+    let ttsAutoFollow: Bool
+    let useBuiltinWenKai: Bool
+}
+
 final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
-    private static func loadBuiltinWenKaiFontData() -> Data? {
+    private static func loadResourceData(
+        forResource name: String,
+        withExtension ext: String,
+        subdirectory: String
+    ) -> Data? {
         guard let bundleUrl = Bundle.main.url(
-            forResource: "LXGWWenKai",
-            withExtension: "woff",
-            subdirectory: "reader_bridge/fonts"
-        )
-        else { return nil }
-        return try? Data(contentsOf: bundleUrl, options: .mappedIfSafe)
+            forResource: name,
+            withExtension: ext,
+            subdirectory: subdirectory
+        ) else { return nil }
+        return try? Data(contentsOf: bundleUrl)
     }
+
+    private static let cachedBridgeCss: Data? = loadResourceData(
+        forResource: "bridge",
+        withExtension: "css",
+        subdirectory: "reader_bridge"
+    )
+    private static let cachedBridgeJs: Data? = loadResourceData(
+        forResource: "bridge",
+        withExtension: "js",
+        subdirectory: "reader_bridge"
+    )
+    private static let cachedMeasureHtml: Data? = loadResourceData(
+        forResource: "measure",
+        withExtension: "html",
+        subdirectory: "reader_bridge"
+    )
+    private static let cachedWenKaiCss: Data? = loadResourceData(
+        forResource: "lxgw-wenkai",
+        withExtension: "css",
+        subdirectory: "reader_bridge/fonts"
+    )
+
+    private static let viewportMetaRegex = try? NSRegularExpression(
+        pattern: "<meta\\b[^>]*name\\s*=\\s*[\"']viewport[\"'][^>]*>",
+        options: [.caseInsensitive]
+    )
+    private static let headCloseRegex = try? NSRegularExpression(
+        pattern: "</head\\s*>",
+        options: [.caseInsensitive]
+    )
+    private static let bodyOpenRegex = try? NSRegularExpression(
+        pattern: "<body\\b",
+        options: [.caseInsensitive]
+    )
+    private static let doctypeRegex = try? NSRegularExpression(
+        pattern: "<!DOCTYPE[^>]*>",
+        options: [.caseInsensitive]
+    )
+    private static let bodyCloseRegex = try? NSRegularExpression(
+        pattern: "</body\\s*>",
+        options: [.caseInsensitive]
+    )
 
     private let lock = NSLock()
     private var activeTasks = Set<ObjectIdentifier>()
+    private var bootPayloadsByUrl: [String: SlotBootPayload] = [:]
     private var isCancelled = false
 
     func cancelAll() {
         lock.lock()
         isCancelled = true
         activeTasks.removeAll()
+        bootPayloadsByUrl.removeAll()
         lock.unlock()
+    }
+
+    fileprivate func setBootPayload(_ payload: SlotBootPayload, for urlString: String) {
+        lock.lock()
+        bootPayloadsByUrl[urlString] = payload
+        lock.unlock()
+    }
+
+    private func bootPayload(for urlString: String) -> SlotBootPayload? {
+        lock.lock()
+        defer { lock.unlock() }
+        return bootPayloadsByUrl[urlString]
     }
 
     var bookId: String = ""
@@ -301,7 +371,7 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                     || result.mimeType == "application/javascript"
                     || result.mimeType == "application/xhtml+xml"
                 let contentType = isText ? "\(result.mimeType); charset=utf-8" : result.mimeType
-                let isImmutableAsset = url.path.hasPrefix("/bridge/fonts/")
+                let isImmutableAsset = url.path.hasPrefix("/bridge/")
                     || url.path.hasPrefix("/assets/font/")
                     || url.path.hasPrefix("/assets/texture/")
                 let cacheControl = isImmutableAsset
@@ -358,32 +428,61 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
 
         do {
             if path == "/bridge/bridge.css" {
-                if let bundleUrl = Bundle.main.url(forResource: "bridge", withExtension: "css", subdirectory: "reader_bridge"),
-                   let data = try? Data(contentsOf: bundleUrl)
-                {
+                if let data = Self.cachedBridgeCss ?? Self.loadResourceData(
+                    forResource: "bridge",
+                    withExtension: "css",
+                    subdirectory: "reader_bridge"
+                ) {
                     return (200, "text/css", data)
                 }
                 return (404, "text/plain", Data())
             }
             if path == "/bridge/bridge.js" {
-                if let bundleUrl = Bundle.main.url(forResource: "bridge", withExtension: "js", subdirectory: "reader_bridge"),
-                   let data = try? Data(contentsOf: bundleUrl)
-                {
+                if let data = Self.cachedBridgeJs ?? Self.loadResourceData(
+                    forResource: "bridge",
+                    withExtension: "js",
+                    subdirectory: "reader_bridge"
+                ) {
                     return (200, "application/javascript", data)
                 }
                 return (404, "text/plain", Data())
             }
             if path == "/bridge/measure.html" {
-                if let bundleUrl = Bundle.main.url(forResource: "measure", withExtension: "html", subdirectory: "reader_bridge"),
-                   let data = try? Data(contentsOf: bundleUrl)
-                {
+                if let data = Self.cachedMeasureHtml ?? Self.loadResourceData(
+                    forResource: "measure",
+                    withExtension: "html",
+                    subdirectory: "reader_bridge"
+                ) {
                     return (200, "text/html", data)
                 }
                 return (404, "text/plain", Data())
             }
-            if path == "/bridge/fonts/LXGWWenKai.woff" {
-                if let data = Self.loadBuiltinWenKaiFontData() {
-                    return (200, "font/woff", data)
+            if path == "/bridge/fonts/lxgw-wenkai.css" {
+                if let data = Self.cachedWenKaiCss ?? Self.loadResourceData(
+                    forResource: "lxgw-wenkai",
+                    withExtension: "css",
+                    subdirectory: "reader_bridge/fonts"
+                ) {
+                    return (200, "text/css", data)
+                }
+                return (404, "text/plain", Data())
+            }
+            let wenkaiPrefix = "/bridge/fonts/lxgw-wenkai/"
+            if path.hasPrefix(wenkaiPrefix) {
+                let filename = String(path.dropFirst(wenkaiPrefix.count))
+                if filename.hasSuffix(".woff2"),
+                   !filename.contains("/"),
+                   !filename.contains(".."),
+                   filename.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-") })
+                {
+                    let stem = String(filename.dropLast(".woff2".count))
+                    if let bundleUrl = Bundle.main.url(
+                        forResource: stem,
+                        withExtension: "woff2",
+                        subdirectory: "reader_bridge/fonts/lxgw-wenkai"
+                    ), let data = try? Data(contentsOf: bundleUrl, options: .mappedIfSafe) {
+                        return (200, "font/woff2", data)
+                    }
                 }
                 return (404, "text/plain", Data())
             }
@@ -396,6 +495,9 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                 return (200, res.mimeType, res.bytes)
             }
 
+            let isMeasureRequest = url.query?.contains("measure=1") == true
+            let boot = isMeasureRequest ? nil : bootPayload(for: url.absoluteString)
+
             let txtPrefix = "/book/\(bookId)/txt/"
             if path.hasPrefix(txtPrefix) {
                 let rawIdx = String(path.dropFirst(txtPrefix.count)).replacingOccurrences(of: ".html", with: "")
@@ -405,7 +507,13 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                     chapterIndex: chapterIdx,
                     chineseMode: chineseMode
                 )
-                let html = Self.wrapTxtXhtml(title: bookTitle, article: article, bgHex: bgHex, fgHex: fgHex)
+                let html = Self.wrapTxtXhtml(
+                    title: bookTitle,
+                    article: article,
+                    bgHex: bgHex,
+                    fgHex: fgHex,
+                    boot: boot
+                )
                 return (200, "text/html", Data(html.utf8))
             }
 
@@ -422,7 +530,12 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                 let isMainDoc = url.query?.contains("reader_frame=1") == true
                 if isHtml && isMainDoc {
                     let rawStr = String(decoding: res.bytes, as: UTF8.self)
-                    let injected = Self.injectBridgeIntoEpubHtml(rawStr, bgHex: bgHex, fgHex: fgHex)
+                    let injected = Self.injectBridgeIntoEpubHtml(
+                        rawStr,
+                        bgHex: bgHex,
+                        fgHex: fgHex,
+                        boot: boot
+                    )
                     return (200, "text/html", Data(injected.utf8))
                 }
                 return (200, res.mimeType, res.bytes)
@@ -441,14 +554,56 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
         return trimmed
     }
 
-    private static func bootStyleTag(bgHex: String, fgHex: String) -> String {
+    private static func bootStyleTag(bgHex: String, fgHex: String, useBuiltinWenKai: Bool) -> String {
         let bg = safeHex(bgHex, fallback: "#F6EFE1")
         let fg = safeHex(fgHex, fallback: "#3A2E21")
-        return "<style id=\"reader-boot-style\">:root{--reader-bg:\(bg);--reader-fg:\(fg);--reader-accent:\(fg);}html,body{background-color:transparent !important;color:\(fg) !important;}body{opacity:0 !important;}</style>"
+        let fontLink = useBuiltinWenKai
+            ? "<link id=\"reader-builtin-font-link\" rel=\"stylesheet\" href=\"\(readerLocalScheme)://\(readerLocalHost)/bridge/fonts/lxgw-wenkai.css\"/>"
+            : ""
+        let fontVar = useBuiltinWenKai
+            ? "--reader-font-family:'LXGWWenKai','Songti SC','Noto Serif CJK SC',Georgia,serif;"
+            : ""
+        return "\(fontLink)<style id=\"reader-boot-style\">:root{--reader-bg:\(bg);--reader-fg:\(fg);--reader-accent:\(fg);\(fontVar)}html,body{background-color:transparent !important;color:\(fg) !important;}body{opacity:0 !important;}</style>"
     }
 
-    private static func wrapTxtXhtml(title: String, article: String, bgHex: String, fgHex: String) -> String {
+    private static func bootDataScriptTag(_ boot: SlotBootPayload?) -> String {
+        guard let boot else { return "" }
+        let dict: [String: Any] = [
+            "bootId": boot.bootId,
+            "configJson": boot.configJson,
+            "notesJson": boot.notesJson,
+            "anchor": boot.anchor,
+            "searchQuery": boot.searchQuery,
+            "ttsSnippet": boot.ttsSnippet,
+            "ttsAutoFollow": boot.ttsAutoFollow,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: dict, options: []),
+              let rawJson = String(data: data, encoding: .utf8)
+        else { return "" }
+        let safeJson = rawJson
+            .replacingOccurrences(of: "<", with: "\\u003c")
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+        return "<script id=\"reader-boot-data\" type=\"application/json\">\(safeJson)</script>"
+    }
+
+    private static func firstRegexMatchRange(_ regex: NSRegularExpression?, in text: String) -> Range<String.Index>? {
+        guard let regex else { return nil }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: nsRange) else { return nil }
+        return Range(match.range, in: text)
+    }
+
+    private static func wrapTxtXhtml(
+        title: String,
+        article: String,
+        bgHex: String,
+        fgHex: String,
+        boot: SlotBootPayload?
+    ) -> String {
         let safeTitle = title.replacingOccurrences(of: "<", with: "&lt;")
+        let styleTag = bootStyleTag(bgHex: bgHex, fgHex: fgHex, useBuiltinWenKai: boot?.useBuiltinWenKai == true)
+        let bootTag = bootDataScriptTag(boot)
         return """
         <!DOCTYPE html>
         <html xmlns="http://www.w3.org/1999/xhtml">
@@ -457,36 +612,41 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
         <title>\(safeTitle)</title>
         <link rel="stylesheet" href="\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.css"/>
-        \(bootStyleTag(bgHex: bgHex, fgHex: fgHex))
+        \(styleTag)
         </head>
         <body>
         \(article)
-        <script src="\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.js"></script>
+        \(bootTag)<script src="\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.js"></script>
         </body>
         </html>
         """
     }
 
-    private static func injectBridgeIntoEpubHtml(_ rawHtml: String, bgHex: String, fgHex: String) -> String {
-        let headInject = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\"/><link rel=\"stylesheet\" href=\"\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.css\"/>\(bootStyleTag(bgHex: bgHex, fgHex: fgHex))"
-        let jsTag = "<script src=\"\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.js\"></script>"
-        var html = expandSelfClosingXhtmlTags(rawHtml).replacingOccurrences(
-            of: "(?i)<meta\\b[^>]*name\\s*=\\s*[\"']viewport[\"'][^>]*>",
-            with: "",
-            options: .regularExpression
-        )
-        if let headRange = html.range(of: "(?i)</head\\s*>", options: .regularExpression) {
+    private static func injectBridgeIntoEpubHtml(
+        _ rawHtml: String,
+        bgHex: String,
+        fgHex: String,
+        boot: SlotBootPayload?
+    ) -> String {
+        let styleTag = bootStyleTag(bgHex: bgHex, fgHex: fgHex, useBuiltinWenKai: boot?.useBuiltinWenKai == true)
+        let headInject = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\"/><link rel=\"stylesheet\" href=\"\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.css\"/>\(styleTag)"
+        let jsTag = "\(bootDataScriptTag(boot))<script src=\"\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.js\"></script>"
+        var html = rawHtml
+        if let viewportRegex = Self.viewportMetaRegex {
+            let nsRange = NSRange(html.startIndex..<html.endIndex, in: html)
+            html = viewportRegex.stringByReplacingMatches(in: html, options: [], range: nsRange, withTemplate: "")
+        }
+        if let headRange = firstRegexMatchRange(Self.headCloseRegex, in: html) {
             html.insert(contentsOf: headInject, at: headRange.lowerBound)
-        } else if let bodyOpen = html.range(of: "(?i)<body\\b", options: .regularExpression) {
+        } else if let bodyOpen = firstRegexMatchRange(Self.bodyOpenRegex, in: html) {
             html.insert(contentsOf: headInject, at: bodyOpen.lowerBound)
-        } else if let doctype = html.range(of: "(?i)<!DOCTYPE[^>]*>", options: .regularExpression) {
+        } else if let doctype = firstRegexMatchRange(Self.doctypeRegex, in: html) {
             html.insert(contentsOf: headInject, at: doctype.upperBound)
         } else {
             html = headInject + html
         }
-        let bodyCloseRegex = try? NSRegularExpression(pattern: "</body\\s*>", options: [.caseInsensitive])
         let fullNsRange = NSRange(html.startIndex..<html.endIndex, in: html)
-        if let lastBodyMatch = bodyCloseRegex?.matches(in: html, range: fullNsRange).last,
+        if let lastBodyMatch = Self.bodyCloseRegex?.matches(in: html, range: fullNsRange).last,
            let bodyRange = Range(lastBodyMatch.range, in: html)
         {
             html.insert(contentsOf: jsTag, at: bodyRange.lowerBound)
@@ -870,6 +1030,12 @@ fileprivate final class WebViewSlot {
     var initialAnchor: String = "char:0"
     var appliedConfig: String = ""
     var appliedNotesJson: String = ""
+    var bootId: Int = 0
+    var bootedConfig: String = ""
+    var bootedNotesJson: String = ""
+    var bootedAnchor: String = ""
+    var bootedSearchQuery: String = ""
+    var bootedTtsSnippet: String = ""
 
     init(webView: PlatformSlotWebView) {
         self.webView = webView
@@ -929,6 +1095,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private var measurerReady: Bool = false
     private var activePaginationLayoutKey: String = ""
     private var paginationJobCounter: Int = 0
+    private var bootSeqCounter: Int = 0
     private var pendingMeasureWorkItem: DispatchWorkItem?
     private var queuedMeasureJob: (jobId: Int, layoutKey: String, urlsJson: String)?
     private var destroyed: Bool = false
@@ -1470,22 +1637,32 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             bridgeConfigJson: configJson
         )
         guard layoutKey != activePaginationLayoutKey else { return }
-        activePaginationLayoutKey = layoutKey
-
-        pendingMeasureWorkItem?.cancel()
-        pendingMeasureWorkItem = nil
-        queuedMeasureJob = nil
-        if measurerReady, let mwv = measurerWebView {
-            controller.evalOn(mwv, "window.ReaderMeasurer && window.ReaderMeasurer.cancel()")
-        }
 
         if let cached = PaginationCacheStore.load(bookId: bookId, layoutKey: layoutKey, expectedSections: totalSections) {
+            activePaginationLayoutKey = layoutKey
+            pendingMeasureWorkItem?.cancel()
+            pendingMeasureWorkItem = nil
+            queuedMeasureJob = nil
+            if measurerReady, let mwv = measurerWebView {
+                controller.evalOn(mwv, "window.ReaderMeasurer && window.ReaderMeasurer.cancel()")
+            }
             teardownMeasurerWebView()
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.destroyed, self.activePaginationLayoutKey == layoutKey else { return }
                 self.onExactPaginationReady(layoutKey, cached)
             }
             return
+        }
+
+        // Wait until the first page of activeSlot has painted before spawning background measurer WebView.
+        guard activeSlot?.isPainted == true else { return }
+
+        activePaginationLayoutKey = layoutKey
+        pendingMeasureWorkItem?.cancel()
+        pendingMeasureWorkItem = nil
+        queuedMeasureJob = nil
+        if measurerReady, let mwv = measurerWebView {
+            controller.evalOn(mwv, "window.ReaderMeasurer && window.ReaderMeasurer.cancel()")
         }
 
         DispatchQueue.main.async { [weak self] in
@@ -1606,6 +1783,15 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         #endif
     }
 
+    private static func usesBuiltinWenKai(configJson: String) -> Bool {
+        guard let data = configJson.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return false }
+        let family = dict["fontFamily"] as? String
+        let customId = (dict["customFontId"] as? String) ?? ""
+        return family == "lxgw-wenkai" && customId.isEmpty
+    }
+
     private func loadSlot(_ slot: WebViewSlot, sectionIndex: Int, urlString: String, isActive: Bool) {
         guard let url = URL(string: urlString) else { return }
         slot.sectionIndex = sectionIndex
@@ -1618,7 +1804,52 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         slot.locator = slot.initialAnchor == "__LAST__" ? "__LAST__" : "char:0"
         slot.appliedConfig = ""
         slot.appliedNotesJson = ""
+
+        let slotConfig = configForSection(sectionIndex)
+        let slotNotes = notesForSection(sectionIndex)
+        let notesJson = controller.encodeNotesJson(slotNotes)
+        let bootAnchor: String
+        let bootSearch: String
+        let bootTtsSnippet: String
+        let bootTtsAutoFollow: Bool
+        if isActive {
+            bootAnchor = (pendingAnchor?.isEmpty == false) ? pendingAnchor! : slot.initialAnchor
+            bootSearch = pendingSearchQuery ?? ""
+            bootTtsSnippet = activeTtsText ?? ""
+            bootTtsAutoFollow = ttsAutoFollow
+        } else {
+            bootAnchor = slot.initialAnchor
+            bootSearch = ""
+            bootTtsSnippet = ""
+            bootTtsAutoFollow = false
+        }
+        bootSeqCounter &+= 1
+        let bootId = bootSeqCounter
+        slot.bootId = bootId
+        slot.bootedConfig = slotConfig
+        slot.bootedNotesJson = notesJson
+        slot.bootedAnchor = bootAnchor
+        slot.bootedSearchQuery = bootSearch
+        slot.bootedTtsSnippet = bootTtsSnippet
+        schemeHandler.setBootPayload(
+            SlotBootPayload(
+                bootId: bootId,
+                configJson: slotConfig,
+                notesJson: notesJson,
+                anchor: bootAnchor,
+                searchQuery: bootSearch,
+                ttsSnippet: bootTtsSnippet,
+                ttsAutoFollow: bootTtsAutoFollow,
+                useBuiltinWenKai: Self.usesBuiltinWenKai(configJson: slotConfig)
+            ),
+            for: url.absoluteString
+        )
+
+        #if os(macOS)
+        setSlotVisible(slot, visible: isActive, animated: false)
+        #else
         setSlotVisible(slot, visible: false, animated: false)
+        #endif
         if isActive {
             controller.bridgeReady = false
             controller.hasPaintedActiveSlot = false
@@ -1633,6 +1864,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                     slot.isPainted = true
                     self.setSlotVisible(slot, visible: true, animated: true)
                     self.controller.hasPaintedActiveSlot = true
+                    self.refreshExactPaginationIfNeeded()
                 }
             }
         }
@@ -1758,7 +1990,11 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                 slot.webView.frame = CGRect(x: tx, y: 0, width: b.width, height: b.height)
             }
             #endif
+            #if os(macOS)
+            setSlotVisible(slot, visible: isActive, animated: false)
+            #else
             setSlotVisible(slot, visible: isActive && slot.isPainted, animated: false)
+            #endif
         }
         bringSlotToFront(activeSlot)
     }
@@ -2249,6 +2485,9 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         switch fn {
         case "onTouchHeartbeat":
             break
+        case "onBridgeBootReady":
+            let bootId = (args.first as? NSNumber)?.intValue ?? 0
+            handleSlotBridgeBootReady(slot, bootId: bootId)
         case "onBridgeReady":
             handleSlotBridgeReady(slot)
         case "onFirstPaintReady":
@@ -2316,6 +2555,76 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         }
     }
 
+    private func handleSlotBridgeBootReady(_ slot: WebViewSlot, bootId: Int) {
+        guard !destroyed, !slot.loadedUrl.isEmpty, slot.sectionIndex >= 0 else { return }
+        if bootId == 0 || bootId != slot.bootId {
+            handleSlotBridgeReady(slot)
+            return
+        }
+
+        let currentConfig = configForSection(slot.sectionIndex)
+        let currentNotes = notesForSection(slot.sectionIndex)
+        let currentNotesJson = controller.encodeNotesJson(currentNotes)
+
+        slot.isReady = true
+        slot.appliedConfig = slot.bootedConfig
+        slot.appliedNotesJson = slot.bootedNotesJson
+
+        if currentConfig != slot.appliedConfig {
+            slot.appliedConfig = currentConfig
+            controller.applySettingsJsonOn(slot.webView, configJson: currentConfig)
+        }
+        if currentNotesJson != slot.appliedNotesJson {
+            slot.appliedNotesJson = currentNotesJson
+            controller.renderHighlightsOn(slot.webView, notes: currentNotes)
+        }
+
+        if slot === activeSlot {
+            let initialPendingAnchor = pendingAnchor
+            let initialPendingSearch = pendingSearchQuery
+            lastDispatchedAnchor = initialPendingAnchor
+            lastDispatchedSearch = (initialPendingSearch?.isEmpty == false)
+                ? "\(initialPendingSearch!)|\(initialPendingAnchor ?? "")"
+                : nil
+
+            if !slot.bootedSearchQuery.isEmpty && pendingSearchQuery == slot.bootedSearchQuery {
+                pendingSearchQuery = nil
+                onSearchHighlightApplied()
+                if !(pendingAnchor?.isEmpty ?? true) {
+                    pendingAnchor = nil
+                    onAnchorApplied()
+                }
+            } else if let q = pendingSearchQuery, !q.isEmpty {
+                let near: Int = {
+                    if let a = pendingAnchor, a.hasPrefix("char:"), let n = Int(a.dropFirst(5)) { return n }
+                    return -1
+                }()
+                controller.scrollToSearchQuery(q, nearOffset: near)
+                pendingSearchQuery = nil
+                onSearchHighlightApplied()
+                if !(pendingAnchor?.isEmpty ?? true) {
+                    pendingAnchor = nil
+                    onAnchorApplied()
+                }
+            } else if !slot.bootedAnchor.isEmpty && pendingAnchor == slot.bootedAnchor {
+                pendingAnchor = nil
+                onAnchorApplied()
+            } else if let anchor = pendingAnchor, !anchor.isEmpty {
+                controller.goToAnchor(anchor)
+                pendingAnchor = nil
+                onAnchorApplied()
+            }
+
+            if let tts = activeTtsText, !tts.isEmpty, tts != slot.bootedTtsSnippet {
+                controller.highlightTtsText(tts, autoFollow: ttsAutoFollow)
+            }
+
+            controller.bridgeReady = true
+            controller.bridgeReadyTick &+= 1
+            scheduleAdjacentPreload()
+        }
+    }
+
     private func handleSlotBridgeReady(_ slot: WebViewSlot) {
         guard !destroyed, !slot.loadedUrl.isEmpty, slot.sectionIndex >= 0 else { return }
         let slotConfig = configForSection(slot.sectionIndex)
@@ -2372,6 +2681,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             if !controller.hasPaintedActiveSlot {
                 controller.hasPaintedActiveSlot = true
             }
+            refreshExactPaginationIfNeeded()
         } else {
             let activeTransitionDir = isDraggingBoundary ? dragDir : (isAnimatingTransition ? animDir : 0)
             let isCurrentAdj = (activeTransitionDir > 0 && slot === nextSlot)

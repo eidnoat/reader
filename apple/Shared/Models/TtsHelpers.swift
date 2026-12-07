@@ -55,7 +55,7 @@ func findStartingSentenceIndex(sentences: [String], visibleSnippet: String?) -> 
     guard !sentences.isEmpty, let visibleSnippet, !visibleSnippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         return 0
     }
-    let stripSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{200B}\u{200C}\u{200D}\u{FEFF}"))
+    let stripSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{00AD}\u{200B}\u{200C}\u{200D}\u{FEFF}"))
     let normalize: (String) -> String = { s in
         s.components(separatedBy: stripSet).joined().lowercased()
     }
@@ -68,6 +68,34 @@ func findStartingSentenceIndex(sentences: [String], visibleSnippet: String?) -> 
     for probe in probes {
         if let exact = normSentences.firstIndex(where: { $0.contains(probe) }) {
             return exact
+        }
+    }
+    // Fallback 1: check adjacent sentence pairs in case snippet spans a sentence boundary.
+    if normSentences.count >= 2 {
+        for probe in probes.prefix(2) {
+            for i in 0..<(normSentences.count - 1) {
+                let joined = normSentences[i] + normSentences[i + 1]
+                if let range = joined.range(of: probe) {
+                    let offset = joined.distance(from: joined.startIndex, to: range.lowerBound)
+                    return offset < normSentences[i].count ? i : (i + 1)
+                }
+            }
+        }
+    }
+    // Fallback 2: strip punctuation/symbols to tolerate minor DOM vs plain-text punctuation differences.
+    let stripPunct: (String) -> String = { s in
+        String(s.unicodeScalars.filter { !CharacterSet.punctuationCharacters.contains($0) && !CharacterSet.symbols.contains($0) })
+    }
+    let strippedSnippet = stripPunct(normSnippet)
+    if strippedSnippet.count >= 4 {
+        let strippedProbes = [16, 10, 5]
+            .filter { strippedSnippet.count >= $0 }
+            .map { String(strippedSnippet.prefix($0)) } + [strippedSnippet]
+        let strippedSentences = normSentences.map(stripPunct)
+        for probe in strippedProbes {
+            if let exact = strippedSentences.firstIndex(where: { $0.contains(probe) }) {
+                return exact
+            }
         }
     }
     return 0

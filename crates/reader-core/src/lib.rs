@@ -2147,6 +2147,15 @@ impl AppCore {
         section_index: u32,
     ) -> ReaderResult<Vec<String>> {
         let (book, path) = self.require_local_book(book_id)?;
+        let conv_mode =
+            if let Some((mode, _)) = self.storage.get_book_chinese_conversion(book_id)? {
+                mode
+            } else {
+                self.storage
+                    .get_effective_view_settings(DeviceFormFactor::Phone, Some(book_id))
+                    .map(|s| s.chinese_conversion)
+                    .unwrap_or(ChineseConversionMode::None)
+            };
         let text = match book.format {
             BookFormat::Txt => {
                 let encoding = self
@@ -2160,12 +2169,25 @@ impl AppCore {
                     .ok_or_else(|| {
                         ReaderError::NotFound(format!("TXT chapter {section_index} not found"))
                     })?;
-                read_txt_chapter_plain(&path, &encoding, &span)?
+                let plain = read_txt_chapter_plain(&path, &encoding, &span)?;
+                if conv_mode != ChineseConversionMode::None {
+                    convert_chinese_text(&plain, conv_mode)
+                } else {
+                    plain
+                }
             }
-            BookFormat::Epub => extract_epub_spine_plain_text(&path, section_index)?,
+            BookFormat::Epub => {
+                let plain = extract_epub_spine_plain_text(&path, section_index)?;
+                if conv_mode != ChineseConversionMode::None {
+                    convert_chinese_text(&plain, conv_mode)
+                } else {
+                    plain
+                }
+            }
             BookFormat::Pdf => {
-                self.extract_pdf_page_text(book_id, section_index)?
-                    .full_text
+                return Err(ReaderError::InvalidFormat(
+                    "TTS is not supported for PDF".to_string(),
+                ));
             }
         };
         Ok(reader_tts::split_sentences(&text, 90))

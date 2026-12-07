@@ -78,6 +78,7 @@ struct ReaderRootView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     if openedBook == nil {
                         libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
+                        triggerForegroundSyncIfAllowed()
                     }
                 }
             }) { wrap in
@@ -91,6 +92,7 @@ struct ReaderRootView: View {
         #if os(macOS)
         .onReceive(NotificationCenter.default.publisher(for: .readerLibraryDidChange)) { _ in
             libraryVM.refreshLibrary(applyRemoteShelfState: true, animated: true)
+            triggerForegroundSyncIfAllowed()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             triggerForegroundSyncIfAllowed()

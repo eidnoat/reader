@@ -1,8 +1,13 @@
 import AppKit
 import SwiftUI
 
+extension Notification.Name {
+    static let readerAppWillTerminateFlush = Notification.Name("readerAppWillTerminateFlush")
+}
+
 final class MacAppDelegate: NSObject, NSApplicationDelegate {
     private var windowCloseObserver: NSObjectProtocol?
+    private var isTerminatingAfterFlush = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         windowCloseObserver = NotificationCenter.default.addObserver(
@@ -44,6 +49,23 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
         true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if isTerminatingAfterFlush {
+            return .terminateNow
+        }
+        NotificationCenter.default.post(name: .readerAppWillTerminateFlush, object: nil)
+        isTerminatingAfterFlush = true
+        Task {
+            // Brief yield so flushProgress's detached saveProgress() can enqueue into BookStateSyncCoalescer.
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            await WebDavActions.awaitPendingBookStateSyncs(timeoutSeconds: 2.5)
+            await MainActor.run {
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+        }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {

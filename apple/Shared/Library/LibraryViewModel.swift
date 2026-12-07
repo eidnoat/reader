@@ -322,13 +322,10 @@ final class LibraryViewModel: ObservableObject {
         Task {
             defer { self.isSyncing = false }
             do {
-                let cfg = try await WebDavActions.loadConfig()
-                if !cfg.enabled || !WebDavActions.isSyncConfigured(cfg) {
+                guard let res = try await WebDavActions.runManualFullSync() else {
                     self.snackbarMessage = L10n.string("library_sync_not_configured")
                     return
                 }
-                let res = try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
-                WebDavActions.recordFullSyncCompleted()
                 var msg = L10n.format(
                     "library_sync_done_fmt",
                     Int(res.booksAdded),
