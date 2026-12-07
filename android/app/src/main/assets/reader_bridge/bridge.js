@@ -1372,6 +1372,16 @@
     });
   }
 
+  function isTtsMarkVisibleInViewport() {
+    const hit = contentEl ? contentEl.querySelector("mark.reader-tts-active") : null;
+    if (!hit) return false;
+    const rect = hit.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    return rect.right > 2 && rect.left < vw - 2 && rect.bottom > 2 && rect.top < vh - 2;
+  }
+
   function notifyPosition() {
     let frac = 0;
     let cur = 1;
@@ -1390,6 +1400,9 @@
     const charOffset = currentAnchorOffset();
     const locator = charOffset >= 0 ? "char:" + charOffset : "frac:" + frac.toFixed(6);
     callNative("onPositionChanged", cur, tot, frac, locator);
+    if (!isPointerDown && !contentAnimRaf && isTtsMarkVisibleInViewport()) {
+      callNative("onTtsMarkVisible");
+    }
   }
 
   function applySettingsInternal(configJson, preserveOffset, silent) {
@@ -1700,6 +1713,8 @@
           r.selectNodeContents(hit);
           jumpToRangeInternal(r, silent);
         }
+      } else if (!isPointerDown && !contentAnimRaf && isTtsMarkVisibleInViewport()) {
+        callNative("onTtsMarkVisible");
       }
     }
   }

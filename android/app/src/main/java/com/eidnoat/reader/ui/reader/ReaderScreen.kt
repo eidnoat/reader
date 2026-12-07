@@ -429,6 +429,14 @@ fun ReaderScreen(
         }
     }
 
+    val resumeAutoFollowIfOnTtsPage = {
+        val liveTts = TtsPlayer.state.value
+        val activeSec = if (isPdf) state.pdfPageIndex else state.sectionIndex
+        if (liveTts.active && liveTts.bookId == book.bookId && !liveTts.autoFollow && liveTts.section == activeSec) {
+            TtsPlayer.setAutoFollow(true)
+        }
+    }
+
     val locateTtsReadingPosition = {
         val liveTts = TtsPlayer.state.value
         if (liveTts.active && liveTts.bookId == book.bookId) {
@@ -519,6 +527,9 @@ fun ReaderScreen(
         if (isPdf && pdfSelection != null) {
             pdfSelection = null
             viewModel.onSelectionChanged(false)
+        }
+        if (isPdf) {
+            resumeAutoFollowIfOnTtsPage()
         }
     }
 
@@ -750,6 +761,7 @@ fun ReaderScreen(
                                 onExactPaginationPending = viewModel::onExactPaginationPending,
                                 onExactPaginationReady = viewModel::onExactPaginationReady,
                                 onUserNavigate = pauseAutoFollowIfTtsActive,
+                                onTtsMarkVisible = resumeAutoFollowIfOnTtsPage,
                             )
                         }
 

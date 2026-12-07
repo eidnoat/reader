@@ -300,6 +300,9 @@ struct ReaderView: View {
                                     },
                                     onUserNavigate: {
                                         pauseAutoFollowIfTtsActive()
+                                    },
+                                    onTtsMarkVisible: {
+                                        resumeAutoFollowIfOnTtsPage()
                                     }
                                 )
                             }
@@ -798,6 +801,9 @@ struct ReaderView: View {
             if pdfSelection != nil {
                 pdfSelection = nil
             }
+            if isPdf {
+                resumeAutoFollowIfOnTtsPage()
+            }
         }
         .onChange(of: vm.activePdfCrop) { _ in
             if pdfSelection != nil {
@@ -1117,6 +1123,15 @@ struct ReaderView: View {
         let activeBookId = vm.book?.bookId ?? initialBook.bookId
         if tts.state.active && tts.state.bookId == activeBookId && tts.state.autoFollow {
             tts.setAutoFollow(false)
+        }
+    }
+
+    private func resumeAutoFollowIfOnTtsPage() {
+        let activeBookId = vm.book?.bookId ?? initialBook.bookId
+        guard tts.state.active, tts.state.bookId == activeBookId, !tts.state.autoFollow else { return }
+        let activeSec = isPdf ? vm.pdfPageIndex : vm.sectionIndex
+        if tts.state.section == activeSec {
+            tts.setAutoFollow(true)
         }
     }
 
