@@ -1896,11 +1896,13 @@
       const rawEnd = normToRawEnd[idx + matchLen - 1];
       wrapCharRange(rawStart, rawEnd, "reader-tts-active", null);
       if (autoFollow) {
-        const hit = contentEl.querySelector("mark.reader-tts-active");
-        if (hit) {
-          const r = document.createRange();
-          r.selectNodeContents(hit);
-          jumpToRangeInternal(r, silent);
+        if (!isTtsMarkVisibleInViewport()) {
+          const hit = contentEl.querySelector("mark.reader-tts-active");
+          if (hit) {
+            const r = document.createRange();
+            r.selectNodeContents(hit);
+            jumpToRangeInternal(r, silent);
+          }
         }
       } else if (!isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
         callNative("onTtsMarkVisible");
