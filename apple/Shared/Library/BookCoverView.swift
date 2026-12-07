@@ -13,13 +13,23 @@ final class BookCoverImageCache: @unchecked Sendable {
 
     #if canImport(UIKit)
     private let cache = NSCache<NSString, UIImage>()
+    private var memoryWarningObserver: NSObjectProtocol?
     #elseif canImport(AppKit)
     private let cache = NSCache<NSString, NSImage>()
     #endif
 
     private init() {
-        cache.countLimit = 48
-        cache.totalCostLimit = 48 * 1024 * 1024
+        cache.countLimit = 40
+        cache.totalCostLimit = 20 * 1024 * 1024
+        #if canImport(UIKit)
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.cache.removeAllObjects()
+        }
+        #endif
     }
 
     func cachedImage(forPath path: String?) -> Image? {
@@ -39,7 +49,7 @@ final class BookCoverImageCache: @unchecked Sendable {
         #endif
     }
 
-    private func downsampleCGImage(at url: URL, maxPixelSize: CGFloat = 720) -> CGImage? {
+    private func downsampleCGImage(at url: URL, maxPixelSize: CGFloat = 420) -> CGImage? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             return nil
         }
@@ -86,7 +96,7 @@ final class BookCoverImageCache: @unchecked Sendable {
         let stored = cropMacCoverToShelfAspect(raw)
         let cost = stored
             .cgImage(forProposedRect: nil, context: nil, hints: nil)
-            .map { $0.bytesPerRow * $0.height } ?? (720 * 720 * 4)
+            .map { $0.bytesPerRow * $0.height } ?? (420 * 420 * 4)
         cache.setObject(stored, forKey: path as NSString, cost: cost)
         return Image(nsImage: stored)
         #else
@@ -113,7 +123,26 @@ final class BookCoverImageCache: @unchecked Sendable {
             cropRect = CGRect(x: 0, y: ((bh - targetH) / 2).rounded(), width: bw, height: min(targetH, bh))
         }
         guard let cropped = cg.cropping(to: cropRect) else { return image }
-        return NSImage(cgImage: cropped, size: NSSize(width: cropped.width, height: cropped.height))
+        let width = cropped.width
+        let height = cropped.height
+        // Copy cropped region into a standalone bitmap so CoreGraphics frees the full parent buffer.
+        if width > 0, height > 0,
+           let ctx = CGContext(
+               data: nil,
+               width: width,
+               height: height,
+               bitsPerComponent: 8,
+               bytesPerRow: width * 4,
+               space: CGColorSpaceCreateDeviceRGB(),
+               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+           )
+        {
+            ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
+            if let detached = ctx.makeImage() {
+                return NSImage(cgImage: detached, size: NSSize(width: width, height: height))
+            }
+        }
+        return NSImage(cgImage: cropped, size: NSSize(width: width, height: height))
     }
     #endif
 }

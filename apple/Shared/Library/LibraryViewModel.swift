@@ -372,8 +372,7 @@ final class LibraryViewModel: ObservableObject {
                     let tmpFile = tmpDir.appendingPathComponent("import_\(UUID().uuidString).tmp")
                     defer { try? FileManager.default.removeItem(at: tmpFile) }
                     do {
-                        let data = try Data(contentsOf: url)
-                        try data.write(to: tmpFile, options: .atomic)
+                        try copyFileStreaming(from: url, to: tmpFile)
                         let engineName = sanitizedImportFilename(filename)
                         _ = try await engine.importBook(sourcePath: tmpFile.path, originalFilename: engineName)
                         count += 1
@@ -481,8 +480,7 @@ final class LibraryViewModel: ObservableObject {
                 defer { if scoped { imageUrl.stopAccessingSecurityScopedResource() } }
                 let tmpFile = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).img")
                 defer { try? FileManager.default.removeItem(at: tmpFile) }
-                let data = try Data(contentsOf: imageUrl)
-                try data.write(to: tmpFile, options: .atomic)
+                try copyFileStreaming(from: imageUrl, to: tmpFile)
                 let updated = try await ReaderEngineHolder.shared.engine().updateBookCover(
                     bookId: bookId,
                     imagePath: tmpFile.path
@@ -676,4 +674,61 @@ func makeCGImageFromRgba(width: Int, height: Int, rgba: Data) -> CGImage? {
         shouldInterpolate: true,
         intent: .defaultIntent
     )
+}
+
+func copyFileStreaming(from sourceUrl: URL, to destUrl: URL) throws {
+    let fm = FileManager.default
+    if fm.fileExists(atPath: destUrl.path) {
+        try? fm.removeItem(at: destUrl)
+    }
+    do {
+        try fm.copyItem(at: sourceUrl, to: destUrl)
+        return
+    } catch {
+        if fm.fileExists(atPath: destUrl.path) {
+            try? fm.removeItem(at: destUrl)
+        }
+    }
+    guard let input = InputStream(url: sourceUrl) else {
+        throw CocoaError(.fileReadUnknown)
+    }
+    guard let output = OutputStream(url: destUrl, append: false) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    input.open()
+    output.open()
+    var succeeded = false
+    defer {
+        input.close()
+        output.close()
+        if !succeeded {
+            try? fm.removeItem(at: destUrl)
+        }
+    }
+    let chunkSize = 64 * 1024
+    var buffer = [UInt8](repeating: 0, count: chunkSize)
+    while true {
+        let bytesRead = input.read(&buffer, maxLength: chunkSize)
+        if bytesRead < 0 {
+            throw input.streamError ?? CocoaError(.fileReadUnknown)
+        }
+        if bytesRead == 0 {
+            break
+        }
+        var offset = 0
+        while offset < bytesRead {
+            let written = buffer.withUnsafeBytes { rawBuf -> Int in
+                guard let base = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+                return output.write(base.advanced(by: offset), maxLength: bytesRead - offset)
+            }
+            if written <= 0 {
+                throw output.streamError ?? CocoaError(.fileWriteUnknown)
+            }
+            offset += written
+        }
+    }
+    if input.streamStatus == .error {
+        throw input.streamError ?? CocoaError(.fileReadUnknown)
+    }
+    succeeded = true
 }

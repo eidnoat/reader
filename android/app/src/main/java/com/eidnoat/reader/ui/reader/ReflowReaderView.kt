@@ -727,11 +727,15 @@ private fun injectBridgeIntoEpubHtml(rawHtml: String, bgHex: String, fgHex: Stri
     return html
 }
 
-private fun localResponse(mime: String, bytes: ByteArray): WebResourceResponse {
+private fun localResponse(
+    mime: String,
+    bytes: ByteArray,
+    cacheControl: String = "no-store",
+): WebResourceResponse {
     val resp = WebResourceResponse(mime, "utf-8", ByteArrayInputStream(bytes))
     resp.responseHeaders = mapOf(
         "Access-Control-Allow-Origin" to "https://$LOCAL_HOST",
-        "Cache-Control" to "no-store",
+        "Cache-Control" to cacheControl,
     )
     return resp
 }
@@ -773,10 +777,10 @@ private fun interceptLocalRequest(
                 val bytes = appCtx.assets.open("reader_bridge/measure.html").use { it.readBytes() }
                 localResponse("text/html", bytes)
             }
-            path == "/bridge/fonts/LXGWWenKai.ttf" -> {
-                val stream = appCtx.assets.open("reader_bridge/fonts/LXGWWenKai.ttf")
+            path == "/bridge/fonts/LXGWWenKai.woff" -> {
+                val stream = appCtx.assets.open("reader_bridge/fonts/LXGWWenKai.woff")
                 WebResourceResponse(
-                    "font/ttf",
+                    "font/woff",
                     null,
                     200,
                     "OK",
@@ -790,7 +794,11 @@ private fun interceptLocalRequest(
             path.startsWith("/assets/font/") || path.startsWith("/assets/texture/") -> {
                 val assetId = path.substringAfterLast('/')
                 val res = runBlocking(Dispatchers.IO) { engine.readCustomAssetBytes(assetId) }
-                localResponse(res.mimeType, res.bytes)
+                localResponse(
+                    res.mimeType,
+                    res.bytes,
+                    cacheControl = "public, max-age=31536000, immutable",
+                )
             }
             path.startsWith("/book/$bookId/txt/") -> {
                 val idxStr = path.removePrefix("/book/$bookId/txt/").removeSuffix(".html")
@@ -1131,10 +1139,12 @@ internal class ReflowPagerContainer(
     private var onUserNavigate: () -> Unit = {}
     private var onTtsMarkVisible: () -> Unit = {}
 
-    private var prevSlot: WebViewSlot
+    private var prevSlot: WebViewSlot? = null
     private var activeSlot: WebViewSlot
-    private var nextSlot: WebViewSlot
-    private var measurerWebView: WebView
+    private var nextSlot: WebViewSlot? = null
+    private var measurerWebView: WebView? = null
+    private var lastActivePageCur: Int = 1
+    private var activePageMovingBackward: Boolean = false
     private var measurerLoaded: Boolean = false
     private var measurerReady: Boolean = false
     private var activePaginationLayoutKey: String = ""
@@ -1164,17 +1174,76 @@ internal class ReflowPagerContainer(
     init {
         clipChildren = true
         clipToPadding = true
-        measurerWebView = createMeasurerWebView()
-        prevSlot = createSlot()
-        nextSlot = createSlot()
         activeSlot = createSlot()
-        addView(measurerWebView)
-        addView(prevSlot.webView)
-        addView(nextSlot.webView)
         addView(activeSlot.webView)
         controller.attachPager(this)
         controller.attach(activeSlot.webView)
         setIdleLayout()
+    }
+
+    private fun ensureMeasurerWebView(): WebView {
+        measurerWebView?.let { return it }
+        val mwv = createMeasurerWebView()
+        addView(mwv, 0)
+        measurerWebView = mwv
+        return mwv
+    }
+
+    private fun teardownMeasurerWebView() {
+        val mwv = measurerWebView ?: run {
+            measurerLoaded = false
+            measurerReady = false
+            return
+        }
+        measurerWebView = null
+        measurerLoaded = false
+        measurerReady = false
+        runCatching {
+            mwv.stopLoading()
+            mwv.loadUrl("about:blank")
+            mwv.removeJavascriptInterface("AndroidReaderMeasurer")
+            removeView(mwv)
+            mwv.destroy()
+        }
+    }
+
+    private fun ensureNeighborSlot(dir: Int): WebViewSlot {
+        if (dir > 0) {
+            nextSlot?.let { return it }
+        } else {
+            prevSlot?.let { return it }
+        }
+        val slot = createSlot()
+        slot.webView.translationX = 0f
+        slot.webView.alpha = 0f
+        slot.webView.visibility = View.INVISIBLE
+        slot.webView.isFocusable = false
+        slot.webView.isFocusableInTouchMode = false
+        slot.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        val activeIdx = indexOfChild(activeSlot.webView).coerceAtLeast(0)
+        addView(slot.webView, activeIdx)
+        if (dir > 0) {
+            nextSlot = slot
+        } else {
+            prevSlot = slot
+        }
+        return slot
+    }
+
+    private fun destroySlot(slot: WebViewSlot?) {
+        slot ?: return
+        slot.sectionIndex = -1
+        slot.loadedUrl = ""
+        slot.isReady = false
+        slot.appliedConfig = ""
+        slot.appliedNotesJson = ""
+        runCatching {
+            slot.webView.stopLoading()
+            slot.webView.loadUrl("about:blank")
+            slot.webView.removeJavascriptInterface("AndroidReaderBridge")
+            removeView(slot.webView)
+            slot.webView.destroy()
+        }
     }
 
     private fun createMeasurerWebView(): WebView = WebView(context).apply {
@@ -1326,7 +1395,7 @@ internal class ReflowPagerContainer(
         return slot
     }
 
-    private fun allSlots(): List<WebViewSlot> = listOf(prevSlot, activeSlot, nextSlot)
+    private fun allSlots(): List<WebViewSlot> = listOfNotNull(prevSlot, activeSlot, nextSlot)
 
     private fun notesForSection(sec: Int): List<BookNoteDto> =
         notes.filter { it.sectionIndex.toInt() == sec }
@@ -1394,12 +1463,23 @@ internal class ReflowPagerContainer(
         if (destroyed) return
         val safeTotal = pageTotal.coerceAtLeast(1)
         val safeCur = pageCur.coerceIn(1, safeTotal)
+        val layoutChanged = slot.pageCur != safeCur || slot.pageTotal != safeTotal
         slot.pageCur = safeCur
         slot.pageTotal = safeTotal
         slot.fraction = fraction
         slot.locator = locator.ifBlank { "char:0" }
         if (slot === activeSlot) {
+            val prevCur = lastActivePageCur
+            lastActivePageCur = safeCur
+            if (prevCur == Int.MAX_VALUE) {
+                activePageMovingBackward = safeCur < safeTotal
+            } else if (safeCur != prevCur) {
+                activePageMovingBackward = safeCur < prevCur
+            }
             onPositionChanged(safeCur, safeTotal, fraction, slot.locator)
+            if (layoutChanged && isHorizontalPaginated && activeSlot.isReady) {
+                scheduleAdjacentPreload()
+            }
         }
     }
 
@@ -1524,15 +1604,15 @@ internal class ReflowPagerContainer(
         if (targetUrl != null && (activeSlot.sectionIndex != sectionIndex || activeSlot.loadedUrl != targetUrl)) {
             cancelTransitionOnly()
             val canPromoteNext = isHorizontalPaginated &&
-                nextSlot.sectionIndex == sectionIndex &&
-                nextSlot.loadedUrl == targetUrl &&
-                nextSlot.isReady &&
+                nextSlot?.sectionIndex == sectionIndex &&
+                nextSlot?.loadedUrl == targetUrl &&
+                nextSlot?.isReady == true &&
                 (pendingAnchor.isNullOrEmpty() || pendingAnchor == "char:0") &&
                 pendingSearchQuery.isNullOrBlank()
             val canPromotePrev = isHorizontalPaginated &&
-                prevSlot.sectionIndex == sectionIndex &&
-                prevSlot.loadedUrl == targetUrl &&
-                prevSlot.isReady &&
+                prevSlot?.sectionIndex == sectionIndex &&
+                prevSlot?.loadedUrl == targetUrl &&
+                prevSlot?.isReady == true &&
                 pendingAnchor == "__LAST__" &&
                 pendingSearchQuery.isNullOrBlank()
 
@@ -1569,8 +1649,10 @@ internal class ReflowPagerContainer(
                 cancelTransitionOnly()
                 setIdleLayout()
             }
-            unloadSlot(prevSlot)
-            unloadSlot(nextSlot)
+            destroySlot(prevSlot)
+            prevSlot = null
+            destroySlot(nextSlot)
+            nextSlot = null
         } else if (activeSlot.isReady) {
             ensureAdjacentPreloaded()
         }
@@ -1597,11 +1679,12 @@ internal class ReflowPagerContainer(
         pendingMeasureRunnable = null
         queuedMeasureJob = null
         if (measurerReady) {
-            measurerWebView.evaluateJavascript("window.ReaderMeasurer && window.ReaderMeasurer.cancel()", null)
+            measurerWebView?.evaluateJavascript("window.ReaderMeasurer && window.ReaderMeasurer.cancel()", null)
         }
 
         val cached = PaginationCacheStore.load(context, bookId, layoutKey, totalSections)
         if (cached != null) {
+            teardownMeasurerWebView()
             onExactPaginationReady(layoutKey, cached)
             return
         }
@@ -1627,9 +1710,10 @@ internal class ReflowPagerContainer(
             pendingMeasureRunnable = null
             if (destroyed || layoutKey != activePaginationLayoutKey) return@Runnable
             queuedMeasureJob = Triple(jobId, layoutKey, urlsJson)
+            val mwv = ensureMeasurerWebView()
             if (!measurerLoaded) {
                 measurerLoaded = true
-                measurerWebView.loadUrl("https://$LOCAL_HOST/bridge/measure.html")
+                mwv.loadUrl("https://$LOCAL_HOST/bridge/measure.html")
             } else if (measurerReady) {
                 dispatchQueuedMeasureIfReady()
             }
@@ -1639,6 +1723,7 @@ internal class ReflowPagerContainer(
     }
 
     private fun dispatchQueuedMeasureIfReady() {
+        val mwv = measurerWebView ?: return
         if (destroyed || !measurerReady) return
         val job = queuedMeasureJob ?: return
         val (jobId, layoutKey, urlsJson) = job
@@ -1651,7 +1736,7 @@ internal class ReflowPagerContainer(
         val qFormat = JSONObject.quote(format)
         val qCfg = JSONObject.quote(configJson)
         val qUrls = JSONObject.quote(urlsJson)
-        measurerWebView.evaluateJavascript(
+        mwv.evaluateJavascript(
             "window.ReaderMeasurer && window.ReaderMeasurer.start($jobId, $qLayout, $qFormat, $qCfg, $qUrls)",
             null,
         )
@@ -1665,6 +1750,7 @@ internal class ReflowPagerContainer(
         }.getOrNull() ?: return
         if (pages.size != totalSections) return
         PaginationCacheStore.save(context, bookId, layoutKey, pages)
+        teardownMeasurerWebView()
         onExactPaginationReady(layoutKey, pages)
     }
 
@@ -1680,18 +1766,10 @@ internal class ReflowPagerContainer(
         slot.appliedNotesJson = ""
         if (isActive) {
             controller.bridgeReady = false
+            lastActivePageCur = if (slot.initialAnchor == "__LAST__") Int.MAX_VALUE else 1
+            activePageMovingBackward = false
         }
         slot.webView.loadUrl(url)
-    }
-
-    private fun unloadSlot(slot: WebViewSlot) {
-        if (slot.loadedUrl.isEmpty() && slot.sectionIndex < 0) return
-        slot.sectionIndex = -1
-        slot.loadedUrl = ""
-        slot.isReady = false
-        slot.appliedConfig = ""
-        slot.appliedNotesJson = ""
-        slot.webView.loadUrl("about:blank")
     }
 
     private fun scheduleAdjacentPreload() {
@@ -1707,75 +1785,103 @@ internal class ReflowPagerContainer(
     }
 
     private fun ensureAdjacentPreloaded() {
-        if (destroyed || !isHorizontalPaginated || activeSlot.sectionIndex < 0) return
+        if (destroyed || isDraggingBoundary || transitionAnimator != null || activeSlot.sectionIndex < 0) return
+        if (!isHorizontalPaginated || totalSections <= 1) {
+            destroySlot(prevSlot)
+            prevSlot = null
+            destroySlot(nextSlot)
+            nextSlot = null
+            return
+        }
+
         val nextSec = activeSlot.sectionIndex + 1
-        val nextUrl = buildChapterUrl(
-            bookId = bookId,
-            format = format,
-            sectionIndex = nextSec,
-            epubSpine = epubSpine,
-            totalSections = totalSections,
-            chineseConversion = chineseConversion,
-            contentRevision = contentRevision,
-        )
+        val nearEnd = (activeSlot.pageTotal - activeSlot.pageCur) <= 1
+        val nextUrl = if (nearEnd) {
+            buildChapterUrl(
+                bookId = bookId,
+                format = format,
+                sectionIndex = nextSec,
+                epubSpine = epubSpine,
+                totalSections = totalSections,
+                chineseConversion = chineseConversion,
+                contentRevision = contentRevision,
+            )
+        } else {
+            null
+        }
         if (nextUrl != null) {
-            if (nextSlot.sectionIndex != nextSec || nextSlot.loadedUrl != nextUrl) {
-                nextSlot.initialAnchor = "char:0"
-                loadSlot(nextSlot, nextSec, nextUrl, isActive = false)
+            val ns = ensureNeighborSlot(1)
+            if (ns.sectionIndex != nextSec || ns.loadedUrl != nextUrl) {
+                ns.initialAnchor = "char:0"
+                loadSlot(ns, nextSec, nextUrl, isActive = false)
             }
         } else {
-            unloadSlot(nextSlot)
+            destroySlot(nextSlot)
+            nextSlot = null
         }
 
         val prevSec = activeSlot.sectionIndex - 1
-        val prevUrl = buildChapterUrl(
-            bookId = bookId,
-            format = format,
-            sectionIndex = prevSec,
-            epubSpine = epubSpine,
-            totalSections = totalSections,
-            chineseConversion = chineseConversion,
-            contentRevision = contentRevision,
-        )
+        val shouldPreloadPrev = activeSlot.sectionIndex > 0 && (
+            (prevSlot != null && activeSlot.pageCur <= 2) ||
+                (activeSlot.pageCur <= 1 && activePageMovingBackward)
+            )
+        val prevUrl = if (shouldPreloadPrev) {
+            buildChapterUrl(
+                bookId = bookId,
+                format = format,
+                sectionIndex = prevSec,
+                epubSpine = epubSpine,
+                totalSections = totalSections,
+                chineseConversion = chineseConversion,
+                contentRevision = contentRevision,
+            )
+        } else {
+            null
+        }
         if (prevUrl != null) {
-            if (prevSlot.sectionIndex != prevSec || prevSlot.loadedUrl != prevUrl) {
-                prevSlot.initialAnchor = "__LAST__"
-                loadSlot(prevSlot, prevSec, prevUrl, isActive = false)
+            val ps = ensureNeighborSlot(-1)
+            if (ps.sectionIndex != prevSec || ps.loadedUrl != prevUrl) {
+                ps.initialAnchor = "__LAST__"
+                loadSlot(ps, prevSec, prevUrl, isActive = false)
             }
         } else {
-            unloadSlot(prevSlot)
+            destroySlot(prevSlot)
+            prevSlot = null
         }
     }
 
     private fun setIdleLayout() {
         currentTransitionTx = 0f
-        prevSlot.webView.translationX = 0f
-        nextSlot.webView.translationX = 0f
-        activeSlot.webView.translationX = 0f
-
-        prevSlot.webView.alpha = 0f
-        prevSlot.webView.visibility = View.INVISIBLE
-        prevSlot.webView.isFocusable = false
-        prevSlot.webView.isFocusableInTouchMode = false
-        prevSlot.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-
-        nextSlot.webView.alpha = 0f
-        nextSlot.webView.visibility = View.INVISIBLE
-        nextSlot.webView.isFocusable = false
-        nextSlot.webView.isFocusableInTouchMode = false
-        nextSlot.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-
-        activeSlot.webView.alpha = 1f
-        activeSlot.webView.visibility = View.VISIBLE
-        activeSlot.webView.isFocusable = true
-        activeSlot.webView.isFocusableInTouchMode = true
-        activeSlot.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        prevSlot?.webView?.apply {
+            translationX = 0f
+            alpha = 0f
+            visibility = View.INVISIBLE
+            isFocusable = false
+            isFocusableInTouchMode = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        nextSlot?.webView?.apply {
+            translationX = 0f
+            alpha = 0f
+            visibility = View.INVISIBLE
+            isFocusable = false
+            isFocusableInTouchMode = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        activeSlot.webView.apply {
+            translationX = 0f
+            alpha = 1f
+            visibility = View.VISIBLE
+            isFocusable = true
+            isFocusableInTouchMode = true
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
 
         bringChildToFront(activeSlot.webView)
     }
 
     private fun prepareTransitionStack(dir: Int) {
-        val adj = if (dir > 0) nextSlot else prevSlot
+        val adj = ensureNeighborSlot(dir)
         val other = if (dir > 0) prevSlot else nextSlot
         val targetSec = activeSlot.sectionIndex + dir
         val targetUrl = buildChapterUrl(
@@ -1792,9 +1898,11 @@ internal class ReflowPagerContainer(
             loadSlot(adj, targetSec, targetUrl, isActive = false)
         }
         val w = width.toFloat().coerceAtLeast(1f)
-        other.webView.translationX = 0f
-        other.webView.alpha = 0f
-        other.webView.visibility = View.INVISIBLE
+        other?.webView?.apply {
+            translationX = 0f
+            alpha = 0f
+            visibility = View.INVISIBLE
+        }
         adj.webView.translationX = (if (dir > 0) w else -w) + currentTransitionTx
         adj.webView.alpha = 1f
         adj.webView.visibility = View.VISIBLE
@@ -1807,7 +1915,7 @@ internal class ReflowPagerContainer(
         currentTransitionTx = tx
         activeSlot.webView.translationX = tx
         val adj = if (dir > 0) nextSlot else prevSlot
-        adj.webView.translationX = (if (dir > 0) w else -w) + tx
+        adj?.webView?.translationX = (if (dir > 0) w else -w) + tx
     }
 
     private fun cancelTransitionOnly() {
@@ -1899,14 +2007,18 @@ internal class ReflowPagerContainer(
     }
 
     private fun rotateSlots(dir: Int) {
-        val oldPrev = prevSlot
         val oldActive = activeSlot
-        val oldNext = nextSlot
 
         if (dir > 0) {
+            val oldNext = nextSlot ?: run {
+                setIdleLayout()
+                return
+            }
+            val stalePrev = prevSlot
             prevSlot = oldActive
             activeSlot = oldNext
-            nextSlot = oldPrev
+            nextSlot = null
+            destroySlot(stalePrev)
 
             oldActive.initialAnchor = "__LAST__"
             oldActive.pageCur = oldActive.pageTotal
@@ -1918,9 +2030,15 @@ internal class ReflowPagerContainer(
                 )
             }
         } else {
+            val oldPrev = prevSlot ?: run {
+                setIdleLayout()
+                return
+            }
+            val staleNext = nextSlot
             nextSlot = oldActive
             activeSlot = oldPrev
-            prevSlot = oldNext
+            prevSlot = null
+            destroySlot(staleNext)
 
             oldActive.initialAnchor = "char:0"
             oldActive.pageCur = 1
@@ -1932,6 +2050,8 @@ internal class ReflowPagerContainer(
                 )
             }
         }
+        lastActivePageCur = activeSlot.pageCur
+        activePageMovingBackward = dir < 0
 
         if (activeSlot.isReady) {
             controller.evalOn(
@@ -2124,7 +2244,7 @@ internal class ReflowPagerContainer(
                     val canCrossDesired = if (desiredDir > 0) canCrossNext else canCrossPrev
                     if (desiredDir != dragDir && canCrossDesired) {
                         val oldAdj = if (dragDir > 0) nextSlot else prevSlot
-                        oldAdj.webView.translationX = 0f
+                        oldAdj?.webView?.translationX = 0f
                         dragDir = desiredDir
                         prepareTransitionStack(dragDir)
                     }
@@ -2141,7 +2261,7 @@ internal class ReflowPagerContainer(
                         currentTransitionTx = tx
                         activeSlot.webView.translationX = tx
                         val adj = if (dragDir > 0) nextSlot else prevSlot
-                        adj.webView.translationX = if (dragDir > 0) w else -w
+                        adj?.webView?.translationX = if (dragDir > 0) w else -w
                     }
                 } else {
                     val tx = if (dragDir > 0) {
@@ -2195,20 +2315,10 @@ internal class ReflowPagerContainer(
         queuedMeasureJob = null
         cancelTransitionOnly()
         controller.detach()
-        runCatching {
-            measurerWebView.stopLoading()
-            measurerWebView.removeJavascriptInterface("AndroidReaderMeasurer")
-            removeView(measurerWebView)
-            measurerWebView.destroy()
-        }
-        allSlots().forEach { slot ->
-            runCatching {
-                slot.webView.stopLoading()
-                slot.webView.removeJavascriptInterface("AndroidReaderBridge")
-                removeView(slot.webView)
-                slot.webView.destroy()
-            }
-        }
+        teardownMeasurerWebView()
+        allSlots().forEach { destroySlot(it) }
+        prevSlot = null
+        nextSlot = null
     }
 }
 

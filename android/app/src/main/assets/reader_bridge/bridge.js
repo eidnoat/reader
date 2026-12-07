@@ -697,11 +697,11 @@
       document.head.appendChild(styleEl);
     }
     if (fontFamily === "lxgw-wenkai") {
-      const url = READER_ORIGIN + "/bridge/fonts/LXGWWenKai.ttf";
+      const url = READER_ORIGIN + "/bridge/fonts/LXGWWenKai.woff";
       const css =
         "@font-face { font-family: 'LXGWWenKai'; src: url('" +
         url +
-        "') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }";
+        "') format('woff'); font-weight: 400; font-style: normal; font-display: swap; }";
       if (styleEl.textContent !== css) {
         styleEl.textContent = css;
       }

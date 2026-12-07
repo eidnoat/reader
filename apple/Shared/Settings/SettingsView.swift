@@ -347,8 +347,7 @@ struct DefaultReadingLayoutView: View {
                 let tmpFile = FileManager.default.temporaryDirectory
                     .appendingPathComponent("\(UUID().uuidString).\((name as NSString).pathExtension)")
                 defer { try? FileManager.default.removeItem(at: tmpFile) }
-                let data = try Data(contentsOf: url)
-                try data.write(to: tmpFile, options: .atomic)
+                try copyFileStreaming(from: url, to: tmpFile)
                 let engine = try ReaderEngineHolder.shared.engine()
                 let asset = try await engine.importCustomAsset(kind: kind, sourcePath: tmpFile.path, displayName: name)
                 let list = (try? await engine.listCustomAssets(kind: kind)) ?? []

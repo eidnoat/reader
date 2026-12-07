@@ -238,24 +238,14 @@ private let readerLocalScheme = "reader"
 private let readerLocalHost = "reader.local"
 
 final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
-    private static let builtinFontLock = NSLock()
-    private static var cachedWenKaiFontData: Data?
-
     private static func loadBuiltinWenKaiFontData() -> Data? {
-        builtinFontLock.lock()
-        defer { builtinFontLock.unlock() }
-        if let cached = cachedWenKaiFontData {
-            return cached
-        }
         guard let bundleUrl = Bundle.main.url(
             forResource: "LXGWWenKai",
-            withExtension: "ttf",
+            withExtension: "woff",
             subdirectory: "reader_bridge/fonts"
-        ),
-              let data = try? Data(contentsOf: bundleUrl, options: .mappedIfSafe)
+        )
         else { return nil }
-        cachedWenKaiFontData = data
-        return data
+        return try? Data(contentsOf: bundleUrl, options: .mappedIfSafe)
     }
 
     private let lock = NSLock()
@@ -311,7 +301,10 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                     || result.mimeType == "application/javascript"
                     || result.mimeType == "application/xhtml+xml"
                 let contentType = isText ? "\(result.mimeType); charset=utf-8" : result.mimeType
-                let cacheControl = url.path.hasPrefix("/bridge/fonts/")
+                let isImmutableAsset = url.path.hasPrefix("/bridge/fonts/")
+                    || url.path.hasPrefix("/assets/font/")
+                    || url.path.hasPrefix("/assets/texture/")
+                let cacheControl = isImmutableAsset
                     ? "public, max-age=31536000, immutable"
                     : "no-store"
                 let headers: [String: String] = [
@@ -388,9 +381,9 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                 }
                 return (404, "text/plain", Data())
             }
-            if path == "/bridge/fonts/LXGWWenKai.ttf" {
+            if path == "/bridge/fonts/LXGWWenKai.woff" {
                 if let data = Self.loadBuiltinWenKaiFontData() {
-                    return (200, "font/ttf", data)
+                    return (200, "font/woff", data)
                 }
                 return (404, "text/plain", Data())
             }
@@ -914,10 +907,12 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private var animationTimer: Timer?
     #endif
 
-    private var prevSlot: WebViewSlot!
+    private var prevSlot: WebViewSlot?
     private var activeSlot: WebViewSlot!
-    private var nextSlot: WebViewSlot!
+    private var nextSlot: WebViewSlot?
     private var measurerWebView: WKWebView?
+    private var lastActivePageCur: Int = 1
+    private var activePageMovingBackward: Bool = false
     private var measurerLoaded: Bool = false
     private var measurerReady: Bool = false
     private var activePaginationLayoutKey: String = ""
@@ -1012,15 +1007,96 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
 
     private func setupSlotsIfNeeded() {
         guard activeSlot == nil, let container = containerView else { return }
-        prevSlot = createSlot()
-        nextSlot = createSlot()
         activeSlot = createSlot()
-        container.addSubview(prevSlot.webView)
-        container.addSubview(nextSlot.webView)
         container.addSubview(activeSlot.webView)
         controller.attachPager(self)
         controller.attach(activeSlot.webView)
         setIdleLayout()
+    }
+
+    private func teardownMeasurerWebView() {
+        guard let mwv = measurerWebView else {
+            measurerLoaded = false
+            measurerReady = false
+            return
+        }
+        measurerWebView = nil
+        measurerLoaded = false
+        measurerReady = false
+        mwv.stopLoading()
+        mwv.loadHTMLString("", baseURL: nil)
+        mwv.navigationDelegate = nil
+        mwv.uiDelegate = nil
+        mwv.configuration.userContentController.removeScriptMessageHandler(forName: "readerMeasurer")
+        mwv.removeFromSuperview()
+    }
+
+    private func ensureNeighborSlot(dir: Int) -> WebViewSlot {
+        if dir > 0, let existing = nextSlot {
+            return existing
+        }
+        if dir < 0, let existing = prevSlot {
+            return existing
+        }
+        let slot = createSlot()
+        let b = containerView?.bounds ?? .zero
+        let offscreenX = max(1, b.width)
+        let tx: CGFloat = (dir > 0) ? offscreenX : -offscreenX
+        #if os(iOS)
+        slot.webView.frame = b
+        if b.width > 0 {
+            slot.webView.transform = CGAffineTransform(translationX: tx, y: 0)
+        }
+        slot.webView.isUserInteractionEnabled = false
+        slot.webView.accessibilityElementsHidden = true
+        if let container = containerView {
+            if let activeView = activeSlot?.webView, activeView.superview === container {
+                container.insertSubview(slot.webView, belowSubview: activeView)
+            } else {
+                container.addSubview(slot.webView)
+            }
+        }
+        #else
+        slot.webView.isActiveSlot = false
+        slot.webView.frame = b.width > 0 ? CGRect(x: tx, y: 0, width: b.width, height: b.height) : b
+        slot.webView.isPaginated = isHorizontalPaginated
+        if let container = containerView {
+            if let activeView = activeSlot?.webView, activeView.superview === container {
+                container.addSubview(slot.webView, positioned: .below, relativeTo: activeView)
+            } else {
+                container.addSubview(slot.webView)
+            }
+        }
+        #endif
+        setSlotVisible(slot, visible: false, animated: false)
+        if dir > 0 {
+            nextSlot = slot
+        } else {
+            prevSlot = slot
+        }
+        return slot
+    }
+
+    private func destroySlot(_ slot: inout WebViewSlot?) {
+        guard let existing = slot else { return }
+        slot = nil
+        existing.sectionIndex = -1
+        existing.loadedUrl = ""
+        existing.isReady = false
+        existing.isPainted = false
+        existing.appliedConfig = ""
+        existing.appliedNotesJson = ""
+        setSlotVisible(existing, visible: false, animated: false)
+        existing.webView.stopLoading()
+        existing.webView.loadHTMLString("", baseURL: nil)
+        existing.webView.navigationDelegate = nil
+        existing.webView.uiDelegate = nil
+        existing.webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerBridge")
+        #if os(macOS)
+        existing.webView.pagerCoordinator = nil
+        existing.webView.webController = nil
+        #endif
+        existing.webView.removeFromSuperview()
     }
 
     private func ensureMeasurerWebView() -> WKWebView? {
@@ -1110,8 +1186,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     }
 
     private func allSlots() -> [WebViewSlot] {
-        guard prevSlot != nil, activeSlot != nil, nextSlot != nil else { return [] }
-        return [prevSlot, activeSlot, nextSlot]
+        [prevSlot, activeSlot, nextSlot].compactMap { $0 }
     }
 
     private func slotForWebView(_ webView: WKWebView) -> WebViewSlot? {
@@ -1260,15 +1335,15 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         if let targetUrl, activeSlot.sectionIndex != sectionIndex || activeSlot.loadedUrl != targetUrl {
             cancelTransitionOnly()
             let canPromoteNext = isHorizontalPaginated
-                && nextSlot.sectionIndex == sectionIndex
-                && nextSlot.loadedUrl == targetUrl
-                && nextSlot.isReady
+                && nextSlot?.sectionIndex == sectionIndex
+                && nextSlot?.loadedUrl == targetUrl
+                && nextSlot?.isReady == true
                 && (pendingAnchor == nil || pendingAnchor == "" || pendingAnchor == "char:0")
                 && (pendingSearchQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             let canPromotePrev = isHorizontalPaginated
-                && prevSlot.sectionIndex == sectionIndex
-                && prevSlot.loadedUrl == targetUrl
-                && prevSlot.isReady
+                && prevSlot?.sectionIndex == sectionIndex
+                && prevSlot?.loadedUrl == targetUrl
+                && prevSlot?.isReady == true
                 && pendingAnchor == "__LAST__"
                 && (pendingSearchQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
 
@@ -1335,8 +1410,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                 cancelTransitionOnly()
                 setIdleLayout()
             }
-            unloadSlot(prevSlot)
-            unloadSlot(nextSlot)
+            destroySlot(&prevSlot)
+            destroySlot(&nextSlot)
         } else if activeSlot.isReady {
             ensureAdjacentPreloaded()
         }
@@ -1373,6 +1448,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         }
 
         if let cached = PaginationCacheStore.load(bookId: bookId, layoutKey: layoutKey, expectedSections: totalSections) {
+            teardownMeasurerWebView()
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.destroyed, self.activePaginationLayoutKey == layoutKey else { return }
                 self.onExactPaginationReady(layoutKey, cached)
@@ -1458,6 +1534,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             let pages = rawArr.map { max(1, ($0 as? NSNumber)?.intValue ?? 1) }
             guard pages.count == totalSections else { return }
             PaginationCacheStore.save(bookId: bookId, layoutKey: layoutKey, pages: pages)
+            teardownMeasurerWebView()
             onExactPaginationReady(layoutKey, pages)
         default:
             break
@@ -1513,6 +1590,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         if isActive {
             controller.bridgeReady = false
             controller.hasPaintedActiveSlot = false
+            lastActivePageCur = (slot.initialAnchor == "__LAST__") ? Int.max : 1
+            activePageMovingBackward = false
         }
         slot.webView.load(URLRequest(url: url))
         if isActive {
@@ -1524,20 +1603,6 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                     self.controller.hasPaintedActiveSlot = true
                 }
             }
-        }
-    }
-
-    private func unloadSlot(_ slot: WebViewSlot) {
-        guard !slot.loadedUrl.isEmpty || slot.sectionIndex >= 0 else { return }
-        slot.sectionIndex = -1
-        slot.loadedUrl = ""
-        slot.isReady = false
-        slot.isPainted = false
-        slot.appliedConfig = ""
-        slot.appliedNotesJson = ""
-        setSlotVisible(slot, visible: false, animated: false)
-        if let blank = URL(string: "about:blank") {
-            slot.webView.load(URLRequest(url: blank))
         }
     }
 
@@ -1554,42 +1619,64 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     }
 
     private func ensureAdjacentPreloaded() {
-        guard !destroyed, isHorizontalPaginated, activeSlot.sectionIndex >= 0 else { return }
+        guard !destroyed,
+              !isDraggingBoundary,
+              !isAnimatingTransition,
+              activeSlot != nil,
+              activeSlot.sectionIndex >= 0
+        else { return }
+
+        guard isHorizontalPaginated, totalSections > 1 else {
+            destroySlot(&prevSlot)
+            destroySlot(&nextSlot)
+            return
+        }
 
         let nextSec = activeSlot.sectionIndex + 1
-        if let nextUrl = buildAppleChapterUrl(
-            bookId: bookId,
-            format: format,
-            sectionIndex: nextSec,
-            epubSpine: epubSpine,
-            totalSections: totalSections,
-            chineseMode: chineseMode,
-            contentRevision: contentRevision
-        ) {
-            if nextSlot.sectionIndex != nextSec || nextSlot.loadedUrl != nextUrl {
-                nextSlot.initialAnchor = "char:0"
-                loadSlot(nextSlot, sectionIndex: nextSec, urlString: nextUrl, isActive: false)
+        let nearEnd = (activeSlot.pageTotal - activeSlot.pageCur) <= 1
+        if nearEnd,
+           let nextUrl = buildAppleChapterUrl(
+               bookId: bookId,
+               format: format,
+               sectionIndex: nextSec,
+               epubSpine: epubSpine,
+               totalSections: totalSections,
+               chineseMode: chineseMode,
+               contentRevision: contentRevision
+           )
+        {
+            let ns = ensureNeighborSlot(dir: 1)
+            if ns.sectionIndex != nextSec || ns.loadedUrl != nextUrl {
+                ns.initialAnchor = "char:0"
+                loadSlot(ns, sectionIndex: nextSec, urlString: nextUrl, isActive: false)
             }
         } else {
-            unloadSlot(nextSlot)
+            destroySlot(&nextSlot)
         }
 
         let prevSec = activeSlot.sectionIndex - 1
-        if let prevUrl = buildAppleChapterUrl(
-            bookId: bookId,
-            format: format,
-            sectionIndex: prevSec,
-            epubSpine: epubSpine,
-            totalSections: totalSections,
-            chineseMode: chineseMode,
-            contentRevision: contentRevision
-        ) {
-            if prevSlot.sectionIndex != prevSec || prevSlot.loadedUrl != prevUrl {
-                prevSlot.initialAnchor = "__LAST__"
-                loadSlot(prevSlot, sectionIndex: prevSec, urlString: prevUrl, isActive: false)
+        let shouldPreloadPrev = activeSlot.sectionIndex > 0 && (
+            (prevSlot != nil && activeSlot.pageCur <= 2)
+                || (activeSlot.pageCur <= 1 && activePageMovingBackward)
+        )
+        if shouldPreloadPrev,
+           let prevUrl = buildAppleChapterUrl(
+               bookId: bookId,
+               format: format,
+               sectionIndex: prevSec,
+               epubSpine: epubSpine,
+               totalSections: totalSections,
+               chineseMode: chineseMode,
+               contentRevision: contentRevision
+           )
+        {
+            let ps = ensureNeighborSlot(dir: -1)
+            if ps.sectionIndex != prevSec || ps.loadedUrl != prevUrl {
+                ps.initialAnchor = "__LAST__"
+                loadSlot(ps, sectionIndex: prevSec, urlString: prevUrl, isActive: false)
             }
         } else {
-            unloadSlot(prevSlot)
+            destroySlot(&prevSlot)
         }
     }
 
@@ -1645,8 +1732,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     }
 
     private func prepareTransitionStack(dir: Int) {
-        let adj = dir > 0 ? nextSlot! : prevSlot!
-        let other = dir > 0 ? prevSlot! : nextSlot!
+        let adj = ensureNeighborSlot(dir: dir)
+        let other = dir > 0 ? prevSlot : nextSlot
         let w = containerWidth()
         let targetSec = activeSlot.sectionIndex + dir
         if let targetUrl = buildAppleChapterUrl(
@@ -1661,8 +1748,10 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             adj.initialAnchor = dir < 0 ? "__LAST__" : "char:0"
             loadSlot(adj, sectionIndex: targetSec, urlString: targetUrl, isActive: false)
         }
-        setSlotTranslation(other, tx: dir > 0 ? -w : w)
-        setSlotVisible(other, visible: false, animated: false)
+        if let other {
+            setSlotTranslation(other, tx: dir > 0 ? -w : w)
+            setSlotVisible(other, visible: false, animated: false)
+        }
         setSlotTranslation(adj, tx: dir > 0 ? w : -w)
         setSlotVisible(adj, visible: adj.isPainted, animated: false)
         bringSlotToFront(adj)
@@ -1673,8 +1762,9 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         let w = containerWidth()
         currentTransitionTx = tx
         setSlotTranslation(activeSlot, tx: tx)
-        let adj = dir > 0 ? nextSlot! : prevSlot!
-        setSlotTranslation(adj, tx: (dir > 0 ? w : -w) + tx)
+        if let adj = (dir > 0 ? nextSlot : prevSlot) {
+            setSlotTranslation(adj, tx: (dir > 0 ? w : -w) + tx)
+        }
     }
 
     private func stopAnimationTimer() {
@@ -1814,14 +1904,18 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     }
 
     private func rotateSlots(dir: Int) {
-        let oldPrev = prevSlot!
         let oldActive = activeSlot!
-        let oldNext = nextSlot!
 
         if dir > 0 {
+            guard let oldNext = nextSlot else {
+                setIdleLayout()
+                return
+            }
+            var stalePrev = prevSlot
             prevSlot = oldActive
             activeSlot = oldNext
-            nextSlot = oldPrev
+            nextSlot = nil
+            destroySlot(&stalePrev)
 
             oldActive.initialAnchor = "__LAST__"
             oldActive.pageCur = oldActive.pageTotal
@@ -1833,9 +1927,15 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                 )
             }
         } else {
+            guard let oldPrev = prevSlot else {
+                setIdleLayout()
+                return
+            }
+            var staleNext = nextSlot
             nextSlot = oldActive
             activeSlot = oldPrev
-            prevSlot = oldNext
+            prevSlot = nil
+            destroySlot(&staleNext)
 
             oldActive.initialAnchor = "char:0"
             oldActive.pageCur = 1
@@ -1847,6 +1947,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                 )
             }
         }
+        lastActivePageCur = activeSlot.pageCur
+        activePageMovingBackward = dir < 0
 
         if activeSlot.isReady {
             controller.evalOn(
@@ -2074,8 +2176,9 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             let desiredDir = rawDx < 0 ? 1 : -1
             let canCrossDesired = desiredDir > 0 ? canCrossNext : canCrossPrev
             if desiredDir != dragDir && canCrossDesired {
-                let oldAdj = dragDir > 0 ? nextSlot! : prevSlot!
-                setSlotTranslation(oldAdj, tx: 0)
+                if let oldAdj = (dragDir > 0 ? nextSlot : prevSlot) {
+                    setSlotTranslation(oldAdj, tx: 0)
+                }
                 dragDir = desiredDir
                 prepareTransitionStack(dir: dragDir)
             }
@@ -2090,8 +2193,9 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             } else {
                 currentTransitionTx = tx
                 setSlotTranslation(activeSlot, tx: tx)
-                let adj = dragDir > 0 ? nextSlot! : prevSlot!
-                setSlotTranslation(adj, tx: dragDir > 0 ? w : -w)
+                if let adj = (dragDir > 0 ? nextSlot : prevSlot) {
+                    setSlotTranslation(adj, tx: dragDir > 0 ? w : -w)
+                }
             }
         } else {
             let tx: CGFloat = dragDir > 0
@@ -2250,12 +2354,23 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         guard !destroyed else { return }
         let safeTotal = max(1, pageTotal)
         let safeCur = min(max(1, pageCur), safeTotal)
+        let layoutChanged = slot.pageCur != safeCur || slot.pageTotal != safeTotal
         slot.pageCur = safeCur
         slot.pageTotal = safeTotal
         slot.fraction = fraction
         slot.locator = locator.isEmpty ? "char:0" : locator
         if slot === activeSlot {
+            let prevCur = lastActivePageCur
+            lastActivePageCur = safeCur
+            if prevCur == Int.max {
+                activePageMovingBackward = safeCur < safeTotal
+            } else if safeCur != prevCur {
+                activePageMovingBackward = safeCur < prevCur
+            }
             onPositionChanged(safeCur, safeTotal, fraction, slot.locator)
+            if layoutChanged && isHorizontalPaginated && activeSlot.isReady {
+                scheduleAdjacentPreload()
+            }
         }
     }
 
@@ -2321,25 +2436,12 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         queuedMeasureJob = nil
         cancelTransitionOnly()
         controller.detachAll()
-        if let mwv = measurerWebView {
-            mwv.stopLoading()
-            mwv.navigationDelegate = nil
-            mwv.uiDelegate = nil
-            mwv.configuration.userContentController.removeScriptMessageHandler(forName: "readerMeasurer")
-            mwv.removeFromSuperview()
-            measurerWebView = nil
-        }
-        for slot in allSlots() {
-            slot.webView.stopLoading()
-            slot.webView.navigationDelegate = nil
-            slot.webView.uiDelegate = nil
-            slot.webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerBridge")
-            #if os(macOS)
-            slot.webView.pagerCoordinator = nil
-            slot.webView.webController = nil
-            #endif
-            slot.webView.removeFromSuperview()
-        }
+        teardownMeasurerWebView()
+        destroySlot(&prevSlot)
+        destroySlot(&nextSlot)
+        var optActive: WebViewSlot? = activeSlot
+        activeSlot = nil
+        destroySlot(&optActive)
         containerView = nil
     }
 }

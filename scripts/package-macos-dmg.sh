@@ -40,12 +40,15 @@ fi
 
 mkdir -p "$OUT_DIR"
 WORK_DIR="$(mktemp -d)"
+RW_MOUNT="$WORK_DIR/rw_mnt"
 MOUNT_POINT="$WORK_DIR/mnt"
 
 cleanup() {
-  if mount | grep -q "on $MOUNT_POINT "; then
-    hdiutil detach "$MOUNT_POINT" -quiet || hdiutil detach "$MOUNT_POINT" -force -quiet || true
-  fi
+  for mnt in "$RW_MOUNT" "$MOUNT_POINT"; do
+    if mount | grep -q "on $mnt "; then
+      hdiutil detach "$mnt" -quiet || hdiutil detach "$mnt" -force -quiet || true
+    fi
+  done
   rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
@@ -60,18 +63,30 @@ codesign --force --sign - "$STAGED_APP/Contents/Frameworks/libpdfium.dylib"
 codesign --force --deep --sign - "$STAGED_APP"
 codesign --verify --deep --strict "$STAGED_APP"
 
-# Standard drag-and-drop Applications symlink inside the DMG.
-ln -s /Applications "$DMG_ROOT/Applications"
-
 FINAL_DMG="$OUT_DIR/Reader-${VERSION}-macos-universal.dmg"
 rm -f "$FINAL_DMG"
+STAGE_KB="$(du -sk "$STAGED_APP" | awk '{print $1}')"
+DMG_MB=$(( (STAGE_KB * 15 / 10 / 1024) + 128 ))
+RW_DMG="$WORK_DIR/rw.dmg"
+echo "Packaging macOS DMG (staged=${STAGE_KB}KB, rw_size=${DMG_MB}MB)..."
 hdiutil create \
+  -size "${DMG_MB}m" \
+  -fs HFS+ \
   -volname "Reader" \
-  -srcfolder "$DMG_ROOT" \
+  -type UDIF \
   -ov \
+  "$RW_DMG"
+mkdir -p "$RW_MOUNT"
+hdiutil attach "$RW_DMG" -readwrite -noverify -noautoopen -nobrowse -mountpoint "$RW_MOUNT"
+ditto "$STAGED_APP" "$RW_MOUNT/Reader.app"
+# Standard drag-and-drop Applications symlink inside the DMG.
+ln -s /Applications "$RW_MOUNT/Applications"
+sync
+hdiutil detach "$RW_MOUNT" -quiet || { sleep 2; hdiutil detach "$RW_MOUNT" -force -quiet; }
+hdiutil convert "$RW_DMG" \
   -format UDZO \
   -imagekey zlib-level=9 \
-  "$FINAL_DMG"
+  -o "$FINAL_DMG"
 
 echo "=== Verifying built macOS DMG: $FINAL_DMG ==="
 ls -lh "$FINAL_DMG"

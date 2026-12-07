@@ -148,7 +148,7 @@ func computePdfRenderWidthBucket(
     let safeViewport = max(320.0, viewportWidthPt)
     let perPagePt = twoPageSpread ? max(240.0, (safeViewport - 20.0) / 2.0) : safeViewport
     let effectiveScale = max(1.5, displayScale)
-    let effectiveZoom = max(1.25, zoomScale)
+    let effectiveZoom = max(1.0, zoomScale)
     let cropBoost = 1.0 / max(0.35, visibleWidthFraction)
     let desiredPx = Int((perPagePt * effectiveScale * effectiveZoom * cropBoost).rounded(.up))
     return snapPdfRenderWidthBucket(desiredPx: desiredPx, maxWidthPx: maxWidthPx)

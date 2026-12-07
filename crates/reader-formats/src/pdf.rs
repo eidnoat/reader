@@ -8,9 +8,11 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Condvar, Mutex, OnceLock};
+use std::time::Duration;
 
 const MAX_CACHED_DOCS: usize = 2;
 const MAX_CACHED_TEXT_PAGES: usize = 4;
+const IDLE_EVICT_TIMEOUT: Duration = Duration::from_secs(45);
 
 static PDFIUM_SEARCH_DIR: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 static PDF_WORKER: OnceLock<Result<PdfWorkerHandle, String>> = OnceLock::new();
@@ -880,17 +882,38 @@ fn get_or_load_cached_page_text<'a>(
     Ok(text_cache.back().expect("just pushed"))
 }
 
-fn next_pdf_command(queue: &(Mutex<PdfQueues>, Condvar)) -> Option<PdfCommand> {
+enum NextPdfEvent {
+    Command(PdfCommand),
+    IdleTimeout,
+    Disconnected,
+}
+
+fn next_pdf_command(queue: &(Mutex<PdfQueues>, Condvar), has_cached_state: bool) -> NextPdfEvent {
     let (lock, cv) = queue;
-    let mut guard = lock.lock().ok()?;
+    let Ok(mut guard) = lock.lock() else {
+        return NextPdfEvent::Disconnected;
+    };
     loop {
         if let Some(cmd) = guard.high.pop_front() {
-            return Some(cmd);
+            return NextPdfEvent::Command(cmd);
         }
         if let Some(cmd) = guard.low.pop_front() {
-            return Some(cmd);
+            return NextPdfEvent::Command(cmd);
         }
-        guard = cv.wait(guard).ok()?;
+        if has_cached_state {
+            let Ok((next_guard, wait_res)) = cv.wait_timeout(guard, IDLE_EVICT_TIMEOUT) else {
+                return NextPdfEvent::Disconnected;
+            };
+            guard = next_guard;
+            if wait_res.timed_out() && guard.high.is_empty() && guard.low.is_empty() {
+                return NextPdfEvent::IdleTimeout;
+            }
+        } else {
+            let Ok(next_guard) = cv.wait(guard) else {
+                return NextPdfEvent::Disconnected;
+            };
+            guard = next_guard;
+        }
     }
 }
 
@@ -898,7 +921,19 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
     let mut cache: VecDeque<CachedDoc> = VecDeque::with_capacity(MAX_CACHED_DOCS);
     let mut text_cache: VecDeque<CachedPageText> = VecDeque::with_capacity(MAX_CACHED_TEXT_PAGES);
 
-    while let Some(cmd) = next_pdf_command(&queue) {
+    loop {
+        let has_cached_state = !cache.is_empty() || !text_cache.is_empty();
+        let cmd = match next_pdf_command(&queue, has_cached_state) {
+            NextPdfEvent::Command(cmd) => cmd,
+            NextPdfEvent::IdleTimeout => {
+                // Evict cached PDFium documents and page-text caches when idle (e.g. reader closed
+                // or switched back to EPUB) so PDFium native pages do not linger in RAM.
+                text_cache.clear();
+                cache.clear();
+                continue;
+            }
+            NextPdfEvent::Disconnected => break,
+        };
         match cmd {
             PdfCommand::Inspect {
                 path,

@@ -9,15 +9,34 @@ import UIKit
 final class PdfBitmapCache {
     static let shared = PdfBitmapCache()
     private let cache = NSCache<NSString, CGImage>()
+    private let lock = NSLock()
+    private var keysByBook: [String: Set<String>] = [:]
+    private var activeBookRefCounts: [String: Int] = [:]
+    #if os(iOS)
+    private var memoryWarningObserver: NSObjectProtocol?
+    #endif
 
     private init() {
         #if os(macOS)
-        cache.countLimit = 48
-        cache.totalCostLimit = 384 * 1024 * 1024
+        cache.countLimit = 18
+        cache.totalCostLimit = 128 * 1024 * 1024
         #else
-        cache.countLimit = 28
-        cache.totalCostLimit = 160 * 1024 * 1024
+        cache.countLimit = 12
+        cache.totalCostLimit = 72 * 1024 * 1024
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.removeAll()
+        }
         #endif
+    }
+
+    private static func extractBookId(from key: String) -> String? {
+        guard let colonIdx = key.firstIndex(of: ":") else { return nil }
+        let bookId = String(key[..<colonIdx])
+        return bookId.isEmpty ? nil : bookId
     }
 
     func get(key: String) -> CGImage? {
@@ -27,6 +46,74 @@ final class PdfBitmapCache {
     func put(key: String, image: CGImage) {
         let cost = max(1, image.bytesPerRow * image.height)
         cache.setObject(image, forKey: key as NSString, cost: cost)
+        if let bookId = Self.extractBookId(from: key) {
+            lock.lock()
+            keysByBook[bookId, default: []].insert(key)
+            lock.unlock()
+        }
+    }
+
+    func retainBook(_ bookId: String) {
+        guard !bookId.isEmpty else { return }
+        lock.lock()
+        activeBookRefCounts[bookId, default: 0] += 1
+        lock.unlock()
+    }
+
+    func releaseBook(_ bookId: String) {
+        guard !bookId.isEmpty else { return }
+        var keysToRemove: Set<String> = []
+        lock.lock()
+        let nextCount = (activeBookRefCounts[bookId] ?? 0) - 1
+        if nextCount > 0 {
+            activeBookRefCounts[bookId] = nextCount
+        } else {
+            activeBookRefCounts.removeValue(forKey: bookId)
+            keysToRemove = keysByBook.removeValue(forKey: bookId) ?? []
+        }
+        lock.unlock()
+        for key in keysToRemove {
+            cache.removeObject(forKey: key as NSString)
+        }
+    }
+
+    func removeAll(forBookId bookId: String) {
+        guard !bookId.isEmpty else { return }
+        lock.lock()
+        let keysToRemove = keysByBook.removeValue(forKey: bookId) ?? []
+        lock.unlock()
+        for key in keysToRemove {
+            cache.removeObject(forKey: key as NSString)
+        }
+    }
+
+    func removeOtherThemes(forBookId bookId: String, keepingThemeKey: String) {
+        guard !bookId.isEmpty else { return }
+        let suffix = ":\(keepingThemeKey)"
+        var keysToRemove: [String] = []
+        lock.lock()
+        if var existing = keysByBook[bookId] {
+            for key in existing where !key.hasSuffix(suffix) {
+                keysToRemove.append(key)
+                existing.remove(key)
+            }
+            if existing.isEmpty {
+                keysByBook.removeValue(forKey: bookId)
+            } else {
+                keysByBook[bookId] = existing
+            }
+        }
+        lock.unlock()
+        for key in keysToRemove {
+            cache.removeObject(forKey: key as NSString)
+        }
+    }
+
+    func removeAll() {
+        lock.lock()
+        keysByBook.removeAll()
+        lock.unlock()
+        cache.removeAllObjects()
     }
 }
 
@@ -78,9 +165,25 @@ struct PdfReaderView: View {
     @State private var lastSelectionEndUptime: TimeInterval = 0
     @State private var pageFrames: [Int: CGRect] = [:]
     @State private var pageRenderedHighlights: [Int: [PdfRenderedHighlight]] = [:]
+    @State private var retainedCacheBookId: String? = nil
 
     private var darkPaletteKey: String {
         isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
+    }
+
+    private func syncRetainedCacheBook(to targetBookId: String?) {
+        if retainedCacheBookId == targetBookId {
+            return
+        }
+        if let oldId = retainedCacheBookId {
+            PdfBitmapCache.shared.releaseBook(oldId)
+        }
+        if let newId = targetBookId, !newId.isEmpty {
+            PdfBitmapCache.shared.retainBook(newId)
+            retainedCacheBookId = newId
+        } else {
+            retainedCacheBookId = nil
+        }
     }
 
     var body: some View {
@@ -88,9 +191,11 @@ struct PdfReaderView: View {
 
         GeometryReader { geo in
             #if os(macOS)
-            let maxRenderPx = 3840
+            let baseMaxRenderPx = 2400
+            let zoomedMaxRenderPx = 3456
             #else
-            let maxRenderPx = 3072
+            let baseMaxRenderPx = 2400
+            let zoomedMaxRenderPx = 3072
             #endif
             let baseRenderBucket = computePdfRenderWidthBucket(
                 viewportWidthPt: Double(geo.size.width),
@@ -98,7 +203,7 @@ struct PdfReaderView: View {
                 displayScale: Double(displayScale),
                 zoomScale: 1.0,
                 visibleWidthFraction: cropInsets.visibleWidthFraction,
-                maxWidthPx: maxRenderPx
+                maxWidthPx: baseMaxRenderPx
             )
             let activeRenderBucket = computePdfRenderWidthBucket(
                 viewportWidthPt: Double(geo.size.width),
@@ -106,7 +211,7 @@ struct PdfReaderView: View {
                 displayScale: Double(displayScale),
                 zoomScale: Double(zoomScale),
                 visibleWidthFraction: cropInsets.visibleWidthFraction,
-                maxWidthPx: maxRenderPx
+                maxWidthPx: zoomScale > 1.05 ? zoomedMaxRenderPx : baseMaxRenderPx
             )
 
             ZStack {
@@ -594,7 +699,14 @@ struct PdfReaderView: View {
             }
             .coordinateSpace(name: "pdfReaderViewport")
         }
-        .onChange(of: bookId) { _ in
+        .onAppear {
+            syncRetainedCacheBook(to: bookId)
+        }
+        .onDisappear {
+            syncRetainedCacheBook(to: nil)
+        }
+        .onChange(of: bookId) { nextBookId in
+            syncRetainedCacheBook(to: nextBookId)
             activeSelection?.wrappedValue = nil
             isPdfSelecting = false
             pageFrames = [:]
@@ -604,6 +716,9 @@ struct PdfReaderView: View {
             macPanOffset = .zero
             macZoomScale?.wrappedValue = 1.0
             #endif
+        }
+        .onChange(of: darkPaletteKey) { nextKey in
+            PdfBitmapCache.shared.removeOtherThemes(forBookId: bookId, keepingThemeKey: nextKey)
         }
         #if os(macOS)
         .onChange(of: zoomScale) { next in
@@ -1762,7 +1877,7 @@ func cropPdfCGImage(from source: CGImage, crop: PdfCropInsets) -> CGImage {
     return source.cropping(to: CGRect(x: x, y: y, width: cw, height: ch)) ?? source
 }
 
-func applyPdfNightInvertRgba(_ rgba: Data, bgHex: String, fgHex: String) -> Data {
+private func makePdfNightInvertLuts(bgHex: String, fgHex: String) -> (r: [UInt8], g: [UInt8], b: [UInt8]) {
     let bg = parseRgbHex(bgHex) ?? (Float(0x1D) / 255.0, Float(0x1F) / 255.0, Float(0x21) / 255.0)
     let fg = parseRgbHex(fgHex) ?? (Float(0xD4) / 255.0, Float(0xD7) / 255.0, Float(0xDC) / 255.0)
     let xform = buildPdfNightInvertTransform(
@@ -1781,27 +1896,28 @@ func applyPdfNightInvertRgba(_ rgba: Data, bgHex: String, fgHex: String) -> Data
         lutG[v] = UInt8((ng * 255.0).rounded())
         lutB[v] = UInt8((nb * 255.0).rounded())
     }
+    return (lutR, lutG, lutB)
+}
+
+func applyPdfNightInvertRgbaInPlace(_ rgba: inout Data, bgHex: String, fgHex: String) {
+    let luts = makePdfNightInvertLuts(bgHex: bgHex, fgHex: fgHex)
     let count = rgba.count
-    var out = Data(count: count)
-    rgba.withUnsafeBytes { srcRaw in
-        guard let src = srcRaw.bindMemory(to: UInt8.self).baseAddress else { return }
-        out.withUnsafeMutableBytes { dstRaw in
-            guard let dst = dstRaw.bindMemory(to: UInt8.self).baseAddress else { return }
-            var i = 0
-            while i + 3 < count {
-                dst[i] = lutR[Int(src[i])]
-                dst[i + 1] = lutG[Int(src[i + 1])]
-                dst[i + 2] = lutB[Int(src[i + 2])]
-                dst[i + 3] = src[i + 3]
-                i += 4
-            }
-            while i < count {
-                dst[i] = src[i]
-                i += 1
-            }
+    rgba.withUnsafeMutableBytes { dstRaw in
+        guard let dst = dstRaw.bindMemory(to: UInt8.self).baseAddress else { return }
+        var i = 0
+        while i + 3 < count {
+            dst[i] = luts.r[Int(dst[i])]
+            dst[i + 1] = luts.g[Int(dst[i + 1])]
+            dst[i + 2] = luts.b[Int(dst[i + 2])]
+            i += 4
         }
     }
-    return out
+}
+
+func applyPdfNightInvertRgba(_ rgba: Data, bgHex: String, fgHex: String) -> Data {
+    var copy = rgba
+    applyPdfNightInvertRgbaInPlace(&copy, bgHex: bgHex, fgHex: fgHex)
+    return copy
 }
 
 func applyPdfNightInvertCGImage(_ source: CGImage, bgHex: String, fgHex: String) -> CGImage? {
@@ -1830,39 +1946,26 @@ private func loadOrRenderPdfPage(
     darkBgHex: String,
     darkFgHex: String
 ) async -> CGImage? {
-    let lightKey = "\(bookId):\(pageIndex)@\(widthPx):light"
-    let cacheKey = isDarkTheme ? "\(bookId):\(pageIndex)@\(widthPx):\(darkBgHex)|\(darkFgHex)" : lightKey
+    let themeKey = isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
+    let cacheKey = "\(bookId):\(pageIndex)@\(widthPx):\(themeKey)"
     if let cached = PdfBitmapCache.shared.get(key: cacheKey) {
         return cached
     }
-    if isDarkTheme,
-       let cachedLight = PdfBitmapCache.shared.get(key: lightKey),
-       let derivedDark = applyPdfNightInvertCGImage(cachedLight, bgHex: darkBgHex, fgHex: darkFgHex)
-    {
-        PdfBitmapCache.shared.put(key: cacheKey, image: derivedDark)
-        return derivedDark
-    }
-    guard let dto = try? await ReaderEngineHolder.shared.engine().renderPdfPage(
+    guard var dto = try? await ReaderEngineHolder.shared.engine().renderPdfPage(
         bookId: bookId,
         pageIndex: UInt32(pageIndex),
         targetWidthPx: UInt32(widthPx)
     ) else { return nil }
+    let width = Int(dto.width)
+    let height = Int(dto.height)
     if isDarkTheme {
-        if let lightImg = makeCGImageFromRgba(width: Int(dto.width), height: Int(dto.height), rgba: dto.rgbaBytes) {
-            PdfBitmapCache.shared.put(key: lightKey, image: lightImg)
-        }
-        let darkPixels = applyPdfNightInvertRgba(dto.rgbaBytes, bgHex: darkBgHex, fgHex: darkFgHex)
-        guard let darkImg = makeCGImageFromRgba(width: Int(dto.width), height: Int(dto.height), rgba: darkPixels) else {
-            return nil
-        }
-        PdfBitmapCache.shared.put(key: cacheKey, image: darkImg)
-        return darkImg
+        applyPdfNightInvertRgbaInPlace(&dto.rgbaBytes, bgHex: darkBgHex, fgHex: darkFgHex)
     }
-    guard let lightImg = makeCGImageFromRgba(width: Int(dto.width), height: Int(dto.height), rgba: dto.rgbaBytes) else {
+    guard let img = makeCGImageFromRgba(width: width, height: height, rgba: dto.rgbaBytes) else {
         return nil
     }
-    PdfBitmapCache.shared.put(key: lightKey, image: lightImg)
-    return lightImg
+    PdfBitmapCache.shared.put(key: cacheKey, image: img)
+    return img
 }
 
 #if os(iOS)

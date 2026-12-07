@@ -409,6 +409,9 @@ final class AppleTtsPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             sectionIndex: UInt32(section)
         )
         sentencesBySection[section] = fetched
+        for key in Array(sentencesBySection.keys) where abs(key - section) > 2 {
+            sentencesBySection.removeValue(forKey: key)
+        }
         return fetched
     }
 

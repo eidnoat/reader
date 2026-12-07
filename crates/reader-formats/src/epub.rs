@@ -16,18 +16,16 @@ const MAX_CACHED_EPUBS: usize = 2;
 type EpubCacheKey = (PathBuf, u64, Option<SystemTime>);
 
 struct EpubEntryIndex {
-    exact_raw: HashMap<String, usize>,
-    exact_norm: HashMap<String, usize>,
-    exact_ci: HashMap<String, usize>,
+    exact: HashMap<String, usize>,
+    ci: HashMap<String, usize>,
     sizes: Vec<u64>,
 }
 
 impl EpubEntryIndex {
     fn build(archive: &mut ZipArchive<File>) -> Self {
         let count = archive.len();
-        let mut exact_raw = HashMap::with_capacity(count);
-        let mut exact_norm = HashMap::with_capacity(count * 2);
-        let mut exact_ci = HashMap::with_capacity(count * 2);
+        let mut exact = HashMap::with_capacity(count);
+        let mut ci = HashMap::with_capacity(count);
         let mut sizes = vec![1u64; count];
 
         for (i, size_slot) in sizes.iter_mut().enumerate() {
@@ -43,49 +41,37 @@ impl EpubEntryIndex {
                     .decode_utf8_lossy()
                     .into_owned();
 
-                exact_raw.entry(raw).or_insert(i);
-                exact_norm.entry(name_norm.clone()).or_insert(i);
-                exact_norm.entry(name_dec.clone()).or_insert(i);
-                exact_norm.entry(name_clean.clone()).or_insert(i);
-                exact_norm.entry(clean_dec.clone()).or_insert(i);
-
-                exact_ci.entry(name_norm.to_ascii_lowercase()).or_insert(i);
-                exact_ci.entry(name_dec.to_ascii_lowercase()).or_insert(i);
-                exact_ci.entry(name_clean.to_ascii_lowercase()).or_insert(i);
-                exact_ci.entry(clean_dec.to_ascii_lowercase()).or_insert(i);
+                let candidates = [raw, name_norm, name_dec, name_clean, clean_dec];
+                let mut seen_exact: Vec<&str> = Vec::with_capacity(5);
+                let mut seen_ci: Vec<String> = Vec::with_capacity(5);
+                for cand in &candidates {
+                    if !seen_exact.contains(&cand.as_str()) {
+                        seen_exact.push(cand.as_str());
+                        exact.entry(cand.clone()).or_insert(i);
+                    }
+                    let lower = cand.to_ascii_lowercase();
+                    if !seen_ci.contains(&lower) {
+                        seen_ci.push(lower.clone());
+                        ci.entry(lower).or_insert(i);
+                    }
+                }
             }
         }
 
-        Self {
-            exact_raw,
-            exact_norm,
-            exact_ci,
-            sizes,
-        }
+        Self { exact, ci, sizes }
     }
 
     fn resolve(&self, target: &str) -> Option<usize> {
         let clean = normalize_zip_path("", target);
         let decoded = percent_decode_str(&clean).decode_utf8_lossy().into_owned();
-        if let Some(&idx) = self
-            .exact_raw
-            .get(&clean)
-            .or_else(|| self.exact_raw.get(&decoded))
-        {
-            return Some(idx);
-        }
-        if let Some(&idx) = self
-            .exact_norm
-            .get(&clean)
-            .or_else(|| self.exact_norm.get(&decoded))
-        {
+        if let Some(&idx) = self.exact.get(&clean).or_else(|| self.exact.get(&decoded)) {
             return Some(idx);
         }
         let clean_ci = clean.to_ascii_lowercase();
         let decoded_ci = decoded.to_ascii_lowercase();
-        self.exact_ci
+        self.ci
             .get(&clean_ci)
-            .or_else(|| self.exact_ci.get(&decoded_ci))
+            .or_else(|| self.ci.get(&decoded_ci))
             .copied()
     }
 
@@ -984,7 +970,7 @@ pub fn extract_epub_spine_plain_text(path: &Path, spine_index: u32) -> ReaderRes
 
 pub fn visit_epub_spine_texts<F>(
     path: &Path,
-    skip_indices: &std::collections::BTreeMap<u32, String>,
+    skip_indices: &std::collections::BTreeSet<u32>,
     mut on_section: F,
 ) -> ReaderResult<()>
 where
@@ -1003,7 +989,7 @@ where
     let opf = parse_opf(&opf_xml, &opf_dir)?;
     let spine = build_spine(&opf);
     for item in &spine {
-        if skip_indices.contains_key(&item.index) {
+        if skip_indices.contains(&item.index) {
             continue;
         }
         if let Ok(xhtml) = index.read_text(&mut archive, &item.href) {
