@@ -254,6 +254,53 @@ fn save_book_state_cache(
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum RemoteStateHint<'a> {
+    Unknown,
+    Missing,
+    Exists { etag: Option<&'a str> },
+}
+
+fn etags_match(a: &str, b: &str) -> bool {
+    let a = a.trim();
+    let b = b.trim();
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    if a.starts_with("W/") || b.starts_with("W/") {
+        return false;
+    }
+    a.trim_matches('"') == b.trim_matches('"')
+}
+
+fn has_local_syncable_state(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    book_id: &str,
+) -> ReaderResult<bool> {
+    if storage.get_book_tts_rate(book_id)?.is_some() {
+        return Ok(true);
+    }
+    if cfg.sync_progress && storage.get_progress(book_id)?.is_some() {
+        return Ok(true);
+    }
+    if cfg.sync_notes || cfg.sync_bookmarks {
+        for n in storage.list_notes(book_id, true)? {
+            let include = match n.note_type {
+                NoteType::Bookmark => cfg.sync_bookmarks,
+                _ => cfg.sync_notes,
+            };
+            if include {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn fnv1a_step(h: &mut u64, bytes: &[u8]) {
     for &b in bytes {
         *h ^= u64::from(b);
@@ -1089,9 +1136,25 @@ pub fn sync_all_with_client(
             || cfg.sync_bookmarks
             || !pending_state_resets.is_empty())
     {
+        let state_listing = if active_books.len() >= 2
+            && (cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks)
+        {
+            client.list_book_state_etags(&format!("{base}/books"))?
+        } else {
+            None
+        };
         let state_results = run_bounded(&active_books, MAX_STATE_WORKERS, |b| {
             let reset_remote_state = pending_state_resets.contains(&b.book_id);
             let cached = load_book_state_cache(storage, &scope, &b.book_id);
+            let hint = match state_listing.as_ref() {
+                None => RemoteStateHint::Unknown,
+                Some(map) => match map.get(&b.book_id) {
+                    None => RemoteStateHint::Missing,
+                    Some(etag) => RemoteStateHint::Exists {
+                        etag: etag.as_deref(),
+                    },
+                },
+            };
             if cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks {
                 let mut local_out = SyncOutcome::default();
                 let res = sync_state_cached(
@@ -1102,15 +1165,21 @@ pub fn sync_all_with_client(
                     b,
                     reset_remote_state,
                     cached.as_ref(),
+                    hint,
                     &mut local_out,
                 );
                 (b.book_id.clone(), b.title.clone(), cached, local_out, res)
             } else if reset_remote_state {
-                let state_path = format!("{}/state.json", book_dir(&base, &b.book_id));
-                let res = client.delete(&state_path).map(|()| {
+                let res = if matches!(hint, RemoteStateHint::Missing) {
                     let _ = remove_pending_cloud_state_reset(storage, &b.book_id);
-                    None
-                });
+                    Ok(None)
+                } else {
+                    let state_path = format!("{}/state.json", book_dir(&base, &b.book_id));
+                    client.delete(&state_path).map(|()| {
+                        let _ = remove_pending_cloud_state_reset(storage, &b.book_id);
+                        None
+                    })
+                };
                 (
                     b.book_id.clone(),
                     b.title.clone(),
@@ -1408,6 +1477,7 @@ pub fn sync_book_state_with_client(
             &book,
             reset_remote_state,
             cached.as_ref(),
+            RemoteStateHint::Unknown,
             &mut out,
         )?;
         match new_entry {
@@ -1446,6 +1516,19 @@ pub fn sync_book_state_with_client(
     Ok(out)
 }
 
+fn fetch_remote_state(
+    client: &RemoteClient,
+    path: &str,
+    book_id: &str,
+) -> ReaderResult<(Option<RemoteState>, Option<String>)> {
+    match client.get_if_none_match(path, None)? {
+        ConditionalGet::Found { bytes, etag } => {
+            Ok((Some(parse_remote_state(book_id, &bytes)?), etag))
+        }
+        ConditionalGet::NotFound | ConditionalGet::NotModified => Ok((None, None)),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sync_state_cached(
     storage: &Storage,
@@ -1455,38 +1538,64 @@ fn sync_state_cached(
     book: &Book,
     reset_remote_state: bool,
     cached: Option<&CachedStateEntry>,
+    hint: RemoteStateHint<'_>,
     out: &mut SyncOutcome,
 ) -> ReaderResult<Option<CachedStateEntry>> {
+    if !reset_remote_state
+        && matches!(hint, RemoteStateHint::Missing)
+        && !has_local_syncable_state(storage, cfg, &book.book_id)?
+    {
+        return Ok(None);
+    }
+
     let dir = book_dir(base, &book.book_id);
     let path = format!("{dir}/state.json");
     let local_sig_before = compute_local_state_sig(storage, cfg, &book.book_id)?;
 
     let (remote_opt, mut remote_etag): (Option<RemoteState>, Option<String>) = if reset_remote_state
     {
-        client.delete(&path)?;
+        if !matches!(hint, RemoteStateHint::Missing) {
+            client.delete(&path)?;
+        }
         (None, None)
     } else {
-        match client.get_if_none_match(&path, cached.map(|c| c.etag.as_str()))? {
-            ConditionalGet::NotModified => {
-                let c = cached.expect("etag only sent when cached entry exists");
-                if local_sig_before == c.local_sig {
-                    return Ok(Some(c.clone()));
-                }
-                if let Some(cached_remote) = c.remote.clone() {
-                    (Some(cached_remote), Some(c.etag.clone()))
-                } else {
-                    match client.get_if_none_match(&path, None)? {
-                        ConditionalGet::Found { bytes, etag } => {
-                            (Some(parse_remote_state(&book.book_id, &bytes)?), etag)
-                        }
-                        ConditionalGet::NotFound | ConditionalGet::NotModified => (None, None),
+        match hint {
+            RemoteStateHint::Missing => (None, None),
+            RemoteStateHint::Exists {
+                etag: Some(listed_etag),
+            } => {
+                if let Some(c) = cached.filter(|c| etags_match(&c.etag, listed_etag)) {
+                    if local_sig_before == c.local_sig {
+                        return Ok(Some(c.clone()));
                     }
+                    if let Some(cached_remote) = c.remote.clone() {
+                        (Some(cached_remote), Some(c.etag.clone()))
+                    } else {
+                        fetch_remote_state(client, &path, &book.book_id)?
+                    }
+                } else {
+                    fetch_remote_state(client, &path, &book.book_id)?
                 }
             }
-            ConditionalGet::Found { bytes, etag } => {
-                (Some(parse_remote_state(&book.book_id, &bytes)?), etag)
+            RemoteStateHint::Exists { etag: None } | RemoteStateHint::Unknown => {
+                match client.get_if_none_match(&path, cached.map(|c| c.etag.as_str()))? {
+                    ConditionalGet::NotModified => {
+                        let c = cached.expect("etag only sent when cached entry exists");
+                        if local_sig_before == c.local_sig {
+                            return Ok(Some(c.clone()));
+                        }
+                        if let Some(cached_remote) = c.remote.clone() {
+                            (Some(cached_remote), Some(c.etag.clone()))
+                        } else {
+                            fetch_remote_state(client, &path, &book.book_id)?
+                        }
+                    }
+                    ConditionalGet::Found { bytes, etag } => {
+                        (Some(parse_remote_state(&book.book_id, &bytes)?), etag)
+                    }
+                    ConditionalGet::NotFound => (None, None),
+                }
             }
-            ConditionalGet::NotFound => (None, None),
         }
     };
 

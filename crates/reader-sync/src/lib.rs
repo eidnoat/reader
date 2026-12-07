@@ -164,6 +164,16 @@ impl RemoteClient {
             Self::S3(c) => c.list(path),
         }
     }
+
+    pub fn list_book_state_etags(
+        &self,
+        books_dir_path: &str,
+    ) -> ReaderResult<Option<std::collections::HashMap<String, Option<String>>>> {
+        match self {
+            Self::WebDav(c) => c.list_book_state_etags(books_dir_path),
+            Self::S3(c) => c.list_book_state_etags(books_dir_path),
+        }
+    }
 }
 
 pub const WEBDAV_ROOT_FOLDER: &str = "Reader";

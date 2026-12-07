@@ -1,7 +1,8 @@
 //! Minimal blocking WebDAV client (PROPFIND / GET / PUT / MKCOL / DELETE).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -28,6 +29,8 @@ pub struct WebDavClient {
     username: String,
     password: String,
     ensured_dirs: Mutex<HashSet<String>>,
+    /// 0 = unknown, 1 = Depth: infinity supported, 2 = unsupported (fall back to per-book GET).
+    depth_infinity_supported: AtomicU8,
 }
 
 fn net(e: impl std::fmt::Display) -> ReaderError {
@@ -54,6 +57,7 @@ impl WebDavClient {
             username: cfg.username.clone(),
             password: cfg.password.clone(),
             ensured_dirs: Mutex::new(HashSet::new()),
+            depth_infinity_supported: AtomicU8::new(0),
         })
     }
 
@@ -352,6 +356,166 @@ impl WebDavClient {
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         Ok(entries)
+    }
+
+    /// Probe `PROPFIND Depth: infinity` under `books_dir_path` to fetch `<book_id> -> Option<etag>`
+    /// for all `state.json` files in one round-trip. Falls back cleanly (`Ok(None)`) and caches
+    /// unsupported servers (e.g. 403 or silent Depth-1 clamp).
+    pub fn list_book_state_etags(
+        &self,
+        books_dir_path: &str,
+    ) -> ReaderResult<Option<HashMap<String, Option<String>>>> {
+        if self.depth_infinity_supported.load(Ordering::Relaxed) == 2 {
+            return Ok(None);
+        }
+        let body = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>"#;
+        let resp = self
+            .req("PROPFIND", books_dir_path)
+            .header("Depth", "infinity")
+            .header("Content-Type", "application/xml")
+            .body(body)
+            .send()
+            .map_err(net)?;
+        let status = resp.status();
+        if status == StatusCode::NOT_FOUND {
+            return Ok(Some(HashMap::new()));
+        }
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(ReaderError::Auth(format!(
+                "PROPFIND {books_dir_path}: HTTP {status}"
+            )));
+        }
+        if status != StatusCode::MULTI_STATUS && !status.is_success() {
+            self.depth_infinity_supported.store(2, Ordering::Relaxed);
+            return Ok(None);
+        }
+        let text = resp.text().map_err(net)?;
+        self.parse_depth_infinity_state_etags(&text, books_dir_path)
+    }
+
+    fn parse_depth_infinity_state_etags(
+        &self,
+        xml: &str,
+        books_dir_path: &str,
+    ) -> ReaderResult<Option<HashMap<String, Option<String>>>> {
+        let books_norm = {
+            let t = trim_slashes(books_dir_path);
+            if t.is_empty() {
+                "/".to_string()
+            } else {
+                format!("/{t}")
+            }
+        };
+        let books_prefix = if books_norm == "/" {
+            "/".to_string()
+        } else {
+            format!("{books_norm}/")
+        };
+
+        let mut reader = Reader::from_str(xml);
+        reader.config_mut().trim_text(true);
+        let mut out = HashMap::new();
+        let mut in_response = false;
+        let mut in_propstat = false;
+        let mut field = String::new();
+        let mut href = String::new();
+        let mut propstat_ok = true;
+        let mut propstat_status = String::new();
+        let mut propstat_etag = String::new();
+        let mut adopted_etag: Option<String> = None;
+        let mut saw_depth1_child = false;
+        let mut saw_depth2_item = false;
+
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(e)) => {
+                    let name = String::from_utf8_lossy(e.local_name().as_ref()).to_lowercase();
+                    match name.as_str() {
+                        "response" => {
+                            in_response = true;
+                            in_propstat = false;
+                            href.clear();
+                            adopted_etag = None;
+                        }
+                        "propstat" if in_response => {
+                            in_propstat = true;
+                            propstat_ok = true;
+                            propstat_status.clear();
+                            propstat_etag.clear();
+                        }
+                        "href" if in_response && !in_propstat => href.clear(),
+                        "status" if in_propstat => propstat_status.clear(),
+                        "getetag" if in_propstat => propstat_etag.clear(),
+                        _ => {}
+                    }
+                    field = name;
+                }
+                Ok(Event::Text(t)) => {
+                    let value = t.unescape().map_err(net)?;
+                    if in_response && !in_propstat && field == "href" {
+                        href.push_str(value.as_ref());
+                    } else if in_propstat {
+                        match field.as_str() {
+                            "status" => propstat_status.push_str(value.as_ref()),
+                            "getetag" => propstat_etag.push_str(value.as_ref()),
+                            _ => {}
+                        }
+                    }
+                }
+                Ok(Event::End(e)) => {
+                    let name = String::from_utf8_lossy(e.local_name().as_ref()).to_lowercase();
+                    if name == "status" && in_propstat {
+                        let st = propstat_status.trim();
+                        if !st.is_empty() && !st.contains(" 200 ") {
+                            propstat_ok = false;
+                        }
+                    } else if name == "propstat" && in_propstat {
+                        if propstat_ok && adopted_etag.is_none() {
+                            let tag = propstat_etag.trim();
+                            if !tag.is_empty() {
+                                adopted_etag = Some(tag.to_string());
+                            }
+                        }
+                        in_propstat = false;
+                    } else if name == "response" && in_response {
+                        in_response = false;
+                        let norm = self.normalize_href(&href);
+                        if norm != books_norm {
+                            if let Some(rest) = norm.strip_prefix(&books_prefix) {
+                                let rel = rest.trim_matches('/');
+                                if !rel.is_empty() {
+                                    if !rel.contains('/') {
+                                        saw_depth1_child = true;
+                                    } else {
+                                        saw_depth2_item = true;
+                                        if let Some(book_id) = rel.strip_suffix("/state.json") {
+                                            if !book_id.is_empty() && !book_id.contains('/') {
+                                                out.insert(
+                                                    book_id.to_string(),
+                                                    adopted_etag.take(),
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    field.clear();
+                }
+                Ok(Event::Eof) => break,
+                Err(e) => return Err(ReaderError::Network(format!("invalid PROPFIND xml: {e}"))),
+                _ => {}
+            }
+        }
+
+        if saw_depth1_child && !saw_depth2_item {
+            // Server silently clamped Depth: infinity to Depth: 1.
+            self.depth_infinity_supported.store(2, Ordering::Relaxed);
+            return Ok(None);
+        }
+        self.depth_infinity_supported.store(1, Ordering::Relaxed);
+        Ok(Some(out))
     }
 
     fn normalize_href(&self, href: &str) -> String {
