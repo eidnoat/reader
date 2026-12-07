@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -35,7 +36,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -553,6 +556,11 @@ fun ReaderNotesSheet(
     }
 }
 
+private enum class SelectionPillMode {
+    Bar,
+    Colors,
+}
+
 @Composable
 fun SelectionActionPill(
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -565,75 +573,175 @@ fun SelectionActionPill(
     onDeleteHighlight: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
-    var underlineMode by remember { mutableStateOf(false) }
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = containerColor,
-        contentColor = contentColor,
-        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.14f)),
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+    var mode by remember { mutableStateOf(SelectionPillMode.Bar) }
+
+    when (mode) {
+        SelectionPillMode.Bar -> {
+            Surface(
+                shape = CircleShape,
+                color = containerColor,
+                contentColor = contentColor,
+                border = BorderStroke(0.75.dp, contentColor.copy(alpha = 0.12f)),
+                tonalElevation = 6.dp,
+                shadowElevation = 10.dp,
             ) {
-                HIGHLIGHT_COLORS.forEach { (id, color) ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SelectionPillActionItem(
+                        icon = Icons.Outlined.BorderColor,
+                        label = stringResource(R.string.selection_highlight),
+                        contentColor = contentColor,
+                        onClick = { mode = SelectionPillMode.Colors },
+                    )
+                    SelectionPillDivider(contentColor)
+                    SelectionPillActionItem(
+                        icon = Icons.Outlined.EditNote,
+                        label = stringResource(R.string.selection_add_note),
+                        contentColor = contentColor,
+                        onClick = onAddNote,
+                    )
+                    SelectionPillDivider(contentColor)
+                    SelectionPillActionItem(
+                        icon = Icons.Outlined.ContentCopy,
+                        label = stringResource(R.string.selection_copy),
+                        contentColor = contentColor,
+                        onClick = onCopy,
+                    )
+                    if (onReadFromHere != null) {
+                        SelectionPillDivider(contentColor)
+                        SelectionPillActionItem(
+                            icon = Icons.Outlined.RecordVoiceOver,
+                            label = stringResource(R.string.selection_read_from_here),
+                            contentColor = contentColor,
+                            onClick = onReadFromHere,
+                        )
+                    }
+                    if (hasOverlappingHighlight) {
+                        SelectionPillDivider(contentColor)
+                        Box(
+                            modifier = Modifier
+                                .clickable(onClick = onDeleteHighlight)
+                                .padding(horizontal = 9.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = stringResource(R.string.selection_delete_highlight),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        SelectionPillMode.Colors -> {
+            Surface(
+                shape = CircleShape,
+                color = containerColor,
+                contentColor = contentColor,
+                border = BorderStroke(0.75.dp, contentColor.copy(alpha = 0.12f)),
+                tonalElevation = 6.dp,
+                shadowElevation = 10.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(26.dp)
                             .clip(CircleShape)
-                            .background(color)
-                            .clickable { onHighlightColor(id, if (underlineMode) "underline" else "highlight") },
-                    )
-                }
-                FilterChip(
-                    selected = underlineMode,
-                    onClick = { underlineMode = !underlineMode },
-                    label = { Text(stringResource(R.string.selection_underline)) },
-                )
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (onReadFromHere != null) {
-                    IconButton(onClick = onReadFromHere, modifier = Modifier.size(34.dp)) {
+                            .clickable { mode = SelectionPillMode.Bar },
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
-                            Icons.Outlined.RecordVoiceOver,
-                            contentDescription = stringResource(R.string.selection_read_from_here),
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                            contentDescription = null,
+                            tint = contentColor.copy(alpha = 0.72f),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                }
-                IconButton(onClick = onAddNote, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Outlined.EditNote, contentDescription = stringResource(R.string.selection_add_note))
-                }
-                IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Outlined.ContentCopy, contentDescription = stringResource(R.string.selection_copy))
-                }
-                if (hasOverlappingHighlight) {
-                    IconButton(onClick = onDeleteHighlight, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            Icons.Outlined.Delete,
-                            contentDescription = stringResource(R.string.selection_delete_highlight),
-                            tint = MaterialTheme.colorScheme.error,
-                        )
+                    HIGHLIGHT_COLORS.forEach { (id, color) ->
+                        Surface(
+                            onClick = { onHighlightColor(id, "highlight") },
+                            modifier = Modifier.size(22.dp),
+                            shape = CircleShape,
+                            color = color,
+                            border = BorderStroke(0.75.dp, contentColor.copy(alpha = 0.16f)),
+                        ) {}
                     }
-                }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.selection_clear))
+                    if (hasOverlappingHighlight) {
+                        Box(
+                            modifier = Modifier
+                                .width(0.75.dp)
+                                .height(18.dp)
+                                .background(contentColor.copy(alpha = 0.14f)),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onDeleteHighlight),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = stringResource(R.string.selection_delete_highlight),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SelectionPillDivider(contentColor: Color) {
+    Box(
+        modifier = Modifier
+            .width(0.75.dp)
+            .height(18.dp)
+            .background(contentColor.copy(alpha = 0.14f)),
+    )
+}
+
+@Composable
+private fun SelectionPillActionItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    contentColor: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1,
+        )
+    }
+}
+
 @Composable
 fun NoteEditorDialog(
     quote: String?,
@@ -650,22 +758,77 @@ fun NoteEditorDialog(
     var noteText by remember(existingNote?.noteId) { mutableStateOf(existingNote?.noteText.orEmpty()) }
     var color by remember(existingNote?.noteId) { mutableStateOf(existingNote?.color ?: "yellow") }
     var style by remember(existingNote?.noteId) { mutableStateOf(existingNote?.style ?: "highlight") }
+    val selectedAccent = remember(color) {
+        HIGHLIGHT_COLORS.firstOrNull { it.first == color }?.second ?: Color(0xFFF6D55C)
+    }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(stringResource(if (existingNote == null) R.string.note_editor_new else R.string.note_editor_edit))
-        },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 620.dp)
+                .fillMaxHeight(0.74f)
+                .heightIn(min = 420.dp, max = 660.dp)
+                .imePadding(),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            shadowElevation = 12.dp,
+        ) {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                // Compact header row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(if (existingNote == null) R.string.note_editor_new else R.string.note_editor_edit),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (onDeleteExisting != null) {
+                            IconButton(
+                                onClick = onDeleteExisting,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = stringResource(R.string.action_delete),
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                        TextButton(onClick = onDismiss) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
+                        Button(
+                            onClick = { onSave(if (isPageNote) titleText else null, color, style, noteText) },
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text(stringResource(R.string.action_save))
+                        }
+                    }
+                }
+
+                // Compact quote callout or page-note title
                 if (isPageNote) {
                     OutlinedTextField(
                         value = titleText,
                         onValueChange = { titleText = it },
-                        label = { Text(stringResource(R.string.note_editor_title_label)) },
                         placeholder = {
                             Text(defaultTitle ?: stringResource(R.string.note_editor_title_hint))
                         },
@@ -675,74 +838,89 @@ fun NoteEditorDialog(
                 } else {
                     val qText = existingNote?.quoteText ?: quote
                     if (!qText.isNullOrBlank()) {
-                        Text(
-                            text = qText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.5.dp)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(selectedAccent),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(max = 124.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                ) {
+                                    Text(
+                                        text = qText,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
+
+                // Expanded primary note text area occupying the majority of the dialog
                 OutlinedTextField(
                     value = noteText,
                     onValueChange = { noteText = it },
-                    label = {
+                    placeholder = {
                         Text(
                             stringResource(
                                 if (isPageNote) R.string.note_editor_page_note_hint else R.string.note_editor_hint,
                             ),
                         )
                     },
-                    minLines = 2,
-                    maxLines = 5,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    shape = RoundedCornerShape(12.dp),
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HIGHLIGHT_COLORS.forEach { (id, c) ->
-                        Box(
-                            modifier = Modifier
-                                .size(if (color == id) 28.dp else 22.dp)
-                                .clip(CircleShape)
-                                .background(c)
-                                .clickable { color = id },
-                        )
-                    }
-                }
-                if (!isPageNote) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = style == "highlight",
-                            onClick = { style = "highlight" },
-                            label = { Text(stringResource(R.string.note_editor_style_highlight)) },
-                        )
-                        FilterChip(
-                            selected = style == "underline",
-                            onClick = { style = "underline" },
-                            label = { Text(stringResource(R.string.note_editor_style_underline)) },
-                        )
+
+                // Compact single-row color selector footer
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Start,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        HIGHLIGHT_COLORS.forEach { (id, c) ->
+                            val isSelected = color == id
+                            Surface(
+                                onClick = { color = id },
+                                modifier = Modifier.size(if (isSelected) 24.dp else 20.dp),
+                                shape = CircleShape,
+                                color = c,
+                                border = if (isSelected) {
+                                    BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
+                                } else {
+                                    null
+                                },
+                            ) {}
+                        }
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(onClick = { onSave(if (isPageNote) titleText else null, color, style, noteText) }) {
-                Text(stringResource(R.string.action_save))
-            }
-        },
-        dismissButton = {
-            Row {
-                if (onDeleteExisting != null) {
-                    TextButton(onClick = onDeleteExisting) {
-                        Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        },
-    )
+        }
+    }
 }
 
 @Composable

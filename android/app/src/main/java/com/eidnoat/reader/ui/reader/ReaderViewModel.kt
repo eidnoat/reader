@@ -96,6 +96,7 @@ data class ReaderUiState(
     val showNotes: Boolean = false,
     val undoSnapshot: JumpSnapshot? = null,
     val hasTextSelection: Boolean = false,
+    val showSelectionMenu: Boolean = false,
     val selectionAnchorX: Float = 0.5f,
     val selectionTopY: Float = 0.0f,
     val selectionBottomY: Float = 0.0f,
@@ -141,6 +142,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 showNotes = false,
                 showPdfCropEditor = false,
                 hasTextSelection = false,
+                showSelectionMenu = false,
                 pendingNoteEdit = null,
                 footnotePopup = null,
                 fullscreenImageUrl = null,
@@ -261,6 +263,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 isLoading = true,
                 errorMessage = null,
                 hasTextSelection = false,
+                showSelectionMenu = false,
             )
         }
 
@@ -680,6 +683,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 pendingWebAnchor = null,
                 pendingSearchQuery = null,
                 hasTextSelection = false,
+                showSelectionMenu = false,
                 footnotePopup = null,
             )
         }
@@ -750,6 +754,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 pageTotal = if (hasExact) est.pageTotal else it.pageTotal,
                 overallFraction = est.overallFraction,
                 hasTextSelection = false,
+                showSelectionMenu = false,
                 footnotePopup = null,
             )
         }
@@ -929,6 +934,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 pageTotal = if (hasExact) est.pageTotal else it.pageTotal,
                 overallFraction = est.overallFraction,
                 hasTextSelection = false,
+                showSelectionMenu = false,
                 footnotePopup = null,
             )
         }
@@ -1031,6 +1037,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         pendingWebAnchor = "frac:$localFrac",
                         overallFraction = clamped,
                         hasTextSelection = false,
+                showSelectionMenu = false,
                     )
                 }
             }
@@ -1047,6 +1054,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         pendingWebAnchor = "char:0",
                         overallFraction = clamped,
                         hasTextSelection = false,
+                showSelectionMenu = false,
                     )
                 }
             }
@@ -1178,6 +1186,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             _uiState.update {
                 it.copy(
                     hasTextSelection = false,
+                showSelectionMenu = false,
                     pendingNoteEdit = null,
                     snackbarMessage = str(
                         if (noteText.isNullOrBlank()) R.string.reader_highlight_added else R.string.reader_note_saved,
@@ -1305,6 +1314,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             _uiState.update {
                 it.copy(
                     hasTextSelection = false,
+                showSelectionMenu = false,
                     snackbarMessage = str(R.string.reader_note_deleted),
                 )
             }
@@ -1578,6 +1588,23 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.update {
             it.copy(
                 hasTextSelection = hasSelection,
+                showSelectionMenu = if (hasSelection) it.showSelectionMenu else false,
+                selectionAnchorX = normX,
+                selectionTopY = normTop,
+                selectionBottomY = normBottom,
+            )
+        }
+    }
+
+    fun onSelectionMenuRequested(
+        normX: Float,
+        normTop: Float,
+        normBottom: Float,
+    ) {
+        _uiState.update {
+            if (!it.hasTextSelection) it
+            else it.copy(
+                showSelectionMenu = true,
                 selectionAnchorX = normX,
                 selectionTopY = normTop,
                 selectionBottomY = normBottom,

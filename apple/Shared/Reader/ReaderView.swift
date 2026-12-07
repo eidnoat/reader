@@ -216,6 +216,16 @@ struct ReaderView: View {
                                     },
                                     onHighlightTap: { noteId in
                                         vm.onHighlightTap(noteId)
+                                    },
+                                    onSelectionMenuRequested: { nx, top, bot in
+                                        #if os(iOS)
+                                        vm.requestSelectionMenu(normX: nx, normTop: top, normBottom: bot)
+                                        #endif
+                                    },
+                                    onSelectionContextMenu: { nx, ny in
+                                        #if os(macOS)
+                                        vm.openSelectionContextMenu(normX: nx, normY: ny)
+                                        #endif
                                     }
                                 )
                             } else {
@@ -274,6 +284,16 @@ struct ReaderView: View {
                                     onSelectionChanged: { hasSel, nx, top, bot in
                                         vm.onSelectionChanged(hasSelection: hasSel, normX: nx, normTop: top, normBottom: bot)
                                     },
+                                    onSelectionMenuRequested: { nx, top, bot in
+                                        #if os(iOS)
+                                        vm.requestSelectionMenu(normX: nx, normTop: top, normBottom: bot)
+                                        #endif
+                                    },
+                                    onSelectionContextMenu: { nx, ny in
+                                        #if os(macOS)
+                                        vm.openSelectionContextMenu(normX: nx, normY: ny)
+                                        #endif
+                                    },
                                     onHighlightTap: { noteId in
                                         vm.onHighlightTap(noteId)
                                     },
@@ -308,79 +328,100 @@ struct ReaderView: View {
                                 )
                             }
 
-                            if vm.hasTextSelection {
-                                let selectionPill = SelectionActionPillView(
-                                    containerColor: surfaceHighColor,
-                                    contentColor: fgColor,
-                                    hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
-                                    onHighlightColor: { colorId, style in
-                                        extractActiveSelection { payload in
-                                            guard let payload else { return }
-                                            vm.saveSelectionHighlight(payload: payload, color: colorId, style: style, noteText: nil)
-                                            clearActiveSelection()
+                            if vm.hasTextSelection && vm.showSelectionMenu {
+                                let handleHighlight: (String, String) -> Void = { colorId, style in
+                                    extractActiveSelection { payload in
+                                        guard let payload else { return }
+                                        vm.saveSelectionHighlight(payload: payload, color: colorId, style: style, noteText: nil)
+                                        clearActiveSelection()
+                                    }
+                                }
+                                let handleAddNote: () -> Void = {
+                                    extractActiveSelection { payload in
+                                        guard let payload else { return }
+                                        vm.pendingNoteEdit = NoteEditorContext(selection: payload, existingNote: nil)
+                                        clearActiveSelection()
+                                    }
+                                }
+                                let handleReadFromHere: (() -> Void)? = isPdf ? nil : {
+                                    extractActiveSelection { payload in
+                                        guard let payload else { return }
+                                        let ttsSettings = AppleTtsPlayer.loadBookSettings(bookId: book.bookId)
+                                        let snippet = payload.readSnippet.isEmpty ? payload.quote : payload.readSnippet
+                                        let targetSection = payload.sectionIndex ?? vm.sectionIndex
+                                        clearActiveSelection()
+                                        tts.start(
+                                            bookId: book.bookId,
+                                            bookTitle: book.title,
+                                            startSection: targetSection,
+                                            settings: ttsSettings,
+                                            visibleSnippet: snippet
+                                        )
+                                    }
+                                }
+                                let handleCopy: () -> Void = {
+                                    extractActiveSelection { payload in
+                                        if let payload {
+                                            copyToPlatformClipboard(payload.quote)
                                         }
-                                    },
-                                    onAddNote: {
-                                        extractActiveSelection { payload in
-                                            guard let payload else { return }
-                                            vm.pendingNoteEdit = NoteEditorContext(selection: payload, existingNote: nil)
-                                            clearActiveSelection()
-                                        }
-                                    },
-                                    onReadFromHere: isPdf ? nil : {
-                                        extractActiveSelection { payload in
-                                            guard let payload else { return }
-                                            let ttsSettings = AppleTtsPlayer.loadBookSettings(bookId: book.bookId)
-                                            let snippet = payload.readSnippet.isEmpty ? payload.quote : payload.readSnippet
-                                            let targetSection = payload.sectionIndex ?? vm.sectionIndex
-                                            clearActiveSelection()
-                                            tts.start(
-                                                bookId: book.bookId,
-                                                bookTitle: book.title,
-                                                startSection: targetSection,
-                                                settings: ttsSettings,
-                                                visibleSnippet: snippet
-                                            )
-                                        }
-                                    },
-                                    onCopy: {
-                                        extractActiveSelection { payload in
-                                            if let payload {
-                                                copyToPlatformClipboard(payload.quote)
-                                            }
-                                            clearActiveSelection()
-                                        }
-                                    },
-                                    onDeleteHighlight: {
-                                        if !overlappingSelectionNotes.isEmpty {
-                                            vm.deleteNotes(overlappingSelectionNotes)
-                                            overlappingSelectionNotes = []
-                                            clearActiveSelection()
-                                        }
-                                    },
-                                    onDismiss: { clearActiveSelection() }
-                                )
+                                        clearActiveSelection()
+                                    }
+                                }
+                                let handleDeleteHighlight: () -> Void = {
+                                    if !overlappingSelectionNotes.isEmpty {
+                                        vm.deleteNotes(overlappingSelectionNotes)
+                                        overlappingSelectionNotes = []
+                                        clearActiveSelection()
+                                    }
+                                }
 
                                 #if os(macOS)
                                 GeometryReader { contentGeo in
                                     let w = max(1, contentGeo.size.width)
                                     let h = max(1, contentGeo.size.height)
-                                    let halfW: CGFloat = 152
-                                    let anchorX = CGFloat(min(1, max(0, vm.selectionAnchorX))) * w
-                                    let clampedX = min(max(halfW, anchorX), max(halfW, w - halfW))
-                                    let topPx = CGFloat(min(1, max(0, vm.selectionTopY))) * h
-                                    let botPx = CGFloat(min(1, max(0, vm.selectionBottomY))) * h
-                                    let pillCenterY: CGFloat = topPx >= 86
-                                        ? max(44, topPx - 44)
-                                        : min(max(44, h - 44), botPx + 44)
-                                    selectionPill
-                                        .position(x: clampedX, y: pillCenterY)
+                                    let menuW: CGFloat = 184
+                                    let menuH: CGFloat = (!overlappingSelectionNotes.isEmpty ? 277 : 247) + (isPdf ? 0 : 28)
+                                    let clickX = CGFloat(min(1, max(0, vm.selectionMenuAnchorX))) * w
+                                    let clickY = CGFloat(min(1, max(0, vm.selectionMenuAnchorY))) * h
+                                    let originX = min(max(10, clickX + 4), max(10, w - menuW - 10))
+                                    let originY = clickY + menuH + 10 <= h
+                                        ? max(10, clickY + 4)
+                                        : max(10, min(h - menuH - 10, clickY - menuH - 4))
+                                    ZStack(alignment: .topLeading) {
+                                        Color.black.opacity(0.001)
+                                            .contentShape(Rectangle())
+                                            .onTapGesture {
+                                                vm.dismissSelectionMenu()
+                                            }
+                                        MacSelectionContextMenuView(
+                                            containerColor: surfaceHighColor,
+                                            contentColor: fgColor,
+                                            hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
+                                            onHighlightColor: handleHighlight,
+                                            onAddNote: handleAddNote,
+                                            onReadFromHere: handleReadFromHere,
+                                            onCopy: handleCopy,
+                                            onDeleteHighlight: handleDeleteHighlight
+                                        )
+                                        .offset(x: originX, y: originY)
+                                    }
                                 }
                                 #else
+                                let selectionPill = SelectionActionPillView(
+                                    containerColor: surfaceHighColor,
+                                    contentColor: fgColor,
+                                    hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
+                                    onHighlightColor: handleHighlight,
+                                    onAddNote: handleAddNote,
+                                    onReadFromHere: handleReadFromHere,
+                                    onCopy: handleCopy,
+                                    onDeleteHighlight: handleDeleteHighlight,
+                                    onDismiss: { clearActiveSelection() }
+                                )
                                 let pillY: CGFloat = {
                                     let topPx = CGFloat(vm.selectionTopY) * geo.size.height
                                     let botPx = CGFloat(vm.selectionBottomY) * geo.size.height
-                                    return topPx >= 96 ? max(24, topPx - 78) : min(max(24, geo.size.height - 90), botPx + 26)
+                                    return topPx >= 96 ? max(24, topPx - 64) : min(max(24, geo.size.height - 90), botPx + 24)
                                 }()
                                 VStack {
                                     selectionPill
@@ -1208,27 +1249,27 @@ struct ReaderView: View {
         }
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
-            if normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65 {
+            if normX >= 0.15 && normX <= 0.85 && normY >= 0.15 && normY <= 0.85 {
                 clearCenterSearch()
             } else {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             }
         case "swapped":
-            if normX < 0.33 {
+            if normX < 0.08 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else if normX > 0.67 {
+            } else if normX > 0.92 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
             } else {
                 clearCenterSearch()
             }
         default:
-            if normX < 0.33 {
+            if normX < 0.08 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else if normX > 0.67 {
+            } else if normX > 0.92 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             } else {
@@ -1247,27 +1288,27 @@ struct ReaderView: View {
         }
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
-            if normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65 {
+            if normX >= 0.15 && normX <= 0.85 && normY >= 0.15 && normY <= 0.85 {
                 toggleHud()
             } else {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             }
         case "swapped":
-            if normX < 0.33 {
+            if normX < 0.10 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else if normX > 0.67 {
+            } else if normX > 0.90 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
             } else {
                 toggleHud()
             }
         default:
-            if normX < 0.33 {
+            if normX < 0.10 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else if normX > 0.67 {
+            } else if normX > 0.90 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             } else {

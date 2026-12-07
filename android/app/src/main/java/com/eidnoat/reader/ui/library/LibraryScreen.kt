@@ -1095,6 +1095,7 @@ private fun EmptyLibraryState(
                 ),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
                 text = stringResource(

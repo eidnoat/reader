@@ -78,10 +78,19 @@ final class ReaderViewModel: ObservableObject {
     @Published var showNotes: Bool = false
     @Published var undoSnapshot: JumpSnapshot? = nil
 
-    @Published var hasTextSelection: Bool = false
+    @Published var hasTextSelection: Bool = false {
+        didSet {
+            if !hasTextSelection && showSelectionMenu {
+                showSelectionMenu = false
+            }
+        }
+    }
+    @Published var showSelectionMenu: Bool = false
     @Published var selectionAnchorX: Float = 0.5
     @Published var selectionTopY: Float = 0.0
     @Published var selectionBottomY: Float = 0.0
+    @Published var selectionMenuAnchorX: Float = 0.5
+    @Published var selectionMenuAnchorY: Float = 0.5
     @Published var pendingNoteEdit: NoteEditorContext? = nil
     @Published var footnotePopup: FootnotePopupState? = nil
     @Published var fullscreenImageUrl: String? = nil
@@ -1208,6 +1217,30 @@ final class ReaderViewModel: ObservableObject {
         selectionAnchorX = normX
         selectionTopY = normTop
         selectionBottomY = normBottom
+        if !hasSelection {
+            showSelectionMenu = false
+        }
+    }
+
+    func requestSelectionMenu(normX: Float, normTop: Float, normBottom: Float) {
+        guard hasTextSelection else { return }
+        selectionAnchorX = normX
+        selectionTopY = normTop
+        selectionBottomY = normBottom
+        selectionMenuAnchorX = normX
+        selectionMenuAnchorY = normTop
+        showSelectionMenu = true
+    }
+
+    func openSelectionContextMenu(normX: Float, normY: Float) {
+        guard hasTextSelection else { return }
+        selectionMenuAnchorX = min(1, max(0, normX))
+        selectionMenuAnchorY = min(1, max(0, normY))
+        showSelectionMenu = true
+    }
+
+    func dismissSelectionMenu() {
+        showSelectionMenu = false
     }
 
     func showFootnote(title: String, body: String, normX: Float, normTop: Float, normBottom: Float) {

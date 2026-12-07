@@ -66,6 +66,13 @@
   let lastRelayoutMetricsKey = "";
   let hasDemotedTall = false;
   let selectionTimer = null;
+  let selectionMenuTimer = null;
+  let wasSelectionActive = false;
+  let selectionCreatedAt = 0;
+  let lastSelectionSig = "";
+  let touchStartedInsideSelection = false;
+  let savedRetapRange = null;
+  let lastRetapSelectionMs = 0;
   let mediaRelayoutTimer = null;
   let lastTtsNormIdx = 0;
   let lastTtsEndNormIdx = 0;
@@ -1010,23 +1017,72 @@
     return !!(sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.toString().trim().length > 0);
   }
 
+  function getSelectionSignature(sel) {
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return "";
+    const text = sel.toString();
+    const r = sel.getRangeAt(0);
+    return r.startOffset + ":" + r.endOffset + ":" + text.length + ":" + text.slice(0, 12) + ":" + text.slice(-12);
+  }
+
+  function getSelectionAnchor(sel) {
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    const w = Math.max(1, winWidthPx || window.innerWidth);
+    const h = Math.max(1, winHeightPx || window.innerHeight);
+    if (rect.width === 0 && rect.height === 0) {
+      return { cx: 0.5, topY: 0.45, bottomY: 0.52 };
+    }
+    const cx = Math.max(0, Math.min(1, (rect.left + rect.right) / 2 / w));
+    const topY = Math.max(0, Math.min(1, rect.top / h));
+    const bottomY = Math.max(topY, Math.min(1, rect.bottom / h));
+    return { cx, topY, bottomY };
+  }
+
+  function isPointInsideSelection(clientX, clientY, padPx) {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false;
+    const pad = padPx || 14;
+    const range = sel.getRangeAt(0);
+    const rects = range.getClientRects();
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i];
+      if (r.width === 0 && r.height === 0) continue;
+      if (
+        clientX >= r.left - pad &&
+        clientX <= r.right + pad &&
+        clientY >= r.top - pad &&
+        clientY <= r.bottom + pad
+      ) {
+        return true;
+      }
+    }
+    const b = range.getBoundingClientRect();
+    return (
+      b.width > 0 &&
+      b.height > 0 &&
+      clientX >= b.left - pad &&
+      clientX <= b.right + pad &&
+      clientY >= b.top - pad &&
+      clientY <= b.bottom + pad
+    );
+  }
+
+  function requestSelectionMenu() {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !sel.toString().trim()) {
+      return;
+    }
+    const anchor = getSelectionAnchor(sel);
+    callNative("onSelectionMenuRequested", anchor.cx, anchor.topY, anchor.bottomY);
+  }
+
   function notifySelectionState() {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !sel.toString().trim()) {
       callNative("onSelectionChanged", false, 0.5, 0.0, 0.0);
       return;
     }
-    const rect = sel.getRangeAt(0).getBoundingClientRect();
-    const w = Math.max(1, winWidthPx || window.innerWidth);
-    const h = Math.max(1, winHeightPx || window.innerHeight);
-    if (rect.width === 0 && rect.height === 0) {
-      callNative("onSelectionChanged", true, 0.5, 0.45, 0.52);
-      return;
-    }
-    const centerX = Math.max(0, Math.min(1, (rect.left + rect.right) / 2 / w));
-    const topY = Math.max(0, Math.min(1, rect.top / h));
-    const bottomY = Math.max(topY, Math.min(1, rect.bottom / h));
-    callNative("onSelectionChanged", true, centerX, topY, bottomY);
+    const anchor = getSelectionAnchor(sel);
+    callNative("onSelectionChanged", true, anchor.cx, anchor.topY, anchor.bottomY);
   }
 
   function hideScrollHint() {
@@ -1910,6 +1966,18 @@
       if (!t) return;
       activeTouchId = t.identifier;
       hadSelectionAtTouchStart = hasNonEmptySelection();
+      if (hadSelectionAtTouchStart && isPointInsideSelection(t.clientX, t.clientY, 16)) {
+        touchStartedInsideSelection = true;
+        try {
+          const s = window.getSelection();
+          savedRetapRange = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : null;
+        } catch (_) {
+          savedRetapRange = null;
+        }
+      } else {
+        touchStartedInsideSelection = false;
+        savedRetapRange = null;
+      }
       touchStartX = t.clientX;
       touchStartY = t.clientY;
       touchStartTime = now;
@@ -2038,10 +2106,31 @@
       const curVel = dragVelocity;
       const curOrig = dragStartPage;
       const hadSelAtStart = hadSelectionAtTouchStart;
+      const startedInsideSel = touchStartedInsideSelection;
+      const retapRange = savedRetapRange;
+      touchStartedInsideSelection = false;
+      savedRetapRange = null;
       const pullDir = scrollPullDir;
       const pullAmt = scrollPullAmount;
       resetDragState();
       hideScrollHint();
+
+      if (startedInsideSel && Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 360) {
+        if (!hasNonEmptySelection() && retapRange) {
+          try {
+            const s = window.getSelection();
+            if (s) {
+              s.removeAllRanges();
+              s.addRange(retapRange);
+            }
+          } catch (_) {}
+        }
+        if (hasNonEmptySelection()) {
+          lastRetapSelectionMs = Date.now();
+          requestSelectionMenu();
+          return;
+        }
+      }
 
       if (hasNonEmptySelection()) {
         if (hadHDrag && curOrig >= 0) {
@@ -2049,6 +2138,11 @@
           applyPageTransform(true);
         }
         if (hadSelAtStart && Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 340) {
+          if (isPointInsideSelection(touch.clientX, touch.clientY, 16)) {
+            lastRetapSelectionMs = Date.now();
+            requestSelectionMenu();
+            return;
+          }
           window.ReaderBridge.clearSelection();
           return;
         }
@@ -2297,7 +2391,41 @@
 
     document.addEventListener("selectionchange", () => {
       if (selectionTimer) clearTimeout(selectionTimer);
-      selectionTimer = setTimeout(notifySelectionState, 90);
+      selectionTimer = setTimeout(() => {
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !sel.toString().trim()) {
+          if (Date.now() - lastRetapSelectionMs < 400 && savedRetapRange) {
+            return;
+          }
+          wasSelectionActive = false;
+          lastSelectionSig = "";
+          if (selectionMenuTimer) {
+            clearTimeout(selectionMenuTimer);
+            selectionMenuTimer = null;
+          }
+          notifySelectionState();
+          return;
+        }
+        const sig = getSelectionSignature(sel);
+        if (!wasSelectionActive) {
+          wasSelectionActive = true;
+          selectionCreatedAt = Date.now();
+          lastSelectionSig = sig;
+          notifySelectionState();
+        } else if (sig !== lastSelectionSig) {
+          lastSelectionSig = sig;
+          notifySelectionState();
+          if (Date.now() - selectionCreatedAt >= 320) {
+            if (selectionMenuTimer) clearTimeout(selectionMenuTimer);
+            selectionMenuTimer = setTimeout(() => {
+              selectionMenuTimer = null;
+              if (hasNonEmptySelection()) {
+                requestSelectionMenu();
+              }
+            }, 220);
+          }
+        }
+      }, 90);
     });
 
     let scrollTimer = null;
@@ -2534,6 +2662,12 @@
       const sel = window.getSelection();
       if (sel) sel.removeAllRanges();
       hadSelectionAtTouchStart = false;
+      wasSelectionActive = false;
+      lastSelectionSig = "";
+      if (selectionMenuTimer) {
+        clearTimeout(selectionMenuTimer);
+        selectionMenuTimer = null;
+      }
       callNative("onSelectionChanged", false, 0.5, 0.0, 0.0);
     },
 

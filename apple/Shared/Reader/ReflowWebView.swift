@@ -689,8 +689,20 @@ private final class ReaderMacWebView: WKWebView {
         super.keyDown(with: event)
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        if let coord = pagerCoordinator, coord.handleMacRightClick(event: event, in: self) {
+            return
+        }
+        super.rightMouseDown(with: event)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
-        // Suppress native WKWebView right-click menu so only our custom SelectionActionPill appears.
+        // Handle Ctrl+Click as right-click when text is selected, and suppress native WKWebView menu.
+        if event.type == .leftMouseDown && event.modifierFlags.contains(.control),
+           let coord = pagerCoordinator
+        {
+            _ = coord.handleMacRightClick(event: event, in: self)
+        }
         return nil
     }
 
@@ -949,6 +961,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Void = { _, _, _, _, _ in }
     private var onPositionChanged: (Int, Int, Double, String) -> Void = { _, _, _, _ in }
     private var onSelectionChanged: (Bool, Float, Float, Float) -> Void = { _, _, _, _ in }
+    private var onSelectionMenuRequested: (Float, Float, Float) -> Void = { _, _, _ in }
+    private var onSelectionContextMenu: (Float, Float) -> Void = { _, _ in }
     private var onHighlightTap: (String) -> Void = { _ in }
     private var onImageTap: (String) -> Void = { _ in }
     private var onFootnoteTap: (String, String, Float, Float, Float) -> Void = { _, _, _, _, _ in }
@@ -964,6 +978,20 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     func notifyUserNavigate() {
         onUserNavigate()
     }
+
+    #if os(macOS)
+    func handleMacRightClick(event: NSEvent, in view: NSView) -> Bool {
+        guard hasTextSelection else { return false }
+        let pt = view.convert(event.locationInWindow, from: nil)
+        let w = max(1.0, view.bounds.width)
+        let h = max(1.0, view.bounds.height)
+        let nx = Float(min(1.0, max(0.0, pt.x / w)))
+        let rawY = view.isFlipped ? pt.y : (h - pt.y)
+        let ny = Float(min(1.0, max(0.0, rawY / h)))
+        onSelectionContextMenu(nx, ny)
+        return true
+    }
+    #endif
 
     // Cross-chapter drag & animation state
     private var isDraggingBoundary: Bool = false
@@ -1254,6 +1282,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         onSeamlessChapterTransition: @escaping (Int, Int, Int, Double, String) -> Void,
         onPositionChanged: @escaping (Int, Int, Double, String) -> Void,
         onSelectionChanged: @escaping (Bool, Float, Float, Float) -> Void,
+        onSelectionMenuRequested: @escaping (Float, Float, Float) -> Void = { _, _, _ in },
+        onSelectionContextMenu: @escaping (Float, Float) -> Void = { _, _ in },
         onHighlightTap: @escaping (String) -> Void,
         onImageTap: @escaping (String) -> Void,
         onFootnoteTap: @escaping (String, String, Float, Float, Float) -> Void,
@@ -1294,6 +1324,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         self.onSeamlessChapterTransition = onSeamlessChapterTransition
         self.onPositionChanged = onPositionChanged
         self.onSelectionChanged = onSelectionChanged
+        self.onSelectionMenuRequested = onSelectionMenuRequested
+        self.onSelectionContextMenu = onSelectionContextMenu
         self.onHighlightTap = onHighlightTap
         self.onImageTap = onImageTap
         self.onFootnoteTap = onFootnoteTap
@@ -2250,6 +2282,12 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             let top = (args.count > 2 ? (args[2] as? NSNumber)?.floatValue : nil) ?? 0.0
             let bot = (args.count > 3 ? (args[3] as? NSNumber)?.floatValue : nil) ?? 0.0
             onSelectionChanged(hasSel, nx, top, bot)
+        case "onSelectionMenuRequested":
+            guard slot === activeSlot else { return }
+            let nx = (args.count > 0 ? (args[0] as? NSNumber)?.floatValue : nil) ?? 0.5
+            let top = (args.count > 1 ? (args[1] as? NSNumber)?.floatValue : nil) ?? 0.0
+            let bot = (args.count > 2 ? (args[2] as? NSNumber)?.floatValue : nil) ?? 0.0
+            onSelectionMenuRequested(nx, top, bot)
         case "onHighlightTap":
             guard slot === activeSlot else { return }
             if let noteId = args.first as? String {
@@ -2474,6 +2512,8 @@ struct ReflowWebView: View {
     var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Void
     var onPositionChanged: (Int, Int, Double, String) -> Void
     var onSelectionChanged: (Bool, Float, Float, Float) -> Void
+    var onSelectionMenuRequested: (Float, Float, Float) -> Void = { _, _, _ in }
+    var onSelectionContextMenu: (Float, Float) -> Void = { _, _ in }
     var onHighlightTap: (String) -> Void
     var onImageTap: (String) -> Void
     var onFootnoteTap: (String, String, Float, Float, Float) -> Void
@@ -2512,6 +2552,8 @@ struct ReflowWebView: View {
             onSeamlessChapterTransition: onSeamlessChapterTransition,
             onPositionChanged: onPositionChanged,
             onSelectionChanged: onSelectionChanged,
+            onSelectionMenuRequested: onSelectionMenuRequested,
+            onSelectionContextMenu: onSelectionContextMenu,
             onHighlightTap: onHighlightTap,
             onImageTap: onImageTap,
             onFootnoteTap: onFootnoteTap,
@@ -2554,6 +2596,8 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
     var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Void
     var onPositionChanged: (Int, Int, Double, String) -> Void
     var onSelectionChanged: (Bool, Float, Float, Float) -> Void
+    var onSelectionMenuRequested: (Float, Float, Float) -> Void = { _, _, _ in }
+    var onSelectionContextMenu: (Float, Float) -> Void = { _, _ in }
     var onHighlightTap: (String) -> Void
     var onImageTap: (String) -> Void
     var onFootnoteTap: (String, String, Float, Float, Float) -> Void
@@ -2601,6 +2645,8 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
             onSeamlessChapterTransition: onSeamlessChapterTransition,
             onPositionChanged: onPositionChanged,
             onSelectionChanged: onSelectionChanged,
+            onSelectionMenuRequested: onSelectionMenuRequested,
+            onSelectionContextMenu: onSelectionContextMenu,
             onHighlightTap: onHighlightTap,
             onImageTap: onImageTap,
             onFootnoteTap: onFootnoteTap,
@@ -2646,6 +2692,8 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Void
     var onPositionChanged: (Int, Int, Double, String) -> Void
     var onSelectionChanged: (Bool, Float, Float, Float) -> Void
+    var onSelectionMenuRequested: (Float, Float, Float) -> Void = { _, _, _ in }
+    var onSelectionContextMenu: (Float, Float) -> Void = { _, _ in }
     var onHighlightTap: (String) -> Void
     var onImageTap: (String) -> Void
     var onFootnoteTap: (String, String, Float, Float, Float) -> Void
@@ -2693,6 +2741,8 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
             onSeamlessChapterTransition: onSeamlessChapterTransition,
             onPositionChanged: onPositionChanged,
             onSelectionChanged: onSelectionChanged,
+            onSelectionMenuRequested: onSelectionMenuRequested,
+            onSelectionContextMenu: onSelectionContextMenu,
             onHighlightTap: onHighlightTap,
             onImageTap: onImageTap,
             onFootnoteTap: onFootnoteTap,
