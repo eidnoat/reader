@@ -1057,6 +1057,54 @@ impl Storage {
         Ok(inserted)
     }
 
+    /// Append a chunk of FTS sections for an active book; returns `Ok(false)` and writes nothing
+    /// if the book was missing or soft-deleted.
+    pub fn append_book_fts_sections(
+        &self,
+        book_id: &str,
+        sections: &[(u32, String)],
+    ) -> ReaderResult<bool> {
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let active: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM books WHERE book_id = ?1 AND deleted_at IS NULL LIMIT 1",
+                params![book_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        if active.is_none() {
+            return Ok(false);
+        }
+        if !sections.is_empty() {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO book_fts(book_id, section_index, content) VALUES (?1, ?2, ?3)",
+                )
+                .map_err(|e| ReaderError::Storage(e.to_string()))?;
+            for (idx, content) in sections {
+                let trimmed = content.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                stmt.execute(params![book_id, idx, trimmed])
+                    .map_err(|e| ReaderError::Storage(e.to_string()))?;
+            }
+        }
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(true)
+    }
+
+    pub fn shrink_memory(&self) {
+        if let Ok(conn) = self.lock() {
+            let _ = conn.execute_batch("PRAGMA shrink_memory;");
+        }
+    }
+
     pub fn soft_delete_note(&self, note_id: &str, now_ms: i64) -> ReaderResult<()> {
         let conn = self.lock()?;
         conn.execute(
@@ -1609,5 +1657,42 @@ mod tests {
                 (2, "Beta chapter text".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn append_book_fts_sections_writes_active_and_rejects_deleted_book() {
+        let db = Storage::open_in_memory().unwrap();
+        let active = sample_book("b_append_active");
+        db.upsert_book(&active).unwrap();
+
+        let wrote = db
+            .append_book_fts_sections(
+                &active.book_id,
+                &[
+                    (0, "   ".to_string()),
+                    (1, "First chunk".to_string()),
+                    (2, "Second chunk".to_string()),
+                ],
+            )
+            .unwrap();
+        assert!(wrote);
+        assert_eq!(
+            db.list_book_fts_sections(&active.book_id).unwrap(),
+            vec![
+                (1, "First chunk".to_string()),
+                (2, "Second chunk".to_string()),
+            ]
+        );
+
+        db.soft_delete_book(&active.book_id, 999, false, false)
+            .unwrap();
+        let wrote_deleted = db
+            .append_book_fts_sections(&active.book_id, &[(3, "Should not insert".to_string())])
+            .unwrap();
+        assert!(!wrote_deleted);
+        assert_eq!(db.list_book_fts_sections(&active.book_id).unwrap().len(), 2);
+        assert!(!db
+            .append_book_fts_sections("missing_book", &[(0, "noop".to_string())])
+            .unwrap());
     }
 }

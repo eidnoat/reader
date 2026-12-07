@@ -648,17 +648,925 @@ fn resolve_drag_selection_range(anchor_start: u32, anchor_end: u32, hit_char: u3
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct CachedPdfLine {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    col_left: f32,
+    col_right: f32,
+    start_idx: usize,
+    end_idx: usize,
+}
+
+#[derive(Debug, Clone)]
+struct PositionedPdfChar {
+    raw_idx: usize,
+    ch: Option<char>,
+    rect: PdfNormalizedRect,
+}
+
+#[derive(Debug, Clone)]
+struct PdfClusterSegment {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    sum_top: f32,
+    sum_bottom: f32,
+    weight_sum: f32,
+    chars: Vec<PositionedPdfChar>,
+}
+
+impl PdfClusterSegment {
+    fn new(ch: PositionedPdfChar) -> Self {
+        let r = ch.rect.clone();
+        let h = (r.bottom - r.top).max(1e-5);
+        Self {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+            sum_top: r.top * h,
+            sum_bottom: r.bottom * h,
+            weight_sum: h,
+            chars: vec![ch],
+        }
+    }
+
+    fn ref_top(&self) -> f32 {
+        self.sum_top / self.weight_sum.max(1e-5)
+    }
+
+    fn ref_bottom(&self) -> f32 {
+        self.sum_bottom / self.weight_sum.max(1e-5)
+    }
+
+    fn ref_cy(&self) -> f32 {
+        (self.ref_top() + self.ref_bottom()) * 0.5
+    }
+
+    fn push(&mut self, ch: PositionedPdfChar) {
+        let r = ch.rect.clone();
+        let h = (r.bottom - r.top).max(1e-5);
+        self.left = self.left.min(r.left);
+        self.top = self.top.min(r.top);
+        self.right = self.right.max(r.right);
+        self.bottom = self.bottom.max(r.bottom);
+        self.sum_top += r.top * h;
+        self.sum_bottom += r.bottom * h;
+        self.weight_sum += h;
+        self.chars.push(ch);
+    }
+}
+
+struct PdfVisualRow {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    sum_top: f32,
+    sum_bottom: f32,
+    weight_sum: f32,
+    segs: Vec<PdfClusterSegment>,
+}
+
+impl PdfVisualRow {
+    fn new(seg: PdfClusterSegment) -> Self {
+        let w = seg.weight_sum.max(1e-5);
+        let rt = seg.ref_top();
+        let rb = seg.ref_bottom();
+        Self {
+            left: seg.left,
+            top: seg.top,
+            right: seg.right,
+            bottom: seg.bottom,
+            sum_top: rt * w,
+            sum_bottom: rb * w,
+            weight_sum: w,
+            segs: vec![seg],
+        }
+    }
+
+    fn ref_top(&self) -> f32 {
+        self.sum_top / self.weight_sum.max(1e-5)
+    }
+
+    fn ref_bottom(&self) -> f32 {
+        self.sum_bottom / self.weight_sum.max(1e-5)
+    }
+
+    fn ref_cy(&self) -> f32 {
+        (self.ref_top() + self.ref_bottom()) * 0.5
+    }
+
+    fn push(&mut self, seg: PdfClusterSegment) {
+        let w = seg.weight_sum.max(1e-5);
+        let rt = seg.ref_top();
+        let rb = seg.ref_bottom();
+        self.left = self.left.min(seg.left);
+        self.top = self.top.min(seg.top);
+        self.right = self.right.max(seg.right);
+        self.bottom = self.bottom.max(seg.bottom);
+        self.sum_top += rt * w;
+        self.sum_bottom += rb * w;
+        self.weight_sum += w;
+        self.segs.push(seg);
+    }
+}
+
+fn is_control_or_newline_char(c: char) -> bool {
+    matches!(c, '\0' | '\r' | '\n' | '\u{FFFE}' | '\u{FFFF}')
+}
+
+fn is_vertical_writing_stream(raw_chars: &[CachedPdfChar]) -> bool {
+    let mut horizontal_steps = 0usize;
+    let mut vertical_steps = 0usize;
+    let mut prev_center: Option<(f32, f32)> = None;
+
+    for item in raw_chars {
+        if item.ch.is_some_and(is_control_or_newline_char) {
+            continue;
+        }
+        let Some(r) = item.rect.as_ref() else {
+            continue;
+        };
+        let cx = (r.left + r.right) * 0.5;
+        let cy = (r.top + r.bottom) * 0.5;
+        if let Some((px, py)) = prev_center {
+            let dx = cx - px;
+            let dy = cy - py;
+            if dx > 0.0 && dx.abs() > dy.abs() * 1.5 {
+                horizontal_steps += 1;
+            } else if dy > 0.0 && dy.abs() > dx.abs() * 1.5 {
+                vertical_steps += 1;
+            }
+        }
+        prev_center = Some((cx, cy));
+    }
+
+    vertical_steps >= 10 && vertical_steps > horizontal_steps * 2
+}
+
+fn build_visual_rows(mut segs: Vec<PdfClusterSegment>) -> Vec<PdfVisualRow> {
+    segs.sort_by(|a, b| {
+        a.ref_cy()
+            .total_cmp(&b.ref_cy())
+            .then_with(|| a.left.total_cmp(&b.left))
+    });
+
+    let mut rows: Vec<PdfVisualRow> = Vec::new();
+    for seg in segs {
+        let s_top = seg.ref_top();
+        let s_bot = seg.ref_bottom();
+        let s_h = (s_bot - s_top).max(1e-5);
+        let s_cy = (s_top + s_bot) * 0.5;
+
+        let mut best_row: Option<(usize, f32)> = None;
+        for (idx, row) in rows.iter().enumerate().rev() {
+            let r_top = row.ref_top();
+            let r_bot = row.ref_bottom();
+            let r_h = (r_bot - r_top).max(1e-5);
+            let min_h = s_h.min(r_h);
+            let max_h = s_h.max(r_h);
+            let cy_diff = (s_cy - (r_top + r_bot) * 0.5).abs();
+            if cy_diff > 0.55 * max_h {
+                continue;
+            }
+            let v_overlap = r_bot.min(s_bot) - r_top.max(s_top);
+            if v_overlap >= 0.35 * min_h && best_row.is_none_or(|(_, best)| cy_diff < best) {
+                best_row = Some((idx, cy_diff));
+            }
+        }
+
+        if let Some((idx, _)) = best_row {
+            rows[idx].push(seg);
+        } else {
+            rows.push(PdfVisualRow::new(seg));
+        }
+    }
+
+    rows.sort_by(|a, b| {
+        a.ref_cy()
+            .total_cmp(&b.ref_cy())
+            .then_with(|| a.left.total_cmp(&b.left))
+    });
+    for row in &mut rows {
+        row.segs.sort_by(|a, b| a.left.total_cmp(&b.left));
+    }
+    rows
+}
+
+fn find_column_gutter(rows: &[PdfVisualRow], col_left: f32, col_right: f32) -> Option<(f32, f32)> {
+    let col_w = col_right - col_left;
+    if col_w <= 0.10 || rows.len() < 4 {
+        return None;
+    }
+
+    let mut events: Vec<(f32, i32)> = Vec::new();
+    for row in rows {
+        for seg in &row.segs {
+            events.push((seg.left, 1));
+            events.push((seg.right, -1));
+        }
+    }
+    if events.len() < 4 {
+        return None;
+    }
+    events.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+    let min_x = col_left + col_w * 0.20;
+    let max_x = col_right - col_w * 0.20;
+    let mid_col = (col_left + col_right) * 0.5;
+
+    let mut active = 0i32;
+    let mut zero_start: Option<f32> = None;
+    let mut best_gutter: Option<(f32, f32, f32, f32)> = None;
+
+    for (x, delta) in events {
+        let prev = active;
+        active += delta;
+        if prev > 0 && active == 0 {
+            zero_start = Some(x);
+        } else if prev == 0 && active > 0 {
+            if let Some(gx_left) = zero_start.take() {
+                let gx_right = x;
+                let width = gx_right - gx_left;
+                if width < 0.015 || gx_left < min_x || gx_right > max_x {
+                    continue;
+                }
+                let mut left_rows = 0usize;
+                let mut right_rows = 0usize;
+                let mut both_side_rows = 0usize;
+                let mut left_min_y = f32::INFINITY;
+                let mut left_max_y = f32::NEG_INFINITY;
+                let mut right_min_y = f32::INFINITY;
+                let mut right_max_y = f32::NEG_INFINITY;
+
+                for row in rows {
+                    let has_left = row.segs.iter().any(|s| s.right <= gx_left + 1e-5);
+                    let has_right = row.segs.iter().any(|s| s.left >= gx_right - 1e-5);
+                    if has_left {
+                        left_rows += 1;
+                        left_min_y = left_min_y.min(row.top);
+                        left_max_y = left_max_y.max(row.bottom);
+                    }
+                    if has_right {
+                        right_rows += 1;
+                        right_min_y = right_min_y.min(row.top);
+                        right_max_y = right_max_y.max(row.bottom);
+                    }
+                    if has_left && has_right {
+                        both_side_rows += 1;
+                    }
+                }
+
+                let v_overlap = left_max_y.min(right_max_y) - left_min_y.max(right_min_y);
+                if left_rows >= 4 && right_rows >= 4 && (v_overlap >= 0.12 || both_side_rows >= 3) {
+                    let center_dist = ((gx_left + gx_right) * 0.5 - mid_col).abs();
+                    let better = match best_gutter {
+                        None => true,
+                        Some((_, _, best_w, best_cd)) => {
+                            width > best_w + 1e-4
+                                || ((width - best_w).abs() <= 1e-4 && center_dist < best_cd)
+                        }
+                    };
+                    if better {
+                        best_gutter = Some((gx_left, gx_right, width, center_dist));
+                    }
+                }
+            }
+        }
+    }
+
+    best_gutter.map(|(l, r, _, _)| (l, r))
+}
+
+fn find_subzone_split_x(rows: &[PdfVisualRow], col_left: f32, col_right: f32) -> Option<f32> {
+    let col_w = col_right - col_left;
+    if col_w <= 0.10 || rows.len() < 5 {
+        return None;
+    }
+
+    let min_x = col_left + col_w * 0.20;
+    let max_x = col_right - col_w * 0.20;
+    let mut row_gaps: Vec<Vec<(f32, f32)>> = Vec::with_capacity(rows.len());
+
+    for row in rows {
+        let mut gaps = Vec::new();
+        for pair in row.segs.windows(2) {
+            let g_left = pair[0].right;
+            let g_right = pair[1].left;
+            if g_right - g_left >= 0.015 {
+                let mid = (g_left + g_right) * 0.5;
+                if mid >= min_x && mid <= max_x {
+                    gaps.push((g_left, g_right));
+                }
+            }
+        }
+        row_gaps.push(gaps);
+    }
+
+    let start_bin = (min_x * 100.0).ceil() as i32;
+    let end_bin = (max_x * 100.0).floor() as i32;
+    if start_bin > end_bin {
+        return None;
+    }
+
+    let mut best_count = 0usize;
+    let mut tied_bins: Vec<i32> = Vec::new();
+    for bin in start_bin..=end_bin {
+        let cx = (bin as f32) * 0.01;
+        let count = row_gaps
+            .iter()
+            .filter(|gaps| gaps.iter().any(|&(l, r)| l <= cx && cx <= r))
+            .count();
+        if count > best_count {
+            best_count = count;
+            tied_bins.clear();
+            tied_bins.push(bin);
+        } else if count == best_count && count >= 4 {
+            tied_bins.push(bin);
+        }
+    }
+
+    if best_count < 4 || tied_bins.is_empty() {
+        return None;
+    }
+
+    let mid_col = (col_left + col_right) * 0.5;
+    let sum_bins: f32 = tied_bins.iter().map(|&b| (b as f32) * 0.01).sum();
+    let avg_cx = sum_bins / (tied_bins.len() as f32);
+    let best_cx = tied_bins
+        .iter()
+        .map(|&b| (b as f32) * 0.01)
+        .min_by(|a, b| {
+            (a - avg_cx)
+                .abs()
+                .total_cmp(&(b - avg_cx).abs())
+                .then_with(|| (a - mid_col).abs().total_cmp(&(b - mid_col).abs()))
+        })?;
+    Some(best_cx)
+}
+
+fn emit_visual_rows(
+    rows: Vec<PdfVisualRow>,
+    col_left: f32,
+    col_right: f32,
+    out_chars: &mut Vec<CachedPdfChar>,
+    out_lines: &mut Vec<CachedPdfLine>,
+) {
+    for row in rows {
+        if !out_chars.is_empty() && !matches!(out_chars.last().and_then(|c| c.ch), Some('\n')) {
+            out_chars.push(CachedPdfChar {
+                ch: Some('\n'),
+                rect: None,
+            });
+        }
+        let start_idx = out_chars.len();
+        let line_left = row.left;
+        let line_top = row.top;
+        let line_right = row.right;
+        let line_bottom = row.bottom;
+
+        for (seg_i, seg) in row.segs.into_iter().enumerate() {
+            if seg_i > 0 {
+                let last_is_ws = out_chars
+                    .last()
+                    .and_then(|c| c.ch)
+                    .is_some_and(char::is_whitespace);
+                if !last_is_ws {
+                    out_chars.push(CachedPdfChar {
+                        ch: Some(' '),
+                        rect: None,
+                    });
+                }
+            }
+            for ch in seg.chars {
+                out_chars.push(CachedPdfChar {
+                    ch: ch.ch,
+                    rect: Some(ch.rect),
+                });
+            }
+        }
+
+        let end_idx = out_chars.len();
+        if end_idx > start_idx {
+            out_lines.push(CachedPdfLine {
+                left: line_left,
+                top: line_top,
+                right: line_right,
+                bottom: line_bottom,
+                col_left,
+                col_right,
+                start_idx,
+                end_idx,
+            });
+        }
+    }
+}
+
+fn order_segments_xy(
+    segs: Vec<PdfClusterSegment>,
+    col_left: f32,
+    col_right: f32,
+    depth: u8,
+    out_chars: &mut Vec<CachedPdfChar>,
+    out_lines: &mut Vec<CachedPdfLine>,
+) {
+    if segs.is_empty() {
+        return;
+    }
+    let rows = build_visual_rows(segs);
+
+    if depth < 4 {
+        if let Some((gx_left, gx_right)) = find_column_gutter(&rows, col_left, col_right) {
+            let gx_mid = (gx_left + gx_right) * 0.5;
+            let mut left_segs = Vec::new();
+            let mut right_segs = Vec::new();
+            for row in rows {
+                for seg in row.segs {
+                    if seg.right <= gx_left + 1e-5 {
+                        left_segs.push(seg);
+                    } else {
+                        right_segs.push(seg);
+                    }
+                }
+            }
+            if !left_segs.is_empty() && !right_segs.is_empty() {
+                order_segments_xy(left_segs, col_left, gx_mid, depth + 1, out_chars, out_lines);
+                order_segments_xy(
+                    right_segs,
+                    gx_mid,
+                    col_right,
+                    depth + 1,
+                    out_chars,
+                    out_lines,
+                );
+                return;
+            }
+            return;
+        }
+
+        if let Some(cx) = find_subzone_split_x(&rows, col_left, col_right) {
+            let mut runs: Vec<(bool, Vec<PdfVisualRow>)> = Vec::new();
+            let mut has_crossing = false;
+            let mut has_non_crossing = false;
+
+            for row in rows {
+                let is_crossing = row
+                    .segs
+                    .iter()
+                    .any(|s| s.left < cx + 0.005 && s.right > cx - 0.005);
+                if is_crossing {
+                    has_crossing = true;
+                } else {
+                    has_non_crossing = true;
+                }
+                if let Some((last_crossing, last_rows)) = runs.last_mut() {
+                    if *last_crossing == is_crossing {
+                        last_rows.push(row);
+                        continue;
+                    }
+                }
+                runs.push((is_crossing, vec![row]));
+            }
+
+            if has_crossing && has_non_crossing {
+                for (is_crossing, run_rows) in runs {
+                    if !is_crossing && run_rows.len() >= 4 {
+                        if let Some((gx_left, gx_right)) =
+                            find_column_gutter(&run_rows, col_left, col_right)
+                        {
+                            let gx_mid = (gx_left + gx_right) * 0.5;
+                            let mut left_segs = Vec::new();
+                            let mut right_segs = Vec::new();
+                            for r in run_rows {
+                                for s in r.segs {
+                                    if s.right <= gx_left + 1e-5 {
+                                        left_segs.push(s);
+                                    } else {
+                                        right_segs.push(s);
+                                    }
+                                }
+                            }
+                            if !left_segs.is_empty() && !right_segs.is_empty() {
+                                order_segments_xy(
+                                    left_segs,
+                                    col_left,
+                                    gx_mid,
+                                    depth + 1,
+                                    out_chars,
+                                    out_lines,
+                                );
+                                order_segments_xy(
+                                    right_segs,
+                                    gx_mid,
+                                    col_right,
+                                    depth + 1,
+                                    out_chars,
+                                    out_lines,
+                                );
+                                continue;
+                            }
+                            continue;
+                        }
+                    }
+                    emit_visual_rows(run_rows, col_left, col_right, out_chars, out_lines);
+                }
+                return;
+            }
+
+            emit_visual_rows(
+                runs.into_iter().flat_map(|(_, rs)| rs).collect(),
+                col_left,
+                col_right,
+                out_chars,
+                out_lines,
+            );
+            return;
+        }
+    }
+
+    emit_visual_rows(rows, col_left, col_right, out_chars, out_lines);
+}
+
 struct CachedPageText {
     key: (PathBuf, u64, u32),
     chars: Vec<CachedPdfChar>,
+    lines: Vec<CachedPdfLine>,
 }
 
 impl CachedPageText {
+    fn from_raw_chars(key: (PathBuf, u64, u32), raw_chars: Vec<CachedPdfChar>) -> Self {
+        if raw_chars.is_empty() || is_vertical_writing_stream(&raw_chars) {
+            return Self {
+                key,
+                chars: raw_chars,
+                lines: Vec::new(),
+            };
+        }
+
+        let mut positioned: Vec<PositionedPdfChar> = Vec::with_capacity(raw_chars.len());
+        for raw_idx in 0..raw_chars.len() {
+            let item = &raw_chars[raw_idx];
+            if item.ch.is_some_and(is_control_or_newline_char) {
+                continue;
+            }
+            if let Some(r) = item.rect.as_ref() {
+                positioned.push(PositionedPdfChar {
+                    raw_idx,
+                    ch: item.ch,
+                    rect: r.clone(),
+                });
+                continue;
+            }
+            if item.ch == Some(' ') && raw_idx > 0 && raw_idx + 1 < raw_chars.len() {
+                if let (Some(prev), Some(next)) = (
+                    raw_chars[raw_idx - 1].rect.as_ref(),
+                    raw_chars[raw_idx + 1].rect.as_ref(),
+                ) {
+                    let prev_h = (prev.bottom - prev.top).max(1e-5);
+                    let next_h = (next.bottom - next.top).max(1e-5);
+                    let min_h = prev_h.min(next_h);
+                    let v_overlap = prev.bottom.min(next.bottom) - prev.top.max(next.top);
+                    let h_gap = next.left - prev.right;
+                    if v_overlap >= 0.40 * min_h && h_gap > 0.0005 && h_gap < 0.04 {
+                        positioned.push(PositionedPdfChar {
+                            raw_idx,
+                            ch: Some(' '),
+                            rect: PdfNormalizedRect {
+                                left: prev.right,
+                                top: prev.top.min(next.top),
+                                right: next.left,
+                                bottom: prev.bottom.max(next.bottom),
+                            },
+                        });
+                    }
+                }
+            }
+        }
+
+        if positioned.is_empty() {
+            return Self {
+                key,
+                chars: raw_chars,
+                lines: Vec::new(),
+            };
+        }
+
+        positioned.sort_by(|a, b| {
+            let a_cy = (a.rect.top + a.rect.bottom) * 0.5;
+            let b_cy = (b.rect.top + b.rect.bottom) * 0.5;
+            a.rect
+                .left
+                .total_cmp(&b.rect.left)
+                .then_with(|| a_cy.total_cmp(&b_cy))
+                .then_with(|| a.raw_idx.cmp(&b.raw_idx))
+        });
+
+        let mut segs: Vec<PdfClusterSegment> = Vec::new();
+        for p in positioned {
+            let c_h = (p.rect.bottom - p.rect.top).max(1e-5);
+            let c_cy = (p.rect.top + p.rect.bottom) * 0.5;
+
+            let mut best: Option<(usize, f32)> = None;
+            for (idx, seg) in segs.iter().enumerate() {
+                let s_top = seg.ref_top();
+                let s_bot = seg.ref_bottom();
+                let s_h = (s_bot - s_top).max(1e-5);
+                let min_h = c_h.min(s_h);
+                let max_h = c_h.max(s_h);
+                let h_gap = p.rect.left - seg.right;
+                let max_seg_gap = (max_h * 2.2).clamp(0.022, 0.055);
+                if h_gap > max_seg_gap {
+                    continue;
+                }
+                let v_overlap = s_bot.min(p.rect.bottom) - s_top.max(p.rect.top);
+                let cy_diff = (c_cy - (s_top + s_bot) * 0.5).abs();
+                if v_overlap >= 0.35 * min_h && cy_diff <= 0.65 * max_h {
+                    let score = h_gap.max(0.0) + cy_diff * 3.0;
+                    if best.is_none_or(|(_, best_score)| score < best_score) {
+                        best = Some((idx, score));
+                    }
+                }
+            }
+
+            if let Some((idx, _)) = best {
+                segs[idx].push(p);
+            } else {
+                segs.push(PdfClusterSegment::new(p));
+            }
+        }
+
+        for seg in &mut segs {
+            seg.chars.sort_by(|a, b| {
+                let a_cx = (a.rect.left + a.rect.right) * 0.5;
+                let b_cx = (b.rect.left + b.rect.right) * 0.5;
+                if (a_cx - b_cx).abs() < 1e-4 {
+                    a.raw_idx.cmp(&b.raw_idx)
+                } else {
+                    a_cx.total_cmp(&b_cx)
+                        .then_with(|| a.raw_idx.cmp(&b.raw_idx))
+                }
+            });
+        }
+
+        let mut chars: Vec<CachedPdfChar> = Vec::with_capacity(raw_chars.len() + segs.len());
+        let mut lines: Vec<CachedPdfLine> = Vec::new();
+        order_segments_xy(segs, 0.0, 1.0, 0, &mut chars, &mut lines);
+
+        if chars.is_empty() {
+            return Self {
+                key,
+                chars: raw_chars,
+                lines: Vec::new(),
+            };
+        }
+
+        Self { key, chars, lines }
+    }
+
+    fn nearest_char_in_line(
+        &self,
+        line: &CachedPdfLine,
+        nx: f32,
+        ny: f32,
+        mode: HitTestMode,
+    ) -> Option<(usize, f32, f32)> {
+        let s = line.start_idx.min(self.chars.len());
+        let e = line.end_idx.min(self.chars.len());
+        let mut best: Option<(usize, f32, f32, f32)> = None;
+
+        for (offset, item) in self.chars[s..e].iter().enumerate() {
+            let idx = s + offset;
+            if let Some(c) = item.ch {
+                if is_skippable_hit_char(c, mode) {
+                    continue;
+                }
+            }
+            let Some(r) = item.rect.as_ref() else {
+                continue;
+            };
+            let dx = if nx < r.left {
+                r.left - nx
+            } else if nx > r.right {
+                nx - r.right
+            } else {
+                0.0
+            };
+            let dy = if ny < r.top {
+                r.top - ny
+            } else if ny > r.bottom {
+                ny - r.bottom
+            } else {
+                0.0
+            };
+            let cx = (r.left + r.right) * 0.5;
+            let cy = (r.top + r.bottom) * 0.5;
+            let dist2 = (nx - cx) * (nx - cx) + (ny - cy) * (ny - cy);
+            let better = match best {
+                None => true,
+                Some((_, best_dx, best_dy, best_dist2)) => {
+                    dx < best_dx - 1e-5
+                        || ((dx - best_dx).abs() <= 1e-5
+                            && (dy < best_dy - 1e-5
+                                || ((dy - best_dy).abs() <= 1e-5 && dist2 < best_dist2)))
+                }
+            };
+            if better {
+                best = Some((idx, dx, dy, dist2));
+            }
+        }
+
+        best.map(|(idx, dx, dy, _)| (idx, dx, dy))
+    }
+
     fn hit_test_norm(&self, norm_x: f32, norm_y: f32, mode: HitTestMode) -> Option<usize> {
         let nx = norm_x.clamp(0.0, 1.0);
         let ny = norm_y.clamp(0.0, 1.0);
 
         let mut best_direct: Option<(usize, f32)> = None;
+        for (idx, item) in self.chars.iter().enumerate() {
+            if let Some(c) = item.ch {
+                if is_skippable_hit_char(c, mode) {
+                    continue;
+                }
+            }
+            let Some(r) = item.rect.as_ref() else {
+                continue;
+            };
+            if nx >= r.left && nx <= r.right && ny >= r.top && ny <= r.bottom {
+                let cx = (r.left + r.right) * 0.5;
+                let cy = (r.top + r.bottom) * 0.5;
+                let dist2 = (nx - cx) * (nx - cx) + (ny - cy) * (ny - cy);
+                if best_direct.is_none_or(|(_, best)| dist2 < best) {
+                    best_direct = Some((idx, dist2));
+                }
+            }
+        }
+        if let Some((idx, _)) = best_direct {
+            return Some(idx);
+        }
+
+        if !self.lines.is_empty() {
+            match mode {
+                HitTestMode::Strict => {
+                    let mut best_line: Option<(&CachedPdfLine, f32)> = None;
+                    for line in &self.lines {
+                        if ny >= line.top - 0.003
+                            && ny <= line.bottom + 0.003
+                            && nx >= line.left - 0.006
+                            && nx <= line.right + 0.006
+                        {
+                            let cy_diff = (ny - (line.top + line.bottom) * 0.5).abs();
+                            if best_line.is_none_or(|(_, best)| cy_diff < best) {
+                                best_line = Some((line, cy_diff));
+                            }
+                        }
+                    }
+                    if let Some((line, _)) = best_line {
+                        if let Some((idx, dx, _)) = self.nearest_char_in_line(line, nx, ny, mode) {
+                            if dx <= 0.025 {
+                                return Some(idx);
+                            }
+                        }
+                    }
+                }
+                HitTestMode::Word => {
+                    let mut best_line: Option<(&CachedPdfLine, f32)> = None;
+                    for line in &self.lines {
+                        if ny >= line.top - 0.014
+                            && ny <= line.bottom + 0.014
+                            && nx >= line.left - 0.018
+                            && nx <= line.right + 0.018
+                        {
+                            let dx_line = if nx < line.left {
+                                line.left - nx
+                            } else if nx > line.right {
+                                nx - line.right
+                            } else {
+                                0.0
+                            };
+                            let dy_line = if ny < line.top {
+                                line.top - ny
+                            } else if ny > line.bottom {
+                                ny - line.bottom
+                            } else {
+                                0.0
+                            };
+                            let score = dy_line * 2.5 + dx_line;
+                            if best_line.is_none_or(|(_, best)| score < best) {
+                                best_line = Some((line, score));
+                            }
+                        }
+                    }
+                    if let Some((line, _)) = best_line {
+                        if let Some((idx, dx, _)) = self.nearest_char_in_line(line, nx, ny, mode) {
+                            if dx <= 0.025 {
+                                return Some(idx);
+                            }
+                        }
+                    }
+                }
+                HitTestMode::Drag => {
+                    let matching_y: Vec<&CachedPdfLine> = self
+                        .lines
+                        .iter()
+                        .filter(|line| {
+                            let pad = ((line.bottom - line.top) * 0.15).clamp(0.002, 0.006);
+                            ny >= line.top - pad && ny <= line.bottom + pad
+                        })
+                        .collect();
+
+                    if !matching_y.is_empty() {
+                        let in_col: Vec<&CachedPdfLine> = matching_y
+                            .iter()
+                            .copied()
+                            .filter(|line| nx >= line.col_left && nx <= line.col_right)
+                            .collect();
+                        let candidates = if in_col.is_empty() {
+                            &matching_y
+                        } else {
+                            &in_col
+                        };
+
+                        let mut best_line: Option<(&CachedPdfLine, f32, f32)> = None;
+                        for &line in candidates {
+                            let dx_line = if nx < line.left {
+                                line.left - nx
+                            } else if nx > line.right {
+                                nx - line.right
+                            } else {
+                                0.0
+                            };
+                            let cy_diff = (ny - (line.top + line.bottom) * 0.5).abs();
+                            let better = match best_line {
+                                None => true,
+                                Some((_, best_dx, best_cy)) => {
+                                    dx_line < best_dx - 1e-5
+                                        || ((dx_line - best_dx).abs() <= 1e-5 && cy_diff < best_cy)
+                                }
+                            };
+                            if better {
+                                best_line = Some((line, dx_line, cy_diff));
+                            }
+                        }
+                        if let Some((line, _, _)) = best_line {
+                            if let Some((idx, _, _)) = self.nearest_char_in_line(line, nx, ny, mode)
+                            {
+                                return Some(idx);
+                            }
+                        }
+                    }
+
+                    let in_col: Vec<&CachedPdfLine> = self
+                        .lines
+                        .iter()
+                        .filter(|line| nx >= line.col_left && nx <= line.col_right)
+                        .collect();
+                    let all_refs: Vec<&CachedPdfLine> = if in_col.is_empty() {
+                        self.lines.iter().collect()
+                    } else {
+                        in_col
+                    };
+                    let mut best_line: Option<(&CachedPdfLine, f32, f32)> = None;
+                    for line in all_refs {
+                        let dy_line = if ny < line.top {
+                            line.top - ny
+                        } else if ny > line.bottom {
+                            ny - line.bottom
+                        } else {
+                            0.0
+                        };
+                        let dx_line = if nx < line.left {
+                            line.left - nx
+                        } else if nx > line.right {
+                            nx - line.right
+                        } else {
+                            0.0
+                        };
+                        let better = match best_line {
+                            None => true,
+                            Some((_, best_dy, best_dx)) => {
+                                dy_line < best_dy - 1e-5
+                                    || ((dy_line - best_dy).abs() <= 1e-5 && dx_line < best_dx)
+                            }
+                        };
+                        if better {
+                            best_line = Some((line, dy_line, dx_line));
+                        }
+                    }
+                    if let Some((line, _, _)) = best_line {
+                        if let Some((idx, _, _)) = self.nearest_char_in_line(line, nx, ny, mode) {
+                            return Some(idx);
+                        }
+                    }
+                }
+            }
+        }
+
         let mut best_same_line: Option<(usize, f32)> = None;
         let mut best_near: Option<(usize, f32)> = None;
 
@@ -687,16 +1595,6 @@ impl CachedPageText {
                 0.0
             };
 
-            if dx == 0.0 && dy == 0.0 {
-                let cx = (r.left + r.right) * 0.5;
-                let cy = (r.top + r.bottom) * 0.5;
-                let dist2 = (nx - cx) * (nx - cx) + (ny - cy) * (ny - cy);
-                if best_direct.is_none_or(|(_, best)| dist2 < best) {
-                    best_direct = Some((idx, dist2));
-                }
-                continue;
-            }
-
             if mode == HitTestMode::Drag && dy <= 0.004 && dx <= 0.12 {
                 let score = dx + dy * 4.0;
                 if best_same_line.is_none_or(|(_, best)| score < best) {
@@ -705,7 +1603,7 @@ impl CachedPageText {
             }
 
             let near_score = match mode {
-                HitTestMode::Strict if dx <= 0.008 && dy <= 0.004 => Some(dy * 3.0 + dx),
+                HitTestMode::Strict if dx <= 0.010 && dy <= 0.005 => Some(dy * 3.0 + dx),
                 HitTestMode::Word if dx <= 0.018 && dy <= 0.014 => Some(dy * 2.5 + dx),
                 HitTestMode::Drag if dx <= 0.055 && dy <= 0.035 => Some(dy * 3.0 + dx),
                 _ => None,
@@ -717,10 +1615,7 @@ impl CachedPageText {
             }
         }
 
-        best_direct
-            .or(best_same_line)
-            .or(best_near)
-            .map(|(idx, _)| idx)
+        best_same_line.or(best_near).map(|(idx, _)| idx)
     }
 
     fn selection_rects(&self, start: usize, end: usize) -> Vec<PdfNormalizedRect> {
@@ -860,25 +1755,49 @@ fn get_or_load_cached_page_text<'a>(
             continue;
         };
         let ch = tc.unicode_char();
-        let rect = tc
-            .loose_bounds()
-            .or_else(|_| tc.tight_bounds())
-            .ok()
-            .and_then(|b| {
-                transform.pdf_rect_to_norm(
-                    b.left().value,
-                    b.top().value,
-                    b.right().value,
-                    b.bottom().value,
-                )
-            });
+        let loose = tc.loose_bounds().ok().and_then(|b| {
+            transform.pdf_rect_to_norm(
+                b.left().value,
+                b.top().value,
+                b.right().value,
+                b.bottom().value,
+            )
+        });
+        let rect = match loose {
+            Some(l) if (l.bottom - l.top) <= 0.12 && (l.right - l.left) <= 0.35 => Some(l),
+            _ => {
+                let tight = tc.tight_bounds().ok().and_then(|b| {
+                    transform.pdf_rect_to_norm(
+                        b.left().value,
+                        b.top().value,
+                        b.right().value,
+                        b.bottom().value,
+                    )
+                });
+                match (loose, tight) {
+                    (None, t) => t,
+                    (Some(l), None) => Some(l),
+                    (Some(l), Some(t)) => {
+                        let loose_h = l.bottom - l.top;
+                        let loose_w = l.right - l.left;
+                        let tight_h = (t.bottom - t.top).max(1e-5);
+                        let tight_w = (t.right - t.left).max(1e-5);
+                        if loose_h > tight_h * 2.5 || loose_w > tight_w * 2.5 {
+                            Some(t)
+                        } else {
+                            Some(l)
+                        }
+                    }
+                }
+            }
+        };
         chars.push(CachedPdfChar { ch, rect });
     }
 
     if text_cache.len() >= MAX_CACHED_TEXT_PAGES {
         text_cache.pop_front();
     }
-    text_cache.push_back(CachedPageText { key, chars });
+    text_cache.push_back(CachedPageText::from_raw_chars(key, chars));
     Ok(text_cache.back().expect("just pushed"))
 }
 
@@ -1497,10 +2416,7 @@ mod tests {
             make_char('N', 0.10, 0.145, 0.12, 0.175),
             make_char('e', 0.12, 0.145, 0.14, 0.175),
         ];
-        let cached = CachedPageText {
-            key: (PathBuf::from("dummy.pdf"), 1, 0),
-            chars,
-        };
+        let cached = CachedPageText::from_raw_chars((PathBuf::from("dummy.pdf"), 1, 0), chars);
 
         // Strict rejects empty far margin, accepts direct hit
         assert_eq!(cached.hit_test_norm(0.85, 0.85, HitTestMode::Strict), None);
@@ -1536,6 +2452,254 @@ mod tests {
         assert_eq!(dragged.end_char, 5);
         assert_eq!(dragged.text, "Hi wo");
         assert_eq!(dragged.rects.len(), 1);
+    }
+
+    fn push_test_line(
+        out: &mut Vec<CachedPdfChar>,
+        text: &str,
+        start_x: f32,
+        step_x: f32,
+        top: f32,
+        bottom: f32,
+    ) {
+        for (i, ch) in text.chars().enumerate() {
+            let left = start_x + (i as f32) * step_x;
+            let right = left + step_x * 0.9;
+            out.push(CachedPdfChar {
+                ch: Some(ch),
+                rect: Some(PdfNormalizedRect {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                }),
+            });
+        }
+    }
+
+    #[test]
+    fn reading_order_fixes_out_of_order_callout_and_math_blocks() {
+        let mut raw = Vec::new();
+        // Raw PDF stream order: Para2 -> Body("将q和p...") -> Callout -> Eq1 -> Eq2
+        // Wait: in an actual InDesign/LaTeX stream, the callout box is emitted AFTER Body("将q和p..."),
+        // right before Eq1/Eq2, even though visually Callout is ABOVE Body!
+        push_test_line(&mut raw, "ParaTwoStart", 0.12, 0.02, 0.18, 0.205);
+        push_test_line(&mut raw, "BodyBridge", 0.12, 0.02, 0.34, 0.365);
+        push_test_line(&mut raw, "OwlBoxOne", 0.24, 0.02, 0.24, 0.265);
+        push_test_line(&mut raw, "OwlBoxTwo", 0.24, 0.02, 0.28, 0.305);
+        push_test_line(&mut raw, "EqOne=N(z)", 0.40, 0.02, 0.40, 0.425);
+        push_test_line(&mut raw, "EqTwo=N(0)", 0.40, 0.02, 0.45, 0.475);
+
+        let cached = CachedPageText::from_raw_chars((PathBuf::from("book.pdf"), 10, 110), raw);
+
+        let start_word = cached.word_range_at(0.25, 0.25).unwrap();
+        let dragged = cached
+            .drag_selection(start_word.start_char, start_word.end_char, 0.58, 0.46)
+            .unwrap();
+
+        assert!(dragged.text.contains("OwlBoxOne"));
+        assert!(dragged.text.contains("OwlBoxTwo"));
+        assert!(dragged.text.contains("BodyBridge"));
+        assert!(dragged.text.contains("EqOne=N(z)"));
+        assert!(dragged.text.contains("EqTwo=N(0)"));
+        assert!(!dragged.text.contains("ParaTwoStart"));
+
+        let owl_pos = dragged.text.find("OwlBoxOne").unwrap();
+        let body_pos = dragged.text.find("BodyBridge").unwrap();
+        let eq1_pos = dragged.text.find("EqOne=N(z)").unwrap();
+        let eq2_pos = dragged.text.find("EqTwo=N(0)").unwrap();
+        assert!(owl_pos < body_pos && body_pos < eq1_pos && eq1_pos < eq2_pos);
+    }
+
+    #[test]
+    fn drag_hit_test_stays_on_short_and_centered_lines_and_handles_gaps() {
+        let mut raw = Vec::new();
+        push_test_line(&mut raw, "FullWidthAboveLineHere", 0.10, 0.03, 0.30, 0.325);
+        push_test_line(&mut raw, "Short", 0.10, 0.02, 0.36, 0.385);
+        push_test_line(&mut raw, "q=N(0,1)", 0.42, 0.02, 0.44, 0.465);
+        push_test_line(&mut raw, "FullWidthBelowLineHere", 0.10, 0.03, 0.50, 0.525);
+
+        let cached = CachedPageText::from_raw_chars((PathBuf::from("math.pdf"), 1, 0), raw);
+
+        // Far right past end of "Short" (dx > 0.25) must stay on 't' of "Short"
+        let short_end = cached
+            .hit_test_norm(0.75, 0.372, HitTestMode::Drag)
+            .unwrap();
+        assert_eq!(cached.chars[short_end].ch, Some('t'));
+
+        // Far left and far right of centered equation stay on 'q' and ')'
+        let eq_left = cached
+            .hit_test_norm(0.10, 0.452, HitTestMode::Drag)
+            .unwrap();
+        assert_eq!(cached.chars[eq_left].ch, Some('q'));
+        let eq_right = cached
+            .hit_test_norm(0.88, 0.452, HitTestMode::Drag)
+            .unwrap();
+        assert_eq!(cached.chars[eq_right].ch, Some(')'));
+
+        // Vertical gap between Short (0.385) and q=N(0,1) (0.44) never returns None
+        let gap_hit = cached.hit_test_norm(0.45, 0.415, HitTestMode::Drag);
+        assert!(gap_hit.is_some());
+
+        // Far bottom margin snaps cleanly to last line
+        let bottom_hit = cached.hit_test_norm(0.25, 0.90, HitTestMode::Drag).unwrap();
+        assert!(cached.chars[bottom_hit].ch.is_some());
+    }
+
+    #[test]
+    fn reading_order_preserves_two_column_layout_with_full_width_header_and_footer() {
+        let mut raw = Vec::new();
+        // Interleave left and right column lines in raw order, with full-width header and footer
+        push_test_line(
+            &mut raw,
+            "FullWidthTitleSpanningAcrossPage",
+            0.10,
+            0.024,
+            0.08,
+            0.105,
+        );
+        for row in 0..5 {
+            let y0 = 0.16 + (row as f32) * 0.05;
+            let y1 = y0 + 0.022;
+            let ltxt = if row == 2 {
+                "LShort".to_string()
+            } else {
+                format!("LeftColRow{row}")
+            };
+            push_test_line(&mut raw, &ltxt, 0.10, 0.033, y0, y1);
+            push_test_line(&mut raw, &format!("RightColRow{row}"), 0.54, 0.026, y0, y1);
+        }
+        push_test_line(
+            &mut raw,
+            "FullWidthFooterSpanningAcrossPage",
+            0.10,
+            0.024,
+            0.80,
+            0.825,
+        );
+
+        let cached = CachedPageText::from_raw_chars((PathBuf::from("two_col.pdf"), 1, 0), raw);
+        let full = cached.selection_info(0, cached.chars.len() as u32).text;
+
+        let title_pos = full.find("FullWidthTitle").unwrap();
+        let l0 = full.find("LeftColRow0").unwrap();
+        let l4 = full.find("LeftColRow4").unwrap();
+        let r0 = full.find("RightColRow0").unwrap();
+        let r4 = full.find("RightColRow4").unwrap();
+        let foot_pos = full.find("FullWidthFooter").unwrap();
+        assert!(title_pos < l0 && l0 < l4 && l4 < r0 && r0 < r4 && r4 < foot_pos);
+
+        // Dragging past end of short left-column row 2 (x=0.45, inside left column < 0.50) stays in left column
+        let lshort_end = cached
+            .hit_test_norm(0.45, 0.271, HitTestMode::Drag)
+            .unwrap();
+        assert_eq!(cached.chars[lshort_end].ch, Some('t'));
+    }
+
+    #[test]
+    fn reading_order_keeps_subscripts_superscripts_inline_and_preserves_vertical_text() {
+        // Inline subscript/superscript: q_\phi and \sigma^2
+        let math_raw = vec![
+            CachedPdfChar {
+                ch: Some('q'),
+                rect: Some(PdfNormalizedRect {
+                    left: 0.20,
+                    top: 0.30,
+                    right: 0.22,
+                    bottom: 0.32,
+                }),
+            },
+            CachedPdfChar {
+                ch: Some('φ'),
+                rect: Some(PdfNormalizedRect {
+                    left: 0.221,
+                    top: 0.312,
+                    right: 0.233,
+                    bottom: 0.326,
+                }),
+            },
+            CachedPdfChar {
+                ch: Some('+'),
+                rect: Some(PdfNormalizedRect {
+                    left: 0.24,
+                    top: 0.302,
+                    right: 0.255,
+                    bottom: 0.317,
+                }),
+            },
+            CachedPdfChar {
+                ch: Some('σ'),
+                rect: Some(PdfNormalizedRect {
+                    left: 0.26,
+                    top: 0.30,
+                    right: 0.28,
+                    bottom: 0.32,
+                }),
+            },
+            CachedPdfChar {
+                ch: Some('2'),
+                rect: Some(PdfNormalizedRect {
+                    left: 0.281,
+                    top: 0.295,
+                    right: 0.292,
+                    bottom: 0.308,
+                }),
+            },
+        ];
+
+        let math_cached =
+            CachedPageText::from_raw_chars((PathBuf::from("inline_math.pdf"), 1, 0), math_raw);
+        let math_text = math_cached
+            .selection_info(0, math_cached.chars.len() as u32)
+            .text;
+        assert_eq!(math_text, "qφ+σ2");
+
+        // Vertical CJK column preserves stream order
+        let mut vert_raw = Vec::new();
+        let vert_chars = "天地玄黄宇宙洪荒日月盈昃辰宿列张";
+        for (i, ch) in vert_chars.chars().enumerate() {
+            let y0 = 0.10 + (i as f32) * 0.04;
+            vert_raw.push(CachedPdfChar {
+                ch: Some(ch),
+                rect: Some(PdfNormalizedRect {
+                    left: 0.80,
+                    top: y0,
+                    right: 0.83,
+                    bottom: y0 + 0.03,
+                }),
+            });
+        }
+        let vert_cached =
+            CachedPageText::from_raw_chars((PathBuf::from("vert.pdf"), 1, 0), vert_raw);
+        assert!(vert_cached.lines.is_empty());
+        assert_eq!(
+            vert_cached
+                .selection_info(0, vert_cached.chars.len() as u32)
+                .text,
+            vert_chars
+        );
+    }
+
+    #[test]
+    fn strict_hit_test_covers_interword_space_but_rejects_margins() {
+        let mut raw = Vec::new();
+        push_test_line(&mut raw, "Hello", 0.20, 0.02, 0.20, 0.225);
+        // Synthesized space without rect between 'o' (right=0.298) and 'W' (left=0.315)
+        raw.push(CachedPdfChar {
+            ch: Some(' '),
+            rect: None,
+        });
+        push_test_line(&mut raw, "World", 0.315, 0.02, 0.20, 0.225);
+
+        let cached = CachedPageText::from_raw_chars((PathBuf::from("strict.pdf"), 1, 0), raw);
+        // Hovering over the inter-word space at x=0.306 should hit
+        assert!(cached
+            .hit_test_norm(0.306, 0.212, HitTestMode::Strict)
+            .is_some());
+        // Hovering in empty margins should return None
+        assert_eq!(cached.hit_test_norm(0.05, 0.212, HitTestMode::Strict), None);
+        assert_eq!(cached.hit_test_norm(0.95, 0.212, HitTestMode::Strict), None);
+        assert_eq!(cached.hit_test_norm(0.25, 0.60, HitTestMode::Strict), None);
     }
 
     #[test]

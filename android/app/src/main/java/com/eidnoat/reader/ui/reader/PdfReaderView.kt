@@ -1042,7 +1042,11 @@ private fun PdfSinglePageCanvas(
     }
 
     suspend fun extendDragSelection(pointInPage: Offset, sizePx: IntSize, gen: Int) {
-        val anchor = dragAnchorRange ?: return
+        val anchor = dragAnchorRange
+        if (anchor == null) {
+            startWordSelection(pointInPage, sizePx, gen)
+            return
+        }
         val (nx, ny) = mapCroppedViewPointToPdfNorm(
             viewX = pointInPage.x,
             viewY = pointInPage.y,
@@ -1257,6 +1261,7 @@ private fun PdfSinglePageCanvas(
                     val startBoxY = startTopY - knobSizePx - padPx
                     val latestStartBoxX by rememberUpdatedState(startBoxX)
                     val latestStartBoxY by rememberUpdatedState(startBoxY)
+                    val latestStartLineHPx by rememberUpdatedState(startLineHPx)
 
                     Box(
                         modifier = Modifier
@@ -1266,17 +1271,22 @@ private fun PdfSinglePageCanvas(
                             .height(startLineHDp + 24.dp)
                             .pointerInput(bookId, pageIndex, cropInsets) {
                                 var fixedEnd: Int? = null
+                                var dragYOffset = 0f
                                 detectDragGestures(
-                                    onDragStart = { _ ->
+                                    onDragStart = { startOffset ->
+                                        coalescer.reset()
                                         onSelectingStateChanged(true)
                                         fixedEnd = latestPageSel?.endChar
+                                        val lineCenterInBox = padPx + knobSizePx + latestStartLineHPx * 0.5f
+                                        dragYOffset = (lineCenterInBox - startOffset.y)
+                                            .coerceIn(-knobSizePx * 1.5f, knobSizePx * 1.5f)
                                     },
                                     onDrag = { change, _ ->
                                         change.consume()
                                         val endChar = fixedEnd ?: return@detectDragGestures
                                         val posSnapshot = Offset(
                                             latestStartBoxX + change.position.x,
-                                            latestStartBoxY + change.position.y,
+                                            latestStartBoxY + change.position.y + dragYOffset,
                                         )
                                         val sz = latestPageSize
                                         coalescer.submit { gen ->
@@ -1290,11 +1300,13 @@ private fun PdfSinglePageCanvas(
                                     },
                                     onDragEnd = {
                                         fixedEnd = null
+                                        dragYOffset = 0f
                                         onSelectingStateChanged(false)
                                         onSelectionGestureFinished()
                                     },
                                     onDragCancel = {
                                         fixedEnd = null
+                                        dragYOffset = 0f
                                         onSelectingStateChanged(false)
                                         onSelectionGestureFinished()
                                     },
@@ -1328,6 +1340,7 @@ private fun PdfSinglePageCanvas(
                     val endBoxY = endTopY - padPx
                     val latestEndBoxX by rememberUpdatedState(endBoxX)
                     val latestEndBoxY by rememberUpdatedState(endBoxY)
+                    val latestEndLineHPx by rememberUpdatedState(endLineHPx)
 
                     Box(
                         modifier = Modifier
@@ -1337,17 +1350,22 @@ private fun PdfSinglePageCanvas(
                             .height(endLineHDp + 24.dp)
                             .pointerInput(bookId, pageIndex, cropInsets) {
                                 var fixedStart: Int? = null
+                                var dragYOffset = 0f
                                 detectDragGestures(
-                                    onDragStart = { _ ->
+                                    onDragStart = { startOffset ->
+                                        coalescer.reset()
                                         onSelectingStateChanged(true)
                                         fixedStart = latestPageSel?.startChar
+                                        val lineCenterInBox = padPx + latestEndLineHPx * 0.5f
+                                        dragYOffset = (lineCenterInBox - startOffset.y)
+                                            .coerceIn(-knobSizePx * 1.5f, knobSizePx * 1.5f)
                                     },
                                     onDrag = { change, _ ->
                                         change.consume()
                                         val startChar = fixedStart ?: return@detectDragGestures
                                         val posSnapshot = Offset(
                                             latestEndBoxX + change.position.x,
-                                            latestEndBoxY + change.position.y,
+                                            latestEndBoxY + change.position.y + dragYOffset,
                                         )
                                         val sz = latestPageSize
                                         coalescer.submit { gen ->
@@ -1361,11 +1379,13 @@ private fun PdfSinglePageCanvas(
                                     },
                                     onDragEnd = {
                                         fixedStart = null
+                                        dragYOffset = 0f
                                         onSelectingStateChanged(false)
                                         onSelectionGestureFinished()
                                     },
                                     onDragCancel = {
                                         fixedStart = null
+                                        dragYOffset = 0f
                                         onSelectingStateChanged(false)
                                         onSelectionGestureFinished()
                                     },

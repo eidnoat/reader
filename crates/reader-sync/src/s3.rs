@@ -1,5 +1,6 @@
 //! Minimal blocking S3-compatible object storage client (AWS SigV4).
 
+use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
@@ -17,6 +18,7 @@ const S3_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'~');
 
 const EMPTY_SHA256_HEX: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const UNSIGNED_PAYLOAD: &str = "UNSIGNED-PAYLOAD";
 
 pub struct S3Client {
     http: Client,
@@ -76,6 +78,7 @@ impl S3Client {
             .connect_timeout(Duration::from_secs(20))
             .pool_max_idle_per_host(8)
             .pool_idle_timeout(Duration::from_secs(90))
+            .http2_adaptive_window(true)
             .build()
             .map_err(net)?;
         Ok(Self {
@@ -259,7 +262,6 @@ impl S3Client {
         let mut req = self
             .http
             .request(method, url)
-            .header("Host", &host_hdr)
             .header("x-amz-content-sha256", payload_hash)
             .header("x-amz-date", &amz_date)
             .header("Authorization", auth_header);
@@ -421,19 +423,8 @@ impl S3Client {
     }
 
     pub fn put_file(&self, path: &str, file_path: &std::path::Path) -> ReaderResult<()> {
-        use std::io::Read;
         let key = path.trim_start_matches('/');
-        let mut hasher = Sha256::new();
-        let mut f = std::fs::File::open(file_path)?;
-        let mut buf = [0u8; 64 * 1024];
-        loop {
-            let n = f.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-        }
-        let payload_hash = hex_lower(&hasher.finalize());
+        let payload_hash = file_payload_hash_for_scheme(&self.scheme, file_path)?;
         let stream_file = std::fs::File::open(file_path)?;
         let resp = self.send_signed_stream(
             Method::PUT,
@@ -471,6 +462,56 @@ impl S3Client {
         let xml = resp.text().map_err(net)?;
         parse_list_objects_v2(&xml, &prefix)
     }
+
+    /// List `<book_id> -> Option<etag>` for all `state.json` objects under `books_dir_path`
+    /// using paginated `ListObjectsV2` (without `delimiter`).
+    pub fn list_book_state_etags(
+        &self,
+        books_dir_path: &str,
+    ) -> ReaderResult<Option<HashMap<String, Option<String>>>> {
+        const MAX_LIST_PAGES: usize = 200;
+        let prefix = normalize_key_prefix(books_dir_path);
+        let mut out = HashMap::new();
+        let mut continuation: Option<String> = None;
+
+        for _ in 0..MAX_LIST_PAGES {
+            let mut query: Vec<(&str, &str)> = vec![("list-type", "2")];
+            if !prefix.is_empty() {
+                query.push(("prefix", &prefix));
+            }
+            if let Some(ref token) = continuation {
+                query.push(("continuation-token", token.as_str()));
+            }
+            let resp = self.send_signed(Method::GET, "", &query, Vec::new())?;
+            if resp.status() == StatusCode::NOT_FOUND {
+                return Ok(Some(HashMap::new()));
+            }
+            Self::check(resp.status(), &format!("S3 LIST {books_dir_path}"))?;
+            let xml = resp.text().map_err(net)?;
+            let (items, next_token) = parse_list_objects_v2_etags(&xml)?;
+            for (key, etag) in items {
+                let rel = if prefix.is_empty() {
+                    key.as_str()
+                } else if let Some(rest) = key.strip_prefix(&prefix) {
+                    rest
+                } else {
+                    continue;
+                };
+                if let Some(book_id) = rel.strip_suffix("/state.json") {
+                    if !book_id.is_empty() && !book_id.contains('/') {
+                        out.insert(book_id.to_string(), etag);
+                    }
+                }
+            }
+            match next_token {
+                Some(tok) if !tok.is_empty() => continuation = Some(tok),
+                _ => return Ok(Some(out)),
+            }
+        }
+
+        // Fall back safely if the bucket has unexpectedly huge object counts under books/.
+        Ok(None)
+    }
 }
 
 fn normalize_key_prefix(path: &str) -> String {
@@ -488,6 +529,24 @@ fn encode_s3(s: &str) -> String {
 
 fn sha256_hex(data: &[u8]) -> String {
     hex_lower(&Sha256::digest(data))
+}
+
+fn file_payload_hash_for_scheme(scheme: &str, file_path: &std::path::Path) -> ReaderResult<String> {
+    if scheme.eq_ignore_ascii_case("https") {
+        return Ok(UNSIGNED_PAYLOAD.to_string());
+    }
+    use std::io::Read;
+    let mut hasher = Sha256::new();
+    let mut f = std::fs::File::open(file_path)?;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex_lower(&hasher.finalize()))
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -641,6 +700,103 @@ fn parse_list_objects_v2(xml: &str, prefix: &str) -> ReaderResult<Vec<WebDavEntr
     Ok(out)
 }
 
+#[allow(clippy::type_complexity)]
+fn parse_list_objects_v2_etags(
+    xml: &str,
+) -> ReaderResult<(Vec<(String, Option<String>)>, Option<String>)> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut items = Vec::new();
+    let mut in_contents = false;
+    let mut in_common_prefixes = false;
+    let mut field = String::new();
+    let mut key = String::new();
+    let mut etag = String::new();
+    let mut is_truncated = false;
+    let mut next_token = String::new();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                let name = String::from_utf8_lossy(e.local_name().as_ref()).to_lowercase();
+                match name.as_str() {
+                    "contents" => {
+                        in_contents = true;
+                        key.clear();
+                        etag.clear();
+                    }
+                    "commonprefixes" => {
+                        in_common_prefixes = true;
+                    }
+                    "nextcontinuationtoken" if !in_contents && !in_common_prefixes => {
+                        next_token.clear();
+                    }
+                    _ => {}
+                }
+                field = name;
+            }
+            Ok(Event::Text(t)) => {
+                let value = t.unescape().map_err(net)?;
+                if in_contents {
+                    match field.as_str() {
+                        "key" => key.push_str(value.as_ref()),
+                        "etag" => etag.push_str(value.as_ref()),
+                        _ => {}
+                    }
+                } else if !in_common_prefixes {
+                    match field.as_str() {
+                        "istruncated" => {
+                            is_truncated = value.trim().eq_ignore_ascii_case("true");
+                        }
+                        "nextcontinuationtoken" => next_token.push_str(value.as_ref()),
+                        _ => {}
+                    }
+                }
+            }
+            Ok(Event::End(e)) => {
+                let name = String::from_utf8_lossy(e.local_name().as_ref()).to_lowercase();
+                if name == "contents" && in_contents {
+                    in_contents = false;
+                    if !key.is_empty() {
+                        let clean_etag = {
+                            let trimmed = etag.trim();
+                            if trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(trimmed.to_string())
+                            }
+                        };
+                        items.push((std::mem::take(&mut key), clean_etag));
+                    }
+                    etag.clear();
+                } else if name == "commonprefixes" && in_common_prefixes {
+                    in_common_prefixes = false;
+                }
+                field.clear();
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => {
+                return Err(ReaderError::Network(format!(
+                    "invalid S3 ListObjectsV2 xml: {e}"
+                )))
+            }
+            _ => {}
+        }
+    }
+
+    let next = if is_truncated {
+        let trimmed = next_token.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    } else {
+        None
+    };
+    Ok((items, next))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -689,5 +845,116 @@ mod tests {
         assert!(!entries[1].is_directory);
         assert_eq!(entries[1].name, "index.json");
         assert_eq!(entries[1].size, Some(1234));
+    }
+
+    #[test]
+    fn parses_list_objects_v2_etags_and_pagination_tokens() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <Name>my-bucket</Name>
+  <Prefix>Reader/books/</Prefix>
+  <IsTruncated>true</IsTruncated>
+  <NextContinuationToken>tok-page-2</NextContinuationToken>
+  <Contents>
+    <Key>Reader/books/bk1/bk1.epub</Key>
+    <ETag>&quot;epub-etag&quot;</ETag>
+  </Contents>
+  <Contents>
+    <Key>Reader/books/bk1/state.json</Key>
+    <ETag>&quot;state-etag-1&quot;</ETag>
+  </Contents>
+  <Contents>
+    <Key>Reader/books/bk2/cover.jpg</Key>
+    <ETag>cov-etag</ETag>
+  </Contents>
+  <Contents>
+    <Key>Reader/books/bk2/state.json</Key>
+    <ETag></ETag>
+  </Contents>
+</ListBucketResult>"#;
+        let (items, next) = parse_list_objects_v2_etags(xml).unwrap();
+        assert_eq!(next.as_deref(), Some("tok-page-2"));
+        assert_eq!(items.len(), 4);
+        assert_eq!(
+            items[1],
+            (
+                "Reader/books/bk1/state.json".to_string(),
+                Some("\"state-etag-1\"".to_string())
+            )
+        );
+        assert_eq!(items[3], ("Reader/books/bk2/state.json".to_string(), None));
+
+        let page2 = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <IsTruncated>false</IsTruncated>
+  <Contents>
+    <Key>Reader/books/bk3/state.json</Key>
+    <ETag>"state-etag-3"</ETag>
+  </Contents>
+</ListBucketResult>"#;
+        let (items2, next2) = parse_list_objects_v2_etags(page2).unwrap();
+        assert!(next2.is_none());
+        assert_eq!(
+            items2,
+            vec![(
+                "Reader/books/bk3/state.json".to_string(),
+                Some("\"state-etag-3\"".to_string())
+            )]
+        );
+    }
+
+    #[test]
+    fn host_header_omits_default_ports_and_preserves_custom_ports() {
+        let base_cfg = WebDavConfig {
+            backend: "s3".into(),
+            s3_bucket: "my-bucket".into(),
+            s3_access_key: "ak".into(),
+            s3_secret_key: "sk".into(),
+            s3_path_style: true,
+            ..WebDavConfig::default()
+        };
+
+        let https_default = S3Client::new(&WebDavConfig {
+            s3_endpoint: "https://s3.example.com:443".into(),
+            ..base_cfg.clone()
+        })
+        .unwrap();
+        assert_eq!(https_default.host_header(), "s3.example.com");
+
+        let http_default = S3Client::new(&WebDavConfig {
+            s3_endpoint: "http://s3.example.com:80".into(),
+            ..base_cfg.clone()
+        })
+        .unwrap();
+        assert_eq!(http_default.host_header(), "s3.example.com");
+
+        let custom_port = S3Client::new(&WebDavConfig {
+            s3_endpoint: "https://s3.example.com:9000".into(),
+            s3_path_style: false,
+            ..base_cfg
+        })
+        .unwrap();
+        assert_eq!(custom_port.host_header(), "my-bucket.s3.example.com:9000");
+    }
+
+    #[test]
+    fn file_payload_hash_uses_unsigned_payload_only_for_https() {
+        let tmp = std::env::temp_dir().join(format!("reader-s3-hash-{}.bin", std::process::id()));
+        let payload = b"s3 streaming payload test";
+        std::fs::write(&tmp, payload).unwrap();
+
+        assert_eq!(
+            file_payload_hash_for_scheme("https", &tmp).unwrap(),
+            UNSIGNED_PAYLOAD
+        );
+        assert_eq!(
+            file_payload_hash_for_scheme("HTTPS", &tmp).unwrap(),
+            UNSIGNED_PAYLOAD
+        );
+        assert_eq!(
+            file_payload_hash_for_scheme("http", &tmp).unwrap(),
+            sha256_hex(payload)
+        );
+        let _ = std::fs::remove_file(&tmp);
     }
 }

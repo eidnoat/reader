@@ -108,7 +108,9 @@ pub struct AppCore {
     data_dir: PathBuf,
     cache_dir: PathBuf,
     storage: Arc<Storage>,
-    sync_mutex: std::sync::Mutex<()>,
+    library_sync_mutex: std::sync::Mutex<()>,
+    book_state_locks: reader_sync::BookStateLocks,
+    fts_indexing: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     download_progress: std::sync::Mutex<std::collections::HashMap<String, (u64, Option<u64>)>>,
     download_cancellations:
         std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
@@ -356,7 +358,9 @@ impl AppCore {
             data_dir,
             cache_dir,
             storage,
-            sync_mutex: std::sync::Mutex::new(()),
+            library_sync_mutex: std::sync::Mutex::new(()),
+            book_state_locks: reader_sync::BookStateLocks::new(),
+            fts_indexing: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             download_progress: std::sync::Mutex::new(std::collections::HashMap::new()),
             download_cancellations: std::sync::Mutex::new(std::collections::HashMap::new()),
             cached_sync_client: std::sync::Mutex::new(None),
@@ -689,6 +693,109 @@ impl AppCore {
                 Ok(())
             })?;
         Ok(())
+    }
+
+    fn spawn_background_fts_index(
+        &self,
+        book_id: String,
+        local_path: PathBuf,
+        format: BookFormat,
+        page_count: Option<u32>,
+    ) {
+        if matches!(format, BookFormat::Txt) {
+            return;
+        }
+        if let Ok(mut set) = self.fts_indexing.lock() {
+            if !set.insert(book_id.clone()) {
+                return;
+            }
+        }
+        let storage = Arc::clone(&self.storage);
+        let fts_indexing = Arc::clone(&self.fts_indexing);
+        std::thread::spawn(move || {
+            struct FtsIndexGuard {
+                set: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+                book_id: String,
+            }
+            impl Drop for FtsIndexGuard {
+                fn drop(&mut self) {
+                    if let Ok(mut guard) = self.set.lock() {
+                        guard.remove(&self.book_id);
+                    }
+                }
+            }
+            let _guard = FtsIndexGuard {
+                set: fts_indexing,
+                book_id: book_id.clone(),
+            };
+            if storage.clear_book_fts(&book_id).is_err() {
+                return;
+            }
+            if !storage
+                .get_book(&book_id)
+                .ok()
+                .flatten()
+                .is_some_and(|b| b.deleted_at.is_none())
+            {
+                return;
+            }
+            const FTS_CHUNK_SIZE: usize = 16;
+            let mut batch: Vec<(u32, String)> = Vec::with_capacity(FTS_CHUNK_SIZE);
+            match format {
+                BookFormat::Epub => {
+                    let empty_skip = BTreeSet::new();
+                    let _ = visit_epub_spine_texts(&local_path, &empty_skip, |sec_idx, plain| {
+                        if (sec_idx as usize) >= MAX_EPUB_FTS_SPINES {
+                            return false;
+                        }
+                        if !plain.trim().is_empty() {
+                            batch.push((sec_idx, plain));
+                            if batch.len() >= FTS_CHUNK_SIZE {
+                                let ok = storage
+                                    .append_book_fts_sections(&book_id, &batch)
+                                    .unwrap_or(false);
+                                batch.clear();
+                                if !ok {
+                                    return false;
+                                }
+                            }
+                        }
+                        true
+                    });
+                }
+                BookFormat::Pdf => {
+                    let total = page_count
+                        .or_else(|| {
+                            inspect_pdf_without_cover(&local_path)
+                                .ok()
+                                .map(|m| m.page_count)
+                        })
+                        .unwrap_or(0)
+                        .min(MAX_PDF_FTS_PAGES);
+                    for page_idx in 0..total {
+                        if let Ok(plain) = extract_pdf_page_plain_text(&local_path, page_idx) {
+                            if !plain.trim().is_empty() {
+                                batch.push((page_idx, plain));
+                                if batch.len() >= FTS_CHUNK_SIZE {
+                                    let ok = storage
+                                        .append_book_fts_sections(&book_id, &batch)
+                                        .unwrap_or(false);
+                                    batch.clear();
+                                    if !ok {
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                BookFormat::Txt => {}
+            }
+            if !batch.is_empty() {
+                let _ = storage.append_book_fts_sections(&book_id, &batch);
+            }
+            storage.shrink_memory();
+        });
     }
 
     pub fn list_books(&self, search: Option<String>) -> ReaderResult<Vec<Book>> {
@@ -1607,15 +1714,43 @@ impl AppCore {
 
     pub fn webdav_sync(&self, cfg: WebDavConfig) -> ReaderResult<reader_sync::SyncOutcome> {
         let _guard = self
-            .sync_mutex
+            .library_sync_mutex
             .lock()
-            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
+            .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
-        match reader_sync::sync_all_with_client(&self.storage, &cfg, &client, &self.data_dir) {
+        match reader_sync::sync_all_with_locks(
+            &self.storage,
+            &cfg,
+            &client,
+            &self.data_dir,
+            &self.book_state_locks,
+        ) {
             Ok(o) => Ok(o),
             Err(e) => {
                 reader_sync::append_log(&self.storage, &format!("sync failed: {e}"));
+                Err(e)
+            }
+        }
+    }
+
+    pub fn webdav_sync_library(&self, cfg: WebDavConfig) -> ReaderResult<reader_sync::SyncOutcome> {
+        let _guard = self
+            .library_sync_mutex
+            .lock()
+            .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
+        let cfg = self.webdav_with_device(cfg)?;
+        let client = self.get_or_create_sync_client(&cfg)?;
+        match reader_sync::sync_library_changes_with_locks(
+            &self.storage,
+            &cfg,
+            &client,
+            &self.data_dir,
+            &self.book_state_locks,
+        ) {
+            Ok(o) => Ok(o),
+            Err(e) => {
+                reader_sync::append_log(&self.storage, &format!("library sync failed: {e}"));
                 Err(e)
             }
         }
@@ -1626,23 +1761,31 @@ impl AppCore {
         cfg: WebDavConfig,
         book_id: &str,
     ) -> ReaderResult<reader_sync::SyncOutcome> {
-        let _guard = self
-            .sync_mutex
-            .lock()
-            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
-        reader_sync::sync_book_state_with_client(&self.storage, &cfg, &client, book_id)
+        reader_sync::sync_book_state_with_locks(
+            &self.storage,
+            &cfg,
+            &client,
+            book_id,
+            Some(&self.book_state_locks),
+        )
     }
 
     pub fn webdav_delete_remote_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<()> {
         let _guard = self
-            .sync_mutex
+            .library_sync_mutex
             .lock()
-            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
+            .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
-        reader_sync::delete_remote_book_with_client(&self.storage, &cfg, &client, book_id)
+        reader_sync::delete_remote_book_with_locks(
+            &self.storage,
+            &cfg,
+            &client,
+            book_id,
+            Some(&self.book_state_locks),
+        )
     }
 
     pub fn webdav_resolve_conflict(
@@ -1651,13 +1794,16 @@ impl AppCore {
         book_id: &str,
         use_remote: bool,
     ) -> ReaderResult<()> {
-        let _guard = self
-            .sync_mutex
-            .lock()
-            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
-        reader_sync::resolve_conflict_with_client(&self.storage, &cfg, &client, book_id, use_remote)
+        reader_sync::resolve_conflict_with_locks(
+            &self.storage,
+            &cfg,
+            &client,
+            book_id,
+            use_remote,
+            Some(&self.book_state_locks),
+        )
     }
 
     pub fn get_download_progress(&self, book_id: &str) -> Option<(u64, Option<u64>)> {
@@ -1738,14 +1884,6 @@ impl AppCore {
                         None,
                         &indexed.chapters,
                     )?;
-                    if !indexed.chapters.is_empty() {
-                        self.index_txt_fts_streaming(
-                            book_id,
-                            &local_path,
-                            &indexed.encoding,
-                            &indexed.chapters,
-                        )?;
-                    }
                     if book.page_count.is_none() {
                         book.page_count = Some(chapter_count);
                         self.storage.upsert_book(&book)?;
@@ -1753,31 +1891,40 @@ impl AppCore {
                 }
             }
             BookFormat::Epub => {
-                if let Ok(spine) = read_epub_spine(&local_path) {
-                    if !spine.is_empty() {
-                        self.index_epub_fts_streaming(book_id, &local_path)?;
-                    }
-                    if book.page_count.is_none() {
+                if book.page_count.is_none() {
+                    if let Ok(spine) = read_epub_spine(&local_path) {
                         book.page_count = Some(spine.len() as u32);
                         self.storage.upsert_book(&book)?;
                     }
                 }
+                self.spawn_background_fts_index(
+                    book_id.to_string(),
+                    local_path,
+                    BookFormat::Epub,
+                    book.page_count,
+                );
             }
             BookFormat::Pdf => {
-                if let Ok(pdf_meta) = inspect_pdf_without_cover(&local_path) {
-                    self.index_pdf_fts_streaming(book_id, &local_path, pdf_meta.page_count)?;
-                    if book.page_count.is_none() {
+                if book.page_count.is_none() {
+                    if let Ok(pdf_meta) = inspect_pdf_without_cover(&local_path) {
                         book.page_count = Some(pdf_meta.page_count);
                         self.storage.upsert_book(&book)?;
                     }
                 }
+                self.spawn_background_fts_index(
+                    book_id.to_string(),
+                    local_path,
+                    BookFormat::Pdf,
+                    book.page_count,
+                );
             }
         }
         Ok(book)
     }
 
     pub fn webdav_browse(&self, cfg: WebDavConfig, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
-        reader_sync::browse(&cfg, path)
+        let client = self.get_or_create_sync_client(&cfg)?;
+        reader_sync::browse_with_client(&client, path)
     }
 
     /// Download an arbitrary remote file and import it into the library.
@@ -1787,8 +1934,9 @@ impl AppCore {
         remote_path: &str,
         filename: &str,
     ) -> ReaderResult<Book> {
+        let client = self.get_or_create_sync_client(&cfg)?;
         let tmp = self.cache_dir.join("webdav_import").join(filename);
-        reader_sync::download_to(&cfg, remote_path, &tmp)?;
+        reader_sync::download_to_with_client(&client, remote_path, &tmp)?;
         let res = self.import_book(&tmp, filename);
         let _ = std::fs::remove_file(&tmp);
         res
@@ -2699,5 +2847,302 @@ mod tests {
 
         let from_worker = rt.block_on(async { run_tts_future(async { 7u32 }).unwrap() });
         assert_eq!(from_worker, 7);
+    }
+
+    #[test]
+    fn book_state_sync_runs_concurrently_while_library_upload_is_blocked() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+
+        let root = std::env::temp_dir().join(format!(
+            "reader_concurrent_state_sync_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let core = Arc::new(AppCore::open(root.join("data"), root.join("cache"), None).unwrap());
+
+        let up_txt = root.join("upload.txt");
+        let other_txt = root.join("other.txt");
+        std::fs::write(&up_txt, b"book to upload").unwrap();
+        std::fs::write(&other_txt, b"other book content").unwrap();
+        let bk_upload = core.import_book(&up_txt, "upload.txt").unwrap();
+        let bk_other = core.import_book(&other_txt, "other.txt").unwrap();
+
+        let (upload_started_tx, upload_started_rx) = mpsc::channel::<()>();
+        let (release_upload_tx, release_upload_rx) = mpsc::channel::<()>();
+        let release_upload_rx = Arc::new(std::sync::Mutex::new(release_upload_rx));
+        let upload_started_tx = Arc::new(std::sync::Mutex::new(Some(upload_started_tx)));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let files = Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::<
+            String,
+            Vec<u8>,
+        >::new()));
+        let upload_target_suffix = format!("/{}.txt", bk_upload.book_id);
+
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let files = Arc::clone(&files);
+                let release_rx = Arc::clone(&release_upload_rx);
+                let started_tx = Arc::clone(&upload_started_tx);
+                let upload_suffix = upload_target_suffix.clone();
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let header_end;
+                    loop {
+                        let n = stream.read(&mut tmp).unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = p + 4;
+                            break;
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+                    let mut parts = head.lines().next().unwrap_or("").split(' ');
+                    let method = parts.next().unwrap_or("").to_string();
+                    let path = parts
+                        .next()
+                        .unwrap_or("")
+                        .strip_prefix("/dav")
+                        .unwrap_or("")
+                        .trim_end_matches('/')
+                        .to_string();
+                    let len: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse().ok())
+                        })
+                        .unwrap_or(0);
+                    while buf.len() < header_end + len {
+                        let n = stream.read(&mut tmp).unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                    }
+                    let body = buf[header_end..(header_end + len).min(buf.len())].to_vec();
+
+                    if method == "PUT" && path.ends_with(&upload_suffix) {
+                        if let Some(tx) = started_tx.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        let _ = release_rx.lock().unwrap().recv();
+                    }
+
+                    let (status, resp) = match method.as_str() {
+                        "MKCOL" => ("201 Created", Vec::new()),
+                        "PROPFIND" => ("403 Forbidden", Vec::new()),
+                        "PUT" => {
+                            files.lock().unwrap().insert(path, body);
+                            ("201 Created", Vec::new())
+                        }
+                        "GET" => match files.lock().unwrap().get(&path) {
+                            Some(b) => ("200 OK", b.clone()),
+                            None => ("404 Not Found", Vec::new()),
+                        },
+                        _ => ("200 OK", Vec::new()),
+                    };
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nETag: \"1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        resp.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes());
+                    let _ = stream.write_all(&resp);
+                });
+            }
+        });
+
+        let cfg = WebDavConfig {
+            enabled: true,
+            server_url: format!("http://127.0.0.1:{port}/dav"),
+            username: "u".into(),
+            password: "p".into(),
+            root_path: "/sync".into(),
+            sync_progress: true,
+            sync_bookmarks: true,
+            sync_notes: true,
+            sync_shelf: true,
+            sync_books: true,
+            conflict_policy: reader_model::ConflictPolicy::Silent,
+            ..WebDavConfig::default()
+        };
+
+        let core_sync = Arc::clone(&core);
+        let cfg_sync = cfg.clone();
+        let sync_thread = std::thread::spawn(move || core_sync.webdav_sync(cfg_sync));
+
+        upload_started_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("upload did not start in time");
+
+        // While `webdav_sync` is blocked uploading `bk_upload`, updating and syncing `bk_other`'s
+        // state must complete promptly without waiting on `library_sync_mutex`.
+        core.save_progress(&bk_other.book_id, 0, "char:42".to_string(), 0.5, 5, 10)
+            .unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        let core_state = Arc::clone(&core);
+        let cfg_state = cfg.clone();
+        let other_id = bk_other.book_id.clone();
+        std::thread::spawn(move || {
+            let res = core_state.webdav_sync_book_state(cfg_state, &other_id);
+            let _ = done_tx.send(res);
+        });
+
+        let state_res = done_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("webdav_sync_book_state blocked on library upload!")
+            .unwrap();
+        assert_eq!(state_res.result.states_uploaded, 1);
+
+        // Now release the blocked upload and verify full sync succeeds too.
+        release_upload_tx.send(()).unwrap();
+        let full_res = sync_thread.join().unwrap().unwrap();
+        assert_eq!(full_res.result.files_uploaded, 2);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn spawn_background_fts_index_populates_active_epub_and_skips_deleted() {
+        use zip::write::SimpleFileOptions;
+        use zip::{CompressionMethod, ZipWriter};
+
+        let root = std::env::temp_dir().join(format!(
+            "reader_bg_fts_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+
+        let epub_path = root.join("bg_fts.epub");
+        {
+            let f = std::fs::File::create(&epub_path).unwrap();
+            let mut zip = ZipWriter::new(f);
+            let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let deflated =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zip.start_file("mimetype", stored).unwrap();
+            zip.write_all(b"application/epub+zip").unwrap();
+            zip.start_file("META-INF/container.xml", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            ).unwrap();
+            zip.start_file("content.opf", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Async FTS</dc:title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>"#,
+            ).unwrap();
+            zip.start_file("ch1.xhtml", deflated).unwrap();
+            zip.write_all(
+                b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>AlphaAsyncKeyword</p></body></html>",
+            ).unwrap();
+            zip.start_file("ch2.xhtml", deflated).unwrap();
+            zip.write_all(
+                b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>BetaAsyncKeyword</p></body></html>",
+            ).unwrap();
+            zip.finish().unwrap();
+        }
+
+        let active_book = Book {
+            book_id: "bg_epub_active".into(),
+            format: BookFormat::Epub,
+            title: "Async FTS".into(),
+            author: "Tester".into(),
+            language: None,
+            description: None,
+            page_count: Some(2),
+            file_size: 100,
+            original_filename: "bg_fts.epub".into(),
+            local_path: Some(epub_path.to_string_lossy().to_string()),
+            cover_path: None,
+            cover_sha256: None,
+            reading_status: ReadingStatus::Unread,
+            group_name: None,
+            progress_fraction: 0.0,
+            has_file_on_remote: true,
+            created_at: 10,
+            updated_at: 10,
+            meta_updated_at: 10,
+            status_updated_at: 0,
+            deleted_at: None,
+        };
+        core.storage.upsert_book(&active_book).unwrap();
+
+        core.spawn_background_fts_index(
+            active_book.book_id.clone(),
+            epub_path.clone(),
+            BookFormat::Epub,
+            active_book.page_count,
+        );
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let sections = core
+                .storage
+                .list_book_fts_sections(&active_book.book_id)
+                .unwrap();
+            let indexing_done = !core
+                .fts_indexing
+                .lock()
+                .unwrap()
+                .contains(&active_book.book_id);
+            if sections.len() == 2 && indexing_done {
+                assert!(sections[0].1.contains("AlphaAsyncKeyword"));
+                assert!(sections[1].1.contains("BetaAsyncKeyword"));
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "background FTS did not finish in time: {sections:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let mut deleted_book = active_book;
+        deleted_book.book_id = "bg_epub_deleted".into();
+        deleted_book.deleted_at = Some(100);
+        core.storage.upsert_book(&deleted_book).unwrap();
+
+        core.spawn_background_fts_index(
+            deleted_book.book_id.clone(),
+            epub_path,
+            BookFormat::Epub,
+            deleted_book.page_count,
+        );
+
+        let deadline_del = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let indexing_done = !core
+                .fts_indexing
+                .lock()
+                .unwrap()
+                .contains(&deleted_book.book_id);
+            if indexing_done {
+                assert!(core
+                    .storage
+                    .list_book_fts_sections(&deleted_book.book_id)
+                    .unwrap()
+                    .is_empty());
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline_del);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

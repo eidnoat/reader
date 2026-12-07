@@ -255,15 +255,10 @@ fun ReaderRoot(
             activeBookOrigin = null
             isTransitioningBook = false
             // Phase 3: Refresh shelf strictly AFTER landing back in its original slot,
-            // guarded so a later book open cancels/defers background sync refreshes.
+            // guarded so a later book open cancels/defers later refreshes.
             postCloseSyncJob?.cancel()
             postCloseSyncJob = scope.launch {
                 delay(80)
-                if (activeBook == null && !isTransitioningBook) {
-                    libraryRefreshSignal += 1
-                }
-                delay(850)
-                WebDavActions.syncIfEnabled(context)
                 if (activeBook == null && !isTransitioningBook) {
                     libraryRefreshSignal += 1
                 }
@@ -547,6 +542,11 @@ fun ReaderRoot(
                         onRegisterVolumeKeyHandler = onRegisterVolumeKeyHandler,
                         onBack = ::closeBookWithHero,
                         onContentReady = { readerContentReady = true },
+                        onLibraryRefreshNeeded = {
+                            if (latestActiveBook == null && !latestIsTransitioningBook) {
+                                libraryRefreshSignal += 1
+                            }
+                        },
                     )
                 }
             }

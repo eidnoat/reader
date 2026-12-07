@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use reader_model::{
     compute_file_sha256, Book, BookFormat, BookNote, BookProgress, ConflictPolicy, NoteType,
@@ -148,6 +149,32 @@ const MAX_STATE_WORKERS: usize = 6;
 const MAX_COVER_WORKERS: usize = 6;
 const MAX_UPLOAD_WORKERS: usize = 3;
 
+/// Per-book mutex registry so single-book state syncs run concurrently with library uploads
+/// while serializing state operations targeting the same `book_id`.
+#[derive(Default)]
+pub struct BookStateLocks {
+    inner: Mutex<HashMap<String, Weak<Mutex<()>>>>,
+}
+
+impl BookStateLocks {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn lock_for(&self, book_id: &str) -> Arc<Mutex<()>> {
+        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = map.get(book_id).and_then(Weak::upgrade) {
+            return existing;
+        }
+        if map.len() > 64 {
+            map.retain(|_, w| w.strong_count() > 0);
+        }
+        let mutex = Arc::new(Mutex::new(()));
+        map.insert(book_id.to_string(), Arc::downgrade(&mutex));
+        mutex
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CachedIndexMeta {
@@ -251,6 +278,71 @@ fn save_book_state_cache(
         None => {
             let _ = storage.set_sync_kv(&key, "");
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum RemoteStateHint<'a> {
+    Unknown,
+    Missing,
+    Exists { etag: Option<&'a str> },
+}
+
+fn etags_match(a: &str, b: &str) -> bool {
+    let a = a.trim();
+    let b = b.trim();
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    if a.starts_with("W/") || b.starts_with("W/") {
+        return false;
+    }
+    a.trim_matches('"') == b.trim_matches('"')
+}
+
+fn has_local_syncable_state(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    book_id: &str,
+) -> ReaderResult<bool> {
+    if storage.get_book_tts_rate(book_id)?.is_some() {
+        return Ok(true);
+    }
+    if cfg.sync_progress && storage.get_progress(book_id)?.is_some() {
+        return Ok(true);
+    }
+    if cfg.sync_notes || cfg.sync_bookmarks {
+        for n in storage.list_notes(book_id, true)? {
+            let include = match n.note_type {
+                NoteType::Bookmark => cfg.sync_bookmarks,
+                _ => cfg.sync_notes,
+            };
+            if include {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn persist_book_state_cache_update(
+    storage: &Storage,
+    scope: &str,
+    book_id: &str,
+    old_entry: Option<&CachedStateEntry>,
+    new_entry: Option<&CachedStateEntry>,
+) {
+    match new_entry {
+        Some(entry) => {
+            if state_cache_entry_changed(old_entry, entry) {
+                save_book_state_cache(storage, scope, book_id, Some(entry));
+            }
+        }
+        None if old_entry.is_some() => save_book_state_cache(storage, scope, book_id, None),
+        None => {}
     }
 }
 
@@ -454,15 +546,20 @@ fn delete_remote_book_files(
     known_format: Option<BookFormat>,
 ) -> ReaderResult<()> {
     let dir = book_dir(base, book_id);
+    let mut paths = Vec::with_capacity(5);
     if let Some(fmt) = known_format {
-        client.delete(&format!("{dir}/{book_id}.{}", ext_of(fmt)))?;
+        paths.push(format!("{dir}/{book_id}.{}", ext_of(fmt)));
     } else {
         for ext in ["epub", "txt", "pdf"] {
-            client.delete(&format!("{dir}/{book_id}.{ext}"))?;
+            paths.push(format!("{dir}/{book_id}.{ext}"));
         }
     }
-    client.delete(&format!("{dir}/cover.jpg"))?;
-    client.delete(&format!("{dir}/state.json"))?;
+    paths.push(format!("{dir}/cover.jpg"));
+    paths.push(format!("{dir}/state.json"));
+    let results = run_bounded(&paths, paths.len().min(4), |p| client.delete(p));
+    for res in results {
+        res?;
+    }
     client.delete_dir_best_effort(&dir);
     Ok(())
 }
@@ -509,12 +606,35 @@ pub fn delete_remote_book_with_client(
     client: &RemoteClient,
     book_id: &str,
 ) -> ReaderResult<()> {
+    delete_remote_book_with_locks(storage, cfg, client, book_id, None)
+}
+
+pub fn delete_remote_book_with_locks(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    book_id: &str,
+    state_locks: Option<&BookStateLocks>,
+) -> ReaderResult<()> {
+    let book_mutex = state_locks.map(|l| l.lock_for(book_id));
+    let _book_guard = book_mutex
+        .as_ref()
+        .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()));
     let base = build_sync_base_path(cfg);
     let scope = cache_scope_id(cfg, &base);
     let index_path = format!("{base}/index.json");
-    let mut index = match client.get_opt(&index_path)? {
-        Some(b) => Some(parse_remote_index(&b)?),
-        None => None,
+    let cached_index = load_index_cache(storage, &scope);
+    let mut index = match client.get_if_none_match(
+        &index_path,
+        cached_index.as_ref().and_then(|c| c.etag.as_deref()),
+    )? {
+        ConditionalGet::NotModified => Some(
+            cached_index
+                .expect("etag only sent when cache exists")
+                .index,
+        ),
+        ConditionalGet::Found { bytes, .. } => Some(parse_remote_index(&bytes)?),
+        ConditionalGet::NotFound => None,
     };
 
     let local_fmt = storage.get_book(book_id)?.map(|b| b.format);
@@ -536,7 +656,6 @@ pub fn delete_remote_book_with_client(
             entry.group_name = None;
             entry.has_file = false;
             entry.cover_sha256 = None;
-            client.mkcol_all(&base)?;
             let new_etag = client.put_with_etag(&index_path, serde_json::to_vec(idx)?)?;
             save_index_cache(storage, &scope, new_etag, idx);
         }
@@ -551,16 +670,52 @@ pub fn delete_remote_book_with_client(
 }
 
 pub fn browse(cfg: &WebDavConfig, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
-    RemoteClient::new(cfg)?.list(path)
+    let client = RemoteClient::new(cfg)?;
+    browse_with_client(&client, path)
+}
+
+pub fn browse_with_client(client: &RemoteClient, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
+    client.list(path)
 }
 
 pub fn download_to(cfg: &WebDavConfig, remote_path: &str, dest: &Path) -> ReaderResult<u64> {
-    let bytes = RemoteClient::new(cfg)?.get(remote_path)?;
+    let client = RemoteClient::new(cfg)?;
+    download_to_with_client(&client, remote_path, dest)
+}
+
+pub fn download_to_with_client(
+    client: &RemoteClient,
+    remote_path: &str,
+    dest: &Path,
+) -> ReaderResult<u64> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(dest, &bytes)?;
-    Ok(bytes.len() as u64)
+    let part_dest = PathBuf::from(format!("{}.part", dest.to_string_lossy()));
+    let _ = std::fs::remove_file(&part_dest);
+    let cancel = AtomicBool::new(false);
+    let mut written: u64 = 0;
+    let stream_res = (|| -> ReaderResult<()> {
+        let file = std::fs::File::create(&part_dest)?;
+        let mut writer = std::io::BufWriter::new(file);
+        client.get_to_writer_with_progress_cancellable(
+            remote_path,
+            &mut writer,
+            &cancel,
+            |bytes, _| {
+                written = bytes;
+            },
+        )
+    })();
+    if let Err(err) = stream_res {
+        let _ = std::fs::remove_file(&part_dest);
+        return Err(err);
+    }
+    if dest.exists() {
+        let _ = std::fs::remove_file(dest);
+    }
+    std::fs::rename(&part_dest, dest)?;
+    Ok(written)
 }
 
 fn save_cover_to_disk(data_dir: &Path, book_id: &str, bytes: &[u8]) -> Option<String> {
@@ -703,6 +858,21 @@ pub fn resolve_conflict_with_client(
     book_id: &str,
     use_remote: bool,
 ) -> ReaderResult<()> {
+    resolve_conflict_with_locks(storage, cfg, client, book_id, use_remote, None)
+}
+
+pub fn resolve_conflict_with_locks(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    book_id: &str,
+    use_remote: bool,
+    state_locks: Option<&BookStateLocks>,
+) -> ReaderResult<()> {
+    let book_mutex = state_locks.map(|l| l.lock_for(book_id));
+    let _book_guard = book_mutex
+        .as_ref()
+        .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()));
     let base = build_sync_base_path(cfg);
     let scope = cache_scope_id(cfg, &base);
     let path = format!("{}/state.json", book_dir(&base, book_id));
@@ -747,6 +917,17 @@ pub fn sync_all(
 ) -> ReaderResult<SyncOutcome> {
     let client = RemoteClient::new(cfg)?;
     sync_all_with_client(storage, cfg, &client, data_dir)
+}
+
+/// Sync only library index, metadata, covers, book files, pending deletes, and pending state
+/// resets without scanning per-book `state.json` files.
+pub fn sync_library_changes(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    data_dir: &Path,
+) -> ReaderResult<SyncOutcome> {
+    let client = RemoteClient::new(cfg)?;
+    sync_library_changes_with_client(storage, cfg, &client, data_dir)
 }
 
 fn run_bounded<T, R, F>(items: &[T], max_workers: usize, f: F) -> Vec<R>
@@ -800,6 +981,46 @@ pub fn sync_all_with_client(
     cfg: &WebDavConfig,
     client: &RemoteClient,
     data_dir: &Path,
+) -> ReaderResult<SyncOutcome> {
+    sync_with_options(storage, cfg, client, data_dir, true, None)
+}
+
+pub fn sync_all_with_locks(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    data_dir: &Path,
+    state_locks: &BookStateLocks,
+) -> ReaderResult<SyncOutcome> {
+    sync_with_options(storage, cfg, client, data_dir, true, Some(state_locks))
+}
+
+pub fn sync_library_changes_with_client(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    data_dir: &Path,
+) -> ReaderResult<SyncOutcome> {
+    sync_with_options(storage, cfg, client, data_dir, false, None)
+}
+
+pub fn sync_library_changes_with_locks(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    data_dir: &Path,
+    state_locks: &BookStateLocks,
+) -> ReaderResult<SyncOutcome> {
+    sync_with_options(storage, cfg, client, data_dir, false, Some(state_locks))
+}
+
+fn sync_with_options(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    data_dir: &Path,
+    include_states: bool,
+    state_locks: Option<&BookStateLocks>,
 ) -> ReaderResult<SyncOutcome> {
     let base = build_sync_base_path(cfg);
     let scope = cache_scope_id(cfg, &base);
@@ -1083,15 +1304,36 @@ pub fn sync_all_with_client(
         .filter(|b| b.deleted_at.is_none())
         .cloned()
         .collect();
-    if !active_books.is_empty()
+    if include_states
+        && !active_books.is_empty()
         && (cfg.sync_progress
             || cfg.sync_notes
             || cfg.sync_bookmarks
             || !pending_state_resets.is_empty())
     {
+        let state_listing = if active_books.len() >= 2
+            && (cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks)
+        {
+            client.list_book_state_etags(&format!("{base}/books"))?
+        } else {
+            None
+        };
         let state_results = run_bounded(&active_books, MAX_STATE_WORKERS, |b| {
+            let book_mutex = state_locks.map(|l| l.lock_for(&b.book_id));
+            let _book_guard = book_mutex
+                .as_ref()
+                .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()));
             let reset_remote_state = pending_state_resets.contains(&b.book_id);
             let cached = load_book_state_cache(storage, &scope, &b.book_id);
+            let hint = match state_listing.as_ref() {
+                None => RemoteStateHint::Unknown,
+                Some(map) => match map.get(&b.book_id) {
+                    None => RemoteStateHint::Missing,
+                    Some(etag) => RemoteStateHint::Exists {
+                        etag: etag.as_deref(),
+                    },
+                },
+            };
             if cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks {
                 let mut local_out = SyncOutcome::default();
                 let res = sync_state_cached(
@@ -1102,50 +1344,76 @@ pub fn sync_all_with_client(
                     b,
                     reset_remote_state,
                     cached.as_ref(),
+                    hint,
                     &mut local_out,
                 );
-                (b.book_id.clone(), b.title.clone(), cached, local_out, res)
+                if let Ok(ref new_entry) = res {
+                    persist_book_state_cache_update(
+                        storage,
+                        &scope,
+                        &b.book_id,
+                        cached.as_ref(),
+                        new_entry.as_ref(),
+                    );
+                }
+                (b.title.clone(), local_out, res.map(|_| ()))
             } else if reset_remote_state {
-                let state_path = format!("{}/state.json", book_dir(&base, &b.book_id));
-                let res = client.delete(&state_path).map(|()| {
+                let res = if matches!(hint, RemoteStateHint::Missing) {
                     let _ = remove_pending_cloud_state_reset(storage, &b.book_id);
-                    None
-                });
-                (
-                    b.book_id.clone(),
-                    b.title.clone(),
-                    cached,
-                    SyncOutcome::default(),
-                    res,
-                )
+                    Ok(None)
+                } else {
+                    let state_path = format!("{}/state.json", book_dir(&base, &b.book_id));
+                    client.delete(&state_path).map(|()| {
+                        let _ = remove_pending_cloud_state_reset(storage, &b.book_id);
+                        None
+                    })
+                };
+                if let Ok(ref new_entry) = res {
+                    persist_book_state_cache_update(
+                        storage,
+                        &scope,
+                        &b.book_id,
+                        cached.as_ref(),
+                        new_entry.as_ref(),
+                    );
+                }
+                (b.title.clone(), SyncOutcome::default(), res.map(|_| ()))
             } else {
-                let same = cached.clone();
-                (
-                    b.book_id.clone(),
-                    b.title.clone(),
-                    cached,
-                    SyncOutcome::default(),
-                    Ok(same),
-                )
+                (b.title.clone(), SyncOutcome::default(), Ok(()))
             }
         });
 
-        for (book_id, title, old_entry, local_out, res) in state_results {
+        for (title, local_out, res) in state_results {
             out.result.states_uploaded += local_out.result.states_uploaded;
             out.result.states_downloaded += local_out.result.states_downloaded;
             out.conflicts.extend(local_out.conflicts);
-            match res {
-                Ok(Some(new_entry)) => {
-                    if state_cache_entry_changed(old_entry.as_ref(), &new_entry) {
-                        save_book_state_cache(storage, &scope, &book_id, Some(&new_entry));
-                    }
+            if let Err(err) = res {
+                out.result.failures.push(format!("{title}: {err}"));
+            }
+        }
+    } else if !include_states && !pending_state_resets.is_empty() {
+        let reset_targets: Vec<(String, String)> = active_books
+            .iter()
+            .filter(|b| pending_state_resets.contains(&b.book_id))
+            .map(|b| (b.book_id.clone(), b.title.clone()))
+            .collect();
+        let reset_results = run_bounded(&reset_targets, MAX_STATE_WORKERS, |(book_id, title)| {
+            let book_mutex = state_locks.map(|l| l.lock_for(book_id));
+            let _book_guard = book_mutex
+                .as_ref()
+                .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()));
+            let state_path = format!("{}/state.json", book_dir(&base, book_id));
+            let res = client.delete(&state_path).map(|()| {
+                let _ = remove_pending_cloud_state_reset(storage, book_id);
+                if load_book_state_cache(storage, &scope, book_id).is_some() {
+                    save_book_state_cache(storage, &scope, book_id, None);
                 }
-                Ok(None) => {
-                    if old_entry.is_some() {
-                        save_book_state_cache(storage, &scope, &book_id, None);
-                    }
-                }
-                Err(err) => out.result.failures.push(format!("{title}: {err}")),
+            });
+            (title.clone(), res)
+        });
+        for (title, res) in reset_results {
+            if let Err(err) = res {
+                out.result.failures.push(format!("{title}: {err}"));
             }
         }
     }
@@ -1339,10 +1607,15 @@ pub fn sync_all_with_client(
         .filter(|b| b.deleted_at.is_none())
         .count() as u32;
 
+    let log_kind = if include_states {
+        "sync ok"
+    } else {
+        "library sync ok"
+    };
     append_log(
         storage,
         &format!(
-            "sync ok: books={} added={} meta={} up={} down={} files={} failures={}",
+            "{log_kind}: books={} added={} meta={} up={} down={} files={} failures={}",
             out.result.total_books,
             out.result.books_added,
             out.result.metadata_updated,
@@ -1376,10 +1649,24 @@ pub fn sync_book_state_with_client(
     client: &RemoteClient,
     book_id: &str,
 ) -> ReaderResult<SyncOutcome> {
+    sync_book_state_with_locks(storage, cfg, client, book_id, None)
+}
+
+pub fn sync_book_state_with_locks(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    book_id: &str,
+    state_locks: Option<&BookStateLocks>,
+) -> ReaderResult<SyncOutcome> {
     let mut out = SyncOutcome::default();
     if !cfg.enabled || !is_backend_configured(cfg) {
         return Ok(out);
     }
+    let book_mutex = state_locks.map(|l| l.lock_for(book_id));
+    let _book_guard = book_mutex
+        .as_ref()
+        .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()));
     let Some(book) = storage.get_book(book_id)? else {
         return Ok(out);
     };
@@ -1408,17 +1695,16 @@ pub fn sync_book_state_with_client(
             &book,
             reset_remote_state,
             cached.as_ref(),
+            RemoteStateHint::Unknown,
             &mut out,
         )?;
-        match new_entry {
-            Some(entry) => {
-                if state_cache_entry_changed(cached.as_ref(), &entry) {
-                    save_book_state_cache(storage, &scope, &book.book_id, Some(&entry));
-                }
-            }
-            None if cached.is_some() => save_book_state_cache(storage, &scope, &book.book_id, None),
-            None => {}
-        }
+        persist_book_state_cache_update(
+            storage,
+            &scope,
+            &book.book_id,
+            cached.as_ref(),
+            new_entry.as_ref(),
+        );
     } else if reset_remote_state {
         let state_path = format!("{}/state.json", book_dir(&base, &book.book_id));
         client.delete(&state_path)?;
@@ -1446,6 +1732,19 @@ pub fn sync_book_state_with_client(
     Ok(out)
 }
 
+fn fetch_remote_state(
+    client: &RemoteClient,
+    path: &str,
+    book_id: &str,
+) -> ReaderResult<(Option<RemoteState>, Option<String>)> {
+    match client.get_if_none_match(path, None)? {
+        ConditionalGet::Found { bytes, etag } => {
+            Ok((Some(parse_remote_state(book_id, &bytes)?), etag))
+        }
+        ConditionalGet::NotFound | ConditionalGet::NotModified => Ok((None, None)),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sync_state_cached(
     storage: &Storage,
@@ -1455,38 +1754,64 @@ fn sync_state_cached(
     book: &Book,
     reset_remote_state: bool,
     cached: Option<&CachedStateEntry>,
+    hint: RemoteStateHint<'_>,
     out: &mut SyncOutcome,
 ) -> ReaderResult<Option<CachedStateEntry>> {
+    if !reset_remote_state
+        && matches!(hint, RemoteStateHint::Missing)
+        && !has_local_syncable_state(storage, cfg, &book.book_id)?
+    {
+        return Ok(None);
+    }
+
     let dir = book_dir(base, &book.book_id);
     let path = format!("{dir}/state.json");
     let local_sig_before = compute_local_state_sig(storage, cfg, &book.book_id)?;
 
     let (remote_opt, mut remote_etag): (Option<RemoteState>, Option<String>) = if reset_remote_state
     {
-        client.delete(&path)?;
+        if !matches!(hint, RemoteStateHint::Missing) {
+            client.delete(&path)?;
+        }
         (None, None)
     } else {
-        match client.get_if_none_match(&path, cached.map(|c| c.etag.as_str()))? {
-            ConditionalGet::NotModified => {
-                let c = cached.expect("etag only sent when cached entry exists");
-                if local_sig_before == c.local_sig {
-                    return Ok(Some(c.clone()));
-                }
-                if let Some(cached_remote) = c.remote.clone() {
-                    (Some(cached_remote), Some(c.etag.clone()))
-                } else {
-                    match client.get_if_none_match(&path, None)? {
-                        ConditionalGet::Found { bytes, etag } => {
-                            (Some(parse_remote_state(&book.book_id, &bytes)?), etag)
-                        }
-                        ConditionalGet::NotFound | ConditionalGet::NotModified => (None, None),
+        match hint {
+            RemoteStateHint::Missing => (None, None),
+            RemoteStateHint::Exists {
+                etag: Some(listed_etag),
+            } => {
+                if let Some(c) = cached.filter(|c| etags_match(&c.etag, listed_etag)) {
+                    if local_sig_before == c.local_sig {
+                        return Ok(Some(c.clone()));
                     }
+                    if let Some(cached_remote) = c.remote.clone() {
+                        (Some(cached_remote), Some(c.etag.clone()))
+                    } else {
+                        fetch_remote_state(client, &path, &book.book_id)?
+                    }
+                } else {
+                    fetch_remote_state(client, &path, &book.book_id)?
                 }
             }
-            ConditionalGet::Found { bytes, etag } => {
-                (Some(parse_remote_state(&book.book_id, &bytes)?), etag)
+            RemoteStateHint::Exists { etag: None } | RemoteStateHint::Unknown => {
+                match client.get_if_none_match(&path, cached.map(|c| c.etag.as_str()))? {
+                    ConditionalGet::NotModified => {
+                        let c = cached.expect("etag only sent when cached entry exists");
+                        if local_sig_before == c.local_sig {
+                            return Ok(Some(c.clone()));
+                        }
+                        if let Some(cached_remote) = c.remote.clone() {
+                            (Some(cached_remote), Some(c.etag.clone()))
+                        } else {
+                            fetch_remote_state(client, &path, &book.book_id)?
+                        }
+                    }
+                    ConditionalGet::Found { bytes, etag } => {
+                        (Some(parse_remote_state(&book.book_id, &bytes)?), etag)
+                    }
+                    ConditionalGet::NotFound => (None, None),
+                }
             }
-            ConditionalGet::NotFound => (None, None),
         }
     };
 

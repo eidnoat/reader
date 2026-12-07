@@ -1044,6 +1044,16 @@ impl ReaderEngine {
         Ok(sync_outcome_to_dto(o))
     }
 
+    pub async fn sync_webdav_library(
+        &self,
+        cfg: WebDavConfigDto,
+    ) -> Result<SyncOutcomeDto, FfiError> {
+        let o = self
+            .blocking(move |core| core.webdav_sync_library(cfg.into()))
+            .await?;
+        Ok(sync_outcome_to_dto(o))
+    }
+
     pub async fn sync_webdav_book_state(
         &self,
         cfg: WebDavConfigDto,

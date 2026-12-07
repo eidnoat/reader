@@ -1789,14 +1789,23 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    fun flushProgress() {
+    fun flushProgress(
+        onSaved: (() -> Unit)? = null,
+        onSynced: (() -> Unit)? = null,
+    ) {
         saveProgressJob?.cancel()
         bookStateSyncJob?.cancel()
         bookStateSyncJob = null
         isInitialBookSyncInFlight = false
-        if (!userNavigatedSinceOpen) return
+        if (!userNavigatedSinceOpen) {
+            onSaved?.invoke()
+            return
+        }
         val state = _uiState.value
-        val book = state.book ?: return
+        val book = state.book ?: run {
+            onSaved?.invoke()
+            return
+        }
         userNavigatedSinceOpen = false
         val isPdf = book.format.equals("PDF", ignoreCase = true)
         val secIdx = if (isPdf) 0u else state.sectionIndex.toUInt()
@@ -1809,7 +1818,12 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             runCatching {
                 ReaderCoreHolder.engine().saveProgress(book.bookId, secIdx, loc, frac, cur, tot)
             }
-            WebDavActions.triggerBookStateSync(appCtx, book.bookId)
+            if (onSaved != null) {
+                withContext(Dispatchers.Main.immediate) {
+                    onSaved()
+                }
+            }
+            WebDavActions.triggerBookStateSync(appCtx, book.bookId, onSynced = onSynced)
         }
     }
 
