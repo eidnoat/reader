@@ -177,21 +177,32 @@ fn start_mock_server(mode: MockMode) -> (String, RequestLog) {
                     method.as_str(),
                 ) {
                     (MockMode::WebDav { .. }, "MKCOL") => {
-                        if d.dirs.insert(path.clone()) {
-                            (201, "201 Created", vec![])
-                        } else {
+                        if d.dirs.contains(&path) {
                             (405, "405 Method Not Allowed", vec![])
+                        } else {
+                            let parent = path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+                            if !parent.is_empty() && !d.dirs.contains(parent) {
+                                (409, "409 Conflict", vec![])
+                            } else {
+                                d.dirs.insert(path.clone());
+                                (201, "201 Created", vec![])
+                            }
                         }
                     }
                     (MockMode::WebDav { emit_put_etag, .. }, "PUT") => {
-                        d.next_etag += 1;
-                        let tag = format!("\"{}\"", d.next_etag);
-                        d.etags.insert(path.clone(), tag.clone());
-                        d.files.insert(path.clone(), body);
-                        if *emit_put_etag {
-                            resp_etag = Some(tag);
+                        let parent = path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+                        if !parent.is_empty() && !d.dirs.contains(parent) {
+                            (409, "409 Conflict", vec![])
+                        } else {
+                            d.next_etag += 1;
+                            let tag = format!("\"{}\"", d.next_etag);
+                            d.etags.insert(path.clone(), tag.clone());
+                            d.files.insert(path.clone(), body);
+                            if *emit_put_etag {
+                                resp_etag = Some(tag);
+                            }
+                            (201, "201 Created", vec![])
                         }
-                        (201, "201 Created", vec![])
                     }
                     (MockMode::S3PathStyle { .. }, "PUT") => {
                         d.next_etag += 1;
@@ -1420,9 +1431,24 @@ fn cover_gets_avoided_when_unused_and_delete_remote_updates_index_cache() {
         assert!(std::path::Path::new(&local_cover_b).is_file());
     }
 
-    // Device A deletes bk_cover remotely -> updates index cache ETag -> next sync_all hits 304 on index.json.
+    // Device A deletes bk_cover remotely -> uses 304 on cached index.json without redundant MKCOL,
+    // updates index cache ETag -> next sync_all also hits 304 on index.json.
     a.soft_delete_book("bk_cover", 9_999, true, true).unwrap();
+    log.lock().unwrap().clear();
     reader_sync::delete_remote_book(&a, &ca, "bk_cover").unwrap();
+    {
+        let del_reqs = log.lock().unwrap();
+        assert!(
+            del_reqs
+                .iter()
+                .any(|(m, p, st)| m == "GET" && p == "/sync/Reader/index.json" && *st == 304),
+            "expected delete_remote_book to hit 304 on cached index.json: {del_reqs:?}"
+        );
+        assert!(
+            !del_reqs.iter().any(|(m, _, _)| m == "MKCOL"),
+            "expected delete_remote_book to skip redundant MKCOL: {del_reqs:?}"
+        );
+    }
     log.lock().unwrap().clear();
     let ra_after = reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
     assert!(ra_after.result.failures.is_empty());

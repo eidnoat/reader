@@ -18,6 +18,7 @@ const S3_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'~');
 
 const EMPTY_SHA256_HEX: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const UNSIGNED_PAYLOAD: &str = "UNSIGNED-PAYLOAD";
 
 pub struct S3Client {
     http: Client,
@@ -422,19 +423,8 @@ impl S3Client {
     }
 
     pub fn put_file(&self, path: &str, file_path: &std::path::Path) -> ReaderResult<()> {
-        use std::io::Read;
         let key = path.trim_start_matches('/');
-        let mut hasher = Sha256::new();
-        let mut f = std::fs::File::open(file_path)?;
-        let mut buf = [0u8; 64 * 1024];
-        loop {
-            let n = f.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-        }
-        let payload_hash = hex_lower(&hasher.finalize());
+        let payload_hash = file_payload_hash_for_scheme(&self.scheme, file_path)?;
         let stream_file = std::fs::File::open(file_path)?;
         let resp = self.send_signed_stream(
             Method::PUT,
@@ -539,6 +529,24 @@ fn encode_s3(s: &str) -> String {
 
 fn sha256_hex(data: &[u8]) -> String {
     hex_lower(&Sha256::digest(data))
+}
+
+fn file_payload_hash_for_scheme(scheme: &str, file_path: &std::path::Path) -> ReaderResult<String> {
+    if scheme.eq_ignore_ascii_case("https") {
+        return Ok(UNSIGNED_PAYLOAD.to_string());
+    }
+    use std::io::Read;
+    let mut hasher = Sha256::new();
+    let mut f = std::fs::File::open(file_path)?;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex_lower(&hasher.finalize()))
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -927,5 +935,26 @@ mod tests {
         })
         .unwrap();
         assert_eq!(custom_port.host_header(), "my-bucket.s3.example.com:9000");
+    }
+
+    #[test]
+    fn file_payload_hash_uses_unsigned_payload_only_for_https() {
+        let tmp = std::env::temp_dir().join(format!("reader-s3-hash-{}.bin", std::process::id()));
+        let payload = b"s3 streaming payload test";
+        std::fs::write(&tmp, payload).unwrap();
+
+        assert_eq!(
+            file_payload_hash_for_scheme("https", &tmp).unwrap(),
+            UNSIGNED_PAYLOAD
+        );
+        assert_eq!(
+            file_payload_hash_for_scheme("HTTPS", &tmp).unwrap(),
+            UNSIGNED_PAYLOAD
+        );
+        assert_eq!(
+            file_payload_hash_for_scheme("http", &tmp).unwrap(),
+            sha256_hex(payload)
+        );
+        let _ = std::fs::remove_file(&tmp);
     }
 }

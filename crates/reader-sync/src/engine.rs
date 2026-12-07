@@ -546,15 +546,20 @@ fn delete_remote_book_files(
     known_format: Option<BookFormat>,
 ) -> ReaderResult<()> {
     let dir = book_dir(base, book_id);
+    let mut paths = Vec::with_capacity(5);
     if let Some(fmt) = known_format {
-        client.delete(&format!("{dir}/{book_id}.{}", ext_of(fmt)))?;
+        paths.push(format!("{dir}/{book_id}.{}", ext_of(fmt)));
     } else {
         for ext in ["epub", "txt", "pdf"] {
-            client.delete(&format!("{dir}/{book_id}.{ext}"))?;
+            paths.push(format!("{dir}/{book_id}.{ext}"));
         }
     }
-    client.delete(&format!("{dir}/cover.jpg"))?;
-    client.delete(&format!("{dir}/state.json"))?;
+    paths.push(format!("{dir}/cover.jpg"));
+    paths.push(format!("{dir}/state.json"));
+    let results = run_bounded(&paths, paths.len().min(4), |p| client.delete(p));
+    for res in results {
+        res?;
+    }
     client.delete_dir_best_effort(&dir);
     Ok(())
 }
@@ -618,9 +623,18 @@ pub fn delete_remote_book_with_locks(
     let base = build_sync_base_path(cfg);
     let scope = cache_scope_id(cfg, &base);
     let index_path = format!("{base}/index.json");
-    let mut index = match client.get_opt(&index_path)? {
-        Some(b) => Some(parse_remote_index(&b)?),
-        None => None,
+    let cached_index = load_index_cache(storage, &scope);
+    let mut index = match client.get_if_none_match(
+        &index_path,
+        cached_index.as_ref().and_then(|c| c.etag.as_deref()),
+    )? {
+        ConditionalGet::NotModified => Some(
+            cached_index
+                .expect("etag only sent when cache exists")
+                .index,
+        ),
+        ConditionalGet::Found { bytes, .. } => Some(parse_remote_index(&bytes)?),
+        ConditionalGet::NotFound => None,
     };
 
     let local_fmt = storage.get_book(book_id)?.map(|b| b.format);
@@ -642,7 +656,6 @@ pub fn delete_remote_book_with_locks(
             entry.group_name = None;
             entry.has_file = false;
             entry.cover_sha256 = None;
-            client.mkcol_all(&base)?;
             let new_etag = client.put_with_etag(&index_path, serde_json::to_vec(idx)?)?;
             save_index_cache(storage, &scope, new_etag, idx);
         }
@@ -657,16 +670,52 @@ pub fn delete_remote_book_with_locks(
 }
 
 pub fn browse(cfg: &WebDavConfig, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
-    RemoteClient::new(cfg)?.list(path)
+    let client = RemoteClient::new(cfg)?;
+    browse_with_client(&client, path)
+}
+
+pub fn browse_with_client(client: &RemoteClient, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
+    client.list(path)
 }
 
 pub fn download_to(cfg: &WebDavConfig, remote_path: &str, dest: &Path) -> ReaderResult<u64> {
-    let bytes = RemoteClient::new(cfg)?.get(remote_path)?;
+    let client = RemoteClient::new(cfg)?;
+    download_to_with_client(&client, remote_path, dest)
+}
+
+pub fn download_to_with_client(
+    client: &RemoteClient,
+    remote_path: &str,
+    dest: &Path,
+) -> ReaderResult<u64> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(dest, &bytes)?;
-    Ok(bytes.len() as u64)
+    let part_dest = PathBuf::from(format!("{}.part", dest.to_string_lossy()));
+    let _ = std::fs::remove_file(&part_dest);
+    let cancel = AtomicBool::new(false);
+    let mut written: u64 = 0;
+    let stream_res = (|| -> ReaderResult<()> {
+        let file = std::fs::File::create(&part_dest)?;
+        let mut writer = std::io::BufWriter::new(file);
+        client.get_to_writer_with_progress_cancellable(
+            remote_path,
+            &mut writer,
+            &cancel,
+            |bytes, _| {
+                written = bytes;
+            },
+        )
+    })();
+    if let Err(err) = stream_res {
+        let _ = std::fs::remove_file(&part_dest);
+        return Err(err);
+    }
+    if dest.exists() {
+        let _ = std::fs::remove_file(dest);
+    }
+    std::fs::rename(&part_dest, dest)?;
+    Ok(written)
 }
 
 fn save_cover_to_disk(data_dir: &Path, book_id: &str, bytes: &[u8]) -> Option<String> {

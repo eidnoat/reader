@@ -115,12 +115,14 @@ impl WebDavClient {
         }
         let resp = req.send().map_err(net)?;
         if resp.status() == StatusCode::NOT_MODIFIED {
+            self.mark_ancestors_ensured(path);
             return Ok(ConditionalGet::NotModified);
         }
         if resp.status() == StatusCode::NOT_FOUND {
             return Ok(ConditionalGet::NotFound);
         }
         Self::check(resp.status(), &format!("GET {path}"))?;
+        self.mark_ancestors_ensured(path);
         let resp_etag = resp
             .headers()
             .get(ETAG)
@@ -228,6 +230,7 @@ impl WebDavClient {
             self.mkcol_all(parent)?;
             let retry = self.req("PUT", path).body(body).send().map_err(net)?;
             Self::check(retry.status(), &format!("PUT {path}"))?;
+            self.mark_ancestors_ensured(path);
             return Ok(retry
                 .headers()
                 .get(ETAG)
@@ -235,6 +238,7 @@ impl WebDavClient {
                 .map(|s| s.to_string()));
         }
         Self::check(status, &format!("PUT {path}"))?;
+        self.mark_ancestors_ensured(path);
         Ok(resp
             .headers()
             .get(ETAG)
@@ -255,7 +259,9 @@ impl WebDavClient {
             .body(Body::from(file))
             .send()
             .map_err(net)?;
-        Self::check(resp.status(), &format!("PUT {path}"))
+        Self::check(resp.status(), &format!("PUT {path}"))?;
+        self.mark_ancestors_ensured(path);
+        Ok(())
     }
 
     pub fn put(&self, path: &str, body: Vec<u8>) -> ReaderResult<()> {
@@ -296,7 +302,29 @@ impl WebDavClient {
         }
     }
 
-    /// Create every missing directory along `path` (caching already-ensured prefixes).
+    fn mark_dir_and_ancestors_ensured(&self, dir_path: &str) {
+        let trimmed = trim_slashes(dir_path);
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Ok(mut g) = self.ensured_dirs.lock() {
+            let mut acc = String::new();
+            for seg in trimmed.split('/').filter(|s| !s.is_empty()) {
+                acc.push('/');
+                acc.push_str(seg);
+                g.insert(acc.clone());
+            }
+        }
+    }
+
+    fn mark_ancestors_ensured(&self, file_path: &str) {
+        if let Some((parent, _)) = file_path.rsplit_once('/') {
+            self.mark_dir_and_ancestors_ensured(parent);
+        }
+    }
+
+    /// Create every missing directory along `path` (optimistic 1-RTT leaf MKCOL with 409/404
+    /// ancestor fallback and prefix caching).
     pub fn mkcol_all(&self, path: &str) -> ReaderResult<()> {
         let normalized = format!("/{}", trim_slashes(path));
         if normalized == "/" {
@@ -307,6 +335,21 @@ impl WebDavClient {
                 return Ok(());
             }
         }
+
+        let leaf_resp = self.req("MKCOL", &normalized).send().map_err(net)?;
+        let leaf_st = leaf_resp.status();
+        // 405 / 301 = already exists on most servers.
+        if leaf_st.is_success()
+            || leaf_st == StatusCode::METHOD_NOT_ALLOWED
+            || leaf_st.is_redirection()
+        {
+            self.mark_dir_and_ancestors_ensured(&normalized);
+            return Ok(());
+        }
+        if leaf_st != StatusCode::CONFLICT && leaf_st != StatusCode::NOT_FOUND {
+            return Self::check(leaf_st, &format!("MKCOL {normalized}"));
+        }
+
         let mut acc = String::new();
         for seg in path.split('/').filter(|s| !s.is_empty()) {
             acc.push('/');
@@ -321,7 +364,6 @@ impl WebDavClient {
             }
             let resp = self.req("MKCOL", &acc).send().map_err(net)?;
             let st = resp.status();
-            // 405 / 301 = already exists on most servers.
             if st.is_success() || st == StatusCode::METHOD_NOT_ALLOWED || st.is_redirection() {
                 if let Ok(mut g) = self.ensured_dirs.lock() {
                     g.insert(acc.clone());
@@ -379,7 +421,7 @@ impl WebDavClient {
             .map_err(net)?;
         let status = resp.status();
         if status == StatusCode::NOT_FOUND {
-            return Ok(Some(HashMap::new()));
+            return Ok(None);
         }
         if status == StatusCode::UNAUTHORIZED {
             return Err(ReaderError::Auth(format!(
@@ -607,4 +649,112 @@ impl WebDavClient {
 
 fn trim_slashes(p: &str) -> &str {
     p.trim_matches('/')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+
+    #[test]
+    fn mkcol_all_uses_optimistic_single_rtt_and_falls_back_on_409() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let dirs = Arc::new(Mutex::new(BTreeSet::from(["/".to_string()])));
+        let log = Arc::new(Mutex::new(Vec::<(String, u16)>::new()));
+        let dirs_srv = Arc::clone(&dirs);
+        let log_srv = Arc::clone(&log);
+
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let dirs = Arc::clone(&dirs_srv);
+                let log = Arc::clone(&log_srv);
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 2048];
+                    loop {
+                        let n = stream.read(&mut tmp).unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&buf);
+                    let mut parts = head.lines().next().unwrap_or("").split(' ');
+                    let method = parts.next().unwrap_or("").to_string();
+                    let raw_path = parts.next().unwrap_or("/");
+                    let path = raw_path
+                        .strip_prefix("/dav")
+                        .unwrap_or(raw_path)
+                        .trim_end_matches('/');
+                    let norm = if path.is_empty() {
+                        "/".to_string()
+                    } else {
+                        path.to_string()
+                    };
+
+                    let mut d = dirs.lock().unwrap();
+                    let (code, status) = if method == "MKCOL" {
+                        if d.contains(&norm) {
+                            (405u16, "405 Method Not Allowed")
+                        } else {
+                            let parent = norm
+                                .rsplit_once('/')
+                                .map(|(p, _)| if p.is_empty() { "/" } else { p })
+                                .unwrap_or("/");
+                            if !d.contains(parent) {
+                                (409u16, "409 Conflict")
+                            } else {
+                                d.insert(norm.clone());
+                                (201u16, "201 Created")
+                            }
+                        }
+                    } else {
+                        (405u16, "405 Method Not Allowed")
+                    };
+                    log.lock().unwrap().push((norm, code));
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(reply.as_bytes());
+                });
+            }
+        });
+
+        let cfg = WebDavConfig {
+            server_url: format!("http://127.0.0.1:{port}/dav"),
+            username: "u".into(),
+            password: "p".into(),
+            ..WebDavConfig::default()
+        };
+        let client = WebDavClient::new(&cfg).unwrap();
+
+        // Missing parents -> optimistic /a/b/c hits 409, then creates /a, /a/b, /a/b/c.
+        client.mkcol_all("/a/b/c").unwrap();
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![
+                ("/a/b/c".to_string(), 409),
+                ("/a".to_string(), 201),
+                ("/a/b".to_string(), 201),
+                ("/a/b/c".to_string(), 201),
+            ]
+        );
+
+        // Repeat on already-ensured dir -> 0 requests.
+        log.lock().unwrap().clear();
+        client.mkcol_all("/a/b/c").unwrap();
+        assert!(log.lock().unwrap().is_empty());
+
+        // Sibling under existing /a/b -> optimistic 1-RTT MKCOL succeeds immediately.
+        client.mkcol_all("/a/b/d").unwrap();
+        assert_eq!(*log.lock().unwrap(), vec![("/a/b/d".to_string(), 201)]);
+    }
 }

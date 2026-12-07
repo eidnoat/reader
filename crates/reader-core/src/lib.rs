@@ -1923,7 +1923,8 @@ impl AppCore {
     }
 
     pub fn webdav_browse(&self, cfg: WebDavConfig, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
-        reader_sync::browse(&cfg, path)
+        let client = self.get_or_create_sync_client(&cfg)?;
+        reader_sync::browse_with_client(&client, path)
     }
 
     /// Download an arbitrary remote file and import it into the library.
@@ -1933,8 +1934,9 @@ impl AppCore {
         remote_path: &str,
         filename: &str,
     ) -> ReaderResult<Book> {
+        let client = self.get_or_create_sync_client(&cfg)?;
         let tmp = self.cache_dir.join("webdav_import").join(filename);
-        reader_sync::download_to(&cfg, remote_path, &tmp)?;
+        reader_sync::download_to_with_client(&client, remote_path, &tmp)?;
         let res = self.import_book(&tmp, filename);
         let _ = std::fs::remove_file(&tmp);
         res
