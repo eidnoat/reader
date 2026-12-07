@@ -124,8 +124,8 @@
 "reader_pdf_rendering_page_fmt" = "第 %1$ld 页渲染中…";
 "reader_pdf_no_pages" = "无可渲染 PDF 页面";
 "reader_pdf_crop_title" = "页面裁剪";
-"reader_pdf_crop_mode_paginated" = "当前配置仅作用于当前书籍的水平翻页模式（本地保存）";
-"reader_pdf_crop_mode_scrolled" = "当前配置仅作用于当前书籍的垂直滚动模式（本地保存）";
+"reader_pdf_crop_mode_paginated" = "当前配置仅作用于当前书籍的水平翻页模式";
+"reader_pdf_crop_mode_scrolled" = "当前配置仅作用于当前书籍的垂直滚动模式";
 "reader_pdf_crop_reset" = "重置";
 "reader_pdf_crop_apply" = "应用";
 "reader_pdf_crop_summary_fmt" = "上 %1$ld%% · 下 %2$ld%% · 左 %3$ld%% · 右 %4$ld%%";

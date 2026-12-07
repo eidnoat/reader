@@ -1,7 +1,8 @@
-use reader_model::{ReaderError, ReaderResult};
-use rusqlite::Connection;
+use reader_model::{ChineseConversionMode, ReaderError, ReaderResult, ViewSettings};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashSet;
 
-const LATEST_SCHEMA_VERSION: u32 = 2;
+const LATEST_SCHEMA_VERSION: u32 = 3;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS books (
@@ -121,6 +122,95 @@ CREATE TABLE IF NOT EXISTS book_tts_settings (
 );
 "#;
 
+const MIGRATION_V3: &str = r#"
+CREATE TABLE IF NOT EXISTS book_chinese_conversion (
+    book_id TEXT PRIMARY KEY NOT NULL REFERENCES books(book_id) ON DELETE CASCADE,
+    mode TEXT NOT NULL DEFAULT 'none',
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS book_pdf_crop (
+    book_id TEXT NOT NULL REFERENCES books(book_id) ON DELETE CASCADE,
+    flow TEXT NOT NULL,
+    top REAL NOT NULL DEFAULT 0.0,
+    bottom REAL NOT NULL DEFAULT 0.0,
+    left REAL NOT NULL DEFAULT 0.0,
+    right REAL NOT NULL DEFAULT 0.0,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (book_id, flow)
+);
+"#;
+
+fn backfill_book_chinese_conversion_from_v2(tx: &rusqlite::Transaction<'_>) -> ReaderResult<()> {
+    let mut global_modes: HashSet<ChineseConversionMode> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT profile_json FROM view_settings WHERE scope IN ('global:phone', 'global:tablet')",
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let mut set = HashSet::new();
+        for row in rows {
+            let json = row.map_err(|e| ReaderError::Storage(e.to_string()))?;
+            if let Ok(settings) = serde_json::from_str::<ViewSettings>(&json) {
+                set.insert(settings.chinese_conversion);
+            }
+        }
+        set
+    };
+    if global_modes.is_empty() {
+        global_modes.insert(ChineseConversionMode::None);
+    }
+
+    let book_rows: Vec<(String, String, i64)> = {
+        let mut stmt = tx
+            .prepare("SELECT scope, profile_json, updated_at FROM view_settings WHERE scope LIKE 'book:%'")
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
+        }
+        items
+    };
+
+    for (scope, json, updated_at) in book_rows {
+        let Some(book_id) = scope.strip_prefix("book:") else {
+            continue;
+        };
+        let Ok(settings) = serde_json::from_str::<ViewSettings>(&json) else {
+            continue;
+        };
+        if global_modes.contains(&settings.chinese_conversion) {
+            continue;
+        }
+        let active: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM books WHERE book_id = ?1 AND deleted_at IS NULL LIMIT 1",
+                params![book_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        if active.is_some() {
+            tx.execute(
+                "INSERT OR IGNORE INTO book_chinese_conversion(book_id, mode, updated_at) VALUES (?1, ?2, ?3)",
+                params![
+                    book_id,
+                    settings.chinese_conversion.as_str(),
+                    updated_at.max(1)
+                ],
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn apply_migrations(conn: &mut Connection) -> ReaderResult<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -4000; PRAGMA foreign_keys = ON;",
@@ -148,10 +238,114 @@ pub fn apply_migrations(conn: &mut Connection) -> ReaderResult<()> {
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         tx.execute_batch(MIGRATION_V2)
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.pragma_update(None, "user_version", 2u32)
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+    }
+    if current < 3 {
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute_batch(MIGRATION_V3)
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        backfill_book_chinese_conversion_from_v2(&tx)?;
         tx.pragma_update(None, "user_version", LATEST_SCHEMA_VERSION)
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         tx.commit()
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_v2_to_v3_backfills_non_default_chinese_conversion() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATION_V1).unwrap();
+        conn.execute_batch(MIGRATION_V2).unwrap();
+        conn.pragma_update(None, "user_version", 2u32).unwrap();
+
+        conn.execute(
+            "INSERT INTO books(book_id, format, title, author, file_size, original_filename, created_at, updated_at, meta_updated_at, status_updated_at)
+             VALUES ('b_t2s', 'epub', 'T2S', 'A', 10, 'a.epub', 1, 1, 1, 1),
+                    ('b_none', 'epub', 'None', 'A', 10, 'b.epub', 1, 1, 1, 1)",
+            [],
+        )
+        .unwrap();
+
+        let mut custom = ViewSettings::default_for_phone();
+        custom.chinese_conversion = ChineseConversionMode::T2S;
+        conn.execute(
+            "INSERT INTO view_settings(scope, profile_json, updated_at) VALUES (?1, ?2, ?3)",
+            params![
+                "book:b_t2s",
+                serde_json::to_string(&custom).unwrap(),
+                1234i64
+            ],
+        )
+        .unwrap();
+
+        let unchanged = ViewSettings::default_for_phone();
+        conn.execute(
+            "INSERT INTO view_settings(scope, profile_json, updated_at) VALUES (?1, ?2, ?3)",
+            params![
+                "book:b_none",
+                serde_json::to_string(&unchanged).unwrap(),
+                2345i64
+            ],
+        )
+        .unwrap();
+
+        // Stale book:<missing> row must not fail foreign key checks during backfill.
+        conn.execute(
+            "INSERT INTO view_settings(scope, profile_json, updated_at) VALUES (?1, ?2, ?3)",
+            params![
+                "book:b_missing",
+                serde_json::to_string(&custom).unwrap(),
+                3456i64
+            ],
+        )
+        .unwrap();
+
+        apply_migrations(&mut conn).unwrap();
+
+        let version: u32 = conn
+            .query_row("PRAGMA user_version;", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 3);
+
+        let backfilled: Option<(String, i64)> = conn
+            .query_row(
+                "SELECT mode, updated_at FROM book_chinese_conversion WHERE book_id = 'b_t2s'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(backfilled, Some(("t2s".to_string(), 1234)));
+
+        let skipped: Option<String> = conn
+            .query_row(
+                "SELECT mode FROM book_chinese_conversion WHERE book_id = 'b_none'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert!(skipped.is_none());
+
+        let orphan: Option<String> = conn
+            .query_row(
+                "SELECT mode FROM book_chinese_conversion WHERE book_id = 'b_missing'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert!(orphan.is_none());
+    }
 }

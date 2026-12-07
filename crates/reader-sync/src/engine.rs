@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use reader_model::{
-    compute_file_sha256, Book, BookFormat, BookNote, BookProgress, ConflictPolicy, NoteType,
-    ReaderError, ReaderResult, ReadingStatus, ShelfState, SyncResult, WebDavConfig, WebDavEntry,
+    compute_file_sha256, Book, BookFormat, BookNote, BookProgress, ChineseConversionMode,
+    ConflictPolicy, NoteType, PdfCropInsets, ReaderError, ReaderResult, ReadingStatus, ShelfState,
+    SyncResult, WebDavConfig, WebDavEntry,
 };
 use reader_storage::{LibraryQuery, Storage};
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,10 @@ pub struct IndexEntry {
     pub deleted_at: Option<i64>,
 }
 
+fn is_zero_i64(v: &i64) -> bool {
+    *v == 0
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteState {
@@ -65,6 +70,18 @@ pub struct RemoteState {
     pub tts_rate: Option<f64>,
     #[serde(default)]
     pub tts_rate_updated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chinese_conversion: Option<ChineseConversionMode>,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub chinese_conversion_updated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_crop_paginated: Option<PdfCropInsets>,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub pdf_crop_paginated_updated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_crop_scrolled: Option<PdfCropInsets>,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub pdf_crop_scrolled_updated_at: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -308,7 +325,13 @@ fn has_local_syncable_state(
     cfg: &WebDavConfig,
     book_id: &str,
 ) -> ReaderResult<bool> {
-    if storage.get_book_tts_rate(book_id)?.is_some() {
+    if storage.get_book_tts_rate(book_id)?.is_some()
+        || storage.get_book_chinese_conversion(book_id)?.is_some()
+    {
+        return Ok(true);
+    }
+    let (crop_paginated, crop_scrolled) = storage.get_book_pdf_crops(book_id)?;
+    if crop_paginated.is_some() || crop_scrolled.is_some() {
         return Ok(true);
     }
     if cfg.sync_progress && storage.get_progress(book_id)?.is_some() {
@@ -408,6 +431,32 @@ fn compute_local_state_sig(
     if let Some((rate, updated_at)) = storage.get_book_tts_rate(book_id)? {
         fnv1a_step(&mut h, &updated_at.to_le_bytes());
         fnv1a_step(&mut h, &rate.to_bits().to_le_bytes());
+    }
+    if let Some((mode, updated_at)) = storage.get_book_chinese_conversion(book_id)? {
+        fnv1a_step(&mut h, b"zh-conv");
+        fnv1a_step(&mut h, &updated_at.to_le_bytes());
+        fnv1a_step(&mut h, mode.as_str().as_bytes());
+    } else {
+        fnv1a_step(&mut h, b"no-zh-conv");
+    }
+    let (crop_paginated, crop_scrolled) = storage.get_book_pdf_crops(book_id)?;
+    if let Some((crop, updated_at)) = crop_paginated {
+        fnv1a_step(&mut h, b"pdf-crop-p");
+        fnv1a_step(&mut h, &updated_at.to_le_bytes());
+        for edge in crop.quantized_edges() {
+            fnv1a_step(&mut h, &edge.to_le_bytes());
+        }
+    } else {
+        fnv1a_step(&mut h, b"no-pdf-crop-p");
+    }
+    if let Some((crop, updated_at)) = crop_scrolled {
+        fnv1a_step(&mut h, b"pdf-crop-s");
+        fnv1a_step(&mut h, &updated_at.to_le_bytes());
+        for edge in crop.quantized_edges() {
+            fnv1a_step(&mut h, &edge.to_le_bytes());
+        }
+    } else {
+        fnv1a_step(&mut h, b"no-pdf-crop-s");
     }
     Ok(h)
 }
@@ -1745,6 +1794,75 @@ fn fetch_remote_state(
     }
 }
 
+struct SyncedBookPrefs {
+    tts_rate: Option<f64>,
+    tts_rate_updated_at: i64,
+    chinese_conversion: Option<ChineseConversionMode>,
+    chinese_conversion_updated_at: i64,
+    pdf_crop_paginated: Option<PdfCropInsets>,
+    pdf_crop_paginated_updated_at: i64,
+    pdf_crop_scrolled: Option<PdfCropInsets>,
+    pdf_crop_scrolled_updated_at: i64,
+}
+
+impl SyncedBookPrefs {
+    fn has_any(&self) -> bool {
+        self.tts_rate.is_some()
+            || self.chinese_conversion.is_some()
+            || self.pdf_crop_paginated.is_some()
+            || self.pdf_crop_scrolled.is_some()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn merge_pdf_crop(
+    storage: &Storage,
+    book_id: &str,
+    is_scrolled: bool,
+    policy: ConflictPolicy,
+    local: Option<(PdfCropInsets, i64)>,
+    remote_crop: Option<PdfCropInsets>,
+    remote_updated_at: i64,
+    upload: &mut bool,
+    downloaded: &mut bool,
+) -> ReaderResult<(Option<PdfCropInsets>, i64)> {
+    let mut crop_for_remote = remote_crop.map(PdfCropInsets::clamped);
+    let mut ts_for_remote = remote_updated_at;
+    match (local, crop_for_remote) {
+        (Some((lc, lts)), Some(rc)) => {
+            if !lc.approx_eq(rc) {
+                let remote_wins = match policy {
+                    ConflictPolicy::Send => false,
+                    ConflictPolicy::Receive => true,
+                    ConflictPolicy::Silent | ConflictPolicy::Prompt => remote_updated_at > lts,
+                };
+                if remote_wins {
+                    storage.save_book_pdf_crop(book_id, is_scrolled, rc, remote_updated_at)?;
+                    *downloaded = true;
+                } else {
+                    crop_for_remote = Some(lc.clamped());
+                    ts_for_remote = lts;
+                    *upload = true;
+                }
+            } else if lts > remote_updated_at {
+                crop_for_remote = Some(lc.clamped());
+                ts_for_remote = lts;
+            }
+        }
+        (Some((lc, lts)), None) => {
+            crop_for_remote = Some(lc.clamped());
+            ts_for_remote = lts;
+            *upload = true;
+        }
+        (None, Some(rc)) => {
+            storage.save_book_pdf_crop(book_id, is_scrolled, rc, remote_updated_at)?;
+            *downloaded = true;
+        }
+        (None, None) => {}
+    }
+    Ok((crop_for_remote, ts_for_remote))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sync_state_cached(
     storage: &Storage,
@@ -1864,6 +1982,84 @@ fn sync_state_cached(
         (None, None) => {}
     }
 
+    // per-book Chinese conversion
+    let mut chinese_conv_for_remote = remote.chinese_conversion;
+    let mut chinese_conv_updated_at_for_remote = remote.chinese_conversion_updated_at;
+    let local_conv = storage.get_book_chinese_conversion(&book.book_id)?;
+    match (local_conv, chinese_conv_for_remote) {
+        (Some((lm, lts)), Some(rm)) => {
+            let rts = remote.chinese_conversion_updated_at;
+            if lm != rm {
+                let remote_wins = match cfg.conflict_policy {
+                    ConflictPolicy::Send => false,
+                    ConflictPolicy::Receive => true,
+                    ConflictPolicy::Silent | ConflictPolicy::Prompt => rts > lts,
+                };
+                if remote_wins {
+                    storage.save_book_chinese_conversion(&book.book_id, rm, rts)?;
+                    downloaded = true;
+                } else {
+                    chinese_conv_for_remote = Some(lm);
+                    chinese_conv_updated_at_for_remote = lts;
+                    upload = true;
+                }
+            } else if lts > rts {
+                chinese_conv_for_remote = Some(lm);
+                chinese_conv_updated_at_for_remote = lts;
+            }
+        }
+        (Some((lm, lts)), None) => {
+            chinese_conv_for_remote = Some(lm);
+            chinese_conv_updated_at_for_remote = lts;
+            upload = true;
+        }
+        (None, Some(rm)) => {
+            storage.save_book_chinese_conversion(
+                &book.book_id,
+                rm,
+                remote.chinese_conversion_updated_at,
+            )?;
+            downloaded = true;
+        }
+        (None, None) => {}
+    }
+
+    // per-book PDF crop (paginated & scrolled modes)
+    let (local_crop_pag, local_crop_scr) = storage.get_book_pdf_crops(&book.book_id)?;
+    let (pdf_crop_paginated_for_remote, pdf_crop_paginated_updated_at_for_remote) = merge_pdf_crop(
+        storage,
+        &book.book_id,
+        false,
+        cfg.conflict_policy,
+        local_crop_pag,
+        remote.pdf_crop_paginated,
+        remote.pdf_crop_paginated_updated_at,
+        &mut upload,
+        &mut downloaded,
+    )?;
+    let (pdf_crop_scrolled_for_remote, pdf_crop_scrolled_updated_at_for_remote) = merge_pdf_crop(
+        storage,
+        &book.book_id,
+        true,
+        cfg.conflict_policy,
+        local_crop_scr,
+        remote.pdf_crop_scrolled,
+        remote.pdf_crop_scrolled_updated_at,
+        &mut upload,
+        &mut downloaded,
+    )?;
+
+    let synced_prefs = SyncedBookPrefs {
+        tts_rate: tts_rate_for_remote,
+        tts_rate_updated_at: tts_rate_updated_at_for_remote,
+        chinese_conversion: chinese_conv_for_remote,
+        chinese_conversion_updated_at: chinese_conv_updated_at_for_remote,
+        pdf_crop_paginated: pdf_crop_paginated_for_remote,
+        pdf_crop_paginated_updated_at: pdf_crop_paginated_updated_at_for_remote,
+        pdf_crop_scrolled: pdf_crop_scrolled_for_remote,
+        pdf_crop_scrolled_updated_at: pdf_crop_scrolled_updated_at_for_remote,
+    };
+
     // progress
     let mut progress_for_remote = remote.progress.clone();
     if cfg.sync_progress {
@@ -1902,8 +2098,7 @@ fn sync_state_cached(
                                     book,
                                     remote,
                                     progress_for_remote,
-                                    tts_rate_for_remote,
-                                    tts_rate_updated_at_for_remote,
+                                    synced_prefs,
                                     had_remote,
                                     &mut upload,
                                     &mut downloaded,
@@ -1948,8 +2143,7 @@ fn sync_state_cached(
         book,
         remote,
         progress_for_remote,
-        tts_rate_for_remote,
-        tts_rate_updated_at_for_remote,
+        synced_prefs,
         had_remote,
         &mut upload,
         &mut downloaded,
@@ -2053,8 +2247,7 @@ fn finish_notes(
     book: &Book,
     remote: RemoteState,
     progress_for_remote: Option<BookProgress>,
-    tts_rate_for_remote: Option<f64>,
-    tts_rate_updated_at_for_remote: i64,
+    prefs: SyncedBookPrefs,
     had_remote: bool,
     upload: &mut bool,
     downloaded: &mut bool,
@@ -2098,9 +2291,7 @@ fn finish_notes(
     notes_for_remote.sort_by(|a, b| a.note_id.cmp(&b.note_id));
 
     if !had_remote
-        && (progress_for_remote.is_some()
-            || !notes_for_remote.is_empty()
-            || tts_rate_for_remote.is_some())
+        && (progress_for_remote.is_some() || !notes_for_remote.is_empty() || prefs.has_any())
     {
         *upload = true;
     }
@@ -2113,8 +2304,14 @@ fn finish_notes(
         let state = RemoteState {
             progress: progress_for_remote,
             notes: notes_for_remote,
-            tts_rate: tts_rate_for_remote,
-            tts_rate_updated_at: tts_rate_updated_at_for_remote,
+            tts_rate: prefs.tts_rate,
+            tts_rate_updated_at: prefs.tts_rate_updated_at,
+            chinese_conversion: prefs.chinese_conversion,
+            chinese_conversion_updated_at: prefs.chinese_conversion_updated_at,
+            pdf_crop_paginated: prefs.pdf_crop_paginated,
+            pdf_crop_paginated_updated_at: prefs.pdf_crop_paginated_updated_at,
+            pdf_crop_scrolled: prefs.pdf_crop_scrolled,
+            pdf_crop_scrolled_updated_at: prefs.pdf_crop_scrolled_updated_at,
         };
         uploaded_etag = client.put_with_etag(path, serde_json::to_vec(&state)?)?;
         uploaded_state = Some(state);
@@ -2455,5 +2652,178 @@ mod tests {
             storage_a.get_book_tts_rate("bk1").unwrap(),
             Some((1.8, 2000))
         );
+    }
+
+    #[test]
+    fn sync_book_state_syncs_chinese_conversion_and_reset() {
+        let (url, log) = start_state_mock_server(RemoteState::default(), true);
+        let cfg = sample_cfg(&url);
+
+        // Device A sets per-book conversion to T2S and uploads it.
+        let storage_a = Storage::open_in_memory().unwrap();
+        storage_a.upsert_book(&sample_book("bk1")).unwrap();
+        storage_a
+            .save_book_chinese_conversion("bk1", ChineseConversionMode::T2S, 1000)
+            .unwrap();
+        let up = sync_book_state(&storage_a, &cfg, "bk1").unwrap();
+        assert_eq!(up.result.states_uploaded, 1);
+
+        // Second sync hits 304 fast-path until local edit changes signature.
+        log.lock().unwrap().clear();
+        sync_book_state(&storage_a, &cfg, "bk1").unwrap();
+        assert_eq!(
+            log.lock().unwrap().clone(),
+            vec![("GET".into(), Some("\"2\"".into()), 304)]
+        );
+
+        // Device B downloads T2S.
+        let storage_b = Storage::open_in_memory().unwrap();
+        storage_b.upsert_book(&sample_book("bk1")).unwrap();
+        let down = sync_book_state(&storage_b, &cfg, "bk1").unwrap();
+        assert_eq!(down.result.states_downloaded, 1);
+        assert_eq!(
+            storage_b.get_book_chinese_conversion("bk1").unwrap(),
+            Some((ChineseConversionMode::T2S, 1000))
+        );
+
+        // Device B explicitly resets to None with newer timestamp and uploads it.
+        storage_b
+            .save_book_chinese_conversion("bk1", ChineseConversionMode::None, 2000)
+            .unwrap();
+        let up2 = sync_book_state(&storage_b, &cfg, "bk1").unwrap();
+        assert_eq!(up2.result.states_uploaded, 1);
+
+        // Device A syncs and receives the reset to None (invalidating 304 after remote update).
+        let down2 = sync_book_state(&storage_a, &cfg, "bk1").unwrap();
+        assert_eq!(down2.result.states_downloaded, 1);
+        assert_eq!(
+            storage_a.get_book_chinese_conversion("bk1").unwrap(),
+            Some((ChineseConversionMode::None, 2000))
+        );
+    }
+
+    #[test]
+    fn sync_book_state_syncs_pdf_crops_independently_and_reset() {
+        let (url, _log) = start_state_mock_server(RemoteState::default(), true);
+        let cfg = sample_cfg(&url);
+
+        let pag_crop = PdfCropInsets {
+            top: 0.1,
+            bottom: 0.05,
+            left: 0.08,
+            right: 0.08,
+        };
+        let scr_crop = PdfCropInsets {
+            top: 0.15,
+            bottom: 0.12,
+            left: 0.0,
+            right: 0.0,
+        };
+
+        // Device A sets paginated crop and uploads it.
+        let storage_a = Storage::open_in_memory().unwrap();
+        storage_a.upsert_book(&sample_book("pdf1")).unwrap();
+        storage_a
+            .save_book_pdf_crop("pdf1", false, pag_crop, 1000)
+            .unwrap();
+        let up_a = sync_book_state(&storage_a, &cfg, "pdf1").unwrap();
+        assert_eq!(up_a.result.states_uploaded, 1);
+
+        // Device B sets scrolled crop locally, syncs to download paginated + upload scrolled.
+        let storage_b = Storage::open_in_memory().unwrap();
+        storage_b.upsert_book(&sample_book("pdf1")).unwrap();
+        storage_b
+            .save_book_pdf_crop("pdf1", true, scr_crop, 1500)
+            .unwrap();
+        let sync_b = sync_book_state(&storage_b, &cfg, "pdf1").unwrap();
+        assert_eq!(sync_b.result.states_downloaded, 1);
+        assert_eq!(sync_b.result.states_uploaded, 1);
+        assert_eq!(
+            storage_b.get_book_pdf_crops("pdf1").unwrap(),
+            (Some((pag_crop, 1000)), Some((scr_crop, 1500)))
+        );
+
+        // Device B resets paginated crop to zero with newer timestamp.
+        storage_b
+            .save_book_pdf_crop("pdf1", false, PdfCropInsets::default(), 2000)
+            .unwrap();
+        let up_b = sync_book_state(&storage_b, &cfg, "pdf1").unwrap();
+        assert_eq!(up_b.result.states_uploaded, 1);
+
+        // Device A converges to zero paginated crop and keeps scrolled crop.
+        let down_a = sync_book_state(&storage_a, &cfg, "pdf1").unwrap();
+        assert_eq!(down_a.result.states_downloaded, 1);
+        assert_eq!(
+            storage_a.get_book_pdf_crops("pdf1").unwrap(),
+            (
+                Some((PdfCropInsets::default(), 2000)),
+                Some((scr_crop, 1500))
+            )
+        );
+    }
+
+    #[test]
+    fn sync_book_state_migrated_legacy_crop_yields_to_newer_remote() {
+        let remote_crop = PdfCropInsets {
+            top: 0.2,
+            bottom: 0.1,
+            left: 0.05,
+            right: 0.05,
+        };
+        let (url, _log) = start_state_mock_server(
+            RemoteState {
+                pdf_crop_paginated: Some(remote_crop),
+                pdf_crop_paginated_updated_at: 5000,
+                ..Default::default()
+            },
+            true,
+        );
+        let cfg = sample_cfg(&url);
+
+        let storage_a = Storage::open_in_memory().unwrap();
+        storage_a.upsert_book(&sample_book("pdf_mig")).unwrap();
+        let legacy_crop = PdfCropInsets {
+            top: 0.05,
+            bottom: 0.05,
+            left: 0.02,
+            right: 0.02,
+        };
+        // Migrated legacy local crop gets updated_at = 1, so newer cloud crop wins.
+        storage_a
+            .migrate_book_pdf_crop_if_absent("pdf_mig", false, legacy_crop)
+            .unwrap();
+
+        let res = sync_book_state(&storage_a, &cfg, "pdf_mig").unwrap();
+        assert_eq!(res.result.states_downloaded, 1);
+        assert_eq!(res.result.states_uploaded, 0);
+        assert_eq!(
+            storage_a.get_book_pdf_crop("pdf_mig", false).unwrap(),
+            Some((remote_crop, 5000))
+        );
+
+        // When remote is empty, migrated legacy crop still uploads.
+        let (url2, _log2) = start_state_mock_server(RemoteState::default(), true);
+        let cfg2 = sample_cfg(&url2);
+        let storage_up = Storage::open_in_memory().unwrap();
+        storage_up.upsert_book(&sample_book("pdf_mig2")).unwrap();
+        storage_up
+            .migrate_book_pdf_crop_if_absent("pdf_mig2", false, legacy_crop)
+            .unwrap();
+        let up = sync_book_state(&storage_up, &cfg2, "pdf_mig2").unwrap();
+        assert_eq!(up.result.states_uploaded, 1);
+    }
+
+    #[test]
+    fn sync_book_state_parses_legacy_remote_state_without_new_fields() {
+        let parsed = parse_remote_state("bk1", br#"{"progress":null,"notes":[]}"#).unwrap();
+        assert!(parsed.progress.is_none());
+        assert!(parsed.notes.is_empty());
+        assert!(parsed.tts_rate.is_none());
+        assert!(parsed.chinese_conversion.is_none());
+        assert!(parsed.pdf_crop_paginated.is_none());
+        assert!(parsed.pdf_crop_scrolled.is_none());
+        assert_eq!(parsed.chinese_conversion_updated_at, 0);
+        assert_eq!(parsed.pdf_crop_paginated_updated_at, 0);
+        assert_eq!(parsed.pdf_crop_scrolled_updated_at, 0);
     }
 }

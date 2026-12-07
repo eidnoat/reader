@@ -28,10 +28,13 @@ import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.BookNoteDto
 import uniffi.reader_ffi.BookSummaryDto
 import uniffi.reader_ffi.CustomAssetDto
+import uniffi.reader_ffi.PdfCropInsetsDto
+import uniffi.reader_ffi.ReaderEngine
 import uniffi.reader_ffi.SearchHitDto
 import uniffi.reader_ffi.TocItemDto
 import java.io.File
 import java.util.UUID
+import kotlin.math.roundToInt
 
 data class JumpSnapshot(
     val sectionIndex: Int,
@@ -124,6 +127,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     private var isInitialBookSyncInFlight: Boolean = false
     private var userNavigatedSinceOpen: Boolean = false
     private var lastBookStateSyncElapsedMs: Long = -1L
+    private var chineseConversionEditSeq: Int = 0
+    private var pdfCropEditSeq: Int = 0
     private var searchJob: Job? = null
     private var undoExpiryJob: Job? = null
     private var undoAwaitingLanding: Boolean = false
@@ -133,6 +138,37 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun str(@StringRes id: Int, vararg args: Any): String =
         AppLocaleManager.localizedContext(getApplication()).getString(id, *args)
+
+    private fun PdfCropInsets.toDto(): PdfCropInsetsDto {
+        fun round4(v: Float): Double = (v.toDouble() * 10_000.0).roundToInt() / 10_000.0
+        val c = clamped()
+        return PdfCropInsetsDto(
+            top = round4(c.top),
+            bottom = round4(c.bottom),
+            left = round4(c.left),
+            right = round4(c.right),
+        )
+    }
+
+    private fun PdfCropInsetsDto.toLocal(): PdfCropInsets =
+        PdfCropInsets(
+            top = top.toFloat(),
+            bottom = bottom.toFloat(),
+            left = left.toFloat(),
+            right = right.toFloat(),
+        ).clamped()
+
+    private fun loadBookPdfCrop(engine: ReaderEngine, bookId: String, isScrolled: Boolean): PdfCropInsets {
+        val stored = runCatching { engine.getBookPdfCrop(bookId, isScrolled) }.getOrNull()
+        if (stored != null) {
+            return stored.toLocal()
+        }
+        val legacy = PdfCropStore.load(getApplication(), bookId, isScrolled)
+        if (!legacy.isEmpty) {
+            runCatching { engine.migrateBookPdfCrop(bookId, isScrolled, legacy.toDto()) }
+        }
+        return legacy
+    }
 
     fun openBook(book: BookSummaryDto, isTablet: Boolean, activeTtsSection: Int? = null) {
         // Always start reading cleanly without lingering HUD bars or popups from the previous session.
@@ -163,6 +199,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         userNavigatedSinceOpen = false
         if (initializedBookId == book.bookId) {
             viewModelScope.launch {
+                val prevConv = _uiState.value.settings.chineseConversion
                 val refreshed = withContext(Dispatchers.IO) {
                     runCatching {
                         val engine = ReaderCoreHolder.engine()
@@ -170,7 +207,17 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         val settings = ViewSettingsState.fromJson(engine.getViewSettingsJson(isTablet, book.bookId))
                         val progress = runCatching { engine.getProgress(book.bookId) }.getOrNull()
                         val notes = runCatching { engine.listNotes(book.bookId) }.getOrDefault(emptyList())
-                        ReopenBookPayload(hasOverride, settings, progress, notes)
+                        val isPdf = book.format.equals("PDF", ignoreCase = true)
+                        val cropPaginated = if (isPdf) loadBookPdfCrop(engine, book.bookId, isScrolled = false) else PdfCropInsets.Zero
+                        val cropScrolled = if (isPdf) loadBookPdfCrop(engine, book.bookId, isScrolled = true) else PdfCropInsets.Zero
+                        ReopenBookPayload(
+                            hasOverride = hasOverride,
+                            settings = settings,
+                            progress = progress,
+                            notes = notes,
+                            pdfCropPaginated = cropPaginated,
+                            pdfCropScrolled = cropScrolled,
+                        )
                     }
                 }
                 refreshed.onSuccess { p ->
@@ -221,6 +268,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             notes = p.notes,
                             sectionIndex = nextSec,
                             pdfPageIndex = nextPdfPage,
+                            pdfCropPaginated = p.pdfCropPaginated,
+                            pdfCropScrolled = p.pdfCropScrolled,
                             chapterPageCurrent = if (progress == null) 1 else it.chapterPageCurrent,
                             chapterPageTotal = if (progress == null) 1 else it.chapterPageTotal,
                             pageCurrent = if (isPdf) {
@@ -245,6 +294,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             isExactPaginationReady = isPdf || secTotal <= 1 || currentExact != null,
                             undoSnapshot = if (progress == null) null else it.undoSnapshot,
                         )
+                    }
+                    if (!isPdf && p.settings.chineseConversion != prevConv) {
+                        refreshTocForChineseConversion(book.bookId, p.settings.chineseConversion)
                     }
                     startOpenBookStateSync(
                         bookId = book.bookId,
@@ -298,6 +350,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         null
                     }
                     val progress = runCatching { engine.getProgress(book.bookId) }.getOrNull()
+                    val isPdf = freshBook.format.equals("PDF", ignoreCase = true)
+                    val cropPaginated = if (isPdf) loadBookPdfCrop(engine, freshBook.bookId, isScrolled = false) else PdfCropInsets.Zero
+                    val cropScrolled = if (isPdf) loadBookPdfCrop(engine, freshBook.bookId, isScrolled = true) else PdfCropInsets.Zero
                     LoadedBookPayload(
                         book = freshBook,
                         toc = toc,
@@ -310,6 +365,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         txtCustomRegex = txtMeta?.customRegex,
                         hasBookOverride = hasOverride,
                         settings = parsedSettings,
+                        pdfCropPaginated = cropPaginated,
+                        pdfCropScrolled = cropScrolled,
                         progressSection = progress?.sectionIndex?.toInt() ?: 0,
                         progressLocator = progress?.locator ?: "char:0",
                         progressFraction = progress?.fraction ?: freshBook.progressFraction,
@@ -322,8 +379,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             loaded
                 .onSuccess { p ->
                     val isPdf = p.book.format.equals("PDF", ignoreCase = true)
-                    val cropPaginated = if (isPdf) PdfCropStore.load(getApplication(), p.book.bookId, isScrolled = false) else PdfCropInsets.Zero
-                    val cropScrolled = if (isPdf) PdfCropStore.load(getApplication(), p.book.bookId, isScrolled = true) else PdfCropInsets.Zero
+                    val cropPaginated = p.pdfCropPaginated
+                    val cropScrolled = p.pdfCropScrolled
                     val totalSections = sectionCountFor(p.book, p.epubSpine, p.toc)
                     val latestTts = TtsPlayer.state.value
                     val liveTtsSec = activeTtsSection
@@ -502,25 +559,42 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }.toString()
     }
 
-    /** Per-book edits inside the reader always detach into `book:<bookId>` and never touch global defaults. */
+    /** Per-book edits inside the reader always detach into `book:<bookId>` and never touch global defaults,
+     * except per-book `chineseConversion`, which is stored & synced per book independently of layout. */
     fun updateSettings(transform: (ViewSettingsState) -> ViewSettingsState) {
         val state = _uiState.value
-        val prevConv = state.settings.chineseConversion
-        val updated = transform(state.settings)
+        val prevSettings = state.settings
+        val prevConv = prevSettings.chineseConversion
+        val updated = transform(prevSettings)
         val bookId = state.book?.bookId ?: return
+        val convChanged = updated.chineseConversion != prevConv
+        val layoutChanged = updated.copy(chineseConversion = prevConv) != prevSettings
+        if (convChanged) {
+            chineseConversionEditSeq += 1
+        }
         _uiState.update {
             it.copy(
                 settings = updated,
-                hasBookOverride = true,
+                hasBookOverride = if (layoutChanged) true else it.hasBookOverride,
                 observedSectionPages = emptyMap(),
+                pendingWebAnchor = if (convChanged) it.currentLocator.ifBlank { "char:0" } else it.pendingWebAnchor,
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                ReaderCoreHolder.engine().saveViewSettingsJson("book:$bookId", updated.toJson())
+        val appCtx = getApplication<Application>()
+        flushScope.launch {
+            if (layoutChanged) {
+                runCatching {
+                    ReaderCoreHolder.engine().saveViewSettingsJson("book:$bookId", updated.toJson())
+                }
+            }
+            if (convChanged) {
+                runCatching {
+                    ReaderCoreHolder.engine().setBookChineseConversion(bookId, updated.chineseConversion)
+                }
+                WebDavActions.triggerDebouncedBookStateSync(appCtx, bookId)
             }
         }
-        if (updated.chineseConversion != prevConv) {
+        if (convChanged) {
             refreshTocForChineseConversion(bookId, updated.chineseConversion)
         }
     }
@@ -819,13 +893,21 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val bookId = state.book?.bookId ?: return
         val isScrolled = state.settings.readingFlow == "scrolled"
         val normalized = crop.clamped()
-        PdfCropStore.save(getApplication(), bookId, isScrolled, normalized)
+        pdfCropEditSeq += 1
+        val appCtx = getApplication<Application>()
+        PdfCropStore.save(appCtx, bookId, isScrolled, normalized)
         _uiState.update {
             if (isScrolled) {
                 it.copy(pdfCropScrolled = normalized)
             } else {
                 it.copy(pdfCropPaginated = normalized)
             }
+        }
+        flushScope.launch {
+            runCatching {
+                ReaderCoreHolder.engine().setBookPdfCrop(bookId, isScrolled, normalized.toDto())
+            }
+            WebDavActions.triggerDebouncedBookStateSync(appCtx, bookId)
         }
     }
 
@@ -1702,12 +1784,64 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         lastBookStateSyncElapsedMs = SystemClock.elapsedRealtime()
         bookStateSyncJob = viewModelScope.launch {
             try {
+                val capturedConvSeq = chineseConversionEditSeq
+                val capturedCropSeq = pdfCropEditSeq
                 val outcome = WebDavActions.syncBookStateIfEnabled(getApplication(), bookId)
                 if (openSessionToken != sessionToken || _uiState.value.book?.bookId != bookId) {
                     return@launch
                 }
                 if (outcome != null && outcome.statesDownloaded.toInt() > 0) {
                     refreshNotes(bookId)
+                    if (!isPdf && chineseConversionEditSeq == capturedConvSeq) {
+                        val syncedConv = withContext(Dispatchers.IO) {
+                            runCatching { ReaderCoreHolder.engine().getBookChineseConversion(bookId) }.getOrNull()
+                        }
+                        if (syncedConv != null &&
+                            openSessionToken == sessionToken &&
+                            _uiState.value.book?.bookId == bookId &&
+                            chineseConversionEditSeq == capturedConvSeq &&
+                            syncedConv != _uiState.value.settings.chineseConversion
+                        ) {
+                            _uiState.update { state ->
+                                val secCount = state.book?.let { sectionCountFor(it, state.epubSpine, state.toc) } ?: 1
+                                state.copy(
+                                    settings = state.settings.copy(chineseConversion = syncedConv),
+                                    observedSectionPages = emptyMap(),
+                                    exactSectionPages = null,
+                                    exactPaginationLayoutKey = null,
+                                    isExactPaginationReady = secCount <= 1,
+                                    pendingWebAnchor = state.currentLocator.ifBlank { "char:0" },
+                                )
+                            }
+                            refreshTocForChineseConversion(bookId, syncedConv)
+                        }
+                    }
+                    if (isPdf && pdfCropEditSeq == capturedCropSeq) {
+                        val (syncedPag, syncedScr) = withContext(Dispatchers.IO) {
+                            val engine = ReaderCoreHolder.engine()
+                            val pag = runCatching { engine.getBookPdfCrop(bookId, false) }.getOrNull()?.toLocal()
+                            val scr = runCatching { engine.getBookPdfCrop(bookId, true) }.getOrNull()?.toLocal()
+                            pag to scr
+                        }
+                        if (openSessionToken == sessionToken &&
+                            _uiState.value.book?.bookId == bookId &&
+                            pdfCropEditSeq == capturedCropSeq
+                        ) {
+                            val appCtx = getApplication<Application>()
+                            if (syncedPag != null) {
+                                PdfCropStore.save(appCtx, bookId, isScrolled = false, syncedPag)
+                            }
+                            if (syncedScr != null) {
+                                PdfCropStore.save(appCtx, bookId, isScrolled = true, syncedScr)
+                            }
+                            _uiState.update { state ->
+                                state.copy(
+                                    pdfCropPaginated = syncedPag ?: state.pdfCropPaginated,
+                                    pdfCropScrolled = syncedScr ?: state.pdfCropScrolled,
+                                )
+                            }
+                        }
+                    }
                     val liveTts = TtsPlayer.state.value
                     val ttsDriving = liveTts.active && liveTts.bookId == bookId
                     if (!userNavigatedSinceOpen && !ttsDriving) {
@@ -1902,6 +2036,8 @@ private data class LoadedBookPayload(
     val txtCustomRegex: String?,
     val hasBookOverride: Boolean,
     val settings: ViewSettingsState,
+    val pdfCropPaginated: PdfCropInsets,
+    val pdfCropScrolled: PdfCropInsets,
     val progressSection: Int,
     val progressLocator: String,
     val progressFraction: Double,
@@ -1914,4 +2050,6 @@ private data class ReopenBookPayload(
     val settings: ViewSettingsState,
     val progress: uniffi.reader_ffi.BookProgressDto?,
     val notes: List<BookNoteDto>,
+    val pdfCropPaginated: PdfCropInsets,
+    val pdfCropScrolled: PdfCropInsets,
 )

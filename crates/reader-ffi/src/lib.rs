@@ -3,8 +3,8 @@ use reader_core::{
 };
 use reader_model::{
     AssetKind, Book, BookFormat, BookNote, BookProgress, ChineseConversionMode, CustomAsset,
-    DeviceFormFactor, HighlightStyle, NoteType, ReaderError, ReaderResult, ReadingStatus,
-    ViewSettings,
+    DeviceFormFactor, HighlightStyle, NoteType, PdfCropInsets, ReaderError, ReaderResult,
+    ReadingStatus, ViewSettings,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,11 +33,7 @@ impl From<ReaderError> for FfiError {
 }
 
 fn parse_chinese_mode(mode: &str) -> ChineseConversionMode {
-    match mode.trim().to_ascii_lowercase().as_str() {
-        "s2t" => ChineseConversionMode::S2T,
-        "t2s" => ChineseConversionMode::T2S,
-        _ => ChineseConversionMode::None,
-    }
+    ChineseConversionMode::from_db_str(mode)
 }
 
 fn toc_items_to_dtos(items: Vec<reader_model::TocItem>) -> Vec<TocItemDto> {
@@ -273,6 +269,36 @@ impl From<BookNote> for BookNoteDto {
             style: n.style.as_str().to_string(),
             created_at: n.created_at,
             updated_at: n.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfCropInsetsDto {
+    pub top: f64,
+    pub bottom: f64,
+    pub left: f64,
+    pub right: f64,
+}
+
+impl From<PdfCropInsets> for PdfCropInsetsDto {
+    fn from(c: PdfCropInsets) -> Self {
+        Self {
+            top: c.top,
+            bottom: c.bottom,
+            left: c.left,
+            right: c.right,
+        }
+    }
+}
+
+impl From<PdfCropInsetsDto> for PdfCropInsets {
+    fn from(c: PdfCropInsetsDto) -> Self {
+        Self {
+            top: c.top,
+            bottom: c.bottom,
+            left: c.left,
+            right: c.right,
         }
     }
 }
@@ -829,6 +855,55 @@ impl ReaderEngine {
 
     pub fn set_book_tts_rate(&self, book_id: String, rate: f64) -> Result<(), FfiError> {
         Ok(self.core.set_book_tts_rate(&book_id, rate)?)
+    }
+
+    pub fn get_book_chinese_conversion(&self, book_id: String) -> Result<Option<String>, FfiError> {
+        Ok(self
+            .core
+            .get_book_chinese_conversion(&book_id)?
+            .map(|m| m.as_str().to_string()))
+    }
+
+    pub fn set_book_chinese_conversion(
+        &self,
+        book_id: String,
+        chinese_mode: String,
+    ) -> Result<(), FfiError> {
+        let mode = parse_chinese_mode(&chinese_mode);
+        Ok(self.core.set_book_chinese_conversion(&book_id, mode)?)
+    }
+
+    pub fn get_book_pdf_crop(
+        &self,
+        book_id: String,
+        is_scrolled: bool,
+    ) -> Result<Option<PdfCropInsetsDto>, FfiError> {
+        Ok(self
+            .core
+            .get_book_pdf_crop(&book_id, is_scrolled)?
+            .map(Into::into))
+    }
+
+    pub fn set_book_pdf_crop(
+        &self,
+        book_id: String,
+        is_scrolled: bool,
+        crop: PdfCropInsetsDto,
+    ) -> Result<(), FfiError> {
+        Ok(self
+            .core
+            .set_book_pdf_crop(&book_id, is_scrolled, crop.into())?)
+    }
+
+    pub fn migrate_book_pdf_crop(
+        &self,
+        book_id: String,
+        is_scrolled: bool,
+        crop: PdfCropInsetsDto,
+    ) -> Result<(), FfiError> {
+        Ok(self
+            .core
+            .migrate_book_pdf_crop(&book_id, is_scrolled, crop.into())?)
     }
 
     pub async fn import_custom_asset(

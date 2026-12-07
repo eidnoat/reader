@@ -1,8 +1,9 @@
 use crate::migrations::apply_migrations;
 use reader_model::{
-    AssetKind, Book, BookFormat, BookNote, BookProgress, CustomAsset, DeviceFormFactor,
-    HighlightStyle, NoteType, ReaderError, ReaderResult, ReadingStatus, SearchHit, ShelfState,
-    TtsAudioArtifact, TtsWordBoundary, TxtChapterSpan, ViewSettings,
+    AssetKind, Book, BookFormat, BookNote, BookProgress, ChineseConversionMode, CustomAsset,
+    DeviceFormFactor, HighlightStyle, NoteType, PdfCropInsets, ReaderError, ReaderResult,
+    ReadingStatus, SearchHit, ShelfState, TtsAudioArtifact, TtsWordBoundary, TxtChapterSpan,
+    ViewSettings,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
@@ -534,16 +535,196 @@ impl Storage {
         form_factor: DeviceFormFactor,
         book_id: Option<&str>,
     ) -> ReaderResult<ViewSettings> {
-        if let Some(id) = book_id {
+        let mut settings = if let Some(id) = book_id {
             let book_scope = format!("book:{id}");
             if let Some(book_settings) = self.get_view_settings(&book_scope)? {
-                return Ok(book_settings);
+                book_settings
+            } else if let Some(global) = self.get_view_settings(form_factor.global_scope())? {
+                global
+            } else {
+                ViewSettings::default_for(form_factor)
+            }
+        } else if let Some(global) = self.get_view_settings(form_factor.global_scope())? {
+            global
+        } else {
+            ViewSettings::default_for(form_factor)
+        };
+        if let Some(id) = book_id {
+            if let Some((mode, _)) = self.get_book_chinese_conversion(id)? {
+                settings.chinese_conversion = mode;
             }
         }
-        if let Some(global) = self.get_view_settings(form_factor.global_scope())? {
-            return Ok(global);
+        Ok(settings)
+    }
+
+    pub fn get_book_chinese_conversion(
+        &self,
+        book_id: &str,
+    ) -> ReaderResult<Option<(ChineseConversionMode, i64)>> {
+        let conn = self.lock()?;
+        let row: Option<(String, i64)> = conn
+            .query_row(
+                "SELECT mode, updated_at FROM book_chinese_conversion WHERE book_id = ?1",
+                params![book_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(row.map(|(raw, ts)| (ChineseConversionMode::from_db_str(&raw), ts)))
+    }
+
+    pub fn save_book_chinese_conversion(
+        &self,
+        book_id: &str,
+        mode: ChineseConversionMode,
+        updated_at: i64,
+    ) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            r#"
+            INSERT INTO book_chinese_conversion(book_id, mode, updated_at)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT(book_id) DO UPDATE SET
+                mode = excluded.mode,
+                updated_at = excluded.updated_at
+            "#,
+            params![book_id, mode.as_str(), updated_at],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    fn pdf_crop_flow(is_scrolled: bool) -> &'static str {
+        if is_scrolled {
+            "scrolled"
+        } else {
+            "paginated"
         }
-        Ok(ViewSettings::default_for(form_factor))
+    }
+
+    pub fn get_book_pdf_crop(
+        &self,
+        book_id: &str,
+        is_scrolled: bool,
+    ) -> ReaderResult<Option<(PdfCropInsets, i64)>> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT top, bottom, left, right, updated_at FROM book_pdf_crop WHERE book_id = ?1 AND flow = ?2",
+            params![book_id, Self::pdf_crop_flow(is_scrolled)],
+            |row| {
+                let crop = PdfCropInsets {
+                    top: row.get(0)?,
+                    bottom: row.get(1)?,
+                    left: row.get(2)?,
+                    right: row.get(3)?,
+                }
+                .clamped();
+                Ok((crop, row.get(4)?))
+            },
+        )
+        .optional()
+        .map_err(|e| ReaderError::Storage(e.to_string()))
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub fn get_book_pdf_crops(
+        &self,
+        book_id: &str,
+    ) -> ReaderResult<(Option<(PdfCropInsets, i64)>, Option<(PdfCropInsets, i64)>)> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT flow, top, bottom, left, right, updated_at FROM book_pdf_crop WHERE book_id = ?1",
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![book_id], |row| {
+                let flow: String = row.get(0)?;
+                let crop = PdfCropInsets {
+                    top: row.get(1)?,
+                    bottom: row.get(2)?,
+                    left: row.get(3)?,
+                    right: row.get(4)?,
+                }
+                .clamped();
+                let updated_at: i64 = row.get(5)?;
+                Ok((flow, crop, updated_at))
+            })
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let mut paginated = None;
+        let mut scrolled = None;
+        for row in rows {
+            let (flow, crop, updated_at) = row.map_err(|e| ReaderError::Storage(e.to_string()))?;
+            if flow == "scrolled" {
+                scrolled = Some((crop, updated_at));
+            } else if flow == "paginated" {
+                paginated = Some((crop, updated_at));
+            }
+        }
+        Ok((paginated, scrolled))
+    }
+
+    pub fn save_book_pdf_crop(
+        &self,
+        book_id: &str,
+        is_scrolled: bool,
+        crop: PdfCropInsets,
+        updated_at: i64,
+    ) -> ReaderResult<()> {
+        let clamped = crop.clamped();
+        let conn = self.lock()?;
+        conn.execute(
+            r#"
+            INSERT INTO book_pdf_crop(book_id, flow, top, bottom, left, right, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            ON CONFLICT(book_id, flow) DO UPDATE SET
+                top = excluded.top,
+                bottom = excluded.bottom,
+                left = excluded.left,
+                right = excluded.right,
+                updated_at = excluded.updated_at
+            "#,
+            params![
+                book_id,
+                Self::pdf_crop_flow(is_scrolled),
+                clamped.top,
+                clamped.bottom,
+                clamped.left,
+                clamped.right,
+                updated_at,
+            ],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn migrate_book_pdf_crop_if_absent(
+        &self,
+        book_id: &str,
+        is_scrolled: bool,
+        crop: PdfCropInsets,
+    ) -> ReaderResult<()> {
+        let clamped = crop.clamped();
+        if clamped.is_empty() {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            r#"
+            INSERT OR IGNORE INTO book_pdf_crop(book_id, flow, top, bottom, left, right, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)
+            "#,
+            params![
+                book_id,
+                Self::pdf_crop_flow(is_scrolled),
+                clamped.top,
+                clamped.bottom,
+                clamped.left,
+                clamped.right,
+            ],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
     }
 
     pub fn get_book_tts_rate(&self, book_id: &str) -> ReaderResult<Option<(f64, i64)>> {
@@ -999,6 +1180,21 @@ impl Storage {
         .map_err(|e| ReaderError::Storage(e.to_string()))?;
         tx.execute("DELETE FROM book_fts WHERE book_id = ?1", params![book_id])
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM book_tts_settings WHERE book_id = ?1",
+            params![book_id],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM book_chinese_conversion WHERE book_id = ?1",
+            params![book_id],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM book_pdf_crop WHERE book_id = ?1",
+            params![book_id],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
         let book_scope = format!("book:{book_id}");
         tx.execute(
             "DELETE FROM view_settings WHERE scope = ?1",
@@ -1332,7 +1528,7 @@ mod tests {
     #[test]
     fn migration_and_book_crud_work() {
         let db = Storage::open_in_memory().unwrap();
-        assert_eq!(db.schema_version().unwrap(), 2);
+        assert_eq!(db.schema_version().unwrap(), 3);
         let book = sample_book("0123456789abcdef0123456789abcdef");
         db.upsert_book(&book).unwrap();
         let loaded = db.get_book(&book.book_id).unwrap().unwrap();
@@ -1771,5 +1967,105 @@ mod tests {
         assert!(!db
             .append_book_fts_sections("missing_book", &[(0, "noop".to_string())])
             .unwrap());
+    }
+
+    #[test]
+    fn book_chinese_conversion_overlays_effective_view_settings_and_survives_clear() {
+        let db = Storage::open_in_memory().unwrap();
+        let b = sample_book("b_conv");
+        db.upsert_book(&b).unwrap();
+
+        let mut tablet_global = ViewSettings::default_for_tablet();
+        tablet_global.font_size_sp = 27.0;
+        db.save_view_settings(DeviceFormFactor::Tablet.global_scope(), &tablet_global, 10)
+            .unwrap();
+
+        let mut book_override = tablet_global.clone();
+        book_override.font_size_sp = 19.0;
+        book_override.chinese_conversion = ChineseConversionMode::None;
+        db.save_view_settings("book:b_conv", &book_override, 20)
+            .unwrap();
+
+        db.save_book_chinese_conversion("b_conv", ChineseConversionMode::S2T, 300)
+            .unwrap();
+
+        let effective = db
+            .get_effective_view_settings(DeviceFormFactor::Tablet, Some("b_conv"))
+            .unwrap();
+        assert_eq!(effective.font_size_sp, 19.0);
+        assert_eq!(effective.chinese_conversion, ChineseConversionMode::S2T);
+
+        db.clear_book_view_settings("b_conv").unwrap();
+        let after_clear = db
+            .get_effective_view_settings(DeviceFormFactor::Tablet, Some("b_conv"))
+            .unwrap();
+        assert_eq!(after_clear.font_size_sp, 27.0);
+        assert_eq!(after_clear.chinese_conversion, ChineseConversionMode::S2T);
+        assert_eq!(db.get_book("b_conv").unwrap().unwrap().updated_at, 200);
+    }
+
+    #[test]
+    fn book_pdf_crop_crud_migration_and_purge_work() {
+        let db = Storage::open_in_memory().unwrap();
+        let b = sample_book("b_pdf_crop");
+        db.upsert_book(&b).unwrap();
+
+        let pag = PdfCropInsets {
+            top: 0.12,
+            bottom: 0.08,
+            left: 0.05,
+            right: 0.06,
+        };
+        db.save_book_pdf_crop("b_pdf_crop", false, pag, 500)
+            .unwrap();
+        let scr = PdfCropInsets {
+            top: 0.2,
+            bottom: 0.1,
+            left: 0.0,
+            right: 0.0,
+        };
+        db.save_book_pdf_crop("b_pdf_crop", true, scr, 600).unwrap();
+
+        let (got_pag, got_scr) = db.get_book_pdf_crops("b_pdf_crop").unwrap();
+        assert_eq!(got_pag, Some((pag, 500)));
+        assert_eq!(got_scr, Some((scr, 600)));
+
+        // Legacy migration must not overwrite an existing crop row.
+        db.migrate_book_pdf_crop_if_absent(
+            "b_pdf_crop",
+            false,
+            PdfCropInsets {
+                top: 0.4,
+                bottom: 0.4,
+                left: 0.0,
+                right: 0.0,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            db.get_book_pdf_crop("b_pdf_crop", false).unwrap(),
+            Some((pag, 500))
+        );
+
+        // Explicit zero reset is persisted with the new timestamp.
+        db.save_book_pdf_crop("b_pdf_crop", false, PdfCropInsets::default(), 700)
+            .unwrap();
+        assert_eq!(
+            db.get_book_pdf_crop("b_pdf_crop", false).unwrap(),
+            Some((PdfCropInsets::default(), 700))
+        );
+        assert_eq!(db.get_book("b_pdf_crop").unwrap().unwrap().updated_at, 200);
+
+        // Purge clears per-book synced settings too.
+        db.save_book_tts_rate("b_pdf_crop", 1.5, 800).unwrap();
+        db.save_book_chinese_conversion("b_pdf_crop", ChineseConversionMode::T2S, 900)
+            .unwrap();
+        db.purge_book_data("b_pdf_crop").unwrap();
+        assert!(db.get_book_tts_rate("b_pdf_crop").unwrap().is_none());
+        assert!(db
+            .get_book_chinese_conversion("b_pdf_crop")
+            .unwrap()
+            .is_none());
+        assert_eq!(db.get_book_pdf_crops("b_pdf_crop").unwrap(), (None, None));
     }
 }

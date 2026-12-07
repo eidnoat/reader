@@ -111,13 +111,86 @@ pub enum TextAlignment {
     Left,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChineseConversionMode {
     #[default]
     None,
     T2S,
     S2T,
+}
+
+impl ChineseConversionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::T2S => "t2s",
+            Self::S2T => "s2t",
+        }
+    }
+
+    pub fn from_db_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "t2s" => Self::T2S,
+            "s2t" => Self::S2T,
+            _ => Self::None,
+        }
+    }
+}
+
+/// Normalized per-book PDF crop insets (fraction of page width/height removed from each edge).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfCropInsets {
+    #[serde(default)]
+    pub top: f64,
+    #[serde(default)]
+    pub bottom: f64,
+    #[serde(default)]
+    pub left: f64,
+    #[serde(default)]
+    pub right: f64,
+}
+
+impl PdfCropInsets {
+    pub const MIN_VISIBLE_FRACTION: f64 = 0.15;
+
+    pub fn is_empty(self) -> bool {
+        self.top <= 0.001 && self.bottom <= 0.001 && self.left <= 0.001 && self.right <= 0.001
+    }
+
+    pub fn clamped(self) -> Self {
+        let sanitize = |v: f64| if v.is_finite() { v } else { 0.0 };
+        let t = sanitize(self.top).clamp(0.0, 0.85);
+        let b = sanitize(self.bottom).clamp(0.0, (1.0 - Self::MIN_VISIBLE_FRACTION - t).max(0.0));
+        let l = sanitize(self.left).clamp(0.0, 0.85);
+        let r = sanitize(self.right).clamp(0.0, (1.0 - Self::MIN_VISIBLE_FRACTION - l).max(0.0));
+        Self {
+            top: t,
+            bottom: b,
+            left: l,
+            right: r,
+        }
+    }
+
+    pub fn approx_eq(self, other: Self) -> bool {
+        let a = self.clamped();
+        let b = other.clamped();
+        (a.top - b.top).abs() <= 1e-4
+            && (a.bottom - b.bottom).abs() <= 1e-4
+            && (a.left - b.left).abs() <= 1e-4
+            && (a.right - b.right).abs() <= 1e-4
+    }
+
+    pub fn quantized_edges(self) -> [i32; 4] {
+        let c = self.clamped();
+        [
+            (c.top * 10_000.0).round() as i32,
+            (c.bottom * 10_000.0).round() as i32,
+            (c.left * 10_000.0).round() as i32,
+            (c.right * 10_000.0).round() as i32,
+        ]
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -325,5 +398,47 @@ mod tests {
         assert_eq!(decoded.light_theme_preset, ThemePreset::White);
         assert_eq!(decoded.dark_theme_preset, ThemePreset::DarkGray);
         assert_eq!(decoded, orig);
+    }
+
+    #[test]
+    fn chinese_conversion_mode_string_roundtrip() {
+        for mode in [
+            ChineseConversionMode::None,
+            ChineseConversionMode::T2S,
+            ChineseConversionMode::S2T,
+        ] {
+            assert_eq!(ChineseConversionMode::from_db_str(mode.as_str()), mode);
+        }
+        assert_eq!(
+            ChineseConversionMode::from_db_str(" T2S "),
+            ChineseConversionMode::T2S
+        );
+        assert_eq!(
+            ChineseConversionMode::from_db_str("unknown"),
+            ChineseConversionMode::None
+        );
+    }
+
+    #[test]
+    fn pdf_crop_insets_clamp_approx_and_quantize() {
+        let raw = PdfCropInsets {
+            top: 0.9,
+            bottom: 0.4,
+            left: -0.2,
+            right: f64::NAN,
+        };
+        let clamped = raw.clamped();
+        assert!((clamped.top - 0.85).abs() < 1e-9);
+        assert!(clamped.bottom.abs() < 1e-9);
+        assert!(clamped.left.abs() < 1e-9);
+        assert!(clamped.right.abs() < 1e-9);
+        assert!(clamped.approx_eq(PdfCropInsets {
+            top: 0.85004,
+            bottom: 0.0,
+            left: 0.0,
+            right: 0.0,
+        }));
+        assert_eq!(clamped.quantized_edges(), [8500, 0, 0, 0]);
+        assert!(PdfCropInsets::default().is_empty());
     }
 }

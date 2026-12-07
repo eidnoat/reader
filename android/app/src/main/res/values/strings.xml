@@ -127,8 +127,8 @@
     <string name="reader_texture_imported_fmt">Imported texture \"%1$s\"</string>
     <string name="reader_pdf_rendering_page_fmt">Rendering page %1$d…</string>
     <string name="reader_pdf_crop_title">Page Crop</string>
-    <string name="reader_pdf_crop_mode_paginated">Applies to all pages of this book in horizontal page mode (saved locally)</string>
-    <string name="reader_pdf_crop_mode_scrolled">Applies to all pages of this book in vertical scroll mode (saved locally)</string>
+    <string name="reader_pdf_crop_mode_paginated">Applies to all pages of this book in horizontal page mode</string>
+    <string name="reader_pdf_crop_mode_scrolled">Applies to all pages of this book in vertical scroll mode</string>
     <string name="reader_pdf_crop_reset">Reset</string>
     <string name="reader_pdf_crop_apply">Apply</string>
     <string name="reader_pdf_crop_summary_fmt">Top %1$d%% · Bottom %2$d%% · Left %3$d%% · Right %4$d%%</string>

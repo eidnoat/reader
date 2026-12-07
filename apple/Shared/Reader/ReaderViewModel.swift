@@ -120,6 +120,23 @@ final class ReaderViewModel: ObservableObject {
     private var undoAwaitingLanding: Bool = false
     private var undoLastTrackedPageKey: String? = nil
     private var undoPageTurnsSinceJump: Int = 0
+    private var chineseConversionEditSeq: Int = 0
+    private var pdfCropEditSeq: Int = 0
+
+    private func loadBookPdfCrop(engine: ReaderEngine, bookId: String, isScrolled: Bool) -> PdfCropInsets {
+        if let dto = try? engine.getBookPdfCrop(bookId: bookId, isScrolled: isScrolled) {
+            return PdfCropInsets(top: dto.top, bottom: dto.bottom, left: dto.left, right: dto.right).clamped()
+        }
+        let legacy = PdfCropStore.load(bookId: bookId, isScrolled: isScrolled)
+        if !legacy.isEmpty {
+            try? engine.migrateBookPdfCrop(
+                bookId: bookId,
+                isScrolled: isScrolled,
+                crop: PdfCropInsetsDto(top: legacy.top, bottom: legacy.bottom, left: legacy.left, right: legacy.right)
+            )
+        }
+        return legacy
+    }
 
     func openBook(_ initialBook: BookSummaryDto, isTablet: Bool, activeTtsSection: Int? = nil) {
         // Always start reading cleanly without lingering HUD bars or sheets from a previous session.
@@ -154,6 +171,8 @@ final class ReaderViewModel: ObservableObject {
                 let refreshedNotes = (try? await engine.listNotes(bookId: initialBook.bookId)) ?? []
 
                 let isPdf = initialBook.format.caseInsensitiveCompare("PDF") == .orderedSame
+                let cropPaginated = isPdf ? self.loadBookPdfCrop(engine: engine, bookId: initialBook.bookId, isScrolled: false) : .zero
+                let cropScrolled = isPdf ? self.loadBookPdfCrop(engine: engine, bookId: initialBook.bookId, isScrolled: true) : .zero
                 let secTotal = sectionCountFor(initialBook, spine: self.epubSpine, toc: self.toc)
                 let nextSec = isPdf ? 0 : min(max(0, resolvedTtsSec ?? Int(progress?.sectionIndex ?? 0)), max(0, secTotal - 1))
                 let anchor: String? = isPdf ? nil : (resolvedTtsSec != nil ? "char:0" : (progress?.locator.isEmpty == false ? progress?.locator : "char:0"))
@@ -176,6 +195,7 @@ final class ReaderViewModel: ObservableObject {
                     )
                     : nil
 
+                let prevConv = self.settings.chineseConversion
                 self.hasBookOverride = hasOverride
                 if self.settings != parsedSettings {
                     self.observedSectionPages = [:]
@@ -184,6 +204,8 @@ final class ReaderViewModel: ObservableObject {
                 self.notes = refreshedNotes
                 self.sectionIndex = nextSec
                 self.pdfPageIndex = nextPdfPage
+                self.pdfCropPaginated = cropPaginated
+                self.pdfCropScrolled = cropScrolled
                 self.exactSectionPages = isPdf ? nil : currentExact
                 self.isExactPaginationReady = isPdf || secTotal <= 1 || currentExact != nil
                 if isPdf {
@@ -200,6 +222,9 @@ final class ReaderViewModel: ObservableObject {
                 self.overallFraction = progress?.fraction ?? reopenEst?.overallFraction ?? 0.0
                 self.currentLocator = anchor ?? "page:\(nextPdfPage)"
                 self.pendingWebAnchor = anchor
+                if !isPdf && parsedSettings.chineseConversion != prevConv {
+                    self.refreshTocForChineseConversion(bookId: initialBook.bookId, chineseMode: parsedSettings.chineseConversion)
+                }
                 self.startOpenBookStateSync(
                     bookId: initialBook.bookId,
                     isPdf: isPdf,
@@ -283,8 +308,8 @@ final class ReaderViewModel: ObservableObject {
                 self.sectionIndex = clampedSec
                 self.pdfPageIndex = pdfPage
                 self.pdfPageCount = pdfTotal
-                self.pdfCropPaginated = isPdf ? PdfCropStore.load(bookId: freshBook.bookId, isScrolled: false) : .zero
-                self.pdfCropScrolled = isPdf ? PdfCropStore.load(bookId: freshBook.bookId, isScrolled: true) : .zero
+                self.pdfCropPaginated = isPdf ? self.loadBookPdfCrop(engine: engine, bookId: freshBook.bookId, isScrolled: false) : .zero
+                self.pdfCropScrolled = isPdf ? self.loadBookPdfCrop(engine: engine, bookId: freshBook.bookId, isScrolled: true) : .zero
                 self.pageCurrent = initialPageCur
                 self.pageTotal = initialPageTot
                 self.overallFraction = min(1.0, max(0.0, initialFraction))
@@ -372,26 +397,49 @@ final class ReaderViewModel: ObservableObject {
         guard let bookId = book?.bookId else { return }
         let isScrolled = settings.readingFlow == "scrolled"
         let normalized = crop.clamped()
+        pdfCropEditSeq += 1
         if isScrolled {
             pdfCropScrolled = normalized
         } else {
             pdfCropPaginated = normalized
         }
         PdfCropStore.save(normalized, bookId: bookId, isScrolled: isScrolled)
+        let dto = PdfCropInsetsDto(top: normalized.top, bottom: normalized.bottom, left: normalized.left, right: normalized.right)
+        Task.detached(priority: .utility) {
+            try? ReaderEngineHolder.shared.engine().setBookPdfCrop(bookId: bookId, isScrolled: isScrolled, crop: dto)
+            WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+        }
     }
 
     func updateSettings(_ transform: (inout ViewSettingsState) -> Void) {
         guard let bookId = book?.bookId else { return }
-        let prevConv = settings.chineseConversion
+        let prevSettings = settings
+        let prevConv = prevSettings.chineseConversion
         transform(&settings)
-        hasBookOverride = true
-        observedSectionPages = [:]
         let nextConv = settings.chineseConversion
+        let convChanged = nextConv != prevConv
+        var normalizedNext = settings
+        normalizedNext.chineseConversion = prevConv
+        let layoutChanged = normalizedNext != prevSettings
+        if layoutChanged {
+            hasBookOverride = true
+        }
+        observedSectionPages = [:]
+        if convChanged {
+            chineseConversionEditSeq += 1
+            pendingWebAnchor = currentLocator.isEmpty ? "char:0" : currentLocator
+        }
         let json = settings.toJson()
         Task.detached(priority: .utility) {
-            try? ReaderEngineHolder.shared.engine().saveViewSettingsJson(scope: "book:\(bookId)", json: json)
+            if layoutChanged {
+                try? ReaderEngineHolder.shared.engine().saveViewSettingsJson(scope: "book:\(bookId)", json: json)
+            }
+            if convChanged {
+                try? ReaderEngineHolder.shared.engine().setBookChineseConversion(bookId: bookId, chineseMode: nextConv)
+                WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+            }
         }
-        if nextConv != prevConv {
+        if convChanged {
             refreshTocForChineseConversion(bookId: bookId, chineseMode: nextConv)
         }
     }
@@ -1275,6 +1323,8 @@ final class ReaderViewModel: ObservableObject {
                     self.isInitialBookSyncInFlight = false
                 }
             }
+            let capturedConvSeq = self.chineseConversionEditSeq
+            let capturedCropSeq = self.pdfCropEditSeq
             guard let outcome = await WebDavActions.syncBookStateIfEnabled(bookId: bookId) else {
                 if self.openSessionToken == sessionToken {
                     self.isInitialBookSyncInFlight = false
@@ -1291,6 +1341,49 @@ final class ReaderViewModel: ObservableObject {
 
             if outcome.statesDownloaded > 0 {
                 await self.refreshNotes(bookId: bookId)
+                if !isPdf && self.chineseConversionEditSeq == capturedConvSeq,
+                   let engine = try? ReaderEngineHolder.shared.engine(),
+                   let syncedConv = try? engine.getBookChineseConversion(bookId: bookId)
+                {
+                    guard !Task.isCancelled,
+                          self.openSessionToken == sessionToken,
+                          self.book?.bookId == bookId,
+                          self.chineseConversionEditSeq == capturedConvSeq
+                    else { return }
+                    if syncedConv != self.settings.chineseConversion {
+                        self.settings.chineseConversion = syncedConv
+                        self.observedSectionPages = [:]
+                        self.exactSectionPages = nil
+                        self.exactPaginationLayoutKey = nil
+                        let secCount = self.book.map { self.sectionCountFor($0, spine: self.epubSpine, toc: self.toc) } ?? 1
+                        self.isExactPaginationReady = secCount <= 1
+                        self.pendingWebAnchor = self.currentLocator.isEmpty ? "char:0" : self.currentLocator
+                        self.refreshTocForChineseConversion(bookId: bookId, chineseMode: syncedConv)
+                    }
+                }
+                if isPdf && self.pdfCropEditSeq == capturedCropSeq,
+                   let engine = try? ReaderEngineHolder.shared.engine()
+                {
+                    let syncedPag = (try? engine.getBookPdfCrop(bookId: bookId, isScrolled: false)).map {
+                        PdfCropInsets(top: $0.top, bottom: $0.bottom, left: $0.left, right: $0.right).clamped()
+                    }
+                    let syncedScr = (try? engine.getBookPdfCrop(bookId: bookId, isScrolled: true)).map {
+                        PdfCropInsets(top: $0.top, bottom: $0.bottom, left: $0.left, right: $0.right).clamped()
+                    }
+                    guard !Task.isCancelled,
+                          self.openSessionToken == sessionToken,
+                          self.book?.bookId == bookId,
+                          self.pdfCropEditSeq == capturedCropSeq
+                    else { return }
+                    if let syncedPag {
+                        self.pdfCropPaginated = syncedPag
+                        PdfCropStore.save(syncedPag, bookId: bookId, isScrolled: false)
+                    }
+                    if let syncedScr {
+                        self.pdfCropScrolled = syncedScr
+                        PdfCropStore.save(syncedScr, bookId: bookId, isScrolled: true)
+                    }
+                }
                 let liveTts = AppleTtsPlayer.shared.state
                 let ttsDriving = liveTts.active && liveTts.bookId == bookId
                 if !self.userNavigatedSinceOpen && !ttsDriving,

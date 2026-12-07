@@ -613,8 +613,8 @@ enum PdfCropStore {
         "pdf_crop_v1_\(isScrolled ? "scrolled" : "paginated")_\(bookId)"
     }
 
-    /// Local-only per-book PDF crop persistence (intentionally excluded from cloud sync),
-    /// stored separately for paginated (horizontal) vs scrolled (vertical) reading flows.
+    /// Local cache and legacy fallback for per-book PDF crop persistence
+    /// (mirrored with the Rust sync store separately for paginated vs scrolled flows).
     static func load(bookId: String, isScrolled: Bool, defaults: UserDefaults = .standard) -> PdfCropInsets {
         guard !bookId.isEmpty,
               let data = defaults.data(forKey: key(bookId: bookId, isScrolled: isScrolled)),
