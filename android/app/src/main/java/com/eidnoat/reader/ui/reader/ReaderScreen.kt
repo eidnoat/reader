@@ -264,7 +264,12 @@ fun ReaderScreen(
         } else {
             null
         }
-        viewModel.openBook(book, layoutClass.isTabletLike(), activeTtsSection = activeTtsSec)
+        viewModel.openBook(
+            book = book,
+            isTablet = layoutClass.isTabletLike(),
+            activeTtsSection = activeTtsSec,
+            initialSettings = initialSettings,
+        )
     }
 
     var didNotifyContentReady by remember(book.bookId, book.createdAt) { mutableStateOf(false) }
@@ -274,13 +279,14 @@ fun ReaderScreen(
         state.book?.bookId,
         state.errorMessage,
         isPdf,
-        webController.bridgeReadyTick,
+        webController.hasPaintedActiveSlot,
     ) {
         if (didNotifyContentReady) return@LaunchedEffect
         val ready = state.errorMessage != null ||
-            (!state.isLoading && state.book != null && (isPdf || webController.bridgeReadyTick > 0))
+            (!state.isLoading && state.book != null && (isPdf || webController.hasPaintedActiveSlot))
         if (ready) {
             didNotifyContentReady = true
+            viewModel.notifyFirstPaintReady()
             latestOnContentReady()
         }
     }

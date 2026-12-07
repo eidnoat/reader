@@ -110,6 +110,8 @@ final class ReaderViewModel: ObservableObject {
 
     private var initializedBookId: String? = nil
     private var saveProgressTask: Task<Void, Never>? = nil
+    private var secondaryLoadTask: Task<Void, Never>? = nil
+    private var deferredSyncFallbackTask: Task<Void, Never>? = nil
     private var bookStateSyncTask: Task<Void, Never>? = nil
     private var openSessionToken: Int = 0
     private var isInitialBookSyncInFlight: Bool = false
@@ -122,6 +124,18 @@ final class ReaderViewModel: ObservableObject {
     private var undoPageTurnsSinceJump: Int = 0
     private var chineseConversionEditSeq: Int = 0
     private var pdfCropEditSeq: Int = 0
+    private var notesEditSeq: Int = 0
+    private var customAssetsEditSeq: Int = 0
+
+    private struct DeferredBookSyncParams {
+        let bookId: String
+        let isPdf: Bool
+        let initialSection: Int
+        let initialLocator: String
+        let initialPdfPage: Int
+        let sessionToken: Int
+    }
+    private var pendingDeferredSync: DeferredBookSyncParams? = nil
 
     private func loadBookPdfCrop(engine: ReaderEngine, bookId: String, isScrolled: Bool) -> PdfCropInsets {
         if let dto = try? engine.getBookPdfCrop(bookId: bookId, isScrolled: isScrolled) {
@@ -138,7 +152,12 @@ final class ReaderViewModel: ObservableObject {
         return legacy
     }
 
-    func openBook(_ initialBook: BookSummaryDto, isTablet: Bool, activeTtsSection: Int? = nil) {
+    func openBook(
+        _ initialBook: BookSummaryDto,
+        isTablet: Bool,
+        activeTtsSection: Int? = nil,
+        initialSettings: ViewSettingsState? = nil
+    ) {
         // Always start reading cleanly without lingering HUD bars or sheets from a previous session.
         showHud = false
         showSettings = false
@@ -155,6 +174,11 @@ final class ReaderViewModel: ObservableObject {
         self.isTablet = isTablet
         openSessionToken += 1
         let sessionToken = openSessionToken
+        secondaryLoadTask?.cancel()
+        secondaryLoadTask = nil
+        deferredSyncFallbackTask?.cancel()
+        deferredSyncFallbackTask = nil
+        pendingDeferredSync = nil
         bookStateSyncTask?.cancel()
         bookStateSyncTask = nil
         isInitialBookSyncInFlight = false
@@ -169,6 +193,7 @@ final class ReaderViewModel: ObservableObject {
                 let parsedSettings = (try? ViewSettingsState.fromJson(engine.getViewSettingsJson(isTablet: isTablet, bookId: initialBook.bookId))) ?? self.settings
                 let progress = try? await engine.getProgress(bookId: initialBook.bookId)
                 let refreshedNotes = (try? await engine.listNotes(bookId: initialBook.bookId)) ?? []
+                guard self.openSessionToken == sessionToken else { return }
 
                 let isPdf = initialBook.format.caseInsensitiveCompare("PDF") == .orderedSame
                 let cropPaginated = isPdf ? self.loadBookPdfCrop(engine: engine, bookId: initialBook.bookId, isScrolled: false) : .zero
@@ -225,7 +250,7 @@ final class ReaderViewModel: ObservableObject {
                 if !isPdf && parsedSettings.chineseConversion != prevConv {
                     self.refreshTocForChineseConversion(bookId: initialBook.bookId, chineseMode: parsedSettings.chineseConversion)
                 }
-                self.startOpenBookStateSync(
+                self.scheduleDeferredOpenBookStateSync(
                     bookId: initialBook.bookId,
                     isPdf: isPdf,
                     initialSection: nextSec,
@@ -246,85 +271,170 @@ final class ReaderViewModel: ObservableObject {
         Task {
             do {
                 let engine = try ReaderEngineHolder.shared.engine()
-                let freshBook = (try? await engine.getBook(bookId: initialBook.bookId)) ?? initialBook
-                let hasOverride = (try? engine.hasBookViewSettings(bookId: freshBook.bookId)) ?? false
-                let settingsJson = try engine.getViewSettingsJson(isTablet: isTablet, bookId: freshBook.bookId)
-                let parsedSettings = ViewSettingsState.fromJson(settingsJson)
-                let toc = (try? await engine.getBookTocWithConv(bookId: freshBook.bookId, chineseMode: parsedSettings.chineseConversion)) ?? []
-                let isEpub = freshBook.format.caseInsensitiveCompare("EPUB") == .orderedSame
-                let spine = isEpub ? ((try? await engine.getEpubSpine(bookId: freshBook.bookId)) ?? []) : []
-                let weights = ((try? await engine.getBookSectionWeights(bookId: freshBook.bookId)) ?? []).map { max(Int64(1), Int64($0)) }
-                let notes = (try? await engine.listNotes(bookId: freshBook.bookId)) ?? []
-                let fonts = (try? await engine.listCustomAssets(kind: "font")) ?? []
-                let textures = (try? await engine.listCustomAssets(kind: "texture")) ?? []
-                let isTxt = freshBook.format.caseInsensitiveCompare("TXT") == .orderedSame
-                let txtMeta = isTxt ? (try? await engine.getTxtMeta(bookId: freshBook.bookId)) : nil
-                let progress = try? await engine.getProgress(bookId: freshBook.bookId)
+                let parsedSettings: ViewSettingsState = try {
+                    if let initialSettings { return initialSettings }
+                    let settingsJson = try engine.getViewSettingsJson(isTablet: isTablet, bookId: initialBook.bookId)
+                    return ViewSettingsState.fromJson(settingsJson)
+                }()
+                let isEpub = initialBook.format.caseInsensitiveCompare("EPUB") == .orderedSame
+                let isTxt = initialBook.format.caseInsensitiveCompare("TXT") == .orderedSame
+                let isPdf = initialBook.format.caseInsensitiveCompare("PDF") == .orderedSame
+                let needCriticalToc = isTxt && (initialBook.pageCount == nil || initialBook.pageCount == 0)
+                let needCriticalFonts = parsedSettings.customFontId != nil
 
-                let isPdf = freshBook.format.caseInsensitiveCompare("PDF") == .orderedSame
-                let totalSections = sectionCountFor(freshBook, spine: spine, toc: toc)
+                async let progressTask = try? await engine.getProgress(bookId: initialBook.bookId)
+                async let spineTask: [String] = isEpub
+                    ? ((try? await engine.getEpubSpine(bookId: initialBook.bookId)) ?? [])
+                    : []
+                async let criticalTocTask: [TocItemDto] = needCriticalToc
+                    ? ((try? await engine.getBookTocWithConv(bookId: initialBook.bookId, chineseMode: parsedSettings.chineseConversion)) ?? [])
+                    : []
+                async let criticalFontsTask: [CustomAssetDto] = needCriticalFonts
+                    ? ((try? await engine.listCustomAssets(kind: "font")) ?? [])
+                    : []
+
+                let progress = await progressTask
+                let spine = await spineTask
+                let criticalToc = await criticalTocTask
+                let criticalFonts = await criticalFontsTask
+                guard self.openSessionToken == sessionToken else { return }
+
+                let cropPaginated = isPdf ? self.loadBookPdfCrop(engine: engine, bookId: initialBook.bookId, isScrolled: false) : .zero
+                let cropScrolled = isPdf ? self.loadBookPdfCrop(engine: engine, bookId: initialBook.bookId, isScrolled: true) : .zero
+
+                let totalSections = sectionCountFor(initialBook, spine: spine, toc: criticalToc)
                 let latestTts = AppleTtsPlayer.shared.state
-                let liveTtsSec = activeTtsSection ?? ((latestTts.active && latestTts.bookId == freshBook.bookId) ? latestTts.section : nil)
+                let liveTtsSec = activeTtsSection ?? ((latestTts.active && latestTts.bookId == initialBook.bookId) ? latestTts.section : nil)
                 let clampedSec = isPdf ? 0 : min(max(0, liveTtsSec ?? Int(progress?.sectionIndex ?? 0)), max(0, totalSections - 1))
-                let pdfTotal = max(1, Int(freshBook.pageCount ?? progress?.pageTotal ?? 1))
+                let pdfTotal = max(1, Int(initialBook.pageCount ?? progress?.pageTotal ?? 1))
                 let pdfPage: Int = {
                     guard isPdf else { return 0 }
                     let raw = liveTtsSec ?? progress?.locator.replacingOccurrences(of: "page:", with: "").toInt ?? (Int(progress?.pageCurrent ?? 1) - 1)
                     return min(max(0, raw), max(0, pdfTotal - 1))
                 }()
 
-                let initialEst = (!isPdf && !weights.isEmpty)
-                    ? estimateWholeBookPagination(sectionWeights: weights, observedSectionPages: [:], currentSection: clampedSec, chapterPageCurrent: 1, chapterPageTotal: 1)
-                    : nil
                 let initialPageCur = isPdf ? (pdfPage + 1) : 1
                 let initialPageTot = isPdf ? pdfTotal : 0
                 let initialFraction: Double = {
                     if isPdf {
                         return pdfTotal <= 1 ? 0.0 : Double(pdfPage) / Double(pdfTotal - 1)
                     }
-                    if liveTtsSec != nil, let initialEst { return initialEst.overallFraction }
                     if let f = progress?.fraction, f > 0.0 { return f }
-                    if freshBook.progressFraction > 0.0 { return freshBook.progressFraction }
-                    return initialEst?.overallFraction ?? 0.0
+                    if initialBook.progressFraction > 0.0 { return initialBook.progressFraction }
+                    return totalSections <= 1 ? 0.0 : Double(clampedSec) / Double(totalSections)
                 }()
 
                 let locator = (liveTtsSec != nil) ? "char:0" : (progress?.locator ?? (isPdf ? "page:\(pdfPage)" : "char:0"))
 
-                self.book = freshBook
-                self.toc = toc
+                self.book = initialBook
+                self.toc = criticalToc
                 self.epubSpine = spine
-                self.sectionWeights = weights
+                self.sectionWeights = []
                 self.observedSectionPages = [:]
                 self.exactSectionPages = nil
                 self.exactPaginationLayoutKey = nil
                 self.isExactPaginationReady = isPdf || totalSections <= 1
-                self.notes = notes
-                self.customFonts = fonts
-                self.customTextures = textures
-                self.txtEncoding = txtMeta?.encoding ?? "UTF-8"
-                self.txtCustomRegex = txtMeta?.customRegex
-                self.hasBookOverride = hasOverride
+                self.notes = []
+                self.customFonts = criticalFonts
+                self.customTextures = []
+                self.txtEncoding = "UTF-8"
+                self.txtCustomRegex = nil
+                self.hasBookOverride = false
                 self.settings = parsedSettings
                 self.sectionIndex = clampedSec
                 self.pdfPageIndex = pdfPage
                 self.pdfPageCount = pdfTotal
-                self.pdfCropPaginated = isPdf ? self.loadBookPdfCrop(engine: engine, bookId: freshBook.bookId, isScrolled: false) : .zero
-                self.pdfCropScrolled = isPdf ? self.loadBookPdfCrop(engine: engine, bookId: freshBook.bookId, isScrolled: true) : .zero
+                self.pdfCropPaginated = cropPaginated
+                self.pdfCropScrolled = cropScrolled
                 self.pageCurrent = initialPageCur
                 self.pageTotal = initialPageTot
                 self.overallFraction = min(1.0, max(0.0, initialFraction))
                 self.currentLocator = locator
                 self.pendingWebAnchor = (isPdf || liveTtsSec != nil) ? nil : locator
                 self.isLoading = false
-                self.startOpenBookStateSync(
-                    bookId: freshBook.bookId,
+                self.scheduleDeferredOpenBookStateSync(
+                    bookId: initialBook.bookId,
                     isPdf: isPdf,
                     initialSection: clampedSec,
                     initialLocator: locator,
                     initialPdfPage: pdfPage,
                     sessionToken: sessionToken
                 )
+
+                let capturedConv = parsedSettings.chineseConversion
+                let capturedNotesSeq = self.notesEditSeq
+                let capturedAssetsSeq = self.customAssetsEditSeq
+                self.secondaryLoadTask = Task { [weak self] in
+                    guard let self else { return }
+                    async let freshBookTask = try? await engine.getBook(bookId: initialBook.bookId)
+                    async let tocTask: [TocItemDto] = needCriticalToc
+                        ? criticalToc
+                        : ((try? await engine.getBookTocWithConv(bookId: initialBook.bookId, chineseMode: capturedConv)) ?? [])
+                    async let weightsTask: [Int64] = !isPdf
+                        ? ((try? await engine.getBookSectionWeights(bookId: initialBook.bookId)) ?? []).map { max(Int64(1), Int64($0)) }
+                        : []
+                    async let notesTask = (try? await engine.listNotes(bookId: initialBook.bookId)) ?? []
+                    async let fontsTask: [CustomAssetDto] = needCriticalFonts
+                        ? criticalFonts
+                        : ((try? await engine.listCustomAssets(kind: "font")) ?? [])
+                    async let texturesTask = (try? await engine.listCustomAssets(kind: "texture")) ?? []
+                    async let txtMetaTask = isTxt ? (try? await engine.getTxtMeta(bookId: initialBook.bookId)) : nil
+
+                    let freshBook = await freshBookTask
+                    let hasOverride = (try? engine.hasBookViewSettings(bookId: initialBook.bookId)) ?? false
+                    let loadedToc = await tocTask
+                    let weights = await weightsTask
+                    let notes = await notesTask
+                    let fonts = await fontsTask
+                    let textures = await texturesTask
+                    let txtMeta = await txtMetaTask
+
+                    guard !Task.isCancelled,
+                          self.openSessionToken == sessionToken,
+                          self.book?.bookId == initialBook.bookId
+                    else { return }
+
+                    if let freshBook {
+                        self.book = freshBook
+                        if isPdf {
+                            let nextTot = max(1, Int(freshBook.pageCount ?? UInt32(self.pdfPageCount)))
+                            if nextTot != self.pdfPageCount {
+                                self.pdfPageCount = nextTot
+                                self.pageTotal = nextTot
+                            }
+                        }
+                    }
+                    self.hasBookOverride = hasOverride
+                    if !needCriticalToc && self.settings.chineseConversion == capturedConv {
+                        self.toc = loadedToc
+                    }
+                    self.sectionWeights = weights
+                    if self.notesEditSeq == capturedNotesSeq {
+                        self.notes = notes
+                    }
+                    if self.customAssetsEditSeq == capturedAssetsSeq {
+                        if !needCriticalFonts {
+                            self.customFonts = fonts
+                        }
+                        self.customTextures = textures
+                    }
+                    if let txtMeta {
+                        self.txtEncoding = txtMeta.encoding
+                        self.txtCustomRegex = txtMeta.customRegex
+                    }
+                    if !isPdf && self.exactSectionPages == nil && weights.count > 1 && self.userNavigatedSinceOpen {
+                        let est = estimateWholeBookPagination(
+                            sectionWeights: weights,
+                            observedSectionPages: self.observedSectionPages,
+                            currentSection: self.sectionIndex,
+                            chapterPageCurrent: self.chapterPageCurrent,
+                            chapterPageTotal: self.chapterPageTotal
+                        )
+                        self.overallFraction = est.overallFraction
+                    }
+                }
             } catch {
+                guard self.openSessionToken == sessionToken else { return }
                 self.isLoading = false
                 self.errorMessage = error.localizedDescription
             }
@@ -553,12 +663,14 @@ final class ReaderViewModel: ObservableObject {
         )
         let nextPageCur = hasExact ? est.pageCurrent : pageCurrent
         let nextPageTot = hasExact ? est.pageTotal : pageTotal
+        let preserveExistingFraction = !hasExact && sectionWeights.isEmpty && secTotal > 1
+        let nextOverallFraction = preserveExistingFraction ? overallFraction : est.overallFraction
         let changed = chapterPageCurrent != safeChapCur
             || chapterPageTotal != safeChapTotal
             || isExactPaginationReady != hasExact
             || pageCurrent != nextPageCur
             || pageTotal != nextPageTot
-            || abs(overallFraction - est.overallFraction) > 1e-6
+            || abs(overallFraction - nextOverallFraction) > 1e-6
             || currentLocator != locator
         guard changed else { return }
 
@@ -567,7 +679,7 @@ final class ReaderViewModel: ObservableObject {
         if isExactPaginationReady != hasExact { isExactPaginationReady = hasExact }
         if pageCurrent != nextPageCur { pageCurrent = nextPageCur }
         if pageTotal != nextPageTot { pageTotal = nextPageTot }
-        if abs(overallFraction - est.overallFraction) > 1e-6 { overallFraction = est.overallFraction }
+        if abs(overallFraction - nextOverallFraction) > 1e-6 { overallFraction = nextOverallFraction }
         if currentLocator != locator { currentLocator = locator }
         recordPageTurnForUndo(pageKey: "web:\(sectionIndex):\(safeChapCur)")
         scheduleProgressSave()
@@ -941,6 +1053,7 @@ final class ReaderViewModel: ObservableObject {
         let secIdx = UInt32(max(0, isPdf ? pdfPageIndex : sectionIndex))
         let loc = currentLocator
         let existing = notes.first { $0.noteType == "bookmark" && $0.sectionIndex == secIdx && $0.locator == loc }
+        notesEditSeq += 1
 
         Task {
             guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
@@ -993,6 +1106,7 @@ final class ReaderViewModel: ObservableObject {
             createdAt: 0,
             updatedAt: 0
         )
+        notesEditSeq += 1
         Task {
             if let engine = try? ReaderEngineHolder.shared.engine() {
                 _ = try? await engine.upsertNote(note: dto)
@@ -1019,6 +1133,7 @@ final class ReaderViewModel: ObservableObject {
     func deleteNotes(_ notesToDelete: [BookNoteDto]) {
         guard let first = notesToDelete.first else { return }
         let bookId = first.bookId
+        notesEditSeq += 1
         Task {
             if let engine = try? ReaderEngineHolder.shared.engine() {
                 for n in notesToDelete {
@@ -1070,6 +1185,7 @@ final class ReaderViewModel: ObservableObject {
             createdAt: 0,
             updatedAt: 0
         )
+        notesEditSeq += 1
         Task {
             if let engine = try? ReaderEngineHolder.shared.engine() {
                 _ = try? await engine.upsertNote(note: dto)
@@ -1096,6 +1212,7 @@ final class ReaderViewModel: ObservableObject {
                 ? defaultPdfPageNoteTitle(pageIndex: Int(note.sectionIndex))
                 : cleanedTitle
         }
+        notesEditSeq += 1
         Task {
             if let engine = try? ReaderEngineHolder.shared.engine() {
                 _ = try? await engine.upsertNote(note: updated)
@@ -1108,6 +1225,7 @@ final class ReaderViewModel: ObservableObject {
     }
 
     func deleteNote(_ note: BookNoteDto) {
+        notesEditSeq += 1
         Task {
             if let engine = try? ReaderEngineHolder.shared.engine() {
                 try? await engine.deleteNote(noteId: note.noteId)
@@ -1217,6 +1335,7 @@ final class ReaderViewModel: ObservableObject {
     }
 
     func importCustomAsset(kind: String, url: URL) {
+        customAssetsEditSeq += 1
         Task {
             do {
                 let scoped = url.startAccessingSecurityScopedResource()
@@ -1247,6 +1366,7 @@ final class ReaderViewModel: ObservableObject {
     }
 
     func deleteCustomAsset(_ asset: CustomAssetDto) {
+        customAssetsEditSeq += 1
         Task {
             guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
             try? await engine.deleteCustomAsset(assetId: asset.assetId)
@@ -1303,6 +1423,49 @@ final class ReaderViewModel: ObservableObject {
 
     func markUserNavigated() {
         userNavigatedSinceOpen = true
+    }
+
+    private func scheduleDeferredOpenBookStateSync(
+        bookId: String,
+        isPdf: Bool,
+        initialSection: Int,
+        initialLocator: String,
+        initialPdfPage: Int,
+        sessionToken: Int
+    ) {
+        deferredSyncFallbackTask?.cancel()
+        pendingDeferredSync = DeferredBookSyncParams(
+            bookId: bookId,
+            isPdf: isPdf,
+            initialSection: initialSection,
+            initialLocator: initialLocator,
+            initialPdfPage: initialPdfPage,
+            sessionToken: sessionToken
+        )
+        deferredSyncFallbackTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.triggerPendingOpenBookStateSync(expectedToken: sessionToken)
+        }
+    }
+
+    func notifyFirstPaintReady() {
+        deferredSyncFallbackTask?.cancel()
+        deferredSyncFallbackTask = nil
+        triggerPendingOpenBookStateSync(expectedToken: openSessionToken)
+    }
+
+    private func triggerPendingOpenBookStateSync(expectedToken: Int) {
+        guard openSessionToken == expectedToken, let params = pendingDeferredSync else { return }
+        pendingDeferredSync = nil
+        startOpenBookStateSync(
+            bookId: params.bookId,
+            isPdf: params.isPdf,
+            initialSection: params.initialSection,
+            initialLocator: params.initialLocator,
+            initialPdfPage: params.initialPdfPage,
+            sessionToken: params.sessionToken
+        )
     }
 
     private func startOpenBookStateSync(
@@ -1448,7 +1611,7 @@ final class ReaderViewModel: ObservableObject {
 
     func resumeBookStateSync() {
         guard let book else { return }
-        if isLoading || isInitialBookSyncInFlight || userNavigatedSinceOpen {
+        if isLoading || isInitialBookSyncInFlight || pendingDeferredSync != nil || userNavigatedSinceOpen {
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
@@ -1468,6 +1631,11 @@ final class ReaderViewModel: ObservableObject {
 
     func flushProgress(onSaved: (@MainActor @Sendable () -> Void)? = nil, onSynced: (@MainActor @Sendable () -> Void)? = nil) {
         saveProgressTask?.cancel()
+        secondaryLoadTask?.cancel()
+        secondaryLoadTask = nil
+        deferredSyncFallbackTask?.cancel()
+        deferredSyncFallbackTask = nil
+        pendingDeferredSync = nil
         bookStateSyncTask?.cancel()
         bookStateSyncTask = nil
         isInitialBookSyncInFlight = false

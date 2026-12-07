@@ -64,7 +64,13 @@
   let boundaryTimerId = null;
   let pendingRelayout = false;
   let lastRelayoutMetricsKey = "";
+  let lastRelayoutLoadedFontCount = -1;
   let hasDemotedTall = false;
+  let stageContentEnhanced = false;
+  let hasMediaInContent = false;
+  let imagesClassifiedOnce = false;
+  let leafDivsTagged = false;
+  let inlineLineHeightsStripped = false;
   let selectionTimer = null;
   let selectionMenuTimer = null;
   let wasSelectionActive = false;
@@ -274,8 +280,35 @@
       scrollHintEl.style.setProperty("margin", "0", "important");
       document.body.appendChild(scrollHintEl);
     }
-    classifyImages();
+  }
+
+  function tagLeafDivs() {
+    if (!contentEl || leafDivsTagged) return;
+    leafDivsTagged = true;
+    const divs = contentEl.getElementsByTagName("div");
+    for (let i = 0; i < divs.length; i++) {
+      const d = divs[i];
+      if (!d.querySelector("p, div, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, section, article")) {
+        d.classList.add("reader-leaf-div");
+      }
+    }
+  }
+
+  function enhanceStageContentOnce(isTxt) {
+    if (stageContentEnhanced || !contentEl) return;
+    stageContentEnhanced = true;
+    if (isTxt) {
+      hasMediaInContent = false;
+      imagesClassifiedOnce = true;
+      leafDivsTagged = true;
+      inlineLineHeightsStripped = true;
+      hasDemotedTall = true;
+      return;
+    }
+    hasMediaInContent = Boolean(contentEl.querySelector("img, svg"));
+    imagesClassifiedOnce = !hasMediaInContent;
     enhanceFootnotes();
+    tagLeafDivs();
   }
 
   function cleanFootnoteText(raw) {
@@ -697,28 +730,39 @@
   }
 
   function injectBuiltinFont(fontFamily) {
-    let styleEl = document.getElementById("reader-builtin-font");
-    if (!styleEl) {
-      styleEl = document.createElement("style");
-      styleEl.id = "reader-builtin-font";
-      document.head.appendChild(styleEl);
+    const oldStyle = document.getElementById("reader-builtin-font");
+    if (oldStyle && oldStyle.parentNode) {
+      oldStyle.parentNode.removeChild(oldStyle);
     }
+    const existingLink = document.getElementById("reader-builtin-font-link");
     if (fontFamily === "lxgw-wenkai") {
-      const url = READER_ORIGIN + "/bridge/fonts/LXGWWenKai.woff";
-      const css =
-        "@font-face { font-family: 'LXGWWenKai'; src: url('" +
-        url +
-        "') format('woff'); font-weight: 400; font-style: normal; font-display: swap; }";
-      if (styleEl.textContent !== css) {
-        styleEl.textContent = css;
-      }
-      try {
-        if (document.fonts && typeof document.fonts.load === "function") {
-          document.fonts.load("400 20px 'LXGWWenKai'").catch(() => {});
+      const href = READER_ORIGIN + "/bridge/fonts/lxgw-wenkai.css";
+      if (existingLink) {
+        if (existingLink.getAttribute("href") !== href) {
+          existingLink.setAttribute("href", href);
         }
-      } catch (_) {}
-    } else if (styleEl.textContent) {
-      styleEl.textContent = "";
+        return;
+      }
+      const linkEl = document.createElement("link");
+      linkEl.id = "reader-builtin-font-link";
+      linkEl.rel = "stylesheet";
+      linkEl.href = href;
+      document.head.appendChild(linkEl);
+    } else if (existingLink && existingLink.parentNode) {
+      existingLink.parentNode.removeChild(existingLink);
+    }
+  }
+
+  function countLoadedFonts() {
+    try {
+      if (!document.fonts) return -1;
+      let count = 0;
+      document.fonts.forEach((f) => {
+        if (f && f.status === "loaded") count += 1;
+      });
+      return count;
+    } catch (_) {
+      return -1;
     }
   }
 
@@ -987,7 +1031,7 @@
   }
 
   function demoteTallUnfragmentable(maxHeightPx) {
-    if (!contentEl || hasDemotedTall) return;
+    if (!contentEl || hasDemotedTall || (currentCfg && currentCfg.isTxt)) return;
     hasDemotedTall = true;
     const map = {
       "inline-block": "block",
@@ -995,8 +1039,12 @@
       "inline-grid": "grid",
       "inline-table": "table",
     };
-    const candidates = contentEl.querySelectorAll("div, section, article, aside, table, figure, blockquote, p, span");
-    for (const el of candidates) {
+    const candidates = contentEl.querySelectorAll(
+      "div, section, article, aside, table, figure, blockquote, p[class], p[style], span[class], span[style]"
+    );
+    const toDemote = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
       if (
         el.classList.contains("reader-inline-img") ||
         el.classList.contains("reader-inline-link") ||
@@ -1007,8 +1055,11 @@
       const cs = window.getComputedStyle(el);
       const rep = map[cs.display];
       if (rep && el.getBoundingClientRect().height > maxHeightPx) {
-        el.style.setProperty("display", rep, "important");
+        toDemote.push([el, rep]);
       }
+    }
+    for (let i = 0; i < toDemote.length; i++) {
+      toDemote[i][0].style.setProperty("display", toDemote[i][1], "important");
     }
   }
 
@@ -1299,7 +1350,10 @@
       document.documentElement.style.setProperty("--reader-col-width", colWidthPx + "px");
       document.documentElement.style.setProperty("--reader-col-height", Math.max(80, exactClipH - 8) + "px");
 
-      classifyImages();
+      if (hasMediaInContent && !imagesClassifiedOnce) {
+        classifyImages();
+        imagesClassifiedOnce = true;
+      }
       demoteTallUnfragmentable(exactClipH);
 
       stridePx = activeCols === 1 ? winW : exactClipW + gapPx;
@@ -1327,6 +1381,7 @@
       );
       pageTotal = Math.max(1, Math.ceil(totalCols / activeCols));
       lastRelayoutMetricsKey = winW + "x" + winH + ":" + contentEl.scrollWidth + ":" + fontSizePx;
+      lastRelayoutLoadedFontCount = countLoadedFonts();
 
       if (pinnedToLast) {
         pageIndex = Math.max(0, pageTotal - 1);
@@ -1372,9 +1427,13 @@
       contentEl.style.setProperty("padding", mTop + "px " + mRightBase + "px " + mBottom + "px " + mLeftBase + "px", "important");
       document.documentElement.style.setProperty("--reader-col-width", Math.max(200, winW - mLeftBase - mRightBase) + "px");
       document.documentElement.style.setProperty("--reader-col-height", Math.max(160, winH - mTop - mBottom) + "px");
-      classifyImages();
+      if (hasMediaInContent && !imagesClassifiedOnce) {
+        classifyImages();
+        imagesClassifiedOnce = true;
+      }
       pageTotal = Math.max(1, Math.ceil((isVertical ? document.documentElement.scrollWidth : document.documentElement.scrollHeight) / winH));
       lastRelayoutMetricsKey = winW + "x" + winH + ":" + document.documentElement.scrollHeight + ":" + fontSizePx;
+      lastRelayoutLoadedFontCount = countLoadedFonts();
       if (!silent) notifyPosition();
     }
   }
@@ -1456,7 +1515,7 @@
     const charOffset = currentAnchorOffset();
     const locator = charOffset >= 0 ? "char:" + charOffset : "frac:" + frac.toFixed(6);
     callNative("onPositionChanged", cur, tot, frac, locator);
-    if (!isPointerDown && !contentAnimRaf && isTtsMarkVisibleInViewport()) {
+    if (!isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
       callNative("onTtsMarkVisible");
     }
   }
@@ -1468,6 +1527,7 @@
     }
     const cfg = typeof configJson === "string" ? JSON.parse(configJson) : configJson;
     currentCfg = cfg;
+    enhanceStageContentOnce(!!cfg.isTxt);
 
     const root = document.documentElement.style;
     root.setProperty("--reader-bg", cfg.bgHex || "#F6EFE1");
@@ -1528,7 +1588,8 @@
     body.classList.toggle("dark-dim-images", !!cfg.isDark && !!cfg.dimImagesInDark);
     body.classList.toggle("dark-invert-images", !!cfg.isDark && !!cfg.invertTransparentImagesInDark);
 
-    if (overrideLayout && contentEl) {
+    if (overrideLayout && !cfg.isTxt && !inlineLineHeightsStripped && contentEl) {
+      inlineLineHeightsStripped = true;
       const styled = contentEl.querySelectorAll("[style]");
       for (let i = 0; i < styled.length; i++) {
         const el = styled[i];
@@ -1769,7 +1830,7 @@
           r.selectNodeContents(hit);
           jumpToRangeInternal(r, silent);
         }
-      } else if (!isPointerDown && !contentAnimRaf && isTtsMarkVisibleInViewport()) {
+      } else if (!isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
         callNative("onTtsMarkVisible");
       }
     }
@@ -2471,14 +2532,13 @@
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(() => {
         if (!currentCfg || !contentEl) return;
-        const winW = Math.max(300, Math.floor(window.innerWidth));
-        const winH = Math.max(200, Math.floor(window.innerHeight));
+        const { winW, winH } = measureViewport();
         const fontSizePx = Math.max(12, Math.round(currentCfg.fontSizeSp || 20));
         const isPag = currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl";
         const metricVal = isPag ? contentEl.scrollWidth : document.documentElement.scrollHeight;
         const curKey = winW + "x" + winH + ":" + metricVal + ":" + fontSizePx;
-        const hasWebFont = Boolean(currentCfg.customFontId || currentCfg.fontFamily === "lxgw-wenkai");
-        if (!hasWebFont && curKey === lastRelayoutMetricsKey) return;
+        const loadedFonts = countLoadedFonts();
+        if (curKey === lastRelayoutMetricsKey && loadedFonts === lastRelayoutLoadedFontCount) return;
         if (isPointerDown || animRafId !== null) {
           pendingRelayout = true;
         } else {
@@ -2486,7 +2546,7 @@
         }
       });
     }
-    const imgs = contentEl ? contentEl.querySelectorAll("img") : [];
+    const imgs = contentEl && (hasMediaInContent || !stageContentEnhanced) ? contentEl.querySelectorAll("img") : [];
     for (const img of imgs) {
       if (!img.complete) {
         img.addEventListener("load", () => {
@@ -2772,6 +2832,16 @@
     async applyMeasureHostConfig(configJson) {
       ensureStage();
       applySettingsInternal(configJson, false, true);
+      if (currentCfg && !currentCfg.customFontId && currentCfg.fontFamily === "lxgw-wenkai") {
+        try {
+          if (document.fonts && typeof document.fonts.load === "function") {
+            await Promise.race([
+              document.fonts.load("400 20px 'LXGWWenKai'", "Aa1，。的一中").catch(() => {}),
+              new Promise((r) => setTimeout(r, 1200)),
+            ]);
+          }
+        } catch (_) {}
+      }
       const hasWebFont = Boolean(currentCfg && (currentCfg.customFontId || currentCfg.fontFamily === "lxgw-wenkai"));
       if (hasWebFont && document.fonts && document.fonts.ready) {
         await Promise.race([
@@ -2783,7 +2853,13 @@
 
     measureHostHtml(innerHtml) {
       ensureStage();
-      hasDemotedTall = false;
+      const isTxt = Boolean(currentCfg && currentCfg.isTxt);
+      stageContentEnhanced = true;
+      hasMediaInContent = !isTxt;
+      imagesClassifiedOnce = isTxt;
+      leafDivsTagged = isTxt;
+      inlineLineHeightsStripped = isTxt;
+      hasDemotedTall = isTxt;
       if (contentEl) {
         contentEl.innerHTML = innerHtml || "";
       }
@@ -2891,17 +2967,47 @@
       notifyParentReady();
     }
   } else if (!isMeasureHostMode()) {
+    const bootOnDomReady = () => {
+      let booted = false;
+      let bootId = 0;
+      const bootEl = document.getElementById("reader-boot-data");
+      if (bootEl) {
+        const raw = bootEl.textContent || "";
+        if (bootEl.parentNode) bootEl.parentNode.removeChild(bootEl);
+        try {
+          const payload = JSON.parse(raw);
+          if (payload && typeof payload.configJson === "string" && payload.configJson.length > 0) {
+            bootId = Number(payload.bootId) || 0;
+            window.ReaderBridge.initChapter(
+              payload.configJson,
+              payload.notesJson || "[]",
+              payload.anchor || "",
+              payload.searchQuery || "",
+              payload.ttsSnippet || "",
+              payload.ttsAutoFollow !== false
+            );
+            booted = true;
+          }
+        } catch (_) {
+          booted = false;
+        }
+      }
+      if (!booted) {
+        ensureStage();
+      }
+      setupListeners();
+      if (booted) {
+        callNative("onBridgeBootReady", bootId);
+      } else {
+        callNative("onBridgeReady");
+      }
+    };
+
     revealTimerId = setTimeout(revealDocument, 1200);
     if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", () => {
-        ensureStage();
-        setupListeners();
-        callNative("onBridgeReady");
-      });
+      document.addEventListener("DOMContentLoaded", bootOnDomReady);
     } else {
-      ensureStage();
-      setupListeners();
-      callNative("onBridgeReady");
+      bootOnDomReady();
     }
   }
 })();

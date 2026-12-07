@@ -364,7 +364,7 @@ body #reader-content sub {
 body.is-txt #reader-content p,
 body.override-layout #reader-content p,
 body.override-layout #reader-content blockquote,
-body.override-layout #reader-content div:not(:has(p, div, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, section, article)) {
+body.override-layout #reader-content div.reader-leaf-div {
   margin-top: 0 !important;
   margin-bottom: var(--reader-para-spacing) !important;
   padding-top: 0 !important;

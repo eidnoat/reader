@@ -326,6 +326,18 @@ struct ReaderView: View {
                                         resumeAutoFollowIfOnTtsPage()
                                     }
                                 )
+                                #if os(macOS)
+                                if !isPdf && !webController.hasPaintedActiveSlot {
+                                    ZStack {
+                                        bgColor
+                                        PaperTextureBackground(
+                                            textureId: vm.settings.backgroundTextureId,
+                                            opacity: vm.settings.backgroundTextureOpacity
+                                        )
+                                    }
+                                    .allowsHitTesting(false)
+                                }
+                                #endif
                             }
 
                             if vm.hasTextSelection && vm.showSelectionMenu {
@@ -745,7 +757,12 @@ struct ReaderView: View {
             let activeSec = (liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil
             if activeSec != nil { tts.setAutoFollow(true) }
             vm.isTtsPanelPresented = showTts
-            vm.openBook(initialBook, isTablet: ReaderEngineHolder.isTabletLike, activeTtsSection: activeSec)
+            vm.openBook(
+                initialBook,
+                isTablet: ReaderEngineHolder.isTabletLike,
+                activeTtsSection: activeSec,
+                initialSettings: initialSettings
+            )
             showDelayedSpinner = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                 if vm.isLoading { showDelayedSpinner = true }
@@ -1190,6 +1207,7 @@ struct ReaderView: View {
             (!vm.isLoading && vm.book != nil && (isPdf || webController.hasPaintedActiveSlot))
         if ready {
             didNotifyContentReady = true
+            vm.notifyFirstPaintReady()
             onContentReady()
         }
     }

@@ -56,6 +56,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -202,27 +203,25 @@ fun ReaderRoot(
         isTransitioningBook = true
         activeBookOrigin = origin
         readerPaperBg = resolveBookPaperBg(book.bookId)
-        mountReader = false
+        mountReader = true
         readerContentReady = false
         activeBook = book
         scope.launch {
             heroProgress.snapTo(0f)
             curtainAlpha.snapTo(1f)
-            // Phase 1: Calm, fluid pure-GPU cover expansion (420ms, zero WebView layout hitch)
+            // Phase 1: Calm, fluid pure-GPU cover expansion (420ms) while ReaderScreen loads behind Layer 0.
             heroProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = 420, easing = heroEasing),
             )
-            // Phase 2: Mount full-size ReaderScreen at solid alpha = 1f behind the opaque paper curtain
-            // and wait until WebView/PDF first paint is actually ready before revealing.
-            mountReader = true
+            // Phase 2: Wait until WebView/PDF first paint is actually ready before revealing.
             var waitedMs = 0
             while (!readerContentReady && waitedMs < 750) {
                 delay(16)
                 waitedMs += 16
             }
-            // Allow initChapter + requestAnimationFrame reveal + GPU surface commit before lifting curtain.
-            delay(96)
+            // Allow 1 frame for GPU surface commit after ReaderScreen zIndex promotion before lifting curtain.
+            delay(16)
             // Phase 3: Dissolve ONLY the top paper curtain away (total opacity stays 100%, zero bleed-through)
             curtainAlpha.animateTo(
                 targetValue = 0f,
@@ -309,6 +308,8 @@ fun ReaderRoot(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .zIndex(1f)
+                .background(surfaceBg)
                 .graphicsLayer {
                     translationX = -fullW * 0.22f * settingsP
                 },
@@ -390,6 +391,7 @@ fun ReaderRoot(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .zIndex(2f)
                     .background(Color.Black.copy(alpha = 0.16f * settingsP))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -401,6 +403,7 @@ fun ReaderRoot(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .zIndex(2f)
                     .graphicsLayer {
                         translationX = fullW * (1f - settingsP)
                         shadowElevation = if (settingsP < 0.999f) 24f else 0f
@@ -517,6 +520,7 @@ fun ReaderRoot(
         val openingBook = activeBook
         if (openingBook != null) {
             val p = heroProgress.value.coerceIn(0f, 1f)
+            val heroExpanded = p >= 0.999f
             val topCurtainAlpha = curtainAlpha.value.coerceIn(0f, 1f)
             val fullW = rootSize.width.toFloat().coerceAtLeast(1f)
             val fullH = rootSize.height.toFloat().coerceAtLeast(1f)
@@ -527,18 +531,24 @@ fun ReaderRoot(
                 bottom = fullH * 0.65f,
             )
 
-            // Scrim behind expanding/shrinking book (only while hero is not full-screen or reader unmounted)
-            if (!mountReader && p > 0.005f) {
+            // Scrim behind expanding/shrinking book (only while hero is not full-screen)
+            if (!heroExpanded && p > 0.005f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .zIndex(3f)
                         .background(Color.Black.copy(alpha = 0.24f * p)),
                 )
             }
 
-            // Full-size ReaderScreen ALWAYS at solid alpha = 1f (no AndroidView alpha-layer flicker!)
+            // Full-size ReaderScreen ALWAYS at solid alpha = 1f: pre-mounts behind opaque Layer 0 during
+            // cover expansion, then promotes beneath the opaque paper curtain at p >= 0.999f.
             if (mountReader) {
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (heroExpanded) 4f else 0f),
+                ) {
                     ReaderScreen(
                         book = openingBook,
                         layoutClass = layoutClass,
@@ -568,6 +578,7 @@ fun ReaderRoot(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .zIndex(5f)
                         .graphicsLayer {
                             transformOrigin = TransformOrigin(0f, 0f)
                             scaleX = sx

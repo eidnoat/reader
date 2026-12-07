@@ -37,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -51,6 +52,7 @@ import org.json.JSONTokener
 import uniffi.reader_ffi.BookNoteDto
 import java.io.ByteArrayInputStream
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 import java.util.function.Consumer
 import kotlin.math.abs
 import kotlin.math.min
@@ -62,6 +64,38 @@ private const val LOCAL_HOST = "reader.local"
 
 private val HAS_PREV_CHAPTER_REGEX = Regex(""""hasPrevChapter"\s*:\s*(?:true|false)""")
 private val HAS_NEXT_CHAPTER_REGEX = Regex(""""hasNextChapter"\s*:\s*(?:true|false)""")
+private val WOFF2_FILENAME_REGEX = Regex("""^[A-Za-z0-9._-]+\.woff2$""")
+private val HEAD_CLOSE_REGEX = Regex("</head\\s*>", RegexOption.IGNORE_CASE)
+private val BODY_OPEN_REGEX = Regex("<body\\b", RegexOption.IGNORE_CASE)
+private val DOCTYPE_REGEX = Regex("<!DOCTYPE[^>]*>", RegexOption.IGNORE_CASE)
+private val BODY_CLOSE_REGEX = Regex("</body\\s*>", RegexOption.IGNORE_CASE)
+
+private object BridgeAssetCache {
+    private val assets = ConcurrentHashMap<String, ByteArray>()
+
+    fun getOrLoad(context: Context, assetPath: String): ByteArray {
+        assets[assetPath]?.let { return it }
+        val loaded = context.applicationContext.assets.open(assetPath).use { it.readBytes() }
+        assets.putIfAbsent(assetPath, loaded)
+        return assets[assetPath] ?: loaded
+    }
+}
+
+private data class SlotBootPayload(
+    val bootId: Int,
+    val configJson: String,
+    val notesJson: String,
+    val anchor: String,
+    val searchQuery: String,
+    val ttsSnippet: String,
+    val ttsAutoFollow: Boolean,
+    val useBuiltinWenKai: Boolean,
+)
+
+private fun usesBuiltinWenKai(configJson: String): Boolean = runCatching {
+    val obj = JSONObject(configJson)
+    obj.optString("fontFamily") == "lxgw-wenkai" && obj.optString("customFontId").isEmpty()
+}.getOrDefault(false)
 
 internal fun shouldCommitHorizontalPageTurn(
     dir: Int,
@@ -181,6 +215,8 @@ class ReflowWebController {
     internal var bridgeReady: Boolean = false
     var bridgeReadyTick: Int by mutableIntStateOf(0)
         internal set
+    var hasPaintedActiveSlot: Boolean by mutableStateOf(false)
+        internal set
 
     internal fun attach(webView: WebView) {
         webViewRef = WeakReference(webView)
@@ -194,6 +230,7 @@ class ReflowWebController {
         webViewRef = null
         pagerRef = null
         bridgeReady = false
+        hasPaintedActiveSlot = false
     }
 
     fun nextPage() {
@@ -383,6 +420,8 @@ class NativeJsCallbacks(
     private val onUserNavigateCallback: () -> Unit = {},
     private val onTtsMarkVisibleCallback: () -> Unit = {},
     private val onSelectionMenuRequestedCallback: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    private val onBootReadyCallback: (Int) -> Unit = {},
+    private val onFirstPaintReadyCallback: () -> Unit = {},
 ) {
     constructor(
         mainHandler: Handler,
@@ -399,6 +438,8 @@ class NativeJsCallbacks(
         onUserNavigateCallback: () -> Unit = {},
         onTtsMarkVisibleCallback: () -> Unit = {},
         onSelectionMenuRequestedCallback: (Float, Float, Float) -> Unit = { _, _, _ -> },
+        onBootReadyCallback: (Int) -> Unit = {},
+        onFirstPaintReadyCallback: () -> Unit = {},
     ) : this(
         dispatch = { block -> mainHandler.post(block) },
         onReadyCallback = onReadyCallback,
@@ -414,6 +455,8 @@ class NativeJsCallbacks(
         onUserNavigateCallback = onUserNavigateCallback,
         onTtsMarkVisibleCallback = onTtsMarkVisibleCallback,
         onSelectionMenuRequestedCallback = onSelectionMenuRequestedCallback,
+        onBootReadyCallback = onBootReadyCallback,
+        onFirstPaintReadyCallback = onFirstPaintReadyCallback,
     )
 
     @JavascriptInterface
@@ -432,8 +475,18 @@ class NativeJsCallbacks(
     }
 
     @JavascriptInterface
+    fun onBridgeBootReady(bootId: Int) {
+        dispatch { onBootReadyCallback(bootId) }
+    }
+
+    @JavascriptInterface
     fun onBridgeReady() {
         dispatch { onReadyCallback() }
+    }
+
+    @JavascriptInterface
+    fun onFirstPaintReady() {
+        dispatch { onFirstPaintReadyCallback() }
     }
 
     @JavascriptInterface
@@ -528,13 +581,46 @@ private fun safeCssHex(raw: String, fallback: String): String =
 private fun parseAndroidHexColor(raw: String, fallback: Int): Int =
     runCatching { Color.parseColor(safeCssHex(raw, "")) }.getOrDefault(fallback)
 
-private fun bootStyleTag(bgHex: String, fgHex: String): String {
+private fun bootStyleTag(bgHex: String, fgHex: String, useBuiltinWenKai: Boolean): String {
     val bg = safeCssHex(bgHex, "#F6EFE1")
     val fg = safeCssHex(fgHex, "#3A2E21")
-    return """<style id="reader-boot-style">:root{--reader-bg:$bg;--reader-fg:$fg;--reader-accent:$fg;}html,body{background-color:transparent !important;color:$fg !important;}body{opacity:0 !important;}</style>"""
+    val fontLink = if (useBuiltinWenKai) {
+        """<link id="reader-builtin-font-link" rel="stylesheet" href="https://$LOCAL_HOST/bridge/fonts/lxgw-wenkai.css"/>"""
+    } else {
+        ""
+    }
+    val fontVar = if (useBuiltinWenKai) {
+        "--reader-font-family:'LXGWWenKai','Songti SC','Noto Serif CJK SC',Georgia,serif;"
+    } else {
+        ""
+    }
+    return """$fontLink<style id="reader-boot-style">:root{--reader-bg:$bg;--reader-fg:$fg;--reader-accent:$fg;$fontVar}html,body{background-color:transparent !important;color:$fg !important;}body{opacity:0 !important;}</style>"""
 }
 
-private fun wrapTxtXhtml(title: String, articleXhtml: String, bgHex: String, fgHex: String): String =
+private fun bootDataScriptTag(boot: SlotBootPayload?): String {
+    boot ?: return ""
+    val json = JSONObject().apply {
+        put("bootId", boot.bootId)
+        put("configJson", boot.configJson)
+        put("notesJson", boot.notesJson)
+        put("anchor", boot.anchor)
+        put("searchQuery", boot.searchQuery)
+        put("ttsSnippet", boot.ttsSnippet)
+        put("ttsAutoFollow", boot.ttsAutoFollow)
+    }.toString()
+        .replace("<", "\\u003c")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    return """<script id="reader-boot-data" type="application/json">$json</script>"""
+}
+
+private fun wrapTxtXhtml(
+    title: String,
+    articleXhtml: String,
+    bgHex: String,
+    fgHex: String,
+    boot: SlotBootPayload?,
+): String =
     """<!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head>
@@ -542,11 +628,11 @@ private fun wrapTxtXhtml(title: String, articleXhtml: String, bgHex: String, fgH
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
 <title>${title.replace("<", "&lt;")}</title>
 <link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>
-${bootStyleTag(bgHex, fgHex)}
+${bootStyleTag(bgHex, fgHex, useBuiltinWenKai = boot?.useBuiltinWenKai == true)}
 </head>
 <body>
 $articleXhtml
-<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>
+${bootDataScriptTag(boot)}<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>
 </body>
 </html>"""
 
@@ -711,19 +797,25 @@ internal fun expandSelfClosingXhtmlTags(rawHtml: String): String {
     return out.toString()
 }
 
-private fun injectBridgeIntoEpubHtml(rawHtml: String, bgHex: String, fgHex: String): String {
-    val headInject = """<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/><link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>${bootStyleTag(bgHex, fgHex)}"""
-    val jsTag = """<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>"""
-    var html = VIEWPORT_META_REGEX.replace(expandSelfClosingXhtmlTags(rawHtml), "")
-    val headClose = Regex("</head\\s*>", RegexOption.IGNORE_CASE).find(html)
+private fun injectBridgeIntoEpubHtml(
+    rawHtml: String,
+    bgHex: String,
+    fgHex: String,
+    boot: SlotBootPayload?,
+): String {
+    val styleTag = bootStyleTag(bgHex, fgHex, useBuiltinWenKai = boot?.useBuiltinWenKai == true)
+    val headInject = """<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/><link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>$styleTag"""
+    val jsTag = """${bootDataScriptTag(boot)}<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>"""
+    var html = VIEWPORT_META_REGEX.replace(rawHtml, "")
+    val headClose = HEAD_CLOSE_REGEX.find(html)
     html = if (headClose != null) {
         html.substring(0, headClose.range.first) + headInject + html.substring(headClose.range.first)
     } else {
-        val bodyOpen = Regex("<body\\b", RegexOption.IGNORE_CASE).find(html)
+        val bodyOpen = BODY_OPEN_REGEX.find(html)
         if (bodyOpen != null) {
             html.substring(0, bodyOpen.range.first) + headInject + html.substring(bodyOpen.range.first)
         } else {
-            val doctype = Regex("<!DOCTYPE[^>]*>", RegexOption.IGNORE_CASE).find(html)
+            val doctype = DOCTYPE_REGEX.find(html)
             if (doctype != null) {
                 val pos = doctype.range.last + 1
                 html.substring(0, pos) + headInject + html.substring(pos)
@@ -732,7 +824,7 @@ private fun injectBridgeIntoEpubHtml(rawHtml: String, bgHex: String, fgHex: Stri
             }
         }
     }
-    val bodyClose = Regex("</body\\s*>", RegexOption.IGNORE_CASE).findAll(html).lastOrNull()
+    val bodyClose = BODY_CLOSE_REGEX.findAll(html).lastOrNull()
     html = if (bodyClose != null) {
         html.substring(0, bodyClose.range.first) + jsTag + html.substring(bodyClose.range.first)
     } else {
@@ -761,6 +853,7 @@ private fun interceptLocalRequest(
     bookTitle: String,
     chineseModeProvider: () -> String,
     paletteProvider: () -> Pair<String, String>,
+    bootPayloadProvider: (String) -> SlotBootPayload? = { null },
 ): WebResourceResponse? {
     val url = request.url
     if (url.host != LOCAL_HOST) {
@@ -780,21 +873,36 @@ private fun interceptLocalRequest(
         val engine = ReaderCoreHolder.engine()
         when {
             path == "/bridge/bridge.css" -> {
-                val bytes = appCtx.assets.open("reader_bridge/bridge.css").use { it.readBytes() }
-                localResponse("text/css", bytes)
+                val bytes = BridgeAssetCache.getOrLoad(appCtx, "reader_bridge/bridge.css")
+                localResponse("text/css", bytes, cacheControl = "public, max-age=31536000, immutable")
             }
             path == "/bridge/bridge.js" -> {
-                val bytes = appCtx.assets.open("reader_bridge/bridge.js").use { it.readBytes() }
-                localResponse("application/javascript", bytes)
+                val bytes = BridgeAssetCache.getOrLoad(appCtx, "reader_bridge/bridge.js")
+                localResponse("application/javascript", bytes, cacheControl = "public, max-age=31536000, immutable")
             }
             path == "/bridge/measure.html" -> {
-                val bytes = appCtx.assets.open("reader_bridge/measure.html").use { it.readBytes() }
-                localResponse("text/html", bytes)
+                val bytes = BridgeAssetCache.getOrLoad(appCtx, "reader_bridge/measure.html")
+                localResponse("text/html", bytes, cacheControl = "public, max-age=31536000, immutable")
             }
-            path == "/bridge/fonts/LXGWWenKai.woff" -> {
-                val stream = appCtx.assets.open("reader_bridge/fonts/LXGWWenKai.woff")
+            path == "/bridge/fonts/lxgw-wenkai.css" -> {
+                val bytes = BridgeAssetCache.getOrLoad(appCtx, "reader_bridge/fonts/lxgw-wenkai.css")
+                localResponse("text/css", bytes, cacheControl = "public, max-age=31536000, immutable")
+            }
+            path.startsWith("/bridge/fonts/lxgw-wenkai/") -> {
+                val filename = path.removePrefix("/bridge/fonts/lxgw-wenkai/")
+                if (!WOFF2_FILENAME_REGEX.matches(filename) || filename.contains("..")) {
+                    return@runCatching WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        404,
+                        "Not Found",
+                        emptyMap(),
+                        ByteArrayInputStream(ByteArray(0)),
+                    )
+                }
+                val stream = appCtx.assets.open("reader_bridge/fonts/lxgw-wenkai/$filename")
                 WebResourceResponse(
-                    "font/woff",
+                    "font/woff2",
                     null,
                     200,
                     "OK",
@@ -819,10 +927,15 @@ private fun interceptLocalRequest(
                 val chapterIdx = idxStr.toUIntOrNull() ?: 0u
                 val conv = chineseModeProvider()
                 val (bgHex, fgHex) = paletteProvider()
+                val isMeasure = url.getQueryParameter("measure") == "1"
+                val boot = if (isMeasure) null else bootPayloadProvider(url.toString())
                 val article = runBlocking(Dispatchers.IO) {
                     engine.getTxtChapterXhtmlWithConv(bookId, chapterIdx, conv)
                 }
-                localResponse("text/html", wrapTxtXhtml(bookTitle, article, bgHex, fgHex).toByteArray(Charsets.UTF_8))
+                localResponse(
+                    "text/html",
+                    wrapTxtXhtml(bookTitle, article, bgHex, fgHex, boot).toByteArray(Charsets.UTF_8),
+                )
             }
             path.startsWith("/book/$bookId/epub/") -> {
                 val relHref = Uri.decode(path.removePrefix("/book/$bookId/epub/"))
@@ -833,7 +946,14 @@ private fun interceptLocalRequest(
                 }
                 val isHtmlDoc = res.mimeType == "application/xhtml+xml" || res.mimeType == "text/html"
                 if (isHtmlDoc && (request.isForMainFrame || url.getQueryParameter("reader_frame") == "1")) {
-                    val injected = injectBridgeIntoEpubHtml(res.bytes.toString(Charsets.UTF_8), bgHex, fgHex)
+                    val isMeasure = url.getQueryParameter("measure") == "1"
+                    val boot = if (isMeasure) null else bootPayloadProvider(url.toString())
+                    val injected = injectBridgeIntoEpubHtml(
+                        res.bytes.toString(Charsets.UTF_8),
+                        bgHex,
+                        fgHex,
+                        boot,
+                    )
                     localResponse("text/html", injected.toByteArray(Charsets.UTF_8))
                 } else {
                     localResponse(res.mimeType, res.bytes)
@@ -1096,6 +1216,7 @@ private class WebViewSlot(val webView: ReaderWebView) {
     var sectionIndex: Int = -1
     var loadedUrl: String = ""
     var isReady: Boolean = false
+    var isPainted: Boolean = false
     var pageCur: Int = 1
     var pageTotal: Int = 1
     var fraction: Double = 0.0
@@ -1103,6 +1224,12 @@ private class WebViewSlot(val webView: ReaderWebView) {
     var initialAnchor: String = "char:0"
     var appliedConfig: String = ""
     var appliedNotesJson: String = ""
+    var bootId: Int = 0
+    var bootedConfig: String = ""
+    var bootedNotesJson: String = ""
+    var bootedAnchor: String = ""
+    var bootedSearchQuery: String = ""
+    var bootedTtsSnippet: String = ""
 }
 
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
@@ -1164,8 +1291,11 @@ internal class ReflowPagerContainer(
     private var measurerReady: Boolean = false
     private var activePaginationLayoutKey: String = ""
     private var paginationJobCounter: Int = 0
+    private var bootSeqCounter: Int = 0
     private var pendingMeasureRunnable: Runnable? = null
+    private var pendingFirstPaintFallback: Runnable? = null
     private var queuedMeasureJob: Triple<Int, String, String>? = null // (jobId, layoutKey, urlsJson)
+    private val bootPayloadsByUrl = ConcurrentHashMap<String, SlotBootPayload>()
     private var destroyed = false
 
     // Cross-chapter drag & animation state
@@ -1250,6 +1380,7 @@ internal class ReflowPagerContainer(
         slot.sectionIndex = -1
         slot.loadedUrl = ""
         slot.isReady = false
+        slot.isPainted = false
         slot.appliedConfig = ""
         slot.appliedNotesJson = ""
         runCatching {
@@ -1378,6 +1509,12 @@ internal class ReflowPagerContainer(
                 onTtsMarkVisibleCallback = {
                     if (!destroyed && slot === activeSlot) onTtsMarkVisible()
                 },
+                onBootReadyCallback = { bootId ->
+                    handleSlotBridgeBootReady(slot, bootId)
+                },
+                onFirstPaintReadyCallback = {
+                    handleSlotFirstPaintReady(slot)
+                },
             )
             addJavascriptInterface(bridgeObj, "AndroidReaderBridge")
             webViewClient = object : WebViewClient() {
@@ -1391,6 +1528,7 @@ internal class ReflowPagerContainer(
                     bookTitle = bookTitle,
                     chineseModeProvider = { chineseConversion },
                     paletteProvider = { bgHex to fgHex },
+                    bootPayloadProvider = { url -> bootPayloadsByUrl[url] },
                 )
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -1424,6 +1562,89 @@ internal class ReflowPagerContainer(
             hasPrev = sec > 0,
             hasNext = sec + 1 < totalSections,
         )
+
+    private fun handleSlotBridgeBootReady(slot: WebViewSlot, bootId: Int) {
+        if (destroyed || slot.loadedUrl.isEmpty() || slot.sectionIndex < 0) return
+        if (bootId == 0 || bootId != slot.bootId) {
+            handleSlotBridgeReady(slot)
+            return
+        }
+
+        val currentConfig = configForSection(slot.sectionIndex)
+        val currentNotes = notesForSection(slot.sectionIndex)
+        val currentNotesJson = controller.encodeNotesJson(currentNotes)
+
+        slot.isReady = true
+        slot.appliedConfig = slot.bootedConfig
+        slot.appliedNotesJson = slot.bootedNotesJson
+
+        if (currentConfig != slot.appliedConfig) {
+            slot.appliedConfig = currentConfig
+            controller.applySettingsJsonOn(slot.webView, currentConfig)
+        }
+        if (currentNotesJson != slot.appliedNotesJson) {
+            slot.appliedNotesJson = currentNotesJson
+            controller.renderHighlightsOn(slot.webView, currentNotes)
+        }
+
+        if (slot === activeSlot) {
+            if (slot.bootedSearchQuery.isNotEmpty() && pendingSearchQuery == slot.bootedSearchQuery) {
+                pendingSearchQuery = null
+                onSearchHighlightApplied()
+                if (slot.bootedAnchor.isNotEmpty() && pendingAnchor == slot.bootedAnchor) {
+                    pendingAnchor = null
+                    onAnchorApplied()
+                }
+            } else {
+                val search = pendingSearchQuery
+                if (!search.isNullOrBlank()) {
+                    val nearOffset = pendingAnchor?.takeIf { it.startsWith("char:") }
+                        ?.removePrefix("char:")
+                        ?.toIntOrNull()
+                        ?: -1
+                    controller.scrollToSearchQuery(search, nearOffset)
+                    pendingSearchQuery = null
+                    onSearchHighlightApplied()
+                    if (!pendingAnchor.isNullOrEmpty()) {
+                        pendingAnchor = null
+                        onAnchorApplied()
+                    }
+                } else if (slot.bootedAnchor.isNotEmpty() && pendingAnchor == slot.bootedAnchor) {
+                    pendingAnchor = null
+                    onAnchorApplied()
+                } else {
+                    val anchor = pendingAnchor
+                    if (!anchor.isNullOrEmpty()) {
+                        controller.goToAnchor(anchor)
+                        pendingAnchor = null
+                        onAnchorApplied()
+                    }
+                }
+            }
+
+            val tts = activeTtsText
+            if (!tts.isNullOrEmpty() && tts != slot.bootedTtsSnippet) {
+                controller.highlightTtsText(tts, autoFollow = ttsAutoFollow)
+            }
+
+            controller.bridgeReady = true
+            controller.bridgeReadyTick += 1
+            scheduleAdjacentPreload()
+        }
+    }
+
+    private fun handleSlotFirstPaintReady(slot: WebViewSlot) {
+        if (destroyed || slot.loadedUrl.isEmpty()) return
+        slot.isPainted = true
+        if (slot === activeSlot) {
+            pendingFirstPaintFallback?.let { mainHandler.removeCallbacks(it) }
+            pendingFirstPaintFallback = null
+            if (!controller.hasPaintedActiveSlot) {
+                controller.hasPaintedActiveSlot = true
+            }
+            refreshExactPaginationIfNeeded()
+        }
+    }
 
     private fun handleSlotBridgeReady(slot: WebViewSlot) {
         if (destroyed || slot.loadedUrl.isEmpty() || slot.sectionIndex < 0) return
@@ -1693,6 +1914,24 @@ internal class ReflowPagerContainer(
             bridgeConfigJson = configJson,
         )
         if (layoutKey == activePaginationLayoutKey) return
+
+        val cached = PaginationCacheStore.load(context, bookId, layoutKey, totalSections)
+        if (cached != null) {
+            activePaginationLayoutKey = layoutKey
+            pendingMeasureRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingMeasureRunnable = null
+            queuedMeasureJob = null
+            if (measurerReady) {
+                measurerWebView?.evaluateJavascript("window.ReaderMeasurer && window.ReaderMeasurer.cancel()", null)
+            }
+            teardownMeasurerWebView()
+            onExactPaginationReady(layoutKey, cached)
+            return
+        }
+
+        // Wait until the first page of activeSlot has painted before spawning background measurer WebView.
+        if (!activeSlot.isPainted) return
+
         activePaginationLayoutKey = layoutKey
 
         pendingMeasureRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -1700,13 +1939,6 @@ internal class ReflowPagerContainer(
         queuedMeasureJob = null
         if (measurerReady) {
             measurerWebView?.evaluateJavascript("window.ReaderMeasurer && window.ReaderMeasurer.cancel()", null)
-        }
-
-        val cached = PaginationCacheStore.load(context, bookId, layoutKey, totalSections)
-        if (cached != null) {
-            teardownMeasurerWebView()
-            onExactPaginationReady(layoutKey, cached)
-            return
         }
 
         onExactPaginationPending(layoutKey)
@@ -1739,7 +1971,7 @@ internal class ReflowPagerContainer(
             }
         }
         pendingMeasureRunnable = runnable
-        mainHandler.postDelayed(runnable, 180L)
+        mainHandler.postDelayed(runnable, 550L)
     }
 
     private fun dispatchQueuedMeasureIfReady() {
@@ -1778,14 +2010,57 @@ internal class ReflowPagerContainer(
         slot.sectionIndex = sectionIndex
         slot.loadedUrl = url
         slot.isReady = false
+        slot.isPainted = false
         slot.pageCur = 1
         slot.pageTotal = 1
         slot.fraction = 0.0
         slot.locator = if (slot.initialAnchor == "__LAST__") "__LAST__" else "char:0"
         slot.appliedConfig = ""
         slot.appliedNotesJson = ""
+
+        val slotConfig = configForSection(sectionIndex)
+        val slotNotes = notesForSection(sectionIndex)
+        val notesJson = controller.encodeNotesJson(slotNotes)
+        val bootAnchor = if (isActive) {
+            pendingAnchor?.takeIf { it.isNotEmpty() } ?: slot.initialAnchor
+        } else {
+            slot.initialAnchor
+        }
+        val bootSearch = if (isActive) pendingSearchQuery.orEmpty() else ""
+        val bootTtsSnippet = if (isActive) activeTtsText.orEmpty() else ""
+        val bootTtsAutoFollow = if (isActive) ttsAutoFollow else false
+        val bootId = ++bootSeqCounter
+        slot.bootId = bootId
+        slot.bootedConfig = slotConfig
+        slot.bootedNotesJson = notesJson
+        slot.bootedAnchor = bootAnchor
+        slot.bootedSearchQuery = bootSearch
+        slot.bootedTtsSnippet = bootTtsSnippet
+        bootPayloadsByUrl[url] = SlotBootPayload(
+            bootId = bootId,
+            configJson = slotConfig,
+            notesJson = notesJson,
+            anchor = bootAnchor,
+            searchQuery = bootSearch,
+            ttsSnippet = bootTtsSnippet,
+            ttsAutoFollow = bootTtsAutoFollow,
+            useBuiltinWenKai = usesBuiltinWenKai(slotConfig),
+        )
+
         if (isActive) {
             controller.bridgeReady = false
+            controller.hasPaintedActiveSlot = false
+            pendingFirstPaintFallback?.let { mainHandler.removeCallbacks(it) }
+            val fallback = Runnable {
+                pendingFirstPaintFallback = null
+                if (!destroyed && slot === activeSlot && slot.loadedUrl == url && !slot.isPainted) {
+                    slot.isPainted = true
+                    controller.hasPaintedActiveSlot = true
+                    refreshExactPaginationIfNeeded()
+                }
+            }
+            pendingFirstPaintFallback = fallback
+            mainHandler.postDelayed(fallback, 850L)
             lastActivePageCur = if (slot.initialAnchor == "__LAST__") Int.MAX_VALUE else 1
             activePageMovingBackward = false
         }
@@ -2082,6 +2357,7 @@ internal class ReflowPagerContainer(
         setIdleLayout()
         controller.attach(activeSlot.webView)
         controller.bridgeReady = activeSlot.isReady
+        controller.hasPaintedActiveSlot = activeSlot.isPainted
         if (activeSlot.isReady) {
             controller.bridgeReadyTick += 1
         }
@@ -2332,7 +2608,10 @@ internal class ReflowPagerContainer(
         pendingPreloadRunnable = null
         pendingMeasureRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingMeasureRunnable = null
+        pendingFirstPaintFallback?.let { mainHandler.removeCallbacks(it) }
+        pendingFirstPaintFallback = null
         queuedMeasureJob = null
+        bootPayloadsByUrl.clear()
         cancelTransitionOnly()
         controller.detach()
         teardownMeasurerWebView()
