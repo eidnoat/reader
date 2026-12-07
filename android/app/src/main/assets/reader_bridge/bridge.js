@@ -1908,6 +1908,38 @@
     }
   }
 
+  function handleTouchCancel() {
+    const startedInsideSel = touchStartedInsideSelection;
+    const retapRange = savedRetapRange;
+    const dt = Date.now() - touchStartTime;
+    const moved = Math.abs(lastMoveX - touchStartX);
+    touchStartedInsideSelection = false;
+    savedRetapRange = null;
+    abortDragAndRestore();
+    if (startedInsideSel && dt < 360 && moved < 12) {
+      lastTouchEndMs = Date.now();
+      if (!hasNonEmptySelection() && retapRange) {
+        try {
+          const s = window.getSelection();
+          if (s) {
+            s.removeAllRanges();
+            s.addRange(retapRange);
+          }
+        } catch (_) {}
+      }
+      if (hasNonEmptySelection()) {
+        try {
+          const s = window.getSelection();
+          lastRetapRange = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : retapRange;
+        } catch (_) {
+          lastRetapRange = retapRange;
+        }
+        lastRetapSelectionMs = Date.now();
+        requestSelectionMenu();
+      }
+    }
+  }
+
   function resetDragState() {
     isPointerDown = false;
     activeTouchId = null;
@@ -2363,8 +2395,8 @@
       }
     }, { passive: true });
 
-    document.addEventListener("touchcancel", abortDragAndRestore, { passive: true });
-    document.addEventListener("pointercancel", abortDragAndRestore, { passive: true });
+    document.addEventListener("touchcancel", handleTouchCancel, { passive: true });
+    document.addEventListener("pointercancel", handleTouchCancel, { passive: true });
     window.addEventListener("blur", abortDragAndRestore);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden || !document.hidden) abortDragAndRestore();
