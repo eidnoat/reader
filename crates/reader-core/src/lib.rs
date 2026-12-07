@@ -110,6 +110,7 @@ pub struct AppCore {
     storage: Arc<Storage>,
     library_sync_mutex: std::sync::Mutex<()>,
     book_state_locks: reader_sync::BookStateLocks,
+    fts_indexing: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     download_progress: std::sync::Mutex<std::collections::HashMap<String, (u64, Option<u64>)>>,
     download_cancellations:
         std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
@@ -359,6 +360,7 @@ impl AppCore {
             storage,
             library_sync_mutex: std::sync::Mutex::new(()),
             book_state_locks: reader_sync::BookStateLocks::new(),
+            fts_indexing: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             download_progress: std::sync::Mutex::new(std::collections::HashMap::new()),
             download_cancellations: std::sync::Mutex::new(std::collections::HashMap::new()),
             cached_sync_client: std::sync::Mutex::new(None),
@@ -691,6 +693,109 @@ impl AppCore {
                 Ok(())
             })?;
         Ok(())
+    }
+
+    fn spawn_background_fts_index(
+        &self,
+        book_id: String,
+        local_path: PathBuf,
+        format: BookFormat,
+        page_count: Option<u32>,
+    ) {
+        if matches!(format, BookFormat::Txt) {
+            return;
+        }
+        if let Ok(mut set) = self.fts_indexing.lock() {
+            if !set.insert(book_id.clone()) {
+                return;
+            }
+        }
+        let storage = Arc::clone(&self.storage);
+        let fts_indexing = Arc::clone(&self.fts_indexing);
+        std::thread::spawn(move || {
+            struct FtsIndexGuard {
+                set: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+                book_id: String,
+            }
+            impl Drop for FtsIndexGuard {
+                fn drop(&mut self) {
+                    if let Ok(mut guard) = self.set.lock() {
+                        guard.remove(&self.book_id);
+                    }
+                }
+            }
+            let _guard = FtsIndexGuard {
+                set: fts_indexing,
+                book_id: book_id.clone(),
+            };
+            if storage.clear_book_fts(&book_id).is_err() {
+                return;
+            }
+            if !storage
+                .get_book(&book_id)
+                .ok()
+                .flatten()
+                .is_some_and(|b| b.deleted_at.is_none())
+            {
+                return;
+            }
+            const FTS_CHUNK_SIZE: usize = 16;
+            let mut batch: Vec<(u32, String)> = Vec::with_capacity(FTS_CHUNK_SIZE);
+            match format {
+                BookFormat::Epub => {
+                    let empty_skip = BTreeSet::new();
+                    let _ = visit_epub_spine_texts(&local_path, &empty_skip, |sec_idx, plain| {
+                        if (sec_idx as usize) >= MAX_EPUB_FTS_SPINES {
+                            return false;
+                        }
+                        if !plain.trim().is_empty() {
+                            batch.push((sec_idx, plain));
+                            if batch.len() >= FTS_CHUNK_SIZE {
+                                let ok = storage
+                                    .append_book_fts_sections(&book_id, &batch)
+                                    .unwrap_or(false);
+                                batch.clear();
+                                if !ok {
+                                    return false;
+                                }
+                            }
+                        }
+                        true
+                    });
+                }
+                BookFormat::Pdf => {
+                    let total = page_count
+                        .or_else(|| {
+                            inspect_pdf_without_cover(&local_path)
+                                .ok()
+                                .map(|m| m.page_count)
+                        })
+                        .unwrap_or(0)
+                        .min(MAX_PDF_FTS_PAGES);
+                    for page_idx in 0..total {
+                        if let Ok(plain) = extract_pdf_page_plain_text(&local_path, page_idx) {
+                            if !plain.trim().is_empty() {
+                                batch.push((page_idx, plain));
+                                if batch.len() >= FTS_CHUNK_SIZE {
+                                    let ok = storage
+                                        .append_book_fts_sections(&book_id, &batch)
+                                        .unwrap_or(false);
+                                    batch.clear();
+                                    if !ok {
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                BookFormat::Txt => {}
+            }
+            if !batch.is_empty() {
+                let _ = storage.append_book_fts_sections(&book_id, &batch);
+            }
+            storage.shrink_memory();
+        });
     }
 
     pub fn list_books(&self, search: Option<String>) -> ReaderResult<Vec<Book>> {
@@ -1779,14 +1884,6 @@ impl AppCore {
                         None,
                         &indexed.chapters,
                     )?;
-                    if !indexed.chapters.is_empty() {
-                        self.index_txt_fts_streaming(
-                            book_id,
-                            &local_path,
-                            &indexed.encoding,
-                            &indexed.chapters,
-                        )?;
-                    }
                     if book.page_count.is_none() {
                         book.page_count = Some(chapter_count);
                         self.storage.upsert_book(&book)?;
@@ -1794,24 +1891,32 @@ impl AppCore {
                 }
             }
             BookFormat::Epub => {
-                if let Ok(spine) = read_epub_spine(&local_path) {
-                    if !spine.is_empty() {
-                        self.index_epub_fts_streaming(book_id, &local_path)?;
-                    }
-                    if book.page_count.is_none() {
+                if book.page_count.is_none() {
+                    if let Ok(spine) = read_epub_spine(&local_path) {
                         book.page_count = Some(spine.len() as u32);
                         self.storage.upsert_book(&book)?;
                     }
                 }
+                self.spawn_background_fts_index(
+                    book_id.to_string(),
+                    local_path,
+                    BookFormat::Epub,
+                    book.page_count,
+                );
             }
             BookFormat::Pdf => {
-                if let Ok(pdf_meta) = inspect_pdf_without_cover(&local_path) {
-                    self.index_pdf_fts_streaming(book_id, &local_path, pdf_meta.page_count)?;
-                    if book.page_count.is_none() {
+                if book.page_count.is_none() {
+                    if let Ok(pdf_meta) = inspect_pdf_without_cover(&local_path) {
                         book.page_count = Some(pdf_meta.page_count);
                         self.storage.upsert_book(&book)?;
                     }
                 }
+                self.spawn_background_fts_index(
+                    book_id.to_string(),
+                    local_path,
+                    BookFormat::Pdf,
+                    book.page_count,
+                );
             }
         }
         Ok(book)
@@ -2903,6 +3008,138 @@ mod tests {
         release_upload_tx.send(()).unwrap();
         let full_res = sync_thread.join().unwrap().unwrap();
         assert_eq!(full_res.result.files_uploaded, 2);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn spawn_background_fts_index_populates_active_epub_and_skips_deleted() {
+        use zip::write::SimpleFileOptions;
+        use zip::{CompressionMethod, ZipWriter};
+
+        let root = std::env::temp_dir().join(format!(
+            "reader_bg_fts_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+
+        let epub_path = root.join("bg_fts.epub");
+        {
+            let f = std::fs::File::create(&epub_path).unwrap();
+            let mut zip = ZipWriter::new(f);
+            let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let deflated =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zip.start_file("mimetype", stored).unwrap();
+            zip.write_all(b"application/epub+zip").unwrap();
+            zip.start_file("META-INF/container.xml", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            ).unwrap();
+            zip.start_file("content.opf", deflated).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Async FTS</dc:title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>"#,
+            ).unwrap();
+            zip.start_file("ch1.xhtml", deflated).unwrap();
+            zip.write_all(
+                b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>AlphaAsyncKeyword</p></body></html>",
+            ).unwrap();
+            zip.start_file("ch2.xhtml", deflated).unwrap();
+            zip.write_all(
+                b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>BetaAsyncKeyword</p></body></html>",
+            ).unwrap();
+            zip.finish().unwrap();
+        }
+
+        let active_book = Book {
+            book_id: "bg_epub_active".into(),
+            format: BookFormat::Epub,
+            title: "Async FTS".into(),
+            author: "Tester".into(),
+            language: None,
+            description: None,
+            page_count: Some(2),
+            file_size: 100,
+            original_filename: "bg_fts.epub".into(),
+            local_path: Some(epub_path.to_string_lossy().to_string()),
+            cover_path: None,
+            cover_sha256: None,
+            reading_status: ReadingStatus::Unread,
+            group_name: None,
+            progress_fraction: 0.0,
+            has_file_on_remote: true,
+            created_at: 10,
+            updated_at: 10,
+            meta_updated_at: 10,
+            status_updated_at: 0,
+            deleted_at: None,
+        };
+        core.storage.upsert_book(&active_book).unwrap();
+
+        core.spawn_background_fts_index(
+            active_book.book_id.clone(),
+            epub_path.clone(),
+            BookFormat::Epub,
+            active_book.page_count,
+        );
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let sections = core
+                .storage
+                .list_book_fts_sections(&active_book.book_id)
+                .unwrap();
+            let indexing_done = !core
+                .fts_indexing
+                .lock()
+                .unwrap()
+                .contains(&active_book.book_id);
+            if sections.len() == 2 && indexing_done {
+                assert!(sections[0].1.contains("AlphaAsyncKeyword"));
+                assert!(sections[1].1.contains("BetaAsyncKeyword"));
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "background FTS did not finish in time: {sections:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let mut deleted_book = active_book;
+        deleted_book.book_id = "bg_epub_deleted".into();
+        deleted_book.deleted_at = Some(100);
+        core.storage.upsert_book(&deleted_book).unwrap();
+
+        core.spawn_background_fts_index(
+            deleted_book.book_id.clone(),
+            epub_path,
+            BookFormat::Epub,
+            deleted_book.page_count,
+        );
+
+        let deadline_del = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let indexing_done = !core
+                .fts_indexing
+                .lock()
+                .unwrap()
+                .contains(&deleted_book.book_id);
+            if indexing_done {
+                assert!(core
+                    .storage
+                    .list_book_fts_sections(&deleted_book.book_id)
+                    .unwrap()
+                    .is_empty());
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline_del);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }
