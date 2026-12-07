@@ -299,7 +299,6 @@ fun LibraryScreen(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = horizontalPad)
                     .padding(top = topPad),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -309,7 +308,11 @@ fun LibraryScreen(
                         .fillMaxSize(),
                 ) {
                     if (state.isImporting || (state.isSyncing && !state.isRefreshing)) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = horizontalPad),
+                        )
                         Spacer(Modifier.height(6.dp))
                     }
 
@@ -317,7 +320,9 @@ fun LibraryScreen(
                         query = state.searchQuery,
                         onQueryChange = viewModel::onSearchQueryChanged,
                         onMenuClick = { coroutineScope.launch { drawerState.open() } },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = horizontalPad),
                     )
                     Spacer(Modifier.height(10.dp))
                 PullToRefreshBox(
@@ -332,6 +337,7 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
+                                .padding(horizontal = horizontalPad)
                                 .padding(top = 12.dp),
                         ) {
                             EmptyLibraryState(
@@ -357,8 +363,8 @@ fun LibraryScreen(
                             state = gridState,
                             columns = GridCells.Adaptive(minSize = layoutClass.libraryGridMinCellDp().dp),
                             contentPadding = PaddingValues(
-                                start = 4.dp,
-                                end = 4.dp,
+                                start = horizontalPad + 4.dp,
+                                end = horizontalPad + 4.dp,
                                 top = 0.dp,
                                 bottom = bottomInset + 16.dp,
                             ),
@@ -417,7 +423,9 @@ fun LibraryScreen(
                     onOpen = { onOpenBook(splitPreviewBook, null) },
                     onEdit = { viewModel.startEditBook(splitPreviewBook) },
                     onDismiss = viewModel::dismissPreview,
-                    modifier = Modifier.weight(0.35f),
+                    modifier = Modifier
+                        .weight(0.35f)
+                        .padding(end = horizontalPad),
                 )
             }
         }

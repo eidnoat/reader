@@ -252,6 +252,7 @@ struct LibraryView: View {
                     if vm.isImporting || (vm.isSyncing && !vm.isRefreshing) {
                         ProgressView()
                             .progressViewStyle(.linear)
+                            .padding(.horizontal, pad)
                     }
 
                     #if os(macOS)
@@ -259,6 +260,7 @@ struct LibraryView: View {
                         searchField
                         macToolbarActions
                     }
+                    .padding(.horizontal, pad)
                     #else
                     HStack(alignment: .center, spacing: 10) {
                         iosSearchBar
@@ -268,6 +270,7 @@ struct LibraryView: View {
                             iosCompactOverflowButton
                         }
                     }
+                    .padding(.horizontal, pad)
                     .padding(.top, 8)
                     .padding(.bottom, 2)
                     #endif
@@ -276,6 +279,7 @@ struct LibraryView: View {
                         ScrollView {
                             emptyState
                                 .frame(maxWidth: .infinity, minHeight: 360)
+                                .padding(.horizontal, pad)
                         }
                         .clipped()
                         .refreshable {
@@ -284,6 +288,7 @@ struct LibraryView: View {
                     } else {
                         ScrollView {
                             libraryGrid
+                                .padding(.horizontal, pad)
                         }
                         .clipped()
                         #if os(iOS)
@@ -309,9 +314,9 @@ struct LibraryView: View {
                     .frame(width: 340)
                     .background(AppTheme.surface(colorScheme))
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.trailing, pad)
                 }
             }
-            .padding(.horizontal, pad)
             .padding(.top, isMacOS ? 12 : 0)
 
             if let downloadingId = vm.downloadingBookId,
