@@ -166,6 +166,15 @@ fun buildPdfSpreads(pageCount: Int, twoPage: Boolean, keepCoverSolo: Boolean): L
     return out
 }
 
+internal fun resolvePdfSpreadPageChange(spread: PdfSpread?, currentPage: Int): Int? {
+    if (spread == null) return null
+    return if (spread.leftPage != currentPage && spread.rightPage != currentPage) {
+        spread.leftPage
+    } else {
+        null
+    }
+}
+
 fun snapRenderWidthBucket(desiredWidthPx: Int): Int = when {
     desiredWidthPx <= 960 -> 960
     desiredWidthPx <= 1280 -> 1280
@@ -532,8 +541,11 @@ fun PdfReaderView(
                     .distinctUntilChanged()
                     .collect { (settled, scrolling) ->
                         if (!scrolling) {
-                            val page = spreads.getOrNull(settled)?.leftPage
-                            if (page != null && page != latestCurrentPage) {
+                            val page = resolvePdfSpreadPageChange(
+                                spread = spreads.getOrNull(settled),
+                                currentPage = latestCurrentPage,
+                            )
+                            if (page != null) {
                                 onPageSelected(page)
                             }
                         }

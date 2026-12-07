@@ -1202,6 +1202,9 @@ struct ReaderView: View {
             if ttsState.autoFollow && ttsState.section != activeSec {
                 vm.jumpToSection(ttsState.section, pendingAnchor: nil)
             } else if !isPdf && webController.bridgeReady && ttsState.section == vm.sectionIndex && !ttsState.currentText.isEmpty {
+                if ttsState.autoFollow {
+                    vm.markUserNavigated()
+                }
                 webController.highlightTtsText(ttsState.currentText, autoFollow: ttsState.autoFollow)
             }
         } else if !isPdf && webController.bridgeReady {

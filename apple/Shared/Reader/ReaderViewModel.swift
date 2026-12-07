@@ -27,6 +27,10 @@ struct NoteEditorContext: Identifiable {
     var isPageNote: Bool = false
 }
 
+func shouldScheduleProgressSave(userNavigatedSinceOpen: Bool) -> Bool {
+    userNavigatedSinceOpen
+}
+
 @MainActor
 final class ReaderViewModel: ObservableObject {
     @Published var book: BookSummaryDto? = nil
@@ -648,6 +652,7 @@ final class ReaderViewModel: ObservableObject {
         let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
         let clamped = min(max(0, targetSection), max(0, secTotal - 1))
         if clamped == sectionIndex { return }
+        userNavigatedSinceOpen = true
         let chapPages = (exactSectionPages != nil && clamped < exactSectionPages!.count)
             ? exactSectionPages![clamped]
             : (observedSectionPages[clamped] ?? 1)
@@ -788,6 +793,7 @@ final class ReaderViewModel: ObservableObject {
         guard let idx = epubSpine.firstIndex(where: { $0 == basePath || $0.hasSuffix("/\(basePath)") || basePath.hasSuffix("/\($0)") }) else {
             return
         }
+        userNavigatedSinceOpen = true
         pushUndoSnapshot(labelKey: "reader_jump_before_link")
         if idx == sectionIndex, let webController {
             webController.goToAnchor(frag)
@@ -1270,8 +1276,11 @@ final class ReaderViewModel: ObservableObject {
                 }
             }
             guard let outcome = await WebDavActions.syncBookStateIfEnabled(bookId: bookId) else {
-                if self.openSessionToken == sessionToken && self.userNavigatedSinceOpen {
-                    self.scheduleProgressSave()
+                if self.openSessionToken == sessionToken {
+                    self.isInitialBookSyncInFlight = false
+                    if self.userNavigatedSinceOpen {
+                        self.scheduleProgressSave()
+                    }
                 }
                 return
             }
@@ -1335,8 +1344,11 @@ final class ReaderViewModel: ObservableObject {
                 }
             }
 
-            if self.userNavigatedSinceOpen {
-                self.scheduleProgressSave()
+            if self.openSessionToken == sessionToken {
+                self.isInitialBookSyncInFlight = false
+                if self.userNavigatedSinceOpen {
+                    self.scheduleProgressSave()
+                }
             }
         }
     }
@@ -1396,15 +1408,15 @@ final class ReaderViewModel: ObservableObject {
     }
 
     private func scheduleProgressSave() {
-        // Avoid overwriting local progress.updated_at with initial WebView render
-        // while the lightweight open-book sync is checking remote state.json.
-        if isInitialBookSyncInFlight && !userNavigatedSinceOpen {
+        // Passive WebView render, exact pagination measurement, layout/font/image relayout, and
+        // applying remote synced progress must never write saveProgress() or bump updated_at.
+        guard shouldScheduleProgressSave(userNavigatedSinceOpen: userNavigatedSinceOpen) else {
             return
         }
         saveProgressTask?.cancel()
         saveProgressTask = Task {
             try? await Task.sleep(nanoseconds: 600_000_000)
-            guard !Task.isCancelled, let book = self.book else { return }
+            guard !Task.isCancelled, self.userNavigatedSinceOpen, let book = self.book else { return }
             let isPdf = book.format.caseInsensitiveCompare("PDF") == .orderedSame
             let secIdx = UInt32(max(0, isPdf ? 0 : self.sectionIndex))
             _ = try? await ReaderEngineHolder.shared.engine().saveProgress(

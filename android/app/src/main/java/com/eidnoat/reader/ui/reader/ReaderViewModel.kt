@@ -45,6 +45,9 @@ data class JumpSnapshot(
 private const val UNDO_JUMP_MAX_PAGE_TURNS = 3
 private const val UNDO_JUMP_TIMEOUT_MS = 120_000L
 
+internal fun shouldScheduleProgressSave(userNavigatedSinceOpen: Boolean): Boolean =
+    userNavigatedSinceOpen
+
 data class FootnotePopupState(
     val title: String,
     val body: String,
@@ -914,6 +917,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
         val clamped = targetSection.coerceIn(0, (secTotal - 1).coerceAtLeast(0))
         if (clamped == state.sectionIndex) return
+        userNavigatedSinceOpen = true
         val chapPages = state.exactSectionPages?.getOrNull(clamped) ?: state.observedSectionPages[clamped] ?: 1
         val est = estimateWholeBookPagination(
             sectionWeights = state.sectionWeights,
@@ -989,6 +993,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val frag = Uri.decode(cleaned.substringAfter('#', "")).ifBlank { "char:0" }
         val idx = state.epubSpine.indexOfFirst { it == basePath || it.endsWith("/$basePath") || basePath.endsWith("/$it") }
         if (idx >= 0) {
+            userNavigatedSinceOpen = true
             pushUndoSnapshot(str(R.string.reader_jump_before_link))
             if (idx == state.sectionIndex && webController != null) {
                 webController.goToAnchor(frag)
@@ -1784,9 +1789,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun scheduleProgressSave() {
-        // Avoid overwriting local progress.updated_at with initial WebView render
-        // while the lightweight open-book sync is checking remote state.json.
-        if (isInitialBookSyncInFlight && !userNavigatedSinceOpen) {
+        // Passive WebView render, exact pagination measurement, layout/font/image relayout, and
+        // applying remote synced progress must never write saveProgress() or bump updated_at.
+        if (!shouldScheduleProgressSave(userNavigatedSinceOpen)) {
             return
         }
         saveProgressJob?.cancel()
@@ -1855,6 +1860,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun persistCurrentProgress() {
+        if (!userNavigatedSinceOpen) return
         val state = _uiState.value
         val book = state.book ?: return
         val isPdf = book.format.equals("PDF", ignoreCase = true)

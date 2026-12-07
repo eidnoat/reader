@@ -386,6 +386,8 @@ impl Storage {
         let tx = conn
             .transaction()
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let mut active_book_updates: std::collections::HashMap<&str, i64> =
+            std::collections::HashMap::new();
         {
             let mut stmt = tx
                 .prepare(
@@ -420,6 +422,22 @@ impl Storage {
                     note.deleted_at,
                 ])
                 .map_err(|e| ReaderError::Storage(e.to_string()))?;
+                if note.deleted_at.is_none() {
+                    active_book_updates
+                        .entry(note.book_id.as_str())
+                        .and_modify(|ts| *ts = (*ts).max(note.updated_at))
+                        .or_insert(note.updated_at);
+                }
+            }
+        }
+        if !active_book_updates.is_empty() {
+            let mut book_stmt = tx
+                .prepare("UPDATE books SET updated_at = MAX(updated_at, ?2) WHERE book_id = ?1")
+                .map_err(|e| ReaderError::Storage(e.to_string()))?;
+            for (book_id, max_ts) in active_book_updates {
+                book_stmt
+                    .execute(params![book_id, max_ts])
+                    .map_err(|e| ReaderError::Storage(e.to_string()))?;
             }
         }
         tx.commit()
@@ -1625,6 +1643,65 @@ mod tests {
         let got_n1 = all.iter().find(|n| n.note_id == "n1").unwrap();
         assert_eq!(got_n1.note_text.as_deref(), Some("edited"));
         assert_eq!(got_n1.updated_at, 300);
+    }
+
+    #[test]
+    fn upsert_notes_updates_book_updated_at_for_active_notes_only() {
+        let db = Storage::open_in_memory().unwrap();
+        let mut book = sample_book("b_note_ts");
+        book.updated_at = 200;
+        db.upsert_book(&book).unwrap();
+
+        let older_active = BookNote {
+            note_id: "n_older".into(),
+            book_id: book.book_id.clone(),
+            note_type: NoteType::Bookmark,
+            section_index: 0,
+            locator: "char:0".into(),
+            quote_text: None,
+            note_text: None,
+            color: "yellow".into(),
+            style: HighlightStyle::Highlight,
+            created_at: 100,
+            updated_at: 150,
+            deleted_at: None,
+        };
+        db.upsert_notes(&[older_active]).unwrap();
+        assert_eq!(db.get_book(&book.book_id).unwrap().unwrap().updated_at, 200);
+
+        let newer_active = BookNote {
+            note_id: "n_newer".into(),
+            book_id: book.book_id.clone(),
+            note_type: NoteType::Note,
+            section_index: 1,
+            locator: "range:1:5".into(),
+            quote_text: Some("quote".into()),
+            note_text: Some("note".into()),
+            color: "yellow".into(),
+            style: HighlightStyle::Highlight,
+            created_at: 350,
+            updated_at: 350,
+            deleted_at: None,
+        };
+        db.upsert_notes(&[newer_active]).unwrap();
+        assert_eq!(db.get_book(&book.book_id).unwrap().unwrap().updated_at, 350);
+
+        let deleted_tombstone = BookNote {
+            note_id: "n_deleted".into(),
+            book_id: book.book_id.clone(),
+            note_type: NoteType::Highlight,
+            section_index: 2,
+            locator: "range:6:9".into(),
+            quote_text: Some("del".into()),
+            note_text: None,
+            color: "yellow".into(),
+            style: HighlightStyle::Highlight,
+            created_at: 400,
+            updated_at: 500,
+            deleted_at: Some(500),
+        };
+        db.upsert_notes(&[deleted_tombstone]).unwrap();
+        assert_eq!(db.get_book(&book.book_id).unwrap().unwrap().updated_at, 350);
     }
 
     #[test]
