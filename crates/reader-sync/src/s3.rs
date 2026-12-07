@@ -77,6 +77,7 @@ impl S3Client {
             .connect_timeout(Duration::from_secs(20))
             .pool_max_idle_per_host(8)
             .pool_idle_timeout(Duration::from_secs(90))
+            .http2_adaptive_window(true)
             .build()
             .map_err(net)?;
         Ok(Self {
@@ -260,7 +261,6 @@ impl S3Client {
         let mut req = self
             .http
             .request(method, url)
-            .header("Host", &host_hdr)
             .header("x-amz-content-sha256", payload_hash)
             .header("x-amz-date", &amz_date)
             .header("Authorization", auth_header);
@@ -893,5 +893,39 @@ mod tests {
                 Some("\"state-etag-3\"".to_string())
             )]
         );
+    }
+
+    #[test]
+    fn host_header_omits_default_ports_and_preserves_custom_ports() {
+        let base_cfg = WebDavConfig {
+            backend: "s3".into(),
+            s3_bucket: "my-bucket".into(),
+            s3_access_key: "ak".into(),
+            s3_secret_key: "sk".into(),
+            s3_path_style: true,
+            ..WebDavConfig::default()
+        };
+
+        let https_default = S3Client::new(&WebDavConfig {
+            s3_endpoint: "https://s3.example.com:443".into(),
+            ..base_cfg.clone()
+        })
+        .unwrap();
+        assert_eq!(https_default.host_header(), "s3.example.com");
+
+        let http_default = S3Client::new(&WebDavConfig {
+            s3_endpoint: "http://s3.example.com:80".into(),
+            ..base_cfg.clone()
+        })
+        .unwrap();
+        assert_eq!(http_default.host_header(), "s3.example.com");
+
+        let custom_port = S3Client::new(&WebDavConfig {
+            s3_endpoint: "https://s3.example.com:9000".into(),
+            s3_path_style: false,
+            ..base_cfg
+        })
+        .unwrap();
+        assert_eq!(custom_port.host_header(), "my-bucket.s3.example.com:9000");
     }
 }

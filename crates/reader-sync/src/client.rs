@@ -48,6 +48,7 @@ impl WebDavClient {
             .connect_timeout(Duration::from_secs(20))
             .pool_max_idle_per_host(8)
             .pool_idle_timeout(Duration::from_secs(90))
+            .http2_adaptive_window(true)
             .build()
             .map_err(net)?;
         Ok(Self {
