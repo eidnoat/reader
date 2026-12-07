@@ -558,70 +558,78 @@ struct NoteEditorSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            VStack(alignment: .leading, spacing: 8) {
                 if isPageNote {
-                    Section(L10n.string("note_editor_title_label")) {
-                        #if os(macOS)
-                        TextField("", text: $titleText, prompt: Text(defaultTitle ?? L10n.string("note_editor_title_hint")))
-                            .labelsHidden()
-                        #else
-                        TextField(defaultTitle ?? L10n.string("note_editor_title_hint"), text: $titleText)
-                        #endif
-                    }
+                    TextField(
+                        "",
+                        text: $titleText,
+                        prompt: Text(defaultTitle ?? L10n.string("note_editor_title_hint"))
+                    )
+                    .textFieldStyle(.roundedBorder)
                 } else if let q = existingNote?.quoteText ?? quote, !q.isEmpty {
-                    Section {
-                        Text(q)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .lineLimit(4)
-                    }
+                    Text(q)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                Section {
-                    let hint = L10n.string(isPageNote ? "note_editor_page_note_hint" : "note_editor_hint")
-                    #if os(macOS)
-                    TextField("", text: $noteText, prompt: Text(hint), axis: .vertical)
-                        .labelsHidden()
-                        .lineLimit(3...6)
-                    #else
-                    TextField(hint, text: $noteText, axis: .vertical)
-                        .lineLimit(2...5)
-                    #endif
-
-                    HStack(spacing: 12) {
-                        ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
-                            Button {
-                                color = item.id
-                            } label: {
-                                Circle()
-                                    .fill(item.color)
-                                    .frame(width: color == item.id ? 28 : 22, height: color == item.id ? 28 : 22)
-                                    .overlay(
-                                        Circle().stroke(Color.primary.opacity(color == item.id ? 0.8 : 0.0), lineWidth: 2)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $noteText)
+                        .font(.body)
+                        .scrollContentBackground(.hidden)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                    if noteText.isEmpty {
+                        Text(L10n.string(isPageNote ? "note_editor_page_note_hint" : "note_editor_hint"))
+                            .foregroundColor(.secondary.opacity(0.7))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 10)
+                            .allowsHitTesting(false)
                     }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
 
+                HStack(spacing: 10) {
+                    ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
+                        Button {
+                            color = item.id
+                        } label: {
+                            Circle()
+                                .fill(item.color)
+                                .frame(width: 22, height: 22)
+                                .overlay(
+                                    Circle().stroke(Color.primary.opacity(color == item.id ? 0.8 : 0.0), lineWidth: 2)
+                                )
+                                .padding(4)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 4)
                     if !isPageNote {
                         Picker("", selection: $style) {
                             Text(L10n.string("note_editor_style_highlight")).tag("highlight")
                             Text(L10n.string("note_editor_style_underline")).tag("underline")
                         }
+                        .labelsHidden()
                         .pickerStyle(.segmented)
+                        .frame(maxWidth: 180)
                     }
-                }
-
-                if let onDeleteExisting {
-                    Section {
-                        Button(L10n.string("action_delete"), role: .destructive, action: onDeleteExisting)
+                    if let onDeleteExisting {
+                        Button(role: .destructive, action: onDeleteExisting) {
+                            Image(systemName: "trash")
+                        }
+                        .accessibilityLabel(L10n.string("action_delete"))
                     }
                 }
             }
-            #if os(macOS)
-            .formStyle(.grouped)
-            #endif
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
             .navigationTitle(L10n.string(existingNote == nil ? "note_editor_new" : "note_editor_edit"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -646,7 +654,9 @@ struct NoteEditorSheet: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 400, minHeight: 340)
+        .frame(minWidth: 620, idealWidth: 680, minHeight: 460, idealHeight: 520)
+        #else
+        .presentationDetents([.large])
         #endif
     }
 }

@@ -1208,27 +1208,27 @@ struct ReaderView: View {
         }
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
-            if normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65 {
+            if normX >= 0.25 && normX <= 0.75 && normY >= 0.25 && normY <= 0.75 {
                 clearCenterSearch()
             } else {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             }
         case "swapped":
-            if normX < 0.33 {
+            if normX < 0.18 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else if normX > 0.67 {
+            } else if normX > 0.82 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
             } else {
                 clearCenterSearch()
             }
         default:
-            if normX < 0.33 {
+            if normX < 0.18 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else if normX > 0.67 {
+            } else if normX > 0.82 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             } else {
@@ -1247,27 +1247,27 @@ struct ReaderView: View {
         }
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
-            if normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65 {
+            if normX >= 0.25 && normX <= 0.75 && normY >= 0.25 && normY <= 0.75 {
                 toggleHud()
             } else {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             }
         case "swapped":
-            if normX < 0.33 {
+            if normX < 0.18 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else if normX > 0.67 {
+            } else if normX > 0.82 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
             } else {
                 toggleHud()
             }
         default:
-            if normX < 0.33 {
+            if normX < 0.18 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else if normX > 0.67 {
+            } else if normX > 0.82 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             } else {

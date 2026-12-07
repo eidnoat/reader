@@ -651,27 +651,37 @@ fun NoteEditorDialog(
     var color by remember(existingNote?.noteId) { mutableStateOf(existingNote?.color ?: "yellow") }
     var style by remember(existingNote?.noteId) { mutableStateOf(existingNote?.style ?: "highlight") }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(stringResource(if (existingNote == null) R.string.note_editor_new else R.string.note_editor_edit))
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.96f)
+                .widthIn(max = 640.dp)
+                .heightIn(max = 560.dp)
+                .imePadding(),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+        ) {
+            Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
+                Text(
+                    stringResource(if (existingNote == null) R.string.note_editor_new else R.string.note_editor_edit),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(Modifier.height(8.dp))
                 if (isPageNote) {
                     OutlinedTextField(
                         value = titleText,
                         onValueChange = { titleText = it },
-                        label = { Text(stringResource(R.string.note_editor_title_label)) },
                         placeholder = {
                             Text(defaultTitle ?: stringResource(R.string.note_editor_title_hint))
                         },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Spacer(Modifier.height(8.dp))
                 } else {
                     val qText = existingNote?.quoteText ?: quote
                     if (!qText.isNullOrBlank()) {
@@ -679,38 +689,48 @@ fun NoteEditorDialog(
                             text = qText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        Spacer(Modifier.height(8.dp))
                     }
                 }
                 OutlinedTextField(
                     value = noteText,
                     onValueChange = { noteText = it },
-                    label = {
+                    placeholder = {
                         Text(
                             stringResource(
                                 if (isPageNote) R.string.note_editor_page_note_hint else R.string.note_editor_hint,
                             ),
                         )
                     },
-                    minLines = 2,
-                    maxLines = 5,
+                    minLines = 6,
+                    maxLines = 12,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     HIGHLIGHT_COLORS.forEach { (id, c) ->
                         Box(
                             modifier = Modifier
-                                .size(if (color == id) 28.dp else 22.dp)
-                                .clip(CircleShape)
-                                .background(c)
+                                .size(32.dp)
                                 .clickable { color = id },
-                        )
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (color == id) 26.dp else 20.dp)
+                                    .clip(CircleShape)
+                                    .background(c),
+                            )
+                        }
                     }
-                }
-                if (!isPageNote) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!isPageNote) {
                         FilterChip(
                             selected = style == "highlight",
                             onClick = { style = "highlight" },
@@ -723,26 +743,27 @@ fun NoteEditorDialog(
                         )
                     }
                 }
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onSave(if (isPageNote) titleText else null, color, style, noteText) }) {
-                Text(stringResource(R.string.action_save))
-            }
-        },
-        dismissButton = {
-            Row {
-                if (onDeleteExisting != null) {
-                    TextButton(onClick = onDeleteExisting) {
-                        Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onDeleteExisting != null) {
+                        TextButton(onClick = onDeleteExisting) {
+                            Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
+                        }
+                        Spacer(Modifier.weight(1f))
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                    TextButton(onClick = { onSave(if (isPageNote) titleText else null, color, style, noteText) }) {
+                        Text(stringResource(R.string.action_save))
                     }
                 }
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.action_cancel))
-                }
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable

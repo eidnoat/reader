@@ -595,17 +595,17 @@ fun ReaderScreen(
             }
             when (state.settings.tapZoneMode) {
                 "fullscreennext" -> {
-                    if (nx in 0.35f..0.65f && ny in 0.35f..0.65f) toggleHudAndClearSearch()
+                    if (nx in 0.25f..0.75f && ny in 0.25f..0.75f) toggleHudAndClearSearch()
                     else goNext()
                 }
                 "swapped" -> when {
-                    nx < 0.33f -> goNext()
-                    nx > 0.67f -> goPrev()
+                    nx < 0.18f -> goNext()
+                    nx > 0.82f -> goPrev()
                     else -> toggleHudAndClearSearch()
                 }
                 else -> when {
-                    nx < 0.33f -> goPrev()
-                    nx > 0.67f -> goNext()
+                    nx < 0.18f -> goPrev()
+                    nx > 0.82f -> goNext()
                     else -> toggleHudAndClearSearch()
                 }
             }
