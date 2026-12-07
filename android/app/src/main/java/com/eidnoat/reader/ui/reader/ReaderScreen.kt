@@ -595,17 +595,17 @@ fun ReaderScreen(
             }
             when (state.settings.tapZoneMode) {
                 "fullscreennext" -> {
-                    if (nx in 0.35f..0.65f && ny in 0.35f..0.65f) toggleHudAndClearSearch()
+                    if (nx in 0.20f..0.80f && ny in 0.20f..0.80f) toggleHudAndClearSearch()
                     else goNext()
                 }
                 "swapped" -> when {
-                    nx < 0.33f -> goNext()
-                    nx > 0.67f -> goPrev()
+                    nx < 0.15f -> goNext()
+                    nx > 0.85f -> goPrev()
                     else -> toggleHudAndClearSearch()
                 }
                 else -> when {
-                    nx < 0.33f -> goPrev()
-                    nx > 0.67f -> goNext()
+                    nx < 0.15f -> goPrev()
+                    nx > 0.85f -> goNext()
                     else -> toggleHudAndClearSearch()
                 }
             }
@@ -699,6 +699,7 @@ fun ReaderScreen(
                                 notes = state.notes,
                                 activeSelection = pdfSelection,
                                 onSelectionChanged = { pdfSelection = it },
+                                onSelectionMenuRequested = viewModel::onSelectionMenuRequested,
                                 onHighlightTap = viewModel::onHighlightTap,
                                 onPageSelected = { page ->
                                     val liveTts = TtsPlayer.state.value
@@ -773,6 +774,7 @@ fun ReaderScreen(
                                 onExactPaginationReady = viewModel::onExactPaginationReady,
                                 onUserNavigate = pauseAutoFollowIfTtsActive,
                                 onTtsMarkVisible = resumeAutoFollowIfOnTtsPage,
+                                onSelectionMenuRequested = viewModel::onSelectionMenuRequested,
                             )
                         }
 
@@ -805,7 +807,7 @@ fun ReaderScreen(
                             }
                         }
 
-                        if (state.hasTextSelection) {
+                        if (state.hasTextSelection && state.showSelectionMenu) {
                             val gapPx = with(density) { 14.dp.roundToPx() }
                             val handleClearancePx = with(density) { 36.dp.roundToPx() }
                             val marginPx = with(density) { 8.dp.roundToPx() }

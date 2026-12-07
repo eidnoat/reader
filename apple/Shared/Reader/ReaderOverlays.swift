@@ -451,7 +451,156 @@ private struct ExportedNotesSheetItem: Identifiable {
     init(_ value: String) { self.value = value }
 }
 
+private func localizedHighlightColorName(_ colorId: String) -> String {
+    switch colorId {
+    case "yellow": return L10n.string("highlight_color_yellow")
+    case "green": return L10n.string("highlight_color_green")
+    case "blue": return L10n.string("highlight_color_blue")
+    case "pink": return L10n.string("highlight_color_pink")
+    case "purple": return L10n.string("highlight_color_purple")
+    default: return colorId.capitalized
+    }
+}
+
+#if os(macOS)
+struct MacSelectionContextMenuView: View {
+    let containerColor: Color
+    let contentColor: Color
+    var hasOverlappingHighlight: Bool = false
+    var onHighlightColor: (_ colorId: String, _ style: String) -> Void
+    var onAddNote: () -> Void
+    var onReadFromHere: (() -> Void)? = nil
+    var onCopy: () -> Void
+    var onDeleteHighlight: () -> Void = {}
+
+    @State private var hoveredId: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
+                menuRow(id: "color_\(item.id)", action: { onHighlightColor(item.id, "highlight") }) {
+                    Circle()
+                        .fill(item.color)
+                        .frame(width: 11, height: 11)
+                        .overlay(Circle().stroke(Color.primary.opacity(0.18), lineWidth: 0.6))
+                        .frame(width: 16, alignment: .center)
+                    Text(localizedHighlightColorName(item.id))
+                        .font(.system(size: 13))
+                    Spacer(minLength: 0)
+                }
+            }
+
+            menuRow(id: "underline", action: { onHighlightColor("pink", "underline") }) {
+                Image(systemName: "underline")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(hoveredId == "underline" ? .white : Color(red: 0.88, green: 0.24, blue: 0.26))
+                    .frame(width: 16, alignment: .center)
+                Text(L10n.string("selection_underline"))
+                    .font(.system(size: 13))
+                Spacer(minLength: 0)
+            }
+
+            Divider()
+                .padding(.vertical, 3)
+                .padding(.horizontal, 6)
+
+            menuRow(id: "note", action: onAddNote) {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 12))
+                    .frame(width: 16, alignment: .center)
+                Text(L10n.string("selection_add_note"))
+                    .font(.system(size: 13))
+                Spacer(minLength: 0)
+            }
+
+            if hasOverlappingHighlight {
+                menuRow(id: "delete", isDestructive: true, action: onDeleteHighlight) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12))
+                        .frame(width: 16, alignment: .center)
+                    Text(L10n.string("selection_delete_highlight"))
+                        .font(.system(size: 13))
+                    Spacer(minLength: 0)
+                }
+            }
+
+            Divider()
+                .padding(.vertical, 3)
+                .padding(.horizontal, 6)
+
+            menuRow(id: "copy", action: onCopy) {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 12))
+                    .frame(width: 16, alignment: .center)
+                Text(L10n.string("selection_copy"))
+                    .font(.system(size: 13))
+                Spacer(minLength: 0)
+            }
+
+            if let onReadFromHere {
+                menuRow(id: "tts", action: onReadFromHere) {
+                    Image(systemName: "speaker.wave.2")
+                        .font(.system(size: 12))
+                        .frame(width: 16, alignment: .center)
+                    Text(L10n.string("selection_read_from_here"))
+                        .font(.system(size: 13))
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.vertical, 5)
+        .padding(.horizontal, 5)
+        .frame(width: 184)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(.regularMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.primary.opacity(0.14), lineWidth: 0.75)
+                )
+                .shadow(color: Color.black.opacity(0.24), radius: 14, y: 6)
+        )
+    }
+
+    @ViewBuilder
+    private func menuRow<Content: View>(
+        id: String,
+        isDestructive: Bool = false,
+        action: @escaping () -> Void,
+        @ViewBuilder label: () -> Content
+    ) -> some View {
+        let isHovered = hoveredId == id
+        Button(action: action) {
+            HStack(spacing: 8) {
+                label()
+            }
+            .foregroundColor(
+                isHovered ? .white : (isDestructive ? .red : .primary)
+            )
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(isHovered ? Color.accentColor : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { over in
+            hoveredId = over ? id : (hoveredId == id ? nil : hoveredId)
+        }
+    }
+}
+#endif
+
 struct SelectionActionPillView: View {
+    private enum MenuMode {
+        case bar
+        case colors
+        case expanded
+    }
+
     let containerColor: Color
     let contentColor: Color
     var hasOverlappingHighlight: Bool = false
@@ -462,83 +611,193 @@ struct SelectionActionPillView: View {
     var onDeleteHighlight: () -> Void = {}
     var onDismiss: () -> Void
 
-    @State private var underlineMode = false
+    @State private var menuMode: MenuMode = .bar
 
     var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
+        Group {
+            switch menuMode {
+            case .bar:
+                HStack(spacing: 0) {
+                    pillTextButton(L10n.string("selection_highlight")) {
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            menuMode = .colors
+                        }
+                    }
+                    pillDivider
+                    pillTextButton(L10n.string("selection_add_note"), action: onAddNote)
+                    pillDivider
+                    pillTextButton(L10n.string("selection_copy"), action: onCopy)
+                    pillDivider
                     Button {
-                        onHighlightColor(item.id, underlineMode ? "underline" : "highlight")
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            menuMode = .expanded
+                        }
                     } label: {
-                        Circle()
-                            .fill(item.color)
-                            .frame(width: 22, height: 22)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(contentColor)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.string("selection_more"))
                 }
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(containerColor)
+                        .overlay(Capsule(style: .continuous).stroke(contentColor.opacity(0.12), lineWidth: 0.75))
+                        .shadow(color: Color.black.opacity(0.18), radius: 12, y: 4)
+                )
 
-                Button {
-                    underlineMode.toggle()
-                } label: {
-                    Text(L10n.string("selection_underline"))
-                        .font(.caption.weight(underlineMode ? .bold : .regular))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(underlineMode ? contentColor.opacity(0.16) : Color.clear)
+            case .colors:
+                HStack(spacing: 10) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            menuMode = .bar
+                        }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(contentColor.opacity(0.72))
+                            .frame(width: 24, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
+                        Button {
+                            onHighlightColor(item.id, "highlight")
+                        } label: {
+                            Circle()
+                                .fill(item.color)
+                                .frame(width: 22, height: 22)
+                                .overlay(Circle().stroke(contentColor.opacity(0.15), lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    pillDivider
+
+                    Button {
+                        onHighlightColor("pink", "underline")
+                    } label: {
+                        Image(systemName: "underline")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(Color(red: 0.88, green: 0.24, blue: 0.26))
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.string("selection_underline"))
+
+                    if hasOverlappingHighlight {
+                        Button(role: .destructive, action: onDeleteHighlight) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 14))
+                                .foregroundColor(.red)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.string("selection_delete_highlight"))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(containerColor)
+                        .overlay(Capsule(style: .continuous).stroke(contentColor.opacity(0.12), lineWidth: 0.75))
+                        .shadow(color: Color.black.opacity(0.18), radius: 12, y: 4)
+                )
+
+            case .expanded:
+                VStack(alignment: .leading, spacing: 0) {
+                    expandedRow(icon: "highlighter", title: L10n.string("selection_highlight")) {
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            menuMode = .colors
+                        }
+                    }
+                    expandedRow(icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote)
+
+                    Divider()
+                        .padding(.horizontal, 14)
+
+                    expandedRow(icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy)
+
+                    if let onReadFromHere {
+                        Divider()
+                            .padding(.horizontal, 14)
+                        expandedRow(icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere)
+                    }
+
+                    if hasOverlappingHighlight {
+                        Divider()
+                            .padding(.horizontal, 14)
+                        expandedRow(
+                            icon: "trash",
+                            title: L10n.string("selection_delete_highlight"),
+                            isDestructive: true,
+                            action: onDeleteHighlight
                         )
-                }
-                .buttonStyle(.plain)
-            }
-
-            HStack(spacing: 14) {
-                if let onReadFromHere {
-                    Button(action: onReadFromHere) {
-                        Image(systemName: "speaker.wave.2")
                     }
-                    .buttonStyle(.plain)
-                    .help(L10n.string("selection_read_from_here"))
                 }
-
-                Button(action: onAddNote) {
-                    Image(systemName: "square.and.pencil")
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string("selection_add_note"))
-
-                Button(action: onCopy) {
-                    Image(systemName: "doc.on.doc")
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string("selection_copy"))
-
-                if hasOverlappingHighlight {
-                    Button(role: .destructive, action: onDeleteHighlight) {
-                        Image(systemName: "trash")
-                            .foregroundColor(.red)
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.string("selection_delete_highlight"))
-                }
-
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string("selection_clear"))
+                .padding(.vertical, 6)
+                .frame(width: 204)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(containerColor)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(contentColor.opacity(0.12), lineWidth: 0.75)
+                        )
+                        .shadow(color: Color.black.opacity(0.20), radius: 16, y: 6)
+                )
             }
         }
         .foregroundColor(contentColor)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(containerColor)
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(contentColor.opacity(0.16), lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.22), radius: 8, y: 3)
-        )
+    }
+
+    private var pillDivider: some View {
+        Rectangle()
+            .fill(contentColor.opacity(0.14))
+            .frame(width: 0.75, height: 18)
+    }
+
+    private func pillTextButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(contentColor)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func expandedRow(
+        icon: String,
+        title: String,
+        isDestructive: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 15))
+                    .frame(width: 20, alignment: .center)
+                Text(title)
+                    .font(.system(size: 15))
+                Spacer(minLength: 0)
+            }
+            .foregroundColor(isDestructive ? .red : contentColor)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -556,53 +815,92 @@ struct NoteEditorSheet: View {
     @State private var color: String = "yellow"
     @State private var style: String = "highlight"
 
+    private var selectedAccentColor: Color {
+        HIGHLIGHT_COLORS.first(where: { $0.id == color })?.color ?? .yellow
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
+            VStack(alignment: .leading, spacing: 10) {
                 if isPageNote {
-                    Section(L10n.string("note_editor_title_label")) {
-                        #if os(macOS)
-                        TextField("", text: $titleText, prompt: Text(defaultTitle ?? L10n.string("note_editor_title_hint")))
-                            .labelsHidden()
-                        #else
-                        TextField(defaultTitle ?? L10n.string("note_editor_title_hint"), text: $titleText)
-                        #endif
-                    }
+                    TextField(
+                        "",
+                        text: $titleText,
+                        prompt: Text(defaultTitle ?? L10n.string("note_editor_title_hint"))
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(0.05))
+                    )
                 } else if let q = existingNote?.quoteText ?? quote, !q.isEmpty {
-                    Section {
+                    HStack(alignment: .top, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(selectedAccentColor)
+                            .frame(width: 3)
                         Text(q)
                             .font(.caption)
                             .foregroundColor(.secondary)
-                            .lineLimit(4)
+                            .lineLimit(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(0.04))
+                    )
                 }
 
-                Section {
-                    let hint = L10n.string(isPageNote ? "note_editor_page_note_hint" : "note_editor_hint")
-                    #if os(macOS)
-                    TextField("", text: $noteText, prompt: Text(hint), axis: .vertical)
-                        .labelsHidden()
-                        .lineLimit(3...6)
-                    #else
-                    TextField(hint, text: $noteText, axis: .vertical)
-                        .lineLimit(2...5)
-                    #endif
+                let hint = L10n.string(isPageNote ? "note_editor_page_note_hint" : "note_editor_hint")
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $noteText)
+                        .font(.body)
+                        .scrollContentBackground(.hidden)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                    if noteText.isEmpty {
+                        Text(hint)
+                            .font(.body)
+                            .foregroundColor(.secondary.opacity(0.6))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 14)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.04))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+                        )
+                )
 
-                    HStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 8) {
                         ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
                             Button {
                                 color = item.id
                             } label: {
                                 Circle()
                                     .fill(item.color)
-                                    .frame(width: color == item.id ? 28 : 22, height: color == item.id ? 28 : 22)
+                                    .frame(width: color == item.id ? 22 : 18, height: color == item.id ? 22 : 18)
                                     .overlay(
-                                        Circle().stroke(Color.primary.opacity(color == item.id ? 0.8 : 0.0), lineWidth: 2)
+                                        Circle().stroke(Color.primary.opacity(color == item.id ? 0.78 : 0.0), lineWidth: 1.8)
                                     )
+                                    .frame(width: 24, height: 24)
                             }
                             .buttonStyle(.plain)
                         }
                     }
+
+                    Spacer(minLength: 4)
 
                     if !isPageNote {
                         Picker("", selection: $style) {
@@ -610,18 +908,31 @@ struct NoteEditorSheet: View {
                             Text(L10n.string("note_editor_style_underline")).tag("underline")
                         }
                         .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .frame(maxWidth: 180)
                     }
-                }
 
-                if let onDeleteExisting {
-                    Section {
-                        Button(L10n.string("action_delete"), role: .destructive, action: onDeleteExisting)
+                    if let onDeleteExisting {
+                        Button(role: .destructive, action: onDeleteExisting) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.red)
+                                .frame(width: 28, height: 26)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(Color.red.opacity(0.10))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.string("action_delete"))
                     }
                 }
+                .padding(.top, 2)
             }
-            #if os(macOS)
-            .formStyle(.grouped)
-            #endif
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
             .navigationTitle(L10n.string(existingNote == nil ? "note_editor_new" : "note_editor_edit"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -646,7 +957,10 @@ struct NoteEditorSheet: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 400, minHeight: 340)
+        .frame(minWidth: 560, idealWidth: 640, minHeight: 480, idealHeight: 540)
+        #else
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
         #endif
     }
 }

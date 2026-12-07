@@ -382,6 +382,7 @@ class NativeJsCallbacks(
     private val onTouchHeartbeatCallback: () -> Unit = {},
     private val onUserNavigateCallback: () -> Unit = {},
     private val onTtsMarkVisibleCallback: () -> Unit = {},
+    private val onSelectionMenuRequestedCallback: (Float, Float, Float) -> Unit = { _, _, _ -> },
 ) {
     constructor(
         mainHandler: Handler,
@@ -397,6 +398,7 @@ class NativeJsCallbacks(
         onTouchHeartbeatCallback: () -> Unit = {},
         onUserNavigateCallback: () -> Unit = {},
         onTtsMarkVisibleCallback: () -> Unit = {},
+        onSelectionMenuRequestedCallback: (Float, Float, Float) -> Unit = { _, _, _ -> },
     ) : this(
         dispatch = { block -> mainHandler.post(block) },
         onReadyCallback = onReadyCallback,
@@ -411,6 +413,7 @@ class NativeJsCallbacks(
         onTouchHeartbeatCallback = onTouchHeartbeatCallback,
         onUserNavigateCallback = onUserNavigateCallback,
         onTtsMarkVisibleCallback = onTtsMarkVisibleCallback,
+        onSelectionMenuRequestedCallback = onSelectionMenuRequestedCallback,
     )
 
     @JavascriptInterface
@@ -453,6 +456,17 @@ class NativeJsCallbacks(
         dispatch {
             onSelectionChangedCallback(
                 hasSelection,
+                normX.toFloat(),
+                normTop.toFloat(),
+                normBottom.toFloat(),
+            )
+        }
+    }
+
+    @JavascriptInterface
+    fun onSelectionMenuRequested(normX: Double, normTop: Double, normBottom: Double) {
+        dispatch {
+            onSelectionMenuRequestedCallback(
                 normX.toFloat(),
                 normTop.toFloat(),
                 normBottom.toFloat(),
@@ -1129,6 +1143,7 @@ internal class ReflowPagerContainer(
     private var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Unit = { _, _, _, _, _ -> }
     private var onPositionChanged: (Int, Int, Double, String) -> Unit = { _, _, _, _ -> }
     private var onSelectionChanged: (Boolean, Float, Float, Float) -> Unit = { _, _, _, _ -> }
+    private var onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> }
     private var onHighlightTap: (String) -> Unit = {}
     private var onImageTap: (String) -> Unit = {}
     private var onFootnoteTap: (String, String, Float, Float, Float) -> Unit = { _, _, _, _, _ -> }
@@ -1338,6 +1353,9 @@ internal class ReflowPagerContainer(
                 },
                 onSelectionChangedCallback = { has, ax, ty, by ->
                     if (!destroyed && slot === activeSlot) onSelectionChanged(has, ax, ty, by)
+                },
+                onSelectionMenuRequestedCallback = { ax, ty, by ->
+                    if (!destroyed && slot === activeSlot) onSelectionMenuRequested(ax, ty, by)
                 },
                 onHighlightTapCallback = { id ->
                     if (!destroyed && slot === activeSlot) onHighlightTap(id)
@@ -1549,6 +1567,7 @@ internal class ReflowPagerContainer(
         onExactPaginationReady: (String, List<Int>) -> Unit,
         onUserNavigate: () -> Unit = {},
         onTtsMarkVisible: () -> Unit = {},
+        onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> },
     ) {
         if (destroyed) return
         val wasPaginated = this.isHorizontalPaginated
@@ -1585,6 +1604,7 @@ internal class ReflowPagerContainer(
         this.onExactPaginationReady = onExactPaginationReady
         this.onUserNavigate = onUserNavigate
         this.onTtsMarkVisible = onTtsMarkVisible
+        this.onSelectionMenuRequested = onSelectionMenuRequested
 
         if (bgChanged) {
             setBackgroundColor(Color.TRANSPARENT)
@@ -2362,6 +2382,7 @@ fun ReflowReaderView(
     onExactPaginationReady: (String, List<Int>) -> Unit = { _, _ -> },
     onUserNavigate: () -> Unit = {},
     onTtsMarkVisible: () -> Unit = {},
+    onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> },
 ) {
     val latestOnTap by rememberUpdatedState(onTap)
     val latestOnBoundary by rememberUpdatedState(onChapterBoundary)
@@ -2379,6 +2400,7 @@ fun ReflowReaderView(
     val latestOnExactPaginationReady by rememberUpdatedState(onExactPaginationReady)
     val latestOnUserNavigate by rememberUpdatedState(onUserNavigate)
     val latestOnTtsMarkVisible by rememberUpdatedState(onTtsMarkVisible)
+    val latestOnSelectionMenuRequested by rememberUpdatedState(onSelectionMenuRequested)
 
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val pagerContainerHolder = remember { arrayOfNulls<ReflowPagerContainer>(1) }
@@ -2479,6 +2501,7 @@ fun ReflowReaderView(
                 onExactPaginationReady = latestOnExactPaginationReady,
                 onUserNavigate = latestOnUserNavigate,
                 onTtsMarkVisible = latestOnTtsMarkVisible,
+                onSelectionMenuRequested = latestOnSelectionMenuRequested,
             )
         },
     )
