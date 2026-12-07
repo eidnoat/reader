@@ -108,7 +108,8 @@ pub struct AppCore {
     data_dir: PathBuf,
     cache_dir: PathBuf,
     storage: Arc<Storage>,
-    sync_mutex: std::sync::Mutex<()>,
+    library_sync_mutex: std::sync::Mutex<()>,
+    book_state_locks: reader_sync::BookStateLocks,
     download_progress: std::sync::Mutex<std::collections::HashMap<String, (u64, Option<u64>)>>,
     download_cancellations:
         std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
@@ -356,7 +357,8 @@ impl AppCore {
             data_dir,
             cache_dir,
             storage,
-            sync_mutex: std::sync::Mutex::new(()),
+            library_sync_mutex: std::sync::Mutex::new(()),
+            book_state_locks: reader_sync::BookStateLocks::new(),
             download_progress: std::sync::Mutex::new(std::collections::HashMap::new()),
             download_cancellations: std::sync::Mutex::new(std::collections::HashMap::new()),
             cached_sync_client: std::sync::Mutex::new(None),
@@ -1607,12 +1609,18 @@ impl AppCore {
 
     pub fn webdav_sync(&self, cfg: WebDavConfig) -> ReaderResult<reader_sync::SyncOutcome> {
         let _guard = self
-            .sync_mutex
+            .library_sync_mutex
             .lock()
-            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
+            .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
-        match reader_sync::sync_all_with_client(&self.storage, &cfg, &client, &self.data_dir) {
+        match reader_sync::sync_all_with_locks(
+            &self.storage,
+            &cfg,
+            &client,
+            &self.data_dir,
+            &self.book_state_locks,
+        ) {
             Ok(o) => Ok(o),
             Err(e) => {
                 reader_sync::append_log(&self.storage, &format!("sync failed: {e}"));
@@ -1623,16 +1631,17 @@ impl AppCore {
 
     pub fn webdav_sync_library(&self, cfg: WebDavConfig) -> ReaderResult<reader_sync::SyncOutcome> {
         let _guard = self
-            .sync_mutex
+            .library_sync_mutex
             .lock()
-            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
+            .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
-        match reader_sync::sync_library_changes_with_client(
+        match reader_sync::sync_library_changes_with_locks(
             &self.storage,
             &cfg,
             &client,
             &self.data_dir,
+            &self.book_state_locks,
         ) {
             Ok(o) => Ok(o),
             Err(e) => {
@@ -1647,23 +1656,31 @@ impl AppCore {
         cfg: WebDavConfig,
         book_id: &str,
     ) -> ReaderResult<reader_sync::SyncOutcome> {
-        let _guard = self
-            .sync_mutex
-            .lock()
-            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
-        reader_sync::sync_book_state_with_client(&self.storage, &cfg, &client, book_id)
+        reader_sync::sync_book_state_with_locks(
+            &self.storage,
+            &cfg,
+            &client,
+            book_id,
+            Some(&self.book_state_locks),
+        )
     }
 
     pub fn webdav_delete_remote_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<()> {
         let _guard = self
-            .sync_mutex
+            .library_sync_mutex
             .lock()
-            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
+            .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
-        reader_sync::delete_remote_book_with_client(&self.storage, &cfg, &client, book_id)
+        reader_sync::delete_remote_book_with_locks(
+            &self.storage,
+            &cfg,
+            &client,
+            book_id,
+            Some(&self.book_state_locks),
+        )
     }
 
     pub fn webdav_resolve_conflict(
@@ -1672,13 +1689,16 @@ impl AppCore {
         book_id: &str,
         use_remote: bool,
     ) -> ReaderResult<()> {
-        let _guard = self
-            .sync_mutex
-            .lock()
-            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
-        reader_sync::resolve_conflict_with_client(&self.storage, &cfg, &client, book_id, use_remote)
+        reader_sync::resolve_conflict_with_locks(
+            &self.storage,
+            &cfg,
+            &client,
+            book_id,
+            use_remote,
+            Some(&self.book_state_locks),
+        )
     }
 
     pub fn get_download_progress(&self, book_id: &str) -> Option<(u64, Option<u64>)> {
@@ -2720,5 +2740,170 @@ mod tests {
 
         let from_worker = rt.block_on(async { run_tts_future(async { 7u32 }).unwrap() });
         assert_eq!(from_worker, 7);
+    }
+
+    #[test]
+    fn book_state_sync_runs_concurrently_while_library_upload_is_blocked() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+
+        let root = std::env::temp_dir().join(format!(
+            "reader_concurrent_state_sync_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let core = Arc::new(AppCore::open(root.join("data"), root.join("cache"), None).unwrap());
+
+        let up_txt = root.join("upload.txt");
+        let other_txt = root.join("other.txt");
+        std::fs::write(&up_txt, b"book to upload").unwrap();
+        std::fs::write(&other_txt, b"other book content").unwrap();
+        let bk_upload = core.import_book(&up_txt, "upload.txt").unwrap();
+        let bk_other = core.import_book(&other_txt, "other.txt").unwrap();
+
+        let (upload_started_tx, upload_started_rx) = mpsc::channel::<()>();
+        let (release_upload_tx, release_upload_rx) = mpsc::channel::<()>();
+        let release_upload_rx = Arc::new(std::sync::Mutex::new(release_upload_rx));
+        let upload_started_tx = Arc::new(std::sync::Mutex::new(Some(upload_started_tx)));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let files = Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::<
+            String,
+            Vec<u8>,
+        >::new()));
+        let upload_target_suffix = format!("/{}.txt", bk_upload.book_id);
+
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let files = Arc::clone(&files);
+                let release_rx = Arc::clone(&release_upload_rx);
+                let started_tx = Arc::clone(&upload_started_tx);
+                let upload_suffix = upload_target_suffix.clone();
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let header_end;
+                    loop {
+                        let n = stream.read(&mut tmp).unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = p + 4;
+                            break;
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+                    let mut parts = head.lines().next().unwrap_or("").split(' ');
+                    let method = parts.next().unwrap_or("").to_string();
+                    let path = parts
+                        .next()
+                        .unwrap_or("")
+                        .strip_prefix("/dav")
+                        .unwrap_or("")
+                        .trim_end_matches('/')
+                        .to_string();
+                    let len: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse().ok())
+                        })
+                        .unwrap_or(0);
+                    while buf.len() < header_end + len {
+                        let n = stream.read(&mut tmp).unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                    }
+                    let body = buf[header_end..(header_end + len).min(buf.len())].to_vec();
+
+                    if method == "PUT" && path.ends_with(&upload_suffix) {
+                        if let Some(tx) = started_tx.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        let _ = release_rx.lock().unwrap().recv();
+                    }
+
+                    let (status, resp) = match method.as_str() {
+                        "MKCOL" => ("201 Created", Vec::new()),
+                        "PROPFIND" => ("403 Forbidden", Vec::new()),
+                        "PUT" => {
+                            files.lock().unwrap().insert(path, body);
+                            ("201 Created", Vec::new())
+                        }
+                        "GET" => match files.lock().unwrap().get(&path) {
+                            Some(b) => ("200 OK", b.clone()),
+                            None => ("404 Not Found", Vec::new()),
+                        },
+                        _ => ("200 OK", Vec::new()),
+                    };
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nETag: \"1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        resp.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes());
+                    let _ = stream.write_all(&resp);
+                });
+            }
+        });
+
+        let cfg = WebDavConfig {
+            enabled: true,
+            server_url: format!("http://127.0.0.1:{port}/dav"),
+            username: "u".into(),
+            password: "p".into(),
+            root_path: "/sync".into(),
+            sync_progress: true,
+            sync_bookmarks: true,
+            sync_notes: true,
+            sync_shelf: true,
+            sync_books: true,
+            conflict_policy: reader_model::ConflictPolicy::Silent,
+            ..WebDavConfig::default()
+        };
+
+        let core_sync = Arc::clone(&core);
+        let cfg_sync = cfg.clone();
+        let sync_thread = std::thread::spawn(move || core_sync.webdav_sync(cfg_sync));
+
+        upload_started_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("upload did not start in time");
+
+        // While `webdav_sync` is blocked uploading `bk_upload`, updating and syncing `bk_other`'s
+        // state must complete promptly without waiting on `library_sync_mutex`.
+        core.save_progress(&bk_other.book_id, 0, "char:42".to_string(), 0.5, 5, 10)
+            .unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        let core_state = Arc::clone(&core);
+        let cfg_state = cfg.clone();
+        let other_id = bk_other.book_id.clone();
+        std::thread::spawn(move || {
+            let res = core_state.webdav_sync_book_state(cfg_state, &other_id);
+            let _ = done_tx.send(res);
+        });
+
+        let state_res = done_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("webdav_sync_book_state blocked on library upload!")
+            .unwrap();
+        assert_eq!(state_res.result.states_uploaded, 1);
+
+        // Now release the blocked upload and verify full sync succeeds too.
+        release_upload_tx.send(()).unwrap();
+        let full_res = sync_thread.join().unwrap().unwrap();
+        assert_eq!(full_res.result.files_uploaded, 2);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

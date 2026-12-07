@@ -4,13 +4,15 @@ pub mod s3;
 
 pub use engine::{
     add_pending_cloud_delete, add_pending_cloud_state_reset, append_log, browse,
-    delete_remote_book, delete_remote_book_with_client, download_book, download_book_with_client,
-    download_book_with_progress, download_book_with_progress_cancellable, download_to,
-    list_pending_cloud_deletes, list_pending_cloud_state_resets, read_log,
-    remove_pending_cloud_delete, remove_pending_cloud_state_reset, resolve_conflict,
-    resolve_conflict_with_client, sync_all, sync_all_with_client, sync_book_state,
-    sync_book_state_with_client, sync_library_changes, sync_library_changes_with_client,
-    test_connection, ProgressConflict, SyncOutcome,
+    delete_remote_book, delete_remote_book_with_client, delete_remote_book_with_locks,
+    download_book, download_book_with_client, download_book_with_progress,
+    download_book_with_progress_cancellable, download_to, list_pending_cloud_deletes,
+    list_pending_cloud_state_resets, read_log, remove_pending_cloud_delete,
+    remove_pending_cloud_state_reset, resolve_conflict, resolve_conflict_with_client,
+    resolve_conflict_with_locks, sync_all, sync_all_with_client, sync_all_with_locks,
+    sync_book_state, sync_book_state_with_client, sync_book_state_with_locks, sync_library_changes,
+    sync_library_changes_with_client, sync_library_changes_with_locks, test_connection,
+    BookStateLocks, ProgressConflict, SyncOutcome,
 };
 
 use client::WebDavClient;
