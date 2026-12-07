@@ -659,18 +659,18 @@ fun NoteEditorDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 520.dp)
-                .imePadding(),
+                .fillMaxWidth(0.95f)
+                .widthIn(max = 560.dp)
+                .imePadding()
+                .heightIn(min = 440.dp, max = 580.dp),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .fillMaxSize()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -693,26 +693,35 @@ fun NoteEditorDialog(
                 } else {
                     val qText = existingNote?.quoteText ?: quote
                     if (!qText.isNullOrBlank()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Top,
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp, max = 140.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                         ) {
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .width(3.dp)
-                                    .heightIn(min = 16.dp, max = 36.dp)
-                                    .clip(RoundedCornerShape(1.5.dp))
-                                    .background(selectedColor),
-                            )
-                            Text(
-                                text = qText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(1.5.dp))
+                                        .background(selectedColor),
+                                )
+                                Text(
+                                    text = qText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
@@ -728,10 +737,10 @@ fun NoteEditorDialog(
                         )
                     },
                     minLines = 6,
-                    maxLines = 12,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 160.dp),
+                        .weight(1f)
+                        .heightIn(min = 180.dp),
                 )
 
                 Row(

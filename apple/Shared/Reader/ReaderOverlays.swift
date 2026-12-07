@@ -586,14 +586,20 @@ struct NoteEditorSheet: View {
                         RoundedRectangle(cornerRadius: 1.5)
                             .fill(selectedHighlightColor)
                             .frame(width: 3)
-                        Text(q)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        ScrollView {
+                            Text(q)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(minHeight: 40, maxHeight: 120)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color.primary.opacity(0.04))
+                    )
                 }
 
                 let hint = L10n.string(isPageNote ? "note_editor_page_note_hint" : "note_editor_hint")
@@ -707,6 +713,8 @@ struct NoteEditorSheet: View {
         }
         #if os(macOS)
         .frame(minWidth: 520, idealWidth: 560, minHeight: 460, idealHeight: 500)
+        #else
+        .presentationDetents([.large])
         #endif
     }
 }
