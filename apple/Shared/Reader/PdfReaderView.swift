@@ -1031,12 +1031,15 @@ private struct PdfSinglePageView: View {
     @State private var hasTriggeredWordForGesture = false
     @State private var handleDragFixedChar: Int? = nil
     @State private var isDraggingHandle = false
+    @State private var handleDragYOffset: CGFloat = 0
     #if os(macOS)
     @State private var macHoverLocation: CGPoint? = nil
     @State private var macHoverCharIndex: Int? = nil
+    @State private var macHoverCharPoint: CGPoint? = nil
     @State private var macLastHoverQueryPt: CGPoint = .zero
     @State private var macIsShowingIBeam = false
     @State private var isMacDirectDragging = false
+    @State private var isMacLongPressSelecting = false
     @State private var macRejectedDirectDrag = false
     @StateObject private var hoverCoalescer = PdfSelectionCoalescer()
     #endif
@@ -1150,8 +1153,10 @@ private struct PdfSinglePageView: View {
         if let first = mapped.first, let last = mapped.last {
             #if os(iOS)
             let handleHitWidth: CGFloat = 44
+            let handleVerticalPad: CGFloat = 24
             #else
-            let handleHitWidth: CGFloat = 36
+            let handleHitWidth: CGFloat = 22
+            let handleVerticalPad: CGFloat = 16
             #endif
             GeometryReader { geo in
                 let startLineH = max(12, CGFloat(first.bottom - first.top) * geo.size.height)
@@ -1172,20 +1177,22 @@ private struct PdfSinglePageView: View {
                             .fill(Color.accentColor)
                             .frame(width: 2, height: startLineH)
                     }
-                    .frame(width: handleHitWidth, height: startLineH + 24, alignment: .center)
+                    .frame(width: handleHitWidth, height: startLineH + handleVerticalPad, alignment: .center)
                     .contentShape(Rectangle())
                 }
-                .position(x: startX, y: startTopY + (startLineH - 11) / 2)
                 .highPriorityGesture(
                     DragGesture(minimumDistance: 1, coordinateSpace: .named("pdfPageLocal_\(pageIndex)"))
                         .onChanged { val in
                             isDraggingHandle = true
                             isPdfSelecting = true
-                            let fixedEnd = handleDragFixedChar ?? selection.endChar
                             if handleDragFixedChar == nil {
-                                handleDragFixedChar = fixedEnd
+                                selectionCoalescer.reset()
+                                handleDragFixedChar = selection.endChar
+                                let lineCenterY = startTopY + startLineH * 0.5
+                                handleDragYOffset = min(18, max(-18, lineCenterY - val.startLocation.y))
                             }
-                            let pt = val.location
+                            guard let fixedEnd = handleDragFixedChar else { return }
+                            let pt = CGPoint(x: val.location.x, y: val.location.y + handleDragYOffset)
                             let pageSize = geo.size
                             selectionCoalescer.submit { gen in
                                 await updateStartHandle(
@@ -1198,11 +1205,13 @@ private struct PdfSinglePageView: View {
                         }
                         .onEnded { _ in
                             handleDragFixedChar = nil
+                            handleDragYOffset = 0
                             isDraggingHandle = false
                             isPdfSelecting = false
                             lastSelectionEndUptime = ProcessInfo.processInfo.systemUptime
                         }
                 )
+                .position(x: startX, y: startTopY + (startLineH - 11) / 2)
 
                 // End teardrop handle (below bottom-right of last rect)
                 ZStack {
@@ -1214,20 +1223,22 @@ private struct PdfSinglePageView: View {
                             .fill(Color.accentColor)
                             .frame(width: 11, height: 11)
                     }
-                    .frame(width: handleHitWidth, height: endLineH + 24, alignment: .center)
+                    .frame(width: handleHitWidth, height: endLineH + handleVerticalPad, alignment: .center)
                     .contentShape(Rectangle())
                 }
-                .position(x: endX, y: endTopY + (endLineH + 11) / 2)
                 .highPriorityGesture(
                     DragGesture(minimumDistance: 1, coordinateSpace: .named("pdfPageLocal_\(pageIndex)"))
                         .onChanged { val in
                             isDraggingHandle = true
                             isPdfSelecting = true
-                            let fixedStart = handleDragFixedChar ?? selection.startChar
                             if handleDragFixedChar == nil {
-                                handleDragFixedChar = fixedStart
+                                selectionCoalescer.reset()
+                                handleDragFixedChar = selection.startChar
+                                let lineCenterY = endTopY + endLineH * 0.5
+                                handleDragYOffset = min(18, max(-18, lineCenterY - val.startLocation.y))
                             }
-                            let pt = val.location
+                            guard let fixedStart = handleDragFixedChar else { return }
+                            let pt = CGPoint(x: val.location.x, y: val.location.y + handleDragYOffset)
                             let pageSize = geo.size
                             selectionCoalescer.submit { gen in
                                 await updateEndHandle(
@@ -1240,11 +1251,13 @@ private struct PdfSinglePageView: View {
                         }
                         .onEnded { _ in
                             handleDragFixedChar = nil
+                            handleDragYOffset = 0
                             isDraggingHandle = false
                             isPdfSelecting = false
                             lastSelectionEndUptime = ProcessInfo.processInfo.systemUptime
                         }
                 )
+                .position(x: endX, y: endTopY + (endLineH + 11) / 2)
             }
             .zIndex(10)
         }
@@ -1299,9 +1312,11 @@ private struct PdfSinglePageView: View {
 
     @MainActor
     private func extendInitialDragSelection(to pointInPage: CGPoint, pageSize: CGSize, generation: Int) async {
-        guard let anchor = dragAnchorRange,
-              let engine = try? ReaderEngineHolder.shared.engine()
-        else { return }
+        guard let anchor = dragAnchorRange else {
+            await startWordSelection(at: pointInPage, pageSize: pageSize, generation: generation)
+            return
+        }
+        guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
         let mapped = mapCroppedViewPointToPdfNorm(
             viewX: pointInPage.x,
             viewY: pointInPage.y,
@@ -1337,6 +1352,7 @@ private struct PdfSinglePageView: View {
     private func refreshMacHover(at loc: CGPoint, force: Bool = false) {
         guard isInteractive, image != nil, !isZoomed else {
             macHoverCharIndex = nil
+            macHoverCharPoint = nil
             setMacIBeam(false)
             return
         }
@@ -1366,6 +1382,7 @@ private struct PdfSinglePageView: View {
             )
             guard gen == hoverCoalescer.generation, !Task.isCancelled, isInteractive, !isZoomed else { return }
             macHoverCharIndex = hitIdx.map { Int($0) }
+            macHoverCharPoint = hitIdx != nil ? loc : nil
             setMacIBeam(hitIdx != nil)
         }
     }
@@ -1376,6 +1393,7 @@ private struct PdfSinglePageView: View {
         currentPt: CGPoint,
         pageSize: CGSize,
         fallbackAnchorChar: Int?,
+        fallbackAnchorPoint: CGPoint?,
         generation: Int
     ) async {
         guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
@@ -1394,7 +1412,12 @@ private struct PdfSinglePageView: View {
         )).map { Int($0) }
         guard generation == selectionCoalescer.generation, !Task.isCancelled else { return }
 
-        guard let anchorIdx = probed ?? fallbackAnchorChar else {
+        let freshFallbackAnchor: Int? = {
+            guard let fb = fallbackAnchorChar, let fp = fallbackAnchorPoint else { return nil }
+            return hypot(startPt.x - fp.x, startPt.y - fp.y) <= 16.0 ? fb : nil
+        }()
+
+        guard let anchorIdx = probed ?? freshFallbackAnchor else {
             await startWordSelection(at: startPt, pageSize: pageSize, generation: generation)
             await extendInitialDragSelection(to: currentPt, pageSize: pageSize, generation: generation)
             return
@@ -1641,18 +1664,21 @@ private struct PdfSinglePageView: View {
                 hoverCoalescer.reset()
                 macHoverLocation = nil
                 macHoverCharIndex = nil
+                macHoverCharPoint = nil
                 setMacIBeam(false)
             }
         }
         .onDisappear {
             hoverCoalescer.reset()
             macHoverCharIndex = nil
+            macHoverCharPoint = nil
             setMacIBeam(false)
         }
         .onChange(of: isZoomed) { zoomed in
             if zoomed {
                 hoverCoalescer.reset()
                 macHoverCharIndex = nil
+                macHoverCharPoint = nil
                 setMacIBeam(false)
             } else if let loc = macHoverLocation {
                 refreshMacHover(at: loc, force: true)
@@ -1662,6 +1688,7 @@ private struct PdfSinglePageView: View {
             if !active {
                 hoverCoalescer.reset()
                 macHoverCharIndex = nil
+                macHoverCharPoint = nil
                 setMacIBeam(false)
             } else if let loc = macHoverLocation {
                 refreshMacHover(at: loc, force: true)
@@ -1676,12 +1703,13 @@ private struct PdfSinglePageView: View {
             LongPressGesture(minimumDuration: 0.35, maximumDistance: 12)
                 .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
                 .onChanged { value in
-                    guard isInteractive, displayImage != nil else { return }
+                    guard isInteractive, displayImage != nil, !isMacDirectDragging, !isDraggingHandle else { return }
                     switch value {
                     case .first(true):
                         break
                     case .second(true, let drag):
-                        if !isPdfSelecting {
+                        if !isMacLongPressSelecting {
+                            isMacLongPressSelecting = true
                             isPdfSelecting = true
                             hasTriggeredWordForGesture = false
                             dragAnchorRange = nil
@@ -1712,6 +1740,8 @@ private struct PdfSinglePageView: View {
                     }
                 }
                 .onEnded { value in
+                    guard isMacLongPressSelecting else { return }
+                    isMacLongPressSelecting = false
                     if case .second(true, _) = value {
                         isPdfSelecting = false
                         hasTriggeredWordForGesture = false
@@ -1725,7 +1755,7 @@ private struct PdfSinglePageView: View {
                 .onChanged { drag in
                     guard isInteractive, displayImage != nil else { return }
                     if !isMacDirectDragging {
-                        guard !macRejectedDirectDrag, !isPdfSelecting, !isDraggingHandle else { return }
+                        guard !macRejectedDirectDrag, !isPdfSelecting, !isDraggingHandle, !isMacLongPressSelecting else { return }
                         let isOption = NSEvent.modifierFlags.contains(.option)
                         let allowDirect = !isZoomed && macHoverCharIndex != nil
                         guard isOption || allowDirect else {
@@ -1742,12 +1772,14 @@ private struct PdfSinglePageView: View {
                         let startPt = drag.startLocation
                         let curPt = drag.location
                         let fallbackAnchor = macHoverCharIndex
+                        let fallbackPt = macHoverCharPoint
                         selectionCoalescer.submit { gen in
                             await startDirectMacDragSelection(
                                 startPt: startPt,
                                 currentPt: curPt,
                                 pageSize: pageSize,
                                 fallbackAnchorChar: fallbackAnchor,
+                                fallbackAnchorPoint: fallbackPt,
                                 generation: gen
                             )
                         }
@@ -1775,6 +1807,31 @@ private struct PdfSinglePageView: View {
         #endif
         .coordinateSpace(name: "pdfPageLocal_\(pageIndex)")
         .frame(maxWidth: fitWidth ? .infinity : nil)
+        .onChange(of: pageIndex) { newIdx in
+            selectionCoalescer.reset()
+            dragAnchorRange = nil
+            hasTriggeredWordForGesture = false
+            handleDragFixedChar = nil
+            handleDragYOffset = 0
+            isDraggingHandle = false
+            isPdfSelecting = false
+            #if os(macOS)
+            hoverCoalescer.reset()
+            macHoverCharIndex = nil
+            macHoverCharPoint = nil
+            isMacDirectDragging = false
+            isMacLongPressSelecting = false
+            macRejectedDirectDrag = false
+            if let loc = macHoverLocation {
+                refreshMacHover(at: loc, force: true)
+            } else {
+                setMacIBeam(false)
+            }
+            #endif
+            if currentPageFrame.width > 1 {
+                onPageFrameChanged(newIdx, currentPageFrame)
+            }
+        }
         .task(id: renderKey) {
             let pageKey = "\(bookId):\(pageIndex)"
             let themeKey = isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
