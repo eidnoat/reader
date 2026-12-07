@@ -326,12 +326,12 @@ struct ReaderView: View {
                                             clearActiveSelection()
                                         }
                                     },
-                                    onReadFromHere: {
+                                    onReadFromHere: isPdf ? nil : {
                                         extractActiveSelection { payload in
                                             guard let payload else { return }
                                             let ttsSettings = AppleTtsPlayer.loadBookSettings(bookId: book.bookId)
                                             let snippet = payload.readSnippet.isEmpty ? payload.quote : payload.readSnippet
-                                            let targetSection = payload.sectionIndex ?? (isPdf ? vm.pdfPageIndex : vm.sectionIndex)
+                                            let targetSection = payload.sectionIndex ?? vm.sectionIndex
                                             clearActiveSelection()
                                             tts.start(
                                                 bookId: book.bookId,
@@ -543,7 +543,7 @@ struct ReaderView: View {
                     #endif
 
                     // Always-visible bottom-left circular TTS control button whenever Read Aloud is active
-                    if tts.state.active && tts.state.bookId == book.bookId {
+                    if !isPdf && tts.state.active && tts.state.bookId == book.bookId {
                         let activeSec = isPdf ? vm.pdfPageIndex : vm.sectionIndex
                         let detached = !tts.state.autoFollow || tts.state.section != activeSec
                         VStack {

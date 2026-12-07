@@ -836,22 +836,23 @@ fun ReaderScreen(
                                             }
                                         }
                                     },
-                                    onReadFromHere = {
-                                        extractActiveSelection { payload ->
-                                            if (payload != null) {
-                                                val ttsSettings = TtsPlayer.loadBookSettings(context, book.bookId)
-                                                val snippet = payload.readSnippet.ifBlank { payload.quote }
-                                                val targetSection = payload.sectionIndex
-                                                    ?: if (isPdf) state.pdfPageIndex else state.sectionIndex
-                                                clearActiveSelection()
-                                                TtsPlayer.start(
-                                                    context,
-                                                    book.bookId,
-                                                    book.title,
-                                                    targetSection,
-                                                    ttsSettings,
-                                                    snippet,
-                                                )
+                                    onReadFromHere = if (isPdf) null else {
+                                        {
+                                            extractActiveSelection { payload ->
+                                                if (payload != null) {
+                                                    val ttsSettings = TtsPlayer.loadBookSettings(context, book.bookId)
+                                                    val snippet = payload.readSnippet.ifBlank { payload.quote }
+                                                    val targetSection = payload.sectionIndex ?: state.sectionIndex
+                                                    clearActiveSelection()
+                                                    TtsPlayer.start(
+                                                        context,
+                                                        book.bookId,
+                                                        book.title,
+                                                        targetSection,
+                                                        ttsSettings,
+                                                        snippet,
+                                                    )
+                                                }
                                             }
                                         }
                                     },
@@ -1013,7 +1014,7 @@ fun ReaderScreen(
                     }
                 }
 
-                if (ttsState.active && ttsState.bookId == book.bookId) {
+                if (!isPdf && ttsState.active && ttsState.bookId == book.bookId) {
                     val activeSec = if (isPdf) state.pdfPageIndex else state.sectionIndex
                     val detached = !ttsState.autoFollow || ttsState.section != activeSec
                     val ttsBottomPadding by animateDpAsState(
