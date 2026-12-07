@@ -68,12 +68,13 @@ rm -f "$FINAL_DMG"
 STAGE_KB="$(du -sk "$STAGED_APP" | awk '{print $1}')"
 DMG_MB=$(( (STAGE_KB * 15 / 10 / 1024) + 128 ))
 RW_DMG="$WORK_DIR/rw.dmg"
+echo "Packaging macOS DMG (staged=${STAGE_KB}KB, rw_size=${DMG_MB}MB)..."
 hdiutil create \
   -size "${DMG_MB}m" \
   -fs HFS+ \
   -volname "Reader" \
+  -type UDIF \
   -ov \
-  -format UDRW \
   "$RW_DMG"
 mkdir -p "$RW_MOUNT"
 hdiutil attach "$RW_DMG" -readwrite -noverify -noautoopen -nobrowse -mountpoint "$RW_MOUNT"
