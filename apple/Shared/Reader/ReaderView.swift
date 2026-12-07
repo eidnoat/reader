@@ -380,7 +380,7 @@ struct ReaderView: View {
                                     let w = max(1, contentGeo.size.width)
                                     let h = max(1, contentGeo.size.height)
                                     let menuW: CGFloat = 184
-                                    let menuH: CGFloat = (!overlappingSelectionNotes.isEmpty ? 305 : 275) + (isPdf ? 0 : 28)
+                                    let menuH: CGFloat = (!overlappingSelectionNotes.isEmpty ? 277 : 247) + (isPdf ? 0 : 28)
                                     let clickX = CGFloat(min(1, max(0, vm.selectionMenuAnchorX))) * w
                                     let clickY = CGFloat(min(1, max(0, vm.selectionMenuAnchorY))) * h
                                     let originX = min(max(10, clickX + 4), max(10, w - menuW - 10))
@@ -1249,27 +1249,27 @@ struct ReaderView: View {
         }
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
-            if normX >= 0.20 && normX <= 0.80 && normY >= 0.20 && normY <= 0.80 {
+            if normX >= 0.15 && normX <= 0.85 && normY >= 0.15 && normY <= 0.85 {
                 clearCenterSearch()
             } else {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             }
         case "swapped":
-            if normX < 0.12 {
+            if normX < 0.08 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else if normX > 0.88 {
+            } else if normX > 0.92 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
             } else {
                 clearCenterSearch()
             }
         default:
-            if normX < 0.12 {
+            if normX < 0.08 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else if normX > 0.88 {
+            } else if normX > 0.92 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             } else {
@@ -1288,27 +1288,27 @@ struct ReaderView: View {
         }
         switch vm.settings.tapZoneMode {
         case "fullscreennext":
-            if normX >= 0.20 && normX <= 0.80 && normY >= 0.20 && normY <= 0.80 {
+            if normX >= 0.15 && normX <= 0.85 && normY >= 0.15 && normY <= 0.85 {
                 toggleHud()
             } else {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             }
         case "swapped":
-            if normX < 0.15 {
+            if normX < 0.10 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else if normX > 0.85 {
+            } else if normX > 0.90 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
             } else {
                 toggleHud()
             }
         default:
-            if normX < 0.15 {
+            if normX < 0.10 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else if normX > 0.85 {
+            } else if normX > 0.90 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             } else {

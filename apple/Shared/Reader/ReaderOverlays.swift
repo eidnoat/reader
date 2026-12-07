@@ -490,16 +490,6 @@ struct MacSelectionContextMenuView: View {
                 }
             }
 
-            menuRow(id: "underline", action: { onHighlightColor("pink", "underline") }) {
-                Image(systemName: "underline")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(hoveredId == "underline" ? .white : Color(red: 0.88, green: 0.24, blue: 0.26))
-                    .frame(width: 16, alignment: .center)
-                Text(L10n.string("selection_underline"))
-                    .font(.system(size: 13))
-                Spacer(minLength: 0)
-            }
-
             Divider()
                 .padding(.vertical, 3)
                 .padding(.horizontal, 6)
@@ -598,7 +588,6 @@ struct SelectionActionPillView: View {
     private enum MenuMode {
         case bar
         case colors
-        case expanded
     }
 
     let containerColor: Color
@@ -627,21 +616,23 @@ struct SelectionActionPillView: View {
                     pillTextButton(L10n.string("selection_add_note"), action: onAddNote)
                     pillDivider
                     pillTextButton(L10n.string("selection_copy"), action: onCopy)
-                    pillDivider
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.14)) {
-                            menuMode = .expanded
-                        }
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(contentColor)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .contentShape(Rectangle())
+                    if let onReadFromHere {
+                        pillDivider
+                        pillTextButton(L10n.string("selection_read_from_here"), action: onReadFromHere)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.string("selection_more"))
+                    if hasOverlappingHighlight {
+                        pillDivider
+                        Button(role: .destructive, action: onDeleteHighlight) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.red)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.string("selection_delete_highlight"))
+                    }
                 }
                 .background(
                     Capsule(style: .continuous)
@@ -677,21 +668,8 @@ struct SelectionActionPillView: View {
                         .buttonStyle(.plain)
                     }
 
-                    pillDivider
-
-                    Button {
-                        onHighlightColor("pink", "underline")
-                    } label: {
-                        Image(systemName: "underline")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(Color(red: 0.88, green: 0.24, blue: 0.26))
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.string("selection_underline"))
-
                     if hasOverlappingHighlight {
+                        pillDivider
                         Button(role: .destructive, action: onDeleteHighlight) {
                             Image(systemName: "trash")
                                 .font(.system(size: 14))
@@ -711,49 +689,6 @@ struct SelectionActionPillView: View {
                         .overlay(Capsule(style: .continuous).stroke(contentColor.opacity(0.12), lineWidth: 0.75))
                         .shadow(color: Color.black.opacity(0.18), radius: 12, y: 4)
                 )
-
-            case .expanded:
-                VStack(alignment: .leading, spacing: 0) {
-                    expandedRow(icon: "highlighter", title: L10n.string("selection_highlight")) {
-                        withAnimation(.easeInOut(duration: 0.14)) {
-                            menuMode = .colors
-                        }
-                    }
-                    expandedRow(icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote)
-
-                    Divider()
-                        .padding(.horizontal, 14)
-
-                    expandedRow(icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy)
-
-                    if let onReadFromHere {
-                        Divider()
-                            .padding(.horizontal, 14)
-                        expandedRow(icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere)
-                    }
-
-                    if hasOverlappingHighlight {
-                        Divider()
-                            .padding(.horizontal, 14)
-                        expandedRow(
-                            icon: "trash",
-                            title: L10n.string("selection_delete_highlight"),
-                            isDestructive: true,
-                            action: onDeleteHighlight
-                        )
-                    }
-                }
-                .padding(.vertical, 6)
-                .frame(width: 204)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(containerColor)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .stroke(contentColor.opacity(0.12), lineWidth: 0.75)
-                        )
-                        .shadow(color: Color.black.opacity(0.20), radius: 16, y: 6)
-                )
             }
         }
         .foregroundColor(contentColor)
@@ -768,34 +703,12 @@ struct SelectionActionPillView: View {
     private func pillTextButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13.5, weight: .medium))
+                .lineLimit(1)
                 .foregroundColor(contentColor)
-                .padding(.horizontal, 13)
+                .padding(.horizontal, 11)
                 .padding(.vertical, 10)
                 .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func expandedRow(
-        icon: String,
-        title: String,
-        isDestructive: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 15))
-                    .frame(width: 20, alignment: .center)
-                Text(title)
-                    .font(.system(size: 15))
-                Spacer(minLength: 0)
-            }
-            .foregroundColor(isDestructive ? .red : contentColor)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 11)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -837,22 +750,29 @@ struct NoteEditorSheet: View {
                             .fill(Color.primary.opacity(0.05))
                     )
                 } else if let q = existingNote?.quoteText ?? quote, !q.isEmpty {
-                    HStack(alignment: .top, spacing: 8) {
+                    HStack(alignment: .top, spacing: 10) {
                         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                             .fill(selectedAccentColor)
-                            .frame(width: 3)
-                        Text(q)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .lineLimit(3)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(width: 3.5)
+                        ScrollView(.vertical, showsIndicators: true) {
+                            Text(q)
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        #if os(macOS)
+                        .frame(maxHeight: 136)
+                        #else
+                        .frame(maxHeight: 118)
+                        #endif
                     }
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.primary.opacity(0.04))
+                            .fill(Color.primary.opacity(0.045))
                     )
                 }
 
@@ -901,17 +821,6 @@ struct NoteEditorSheet: View {
                     }
 
                     Spacer(minLength: 4)
-
-                    if !isPageNote {
-                        Picker("", selection: $style) {
-                            Text(L10n.string("note_editor_style_highlight")).tag("highlight")
-                            Text(L10n.string("note_editor_style_underline")).tag("underline")
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .controlSize(.small)
-                        .frame(maxWidth: 180)
-                    }
 
                     if let onDeleteExisting {
                         Button(role: .destructive, action: onDeleteExisting) {
