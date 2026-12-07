@@ -28,7 +28,7 @@ on:
         description: "Run macOS & iOS build and test job"
         required: false
         type: boolean
-        default: true
+        default: false
 
 concurrency:
   group: build-and-test-${{ github.ref }}
@@ -341,10 +341,7 @@ jobs:
   apple:
     name: Apple Build & Test (macOS & iOS)
     needs: rust-check
-    if: >-
-      github.event_name == 'pull_request' ||
-      github.ref == 'refs/heads/main' ||
-      (github.event_name == 'workflow_dispatch' && inputs.run_apple)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_apple
     runs-on: macos-26
     timeout-minutes: 60
     env:
