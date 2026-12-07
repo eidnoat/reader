@@ -926,12 +926,7 @@ struct ReaderView: View {
                     }
                 },
                 onDelete: { vm.deleteNote($0) },
-                onAddPageNote: isPdf ? {
-                    vm.showNotes = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        vm.openPdfPageNoteEditor()
-                    }
-                } : nil,
+                onAddPageNote: nil,
                 onExportMarkdown: { vm.exportNotesMarkdown() },
                 onCopyExported: { text in
                     copyToPlatformClipboard(text)
@@ -1599,16 +1594,6 @@ private struct ReaderHudOverlayView: View {
                     }
 
                     if isPdf {
-                        Button { vm.openPdfPageNoteEditor() } label: {
-                            Image(systemName: "square.and.pencil")
-                                .font(.system(size: 15.5, weight: .medium))
-                                .foregroundStyle(barFgColor)
-                                .frame(width: 38, height: 38)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(ReaderHudPressStyle())
-                        .help(L10n.string("reader_add_page_note"))
-
                         let hasCrop = !vm.activePdfCrop.isEmpty
                         Button { vm.showPdfCropEditor = true } label: {
                             Image(systemName: "crop")

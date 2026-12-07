@@ -974,7 +974,6 @@ fun ReaderScreen(
                         },
                         onDismissUndo = viewModel::dismissUndoJump,
                         onOpenPdfCrop = { viewModel.setShowPdfCropEditor(true) },
-                        onAddPageNote = viewModel::openPdfPageNoteEditor,
                     )
                 }
 
@@ -1149,14 +1148,7 @@ fun ReaderScreen(
                     viewModel.onHighlightTap(note.noteId)
                 },
                 onDelete = viewModel::deleteNote,
-                onAddPageNote = if (isPdf) {
-                    {
-                        viewModel.setShowNotes(false)
-                        viewModel.openPdfPageNoteEditor()
-                    }
-                } else {
-                    null
-                },
+                onAddPageNote = null,
                 onExportMarkdown = viewModel::exportNotesMarkdown,
                 onDismiss = { viewModel.setShowNotes(false) },
             )
@@ -1444,7 +1436,6 @@ private fun ReaderHudOverlay(
     onUndoJump: () -> Unit,
     onDismissUndo: () -> Unit,
     onOpenPdfCrop: () -> Unit,
-    onAddPageNote: () -> Unit,
 ) {
     val isBookmarked = state.notes.any {
         val sec = if (isPdf) state.pdfPageIndex.toUInt() else state.sectionIndex.toUInt()
@@ -1514,12 +1505,6 @@ private fun ReaderHudOverlay(
                             }
                         }
                         if (isPdf) {
-                            IconButton(onClick = onAddPageNote) {
-                                Icon(
-                                    Icons.Outlined.EditNote,
-                                    contentDescription = stringResource(R.string.reader_add_page_note),
-                                )
-                            }
                             val activePdfCrop = if (state.settings.readingFlow == "scrolled") state.pdfCropScrolled else state.pdfCropPaginated
                             IconButton(onClick = onOpenPdfCrop) {
                                 Icon(
