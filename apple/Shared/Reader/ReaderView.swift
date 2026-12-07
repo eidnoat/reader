@@ -101,6 +101,11 @@ struct ReaderView: View {
     }
 
     var body: some View {
+        attachPresentationSheets(attachLifecycleHandlers(readerBaseBody))
+    }
+
+    @ViewBuilder
+    private var readerBaseBody: some View {
         let bgColor = Color(hex: palette.bgHex)
         let fgColor = Color(hex: palette.fgHex)
         let chromeColor = fgColor.opacity(0.62)
@@ -752,6 +757,11 @@ struct ReaderView: View {
         .background(ReaderModalDismissGuard())
         .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
         #endif
+    }
+
+    @ViewBuilder
+    private func attachLifecycleHandlers<Content: View>(_ content: Content) -> some View {
+        content
         .onAppear {
             let liveTts = tts.state
             let activeSec = (liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil
@@ -874,6 +884,11 @@ struct ReaderView: View {
                 pdfSelection = nil
             }
         }
+    }
+
+    @ViewBuilder
+    private func attachPresentationSheets<Content: View>(_ content: Content) -> some View {
+        content
         #if os(iOS)
         .sheet(isPresented: $showTts) {
             let activeBook = vm.book ?? initialBook
