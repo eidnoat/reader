@@ -1806,3 +1806,58 @@ fn webdav_depth_infinity_prescan_and_fallbacks_work() {
         "clamped Depth: 1 detection should persist in client"
     );
 }
+
+#[test]
+fn sync_library_changes_skips_state_scans_and_processes_pending_resets() {
+    let (url, log) = start_server_with_depth_mode(DepthInfinityMode::Forbidden403);
+    let dir_a = tmp("lib_only_a");
+    std::fs::create_dir_all(dir_a.join("books")).unwrap();
+    let a = Storage::open(&dir_a.join("reader.db")).unwrap();
+    let ca = cfg(&url, "devA", ConflictPolicy::Silent);
+
+    let f1 = dir_a.join("books/bk_existing.txt");
+    std::fs::write(&f1, b"existing book").unwrap();
+    a.upsert_book(&book("bk_existing", f1.to_str().unwrap()))
+        .unwrap();
+    a.upsert_progress(&progress("bk_existing", 0.5, 1000, "devA"))
+        .unwrap();
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+
+    // Add a new book locally + queue a pending state reset on another book, then run library-only sync.
+    let f2 = dir_a.join("books/bk_new.txt");
+    std::fs::write(&f2, b"new imported book").unwrap();
+    a.upsert_book(&book("bk_new", f2.to_str().unwrap()))
+        .unwrap();
+
+    let f3 = dir_a.join("books/bk_reset.txt");
+    std::fs::write(&f3, b"reimported").unwrap();
+    a.upsert_book(&book("bk_reset", f3.to_str().unwrap()))
+        .unwrap();
+    reader_sync::add_pending_cloud_state_reset(&a, "bk_reset").unwrap();
+
+    log.lock().unwrap().clear();
+    let res = reader_sync::sync_library_changes(&a, &ca, &dir_a).unwrap();
+    assert_eq!(res.result.files_uploaded, 2);
+    assert_eq!(res.result.states_uploaded, 0);
+    assert_eq!(res.result.states_downloaded, 0);
+    assert!(reader_sync::list_pending_cloud_state_resets(&a)
+        .unwrap()
+        .is_empty());
+
+    let reqs = log.lock().unwrap();
+    assert!(
+        !reqs
+            .iter()
+            .any(|(m, p, _)| m == "GET" && p.ends_with("/state.json")),
+        "library-only sync must not GET state.json: {reqs:?}"
+    );
+    assert!(
+        !reqs.iter().any(|(m, _, _)| m == "PROPFIND"),
+        "library-only sync must not PROPFIND books/: {reqs:?}"
+    );
+    assert!(
+        reqs.iter()
+            .any(|(m, p, _)| m == "DELETE" && p == "/sync/Reader/books/bk_reset/state.json"),
+        "library-only sync must still execute pending state resets: {reqs:?}"
+    );
+}

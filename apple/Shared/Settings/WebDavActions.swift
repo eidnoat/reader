@@ -22,7 +22,7 @@ private actor BackgroundSyncCoalescer {
         while pending {
             pending = false
             try? await Task.sleep(nanoseconds: 500_000_000)
-            _ = await WebDavActions.syncIfEnabled()
+            _ = await WebDavActions.syncLibraryIfEnabled()
         }
         let pendingCallbacks = callbacks
         callbacks.removeAll()
@@ -236,6 +236,15 @@ enum WebDavActions {
         }
         await foregroundGate.recordFullSyncCompleted()
         return outcome
+    }
+
+    /// Lightweight library-only sync (index/metadata/covers/files, without per-book state scan).
+    static func syncLibraryIfEnabled() async -> SyncOutcomeDto? {
+        guard let cfg = try? await loadConfig(),
+              cfg.enabled,
+              isSyncConfigured(cfg)
+        else { return nil }
+        return try? await ReaderEngineHolder.shared.engine().syncWebdavLibrary(cfg: cfg)
     }
 
     /// Lightweight single-book state sync (`books/<bookId>/state.json` only) on book open.

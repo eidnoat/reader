@@ -796,6 +796,17 @@ pub fn sync_all(
     sync_all_with_client(storage, cfg, &client, data_dir)
 }
 
+/// Sync only library index, metadata, covers, book files, pending deletes, and pending state
+/// resets without scanning per-book `state.json` files.
+pub fn sync_library_changes(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    data_dir: &Path,
+) -> ReaderResult<SyncOutcome> {
+    let client = RemoteClient::new(cfg)?;
+    sync_library_changes_with_client(storage, cfg, &client, data_dir)
+}
+
 fn run_bounded<T, R, F>(items: &[T], max_workers: usize, f: F) -> Vec<R>
 where
     T: Sync,
@@ -847,6 +858,25 @@ pub fn sync_all_with_client(
     cfg: &WebDavConfig,
     client: &RemoteClient,
     data_dir: &Path,
+) -> ReaderResult<SyncOutcome> {
+    sync_with_options(storage, cfg, client, data_dir, true)
+}
+
+pub fn sync_library_changes_with_client(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    data_dir: &Path,
+) -> ReaderResult<SyncOutcome> {
+    sync_with_options(storage, cfg, client, data_dir, false)
+}
+
+fn sync_with_options(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    data_dir: &Path,
+    include_states: bool,
 ) -> ReaderResult<SyncOutcome> {
     let base = build_sync_base_path(cfg);
     let scope = cache_scope_id(cfg, &base);
@@ -1130,7 +1160,8 @@ pub fn sync_all_with_client(
         .filter(|b| b.deleted_at.is_none())
         .cloned()
         .collect();
-    if !active_books.is_empty()
+    if include_states
+        && !active_books.is_empty()
         && (cfg.sync_progress
             || cfg.sync_notes
             || cfg.sync_bookmarks
@@ -1211,6 +1242,29 @@ pub fn sync_all_with_client(
                 }
                 Ok(None) => {
                     if old_entry.is_some() {
+                        save_book_state_cache(storage, &scope, &book_id, None);
+                    }
+                }
+                Err(err) => out.result.failures.push(format!("{title}: {err}")),
+            }
+        }
+    } else if !include_states && !pending_state_resets.is_empty() {
+        let reset_targets: Vec<(String, String)> = active_books
+            .iter()
+            .filter(|b| pending_state_resets.contains(&b.book_id))
+            .map(|b| (b.book_id.clone(), b.title.clone()))
+            .collect();
+        let reset_results = run_bounded(&reset_targets, MAX_STATE_WORKERS, |(book_id, title)| {
+            let state_path = format!("{}/state.json", book_dir(&base, book_id));
+            let res = client.delete(&state_path).map(|()| {
+                let _ = remove_pending_cloud_state_reset(storage, book_id);
+            });
+            (book_id.clone(), title.clone(), res)
+        });
+        for (book_id, title, res) in reset_results {
+            match res {
+                Ok(()) => {
+                    if load_book_state_cache(storage, &scope, &book_id).is_some() {
                         save_book_state_cache(storage, &scope, &book_id, None);
                     }
                 }
@@ -1408,10 +1462,15 @@ pub fn sync_all_with_client(
         .filter(|b| b.deleted_at.is_none())
         .count() as u32;
 
+    let log_kind = if include_states {
+        "sync ok"
+    } else {
+        "library sync ok"
+    };
     append_log(
         storage,
         &format!(
-            "sync ok: books={} added={} meta={} up={} down={} files={} failures={}",
+            "{log_kind}: books={} added={} meta={} up={} down={} files={} failures={}",
             out.result.total_books,
             out.result.books_added,
             out.result.metadata_updated,

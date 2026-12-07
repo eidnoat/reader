@@ -9,7 +9,8 @@ pub use engine::{
     list_pending_cloud_deletes, list_pending_cloud_state_resets, read_log,
     remove_pending_cloud_delete, remove_pending_cloud_state_reset, resolve_conflict,
     resolve_conflict_with_client, sync_all, sync_all_with_client, sync_book_state,
-    sync_book_state_with_client, test_connection, ProgressConflict, SyncOutcome,
+    sync_book_state_with_client, sync_library_changes, sync_library_changes_with_client,
+    test_connection, ProgressConflict, SyncOutcome,
 };
 
 use client::WebDavClient;

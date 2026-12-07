@@ -240,6 +240,13 @@ object WebDavActions {
         return outcome
     }
 
+    /** Lightweight library-only sync (index/metadata/covers/files, without per-book state scan). */
+    suspend fun syncLibraryIfEnabled(ctx: Context): SyncOutcomeDto? {
+        val cfg = runCatching { loadConfig(ctx) }.getOrNull() ?: return null
+        if (!cfg.enabled || !isSyncConfigured(cfg)) return null
+        return runCatching { ReaderCoreHolder.engine().syncWebdavLibrary(cfg) }.getOrNull()
+    }
+
     /** Lightweight single-book state sync (`books/<bookId>/state.json` only) on book open. */
     suspend fun syncBookStateIfEnabled(ctx: Context, bookId: String): SyncOutcomeDto? {
         val cfg = runCatching { loadConfig(ctx) }.getOrNull() ?: return null
@@ -308,7 +315,7 @@ object WebDavActions {
             try {
                 while (syncPending.getAndSet(false)) {
                     delay(500)
-                    syncIfEnabled(appCtx)
+                    syncLibraryIfEnabled(appCtx)
                 }
             } finally {
                 syncRunning.set(false)

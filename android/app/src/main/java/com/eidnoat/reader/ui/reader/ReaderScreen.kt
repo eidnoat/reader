@@ -145,6 +145,7 @@ fun ReaderScreen(
     onRegisterVolumeKeyHandler: ((KeyEvent) -> Boolean) -> Unit,
     onBack: () -> Unit,
     onContentReady: () -> Unit = {},
+    onLibraryRefreshNeeded: () -> Unit = {},
     viewModel: ReaderViewModel = viewModel(key = "${book.bookId}:${book.createdAt}"),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -314,10 +315,14 @@ fun ReaderScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestIsLoading by rememberUpdatedState(state.isLoading)
     val latestSectionIdx by rememberUpdatedState(if (isPdf) state.pdfPageIndex else state.sectionIndex)
+    val latestOnLibraryRefreshNeeded by rememberUpdatedState(onLibraryRefreshNeeded)
     DisposableEffect(lifecycleOwner, book.bookId, book.createdAt, isPdf) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                viewModel.flushProgress()
+                viewModel.flushProgress(
+                    onSaved = latestOnLibraryRefreshNeeded,
+                    onSynced = latestOnLibraryRefreshNeeded,
+                )
             } else if (event == Lifecycle.Event.ON_RESUME && !latestIsLoading) {
                 viewModel.resumeBookStateSync()
                 if (!isPdf && webController.bridgeReady) {
@@ -410,7 +415,10 @@ fun ReaderScreen(
     DisposableEffect(book.bookId, book.createdAt) {
         val activity = context.findActivity()
         onDispose {
-            viewModel.flushProgress()
+            viewModel.flushProgress(
+                onSaved = latestOnLibraryRefreshNeeded,
+                onSynced = latestOnLibraryRefreshNeeded,
+            )
             if (activity != null) {
                 val controller = WindowCompat.getInsetsController(activity.window, view)
                 controller.show(WindowInsetsCompat.Type.systemBars())
@@ -486,7 +494,10 @@ fun ReaderScreen(
             showTtsExitConfirm = true
         } else {
             viewModel.hideHud()
-            viewModel.flushProgress()
+            viewModel.flushProgress(
+                onSaved = latestOnLibraryRefreshNeeded,
+                onSynced = latestOnLibraryRefreshNeeded,
+            )
             onBack()
         }
     }
@@ -1220,7 +1231,10 @@ fun ReaderScreen(
                         onClick = {
                             showTtsExitConfirm = false
                             TtsPlayer.stop(context)
-                            viewModel.flushProgress()
+                            viewModel.flushProgress(
+                                onSaved = latestOnLibraryRefreshNeeded,
+                                onSynced = latestOnLibraryRefreshNeeded,
+                            )
                             onBack()
                         },
                     ) {

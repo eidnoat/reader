@@ -1621,6 +1621,27 @@ impl AppCore {
         }
     }
 
+    pub fn webdav_sync_library(&self, cfg: WebDavConfig) -> ReaderResult<reader_sync::SyncOutcome> {
+        let _guard = self
+            .sync_mutex
+            .lock()
+            .map_err(|_| ReaderError::Storage("sync mutex poisoned".to_string()))?;
+        let cfg = self.webdav_with_device(cfg)?;
+        let client = self.get_or_create_sync_client(&cfg)?;
+        match reader_sync::sync_library_changes_with_client(
+            &self.storage,
+            &cfg,
+            &client,
+            &self.data_dir,
+        ) {
+            Ok(o) => Ok(o),
+            Err(e) => {
+                reader_sync::append_log(&self.storage, &format!("library sync failed: {e}"));
+                Err(e)
+            }
+        }
+    }
+
     pub fn webdav_sync_book_state(
         &self,
         cfg: WebDavConfig,
