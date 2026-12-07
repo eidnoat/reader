@@ -607,18 +607,18 @@ struct SelectionActionPillView: View {
             switch menuMode {
             case .bar:
                 HStack(spacing: 0) {
-                    pillTextButton(L10n.string("selection_highlight")) {
+                    pillActionButton(icon: "highlighter", title: L10n.string("selection_highlight")) {
                         withAnimation(.easeInOut(duration: 0.14)) {
                             menuMode = .colors
                         }
                     }
                     pillDivider
-                    pillTextButton(L10n.string("selection_add_note"), action: onAddNote)
+                    pillActionButton(icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote)
                     pillDivider
-                    pillTextButton(L10n.string("selection_copy"), action: onCopy)
+                    pillActionButton(icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy)
                     if let onReadFromHere {
                         pillDivider
-                        pillTextButton(L10n.string("selection_read_from_here"), action: onReadFromHere)
+                        pillActionButton(icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere)
                     }
                     if hasOverlappingHighlight {
                         pillDivider
@@ -626,7 +626,7 @@ struct SelectionActionPillView: View {
                             Image(systemName: "trash")
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundColor(.red)
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, 9)
                                 .padding(.vertical, 10)
                                 .contentShape(Rectangle())
                         }
@@ -700,15 +700,19 @@ struct SelectionActionPillView: View {
             .frame(width: 0.75, height: 18)
     }
 
-    private func pillTextButton(_ title: String, action: @escaping () -> Void) -> some View {
+    private func pillActionButton(icon: String, title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 13.5, weight: .medium))
-                .lineLimit(1)
-                .foregroundColor(contentColor)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 10)
-                .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundColor(contentColor)
+            .padding(.horizontal, 9.5)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -727,6 +731,7 @@ struct NoteEditorSheet: View {
     @State private var noteText: String = ""
     @State private var color: String = "yellow"
     @State private var style: String = "highlight"
+    @FocusState private var isNoteFocused: Bool
 
     private var selectedAccentColor: Color {
         HIGHLIGHT_COLORS.first(where: { $0.id == color })?.color ?? .yellow
@@ -781,14 +786,20 @@ struct NoteEditorSheet: View {
                     TextEditor(text: $noteText)
                         .font(.body)
                         .scrollContentBackground(.hidden)
+                        .focused($isNoteFocused)
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                    if noteText.isEmpty {
+                        .padding(.vertical, 8)
+                    if noteText.isEmpty && !isNoteFocused {
                         Text(hint)
                             .font(.body)
-                            .foregroundColor(.secondary.opacity(0.6))
+                            .foregroundColor(.secondary.opacity(0.55))
+                            #if os(macOS)
                             .padding(.horizontal, 13)
-                            .padding(.vertical, 14)
+                            .padding(.vertical, 8)
+                            #else
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 16)
+                            #endif
                             .allowsHitTesting(false)
                     }
                 }

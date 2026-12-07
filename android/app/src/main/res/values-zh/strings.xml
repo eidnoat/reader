@@ -172,9 +172,9 @@
     <string name="notes_filter_highlights_fmt">划线 (%1$d)</string>
     <string name="notes_filter_notes_fmt">笔记 (%1$d)</string>
     <string name="notes_filter_bookmarks_fmt">书签 (%1$d)</string>
-    <string name="selection_highlight">高亮标记</string>
+    <string name="selection_highlight">高亮</string>
     <string name="selection_underline">下划线</string>
-    <string name="selection_add_note">添加笔记</string>
+    <string name="selection_add_note">笔记</string>
     <string name="selection_copy">拷贝</string>
     <string name="selection_read_from_here">朗读</string>
     <string name="selection_delete_highlight">移除高亮</string>

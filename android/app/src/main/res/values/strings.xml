@@ -174,9 +174,9 @@
     <string name="notes_filter_bookmarks_fmt">Bookmarks (%1$d)</string>
     <string name="selection_highlight">Highlight</string>
     <string name="selection_underline">Underline</string>
-    <string name="selection_add_note">Add Note</string>
+    <string name="selection_add_note">Note</string>
     <string name="selection_copy">Copy</string>
-    <string name="selection_read_from_here">Read from Here</string>
+    <string name="selection_read_from_here">Read Aloud</string>
     <string name="selection_delete_highlight">Remove Highlight</string>
     <string name="selection_clear">Clear Selection</string>
     <string name="selection_more">More</string>

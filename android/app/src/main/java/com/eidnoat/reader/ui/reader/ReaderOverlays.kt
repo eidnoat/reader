@@ -38,6 +38,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -587,84 +588,48 @@ fun SelectionActionPill(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = stringResource(R.string.selection_highlight),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = contentColor,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .clickable { mode = SelectionPillMode.Colors }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    SelectionPillActionItem(
+                        icon = Icons.Outlined.BorderColor,
+                        label = stringResource(R.string.selection_highlight),
+                        contentColor = contentColor,
+                        onClick = { mode = SelectionPillMode.Colors },
                     )
-                    Box(
-                        modifier = Modifier
-                            .width(0.75.dp)
-                            .height(18.dp)
-                            .background(contentColor.copy(alpha = 0.14f)),
+                    SelectionPillDivider(contentColor)
+                    SelectionPillActionItem(
+                        icon = Icons.Outlined.EditNote,
+                        label = stringResource(R.string.selection_add_note),
+                        contentColor = contentColor,
+                        onClick = onAddNote,
                     )
-                    Text(
-                        text = stringResource(R.string.selection_add_note),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = contentColor,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .clickable(onClick = onAddNote)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(0.75.dp)
-                            .height(18.dp)
-                            .background(contentColor.copy(alpha = 0.14f)),
-                    )
-                    Text(
-                        text = stringResource(R.string.selection_copy),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = contentColor,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .clickable(onClick = onCopy)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    SelectionPillDivider(contentColor)
+                    SelectionPillActionItem(
+                        icon = Icons.Outlined.ContentCopy,
+                        label = stringResource(R.string.selection_copy),
+                        contentColor = contentColor,
+                        onClick = onCopy,
                     )
                     if (onReadFromHere != null) {
-                        Box(
-                            modifier = Modifier
-                                .width(0.75.dp)
-                                .height(18.dp)
-                                .background(contentColor.copy(alpha = 0.14f)),
-                        )
-                        Text(
-                            text = stringResource(R.string.selection_read_from_here),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = contentColor,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clickable(onClick = onReadFromHere)
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        SelectionPillDivider(contentColor)
+                        SelectionPillActionItem(
+                            icon = Icons.Outlined.RecordVoiceOver,
+                            label = stringResource(R.string.selection_read_from_here),
+                            contentColor = contentColor,
+                            onClick = onReadFromHere,
                         )
                     }
                     if (hasOverlappingHighlight) {
-                        Box(
-                            modifier = Modifier
-                                .width(0.75.dp)
-                                .height(18.dp)
-                                .background(contentColor.copy(alpha = 0.14f)),
-                        )
+                        SelectionPillDivider(contentColor)
                         Box(
                             modifier = Modifier
                                 .clickable(onClick = onDeleteHighlight)
-                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                .padding(horizontal = 9.dp, vertical = 9.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Delete,
                                 contentDescription = stringResource(R.string.selection_delete_highlight),
                                 tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                         }
                     }
@@ -734,6 +699,46 @@ fun SelectionActionPill(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SelectionPillDivider(contentColor: Color) {
+    Box(
+        modifier = Modifier
+            .width(0.75.dp)
+            .height(18.dp)
+            .background(contentColor.copy(alpha = 0.14f)),
+    )
+}
+
+@Composable
+private fun SelectionPillActionItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    contentColor: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1,
+        )
     }
 }
 
@@ -834,9 +839,7 @@ fun NoteEditorDialog(
                     val qText = existingNote?.quoteText ?: quote
                     if (!qText.isNullOrBlank()) {
                         Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 136.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                         ) {
@@ -844,7 +847,6 @@ fun NoteEditorDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(IntrinsicSize.Min)
-                                    .verticalScroll(rememberScrollState())
                                     .padding(horizontal = 12.dp, vertical = 9.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.Top,
@@ -856,12 +858,18 @@ fun NoteEditorDialog(
                                         .clip(RoundedCornerShape(2.dp))
                                         .background(selectedAccent),
                                 )
-                                Text(
-                                    text = qText,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(max = 124.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                ) {
+                                    Text(
+                                        text = qText,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }

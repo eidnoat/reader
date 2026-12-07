@@ -170,9 +170,9 @@
 "notes_filter_bookmarks_fmt" = "Bookmarks (%1$ld)";
 "selection_highlight" = "Highlight";
 "selection_underline" = "Underline";
-"selection_add_note" = "Add Note";
+"selection_add_note" = "Note";
 "selection_copy" = "Copy";
-"selection_read_from_here" = "Read from Here";
+"selection_read_from_here" = "Read Aloud";
 "selection_delete_highlight" = "Remove Highlight";
 "selection_clear" = "Clear Selection";
 "selection_more" = "More";
