@@ -515,6 +515,16 @@ private final class ReaderPlatformWebView: WKWebView {
         // Suppress system floating Callout menu so custom SelectionActionPill handles highlight/note/copy.
         return false
     }
+
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        // Remove system edit menus (including "Speak" / "朗读") on iOS 16+ UIEditMenuInteraction.
+        builder.remove(menu: .speech)
+        builder.remove(menu: .lookup)
+        builder.remove(menu: .share)
+        builder.remove(menu: .replace)
+        builder.remove(menu: .standardEdit)
+    }
 }
 
 private typealias PlatformSlotWebView = ReaderPlatformWebView
