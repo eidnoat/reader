@@ -5,19 +5,25 @@ import com.eidnoat.reader.ui.reader.BUILTIN_THEME_PRESETS
 import com.eidnoat.reader.ui.reader.CustomThemeItem
 import com.eidnoat.reader.ui.reader.NativeJsCallbacks
 import com.eidnoat.reader.ui.reader.PaginationCacheCodec
+import com.eidnoat.reader.ui.reader.PdfCropInsets
+import com.eidnoat.reader.ui.reader.PdfNormRect
+import com.eidnoat.reader.ui.reader.TapZoneAction
 import com.eidnoat.reader.ui.reader.TocRef
 import com.eidnoat.reader.ui.reader.ViewSettingsState
 import com.eidnoat.reader.ui.reader.computeFootnotePopoverOffset
 import com.eidnoat.reader.ui.reader.computePaginationLayoutKey
 import com.eidnoat.reader.ui.reader.computePdfChapterRemainingPages
 import com.eidnoat.reader.ui.reader.computeSelectionPillOffset
+import com.eidnoat.reader.ui.reader.computeTapEdgeFraction
 import com.eidnoat.reader.ui.reader.estimateWholeBookPagination
 import com.eidnoat.reader.ui.reader.findCurrentTocIndex
 import com.eidnoat.reader.ui.reader.formatPdfSectionTitle
 import com.eidnoat.reader.ui.reader.mapOverallFractionToSection
 import com.eidnoat.reader.ui.reader.buildPdfNightInvertMatrixValues
+import com.eidnoat.reader.ui.reader.pdfActiveSelectionHitTest
 import com.eidnoat.reader.ui.reader.resolveEffectiveColumnCount
 import com.eidnoat.reader.ui.reader.resolveReaderPalette
+import com.eidnoat.reader.ui.reader.resolveTapZoneAction
 import com.eidnoat.reader.ui.reader.snapRenderWidthBucket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -512,5 +518,83 @@ class ViewSettingsStateTest {
         assertEquals(10, computePdfChapterRemainingPages(130, 141, 3, toc))
         assertEquals(null, computePdfChapterRemainingPages(2, 141, -1, toc.take(2)))
         assertEquals(null, computePdfChapterRemainingPages(10, 141, -1, emptyList()))
+    }
+
+    @Test
+    fun tapEdgeFractionAndResolveTapZoneActionMatchCrossPlatformSpec() {
+        // 390dp phone: 390 * 0.16 = 62.4 -> 0.16 edge fraction
+        assertEquals(0.16f, computeTapEdgeFraction(390f), 1e-4f)
+        // 1024dp tablet: 1024 * 0.16 capped at 96 -> 96 / 1024 = 0.09375
+        assertEquals(96f / 1024f, computeTapEdgeFraction(1024f), 1e-4f)
+        // Ultra-wide 2000dp: 96 / 2000 = 0.048 clamped to 0.06
+        assertEquals(0.06f, computeTapEdgeFraction(2000f), 1e-4f)
+
+        assertEquals(TapZoneAction.Prev, resolveTapZoneAction("default", 0.10f, 0.5f, 390f))
+        assertEquals(TapZoneAction.Center, resolveTapZoneAction("default", 0.25f, 0.5f, 390f))
+        assertEquals(TapZoneAction.Next, resolveTapZoneAction("default", 0.90f, 0.5f, 390f))
+
+        assertEquals(TapZoneAction.Next, resolveTapZoneAction("swapped", 0.10f, 0.5f, 390f))
+        assertEquals(TapZoneAction.Center, resolveTapZoneAction("swapped", 0.50f, 0.5f, 390f))
+        assertEquals(TapZoneAction.Prev, resolveTapZoneAction("swapped", 0.90f, 0.5f, 390f))
+
+        assertEquals(TapZoneAction.Center, resolveTapZoneAction("fullscreennext", 0.30f, 0.70f, 390f))
+        assertEquals(TapZoneAction.Next, resolveTapZoneAction("fullscreennext", 0.28f, 0.50f, 390f))
+        assertEquals(TapZoneAction.Next, resolveTapZoneAction("fullscreennext", 0.50f, 0.72f, 390f))
+    }
+
+    @Test
+    fun nativeJsCallbacksDispatchesBootFirstPaintAndSelectionState() {
+        var bootedCount = 0
+        var firstPaintCount = 0
+        val events = mutableListOf<Triple<Boolean, Boolean, Float>>()
+
+        val cb = NativeJsCallbacks(
+            dispatch = { it() },
+            onReadyCallback = {},
+            onTapCallback = { _, _ -> },
+            onChapterBoundaryCallback = {},
+            onPositionChangedCallback = { _, _, _, _ -> },
+            onSelectionChangedCallback = { _, _, _, _ -> },
+            onHighlightTapCallback = {},
+            onImageTapCallback = {},
+            onFootnoteTapCallback = { _, _, _, _, _ -> },
+            onInternalLinkCallback = {},
+            onBridgeBootedCallback = { bootedCount += 1 },
+            onFirstPaintReadyCallback = { firstPaintCount += 1 },
+            onSelectionStateCallback = { has, show, ax, _, _ ->
+                events.add(Triple(has, show, ax))
+            },
+        )
+
+        cb.onBridgeBooted()
+        cb.onFirstPaintReady()
+        cb.onSelectionState(true, false, 0.4, 0.5, 0.56)
+        cb.onSelectionState(true, true, 0.45, 0.5, 0.56)
+
+        assertEquals(1, bootedCount)
+        assertEquals(1, firstPaintCount)
+        assertEquals(2, events.size)
+        assertEquals(Triple(true, false, 0.4f), events[0])
+        assertEquals(Triple(true, true, 0.45f), events[1])
+    }
+
+    @Test
+    fun pdfActiveSelectionHitTestDetectsInsideWithPaddingAndRejectsOutside() {
+        val rects = listOf(
+            PdfNormRect(0.20f, 0.30f, 0.50f, 0.34f),
+            PdfNormRect(0.20f, 0.36f, 0.42f, 0.40f),
+        )
+        // Inside first line
+        assertTrue(pdfActiveSelectionHitTest(350f, 320f, 1000f, 1000f, PdfCropInsets.Zero, rects))
+        // Within padNorm (0.015) of line boundary
+        assertTrue(pdfActiveSelectionHitTest(510f, 330f, 1000f, 1000f, PdfCropInsets.Zero, rects))
+        // Far outside
+        assertFalse(pdfActiveSelectionHitTest(800f, 320f, 1000f, 1000f, PdfCropInsets.Zero, rects))
+
+        // Cropped viewport shifts rect normalized coordinates
+        val crop = PdfCropInsets(top = 0.2f, bottom = 0.2f, left = 0.1f, right = 0.1f)
+        // Raw x=0.35 -> cropped (0.35 - 0.1)/0.8 = 0.3125; raw y=0.32 -> (0.32 - 0.2)/0.6 = 0.20
+        assertTrue(pdfActiveSelectionHitTest(312.5f, 200f, 1000f, 1000f, crop, rects))
+        assertFalse(pdfActiveSelectionHitTest(350f, 320f, 1000f, 1000f, crop, rects))
     }
 }

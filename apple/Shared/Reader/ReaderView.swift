@@ -25,6 +25,8 @@ struct ReaderView: View {
     @State private var showTtsExitConfirm = false
     @State private var showExportShare = false
     @State private var isWideViewport: Bool = ReaderEngineHolder.isTabletLike
+    @State private var viewportWidth: CGFloat = 390
+    @State private var selectionPopoverSize: CGSize = .zero
     @State private var overlappingSelectionNotes: [BookNoteDto] = []
     @State private var pdfSelection: PdfActiveSelection? = nil
     @State private var didNotifyContentReady = false
@@ -121,17 +123,11 @@ struct ReaderView: View {
             ZStack(alignment: .topLeading) {
                 bgColor.ignoresSafeArea()
                 PaperTextureBackground(
-                    textureId: vm.settings.backgroundTextureId,
-                    opacity: vm.settings.backgroundTextureOpacity
+                    textureId: effectiveSettings.backgroundTextureId,
+                    opacity: effectiveSettings.backgroundTextureOpacity
                 )
 
-                if vm.isLoading {
-                    if showDelayedSpinner {
-                        ProgressView()
-                            .tint(fgColor)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                } else if let err = vm.errorMessage {
+                if let err = vm.errorMessage {
                     VStack(spacing: 12) {
                         Text(err)
                             .font(.body)
@@ -144,8 +140,10 @@ struct ReaderView: View {
                     }
                     .padding()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let book = vm.book {
-                    let isReaderChromeVisible = isPdf || webController.hasPaintedActiveSlot
+                } else if !isPdf || (!vm.isLoading && vm.book != nil) {
+                    let book = vm.book ?? initialBook
+                    let canLoadReflow = !vm.isLoading && vm.book != nil
+                    let isReaderChromeVisible = !vm.isLoading && (isPdf || webController.hasPaintedActiveSlot)
 
                     ZStack {
                         VStack(spacing: 0) {
@@ -155,7 +153,7 @@ struct ReaderView: View {
                             Color.clear
                                 .frame(height: max(48, macTopInset))
                             #else
-                            if vm.settings.showHeader {
+                            if effectiveSettings.showHeader {
                                 HStack(spacing: 12) {
                                     Text(book.title)
                                         .lineLimit(1)
@@ -163,7 +161,7 @@ struct ReaderView: View {
                                     Text(currentSectionTitle)
                                         .lineLimit(1)
                                 }
-                                .font(.system(size: vm.settings.headerFooterFontSizeSp))
+                                .font(.system(size: effectiveSettings.headerFooterFontSizeSp))
                                 .foregroundColor(chromeColor)
                                 .padding(.horizontal, ReaderEngineHolder.isTabletLike ? 24 : 18)
                                 .padding(.top, 4)
@@ -175,7 +173,7 @@ struct ReaderView: View {
 
                         ZStack {
                             if isPdf {
-                                PdfReaderView(
+                                let pdfView = PdfReaderView(
                                     bookId: book.bookId,
                                     pageCount: vm.pdfPageCount,
                                     currentPage: vm.pdfPageIndex,
@@ -218,15 +216,23 @@ struct ReaderView: View {
                                         vm.onHighlightTap(noteId)
                                     }
                                 )
+                                #if os(macOS)
+                                pdfView.macContextMenuHandler { event, view in
+                                    presentMacSelectionContextMenu(event: event, in: view)
+                                }
+                                #else
+                                pdfView
+                                #endif
                             } else {
                                 let activeTtsText: String? = (tts.state.active && tts.state.bookId == book.bookId && tts.state.section == vm.sectionIndex && !tts.state.currentText.isEmpty)
                                     ? tts.state.currentText
                                     : nil
                                 let totalSections: Int = book.format.caseInsensitiveCompare("EPUB") == .orderedSame
                                     ? max(1, vm.epubSpine.count)
-                                    : max(1, Int(book.pageCount ?? UInt32(vm.toc.count)))
+                                    : max(1, vm.txtChapterCount, Int(book.pageCount ?? 0), vm.toc.count)
 
-                                ReflowWebView(
+                                let reflowView = ReflowWebView(
+                                    canLoadContent: canLoadReflow,
                                     bookId: book.bookId,
                                     bookTitle: book.title,
                                     format: book.format,
@@ -234,18 +240,20 @@ struct ReaderView: View {
                                     epubSpine: vm.epubSpine,
                                     totalSections: totalSections,
                                     contentRevision: vm.contentRevision,
-                                    chineseMode: vm.settings.chineseConversion,
+                                    chineseMode: effectiveSettings.chineseConversion,
                                     paletteBgHex: palette.bgHex,
                                     paletteFgHex: palette.fgHex,
-                                    bridgeConfigJson: vm.buildBridgeConfigJson(
-                                        isWideViewport: wide,
-                                        isSystemDark: systemColorScheme == .dark
-                                    ),
+                                    bridgeConfigJson: canLoadReflow
+                                        ? vm.buildBridgeConfigJson(
+                                            isWideViewport: wide,
+                                            isSystemDark: systemColorScheme == .dark
+                                        )
+                                        : "{}",
                                     notes: vm.notes,
                                     pendingAnchor: vm.pendingWebAnchor,
                                     pendingSearchQuery: vm.pendingSearchQuery,
-                                    readingFlow: vm.settings.readingFlow,
-                                    writingMode: vm.settings.writingMode,
+                                    readingFlow: effectiveSettings.readingFlow,
+                                    writingMode: effectiveSettings.writingMode,
                                     activeTtsText: activeTtsText,
                                     ttsAutoFollow: tts.state.autoFollow,
                                     hasTextSelection: vm.hasTextSelection,
@@ -271,8 +279,15 @@ struct ReaderView: View {
                                     onPositionChanged: { cur, tot, frac, loc in
                                         vm.onWebPositionChanged(pageCur: cur, pageTot: tot, chapterFraction: frac, locator: loc)
                                     },
-                                    onSelectionChanged: { hasSel, nx, top, bot in
-                                        vm.onSelectionChanged(hasSelection: hasSel, normX: nx, normTop: top, normBottom: bot)
+                                    onSelectionChanged: { hasSel, showMenu, nx, top, bot, payload in
+                                        vm.onSelectionChanged(
+                                            hasSelection: hasSel,
+                                            normX: nx,
+                                            normTop: top,
+                                            normBottom: bot,
+                                            showMenu: showMenu,
+                                            payload: payload
+                                        )
                                     },
                                     onHighlightTap: { noteId in
                                         vm.onHighlightTap(noteId)
@@ -306,89 +321,103 @@ struct ReaderView: View {
                                         resumeAutoFollowIfOnTtsPage()
                                     }
                                 )
-                            }
-
-                            if vm.hasTextSelection {
-                                let selectionPill = SelectionActionPillView(
-                                    containerColor: surfaceHighColor,
-                                    contentColor: fgColor,
-                                    hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
-                                    onHighlightColor: { colorId, style in
-                                        extractActiveSelection { payload in
-                                            guard let payload else { return }
-                                            vm.saveSelectionHighlight(payload: payload, color: colorId, style: style, noteText: nil)
-                                            clearActiveSelection()
-                                        }
-                                    },
-                                    onAddNote: {
-                                        extractActiveSelection { payload in
-                                            guard let payload else { return }
-                                            vm.pendingNoteEdit = NoteEditorContext(selection: payload, existingNote: nil)
-                                            clearActiveSelection()
-                                        }
-                                    },
-                                    onReadFromHere: isPdf ? nil : {
-                                        extractActiveSelection { payload in
-                                            guard let payload else { return }
-                                            let ttsSettings = AppleTtsPlayer.loadBookSettings(bookId: book.bookId)
-                                            let snippet = payload.readSnippet.isEmpty ? payload.quote : payload.readSnippet
-                                            let targetSection = payload.sectionIndex ?? vm.sectionIndex
-                                            clearActiveSelection()
-                                            tts.start(
-                                                bookId: book.bookId,
-                                                bookTitle: book.title,
-                                                startSection: targetSection,
-                                                settings: ttsSettings,
-                                                visibleSnippet: snippet
-                                            )
-                                        }
-                                    },
-                                    onCopy: {
-                                        extractActiveSelection { payload in
-                                            if let payload {
-                                                copyToPlatformClipboard(payload.quote)
-                                            }
-                                            clearActiveSelection()
-                                        }
-                                    },
-                                    onDeleteHighlight: {
-                                        if !overlappingSelectionNotes.isEmpty {
-                                            vm.deleteNotes(overlappingSelectionNotes)
-                                            overlappingSelectionNotes = []
-                                            clearActiveSelection()
-                                        }
-                                    },
-                                    onDismiss: { clearActiveSelection() }
-                                )
-
                                 #if os(macOS)
-                                GeometryReader { contentGeo in
-                                    let w = max(1, contentGeo.size.width)
-                                    let h = max(1, contentGeo.size.height)
-                                    let halfW: CGFloat = 152
-                                    let anchorX = CGFloat(min(1, max(0, vm.selectionAnchorX))) * w
-                                    let clampedX = min(max(halfW, anchorX), max(halfW, w - halfW))
-                                    let topPx = CGFloat(min(1, max(0, vm.selectionTopY))) * h
-                                    let botPx = CGFloat(min(1, max(0, vm.selectionBottomY))) * h
-                                    let pillCenterY: CGFloat = topPx >= 86
-                                        ? max(44, topPx - 44)
-                                        : min(max(44, h - 44), botPx + 44)
-                                    selectionPill
-                                        .position(x: clampedX, y: pillCenterY)
+                                reflowView.macContextMenuHandler { event, view in
+                                    presentMacSelectionContextMenu(event: event, in: view)
                                 }
                                 #else
-                                let pillY: CGFloat = {
-                                    let topPx = CGFloat(vm.selectionTopY) * geo.size.height
-                                    let botPx = CGFloat(vm.selectionBottomY) * geo.size.height
-                                    return topPx >= 96 ? max(24, topPx - 78) : min(max(24, geo.size.height - 90), botPx + 26)
-                                }()
-                                VStack {
-                                    selectionPill
-                                        .padding(.top, pillY)
-                                    Spacer()
-                                }
+                                reflowView
                                 #endif
                             }
+
+                            #if !os(macOS)
+                            if vm.hasTextSelection && vm.showSelectionMenu {
+                                GeometryReader { contentGeo in
+                                    let selectionPill = SelectionActionPillView(
+                                        containerColor: surfaceHighColor,
+                                        contentColor: fgColor,
+                                        hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
+                                        onHighlightColor: { colorId, style in
+                                            extractActiveSelection { payload in
+                                                guard let payload else { return }
+                                                vm.saveSelectionHighlight(payload: payload, color: colorId, style: style, noteText: nil)
+                                                clearActiveSelection()
+                                            }
+                                        },
+                                        onAddNote: {
+                                            extractActiveSelection { payload in
+                                                guard let payload else { return }
+                                                vm.pendingNoteEdit = NoteEditorContext(selection: payload, existingNote: nil)
+                                                clearActiveSelection()
+                                            }
+                                        },
+                                        onSearch: {
+                                            extractActiveSelection { payload in
+                                                guard let payload else { return }
+                                                let q = payload.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+                                                if !q.isEmpty {
+                                                    vm.showSearch = true
+                                                    vm.runSearch(q)
+                                                }
+                                                clearActiveSelection()
+                                            }
+                                        },
+                                        onReadFromHere: isPdf ? nil : {
+                                            extractActiveSelection { payload in
+                                                guard let payload else { return }
+                                                let ttsSettings = AppleTtsPlayer.loadBookSettings(bookId: book.bookId)
+                                                let snippet = payload.readSnippet.isEmpty ? payload.quote : payload.readSnippet
+                                                let targetSection = payload.sectionIndex ?? vm.sectionIndex
+                                                clearActiveSelection()
+                                                tts.start(
+                                                    bookId: book.bookId,
+                                                    bookTitle: book.title,
+                                                    startSection: targetSection,
+                                                    settings: ttsSettings,
+                                                    visibleSnippet: snippet
+                                                )
+                                            }
+                                        },
+                                        onCopy: {
+                                            extractActiveSelection { payload in
+                                                if let payload {
+                                                    copyToPlatformClipboard(payload.quote)
+                                                }
+                                                clearActiveSelection()
+                                            }
+                                        },
+                                        onDeleteHighlight: {
+                                            if !overlappingSelectionNotes.isEmpty {
+                                                vm.deleteNotes(overlappingSelectionNotes)
+                                                overlappingSelectionNotes = []
+                                                clearActiveSelection()
+                                            }
+                                        },
+                                        onDismiss: { clearActiveSelection() }
+                                    )
+                                    .background(
+                                        GeometryReader { pillGeo in
+                                            Color.clear.preference(key: SelectionPopoverSizeKey.self, value: pillGeo.size)
+                                        }
+                                    )
+
+                                    let pos = computeSelectionPopoverPosition(
+                                        viewportSize: contentGeo.size,
+                                        popoverSize: selectionPopoverSize,
+                                        anchorNormX: vm.selectionAnchorX,
+                                        selTopNormY: vm.selectionTopY,
+                                        selBottomNormY: vm.selectionBottomY
+                                    )
+                                    selectionPill
+                                        .position(x: pos.x, y: pos.y)
+                                        .onPreferenceChange(SelectionPopoverSizeKey.self) { nextSize in
+                                            if selectionPopoverSize != nextSize {
+                                                selectionPopoverSize = nextSize
+                                            }
+                                        }
+                                }
+                            }
+                            #endif
 
                             if let footnote = vm.footnotePopup {
                                 InlineFootnotePopoverView(
@@ -451,7 +480,7 @@ struct ReaderView: View {
                     }
 
                     #if os(macOS)
-                    if !hasAnyMacPopover && !vm.hasTextSelection && vm.footnotePopup == nil {
+                    if !vm.isLoading && !hasAnyMacPopover && !vm.hasTextSelection && vm.footnotePopup == nil {
                         MacEdgePageButtons(
                             fgColor: fgColor,
                             bgColor: barBgColor,
@@ -544,7 +573,7 @@ struct ReaderView: View {
                     #endif
 
                     // Always-visible bottom-left circular TTS control button whenever Read Aloud is active
-                    if !isPdf && tts.state.active && tts.state.bookId == book.bookId {
+                    if !vm.isLoading && !isPdf && tts.state.active && tts.state.bookId == book.bookId {
                         let activeSec = isPdf ? vm.pdfPageIndex : vm.sectionIndex
                         let detached = !tts.state.autoFollow || tts.state.section != activeSec
                         VStack {
@@ -576,6 +605,13 @@ struct ReaderView: View {
                     }
                 }
 
+                if vm.isLoading && showDelayedSpinner {
+                    ProgressView()
+                        .tint(fgColor)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .zIndex(28)
+                }
+
                 #if os(macOS)
                 // Always render the macOS top-bar overlay (including traffic lights) even while loading
                 // or showing an error so the window can always be closed, minimized, or zoomed.
@@ -593,7 +629,7 @@ struct ReaderView: View {
                         isDarkPalette: palette.isDark,
                         topInset: macTopInset,
                         fgColor: fgColor,
-                        showHeaderTitle: vm.settings.showHeader && macHeaderReady,
+                        showHeaderTitle: effectiveSettings.showHeader && macHeaderReady,
                         forceControlsVisible: (vm.isLoading && showDelayedSpinner) || vm.errorMessage != nil || hasAnyMacPopover,
                         showTocPopover: $showMacToc,
                         showAnnotationsPopover: $showMacAnnotations,
@@ -647,12 +683,16 @@ struct ReaderView: View {
             #endif
             .onAppear {
                 isWideViewport = wide
+                viewportWidth = max(320, geo.size.width)
                 #if os(macOS)
                 vm.isPdfTwoPageSpread = pdfTwoPage
                 #endif
             }
             .onChange(of: wide) { val in
                 isWideViewport = val
+            }
+            .onChange(of: geo.size.width) { newWidth in
+                viewportWidth = max(320, newWidth)
             }
             #if os(macOS)
             .onChange(of: pdfTwoPage) { val in vm.isPdfTwoPageSpread = val }
@@ -775,6 +815,11 @@ struct ReaderView: View {
         .onChange(of: vm.hasTextSelection) { _ in
             refreshOverlappingSelectionNotes()
         }
+        .onChange(of: vm.showSelectionMenu) { shown in
+            if !shown {
+                selectionPopoverSize = .zero
+            }
+        }
         .onChange(of: vm.selectionTopY) { _ in
             refreshOverlappingSelectionNotes()
         }
@@ -790,11 +835,20 @@ struct ReaderView: View {
                     hasSelection: true,
                     normX: nextSel.anchorNormX,
                     normTop: nextSel.topNormY,
-                    normBottom: nextSel.bottomNormY
+                    normBottom: nextSel.bottomNormY,
+                    showMenu: nextSel.showMenu,
+                    payload: nextSel.toSelectionPayload()
                 )
                 refreshOverlappingSelectionNotes()
             } else if isPdf {
-                vm.onSelectionChanged(hasSelection: false, normX: 0.5, normTop: 0, normBottom: 0)
+                vm.onSelectionChanged(
+                    hasSelection: false,
+                    normX: 0.5,
+                    normTop: 0,
+                    normBottom: 0,
+                    showMenu: false,
+                    payload: nil
+                )
                 overlappingSelectionNotes = []
             }
         }
@@ -1015,11 +1069,76 @@ struct ReaderView: View {
     private func clearActiveSelection() {
         if isPdf {
             pdfSelection = nil
-            vm.onSelectionChanged(hasSelection: false, normX: 0.5, normTop: 0, normBottom: 0)
+            vm.onSelectionChanged(hasSelection: false, normX: 0.5, normTop: 0, normBottom: 0, showMenu: false, payload: nil)
         } else {
             webController.clearSelection()
         }
     }
+
+    #if os(macOS)
+    private func presentMacSelectionContextMenu(event: NSEvent, in view: NSView) -> Bool {
+        guard vm.hasTextSelection else { return false }
+        let payload: SelectionPayload? = isPdf
+            ? pdfSelection?.toSelectionPayload()
+            : vm.latestSelectionPayload
+        guard let payload, !payload.quote.isEmpty else { return false }
+        let activeBook = vm.book ?? initialBook
+        let overlapping = vm.findOverlappingNotes(
+            startChar: payload.startChar,
+            endChar: payload.endChar,
+            sectionIndex: payload.sectionIndex
+        )
+        let menu = MacSelectionMenuBuilder.build(
+            hasOverlappingHighlight: !overlapping.isEmpty,
+            onHighlightColor: { colorId, style in
+                vm.saveSelectionHighlight(payload: payload, color: colorId, style: style, noteText: nil)
+                clearActiveSelection()
+            },
+            onAddNote: {
+                vm.pendingNoteEdit = NoteEditorContext(selection: payload, existingNote: nil)
+                clearActiveSelection()
+            },
+            onSearch: {
+                let q = payload.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !q.isEmpty {
+                    showMacToc = false
+                    showMacAnnotations = false
+                    showTts = false
+                    vm.showSettings = false
+                    showMacSearch = true
+                    vm.runSearch(q)
+                }
+                clearActiveSelection()
+            },
+            onCopy: {
+                copyToPlatformClipboard(payload.quote)
+                clearActiveSelection()
+            },
+            onReadFromHere: isPdf ? nil : {
+                let ttsSettings = AppleTtsPlayer.loadBookSettings(bookId: activeBook.bookId)
+                let snippet = payload.readSnippet.isEmpty ? payload.quote : payload.readSnippet
+                let targetSection = payload.sectionIndex ?? vm.sectionIndex
+                clearActiveSelection()
+                tts.start(
+                    bookId: activeBook.bookId,
+                    bookTitle: activeBook.title,
+                    startSection: targetSection,
+                    settings: ttsSettings,
+                    visibleSnippet: snippet
+                )
+            },
+            onDeleteHighlight: {
+                if !overlapping.isEmpty {
+                    vm.deleteNotes(overlapping)
+                    overlappingSelectionNotes = []
+                    clearActiveSelection()
+                }
+            }
+        )
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+        return true
+    }
+    #endif
 
     private func refreshOverlappingSelectionNotes() {
         guard vm.hasTextSelection else {
@@ -1206,34 +1325,21 @@ struct ReaderView: View {
             vm.pendingSearchQuery = nil
             if !isPdf { webController.clearSearchHighlight() }
         }
-        switch vm.settings.tapZoneMode {
-        case "fullscreennext":
-            if normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65 {
-                clearCenterSearch()
-            } else {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            }
-        case "swapped":
-            if normX < 0.33 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else if normX > 0.67 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else {
-                clearCenterSearch()
-            }
-        default:
-            if normX < 0.33 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else if normX > 0.67 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else {
-                clearCenterSearch()
-            }
+        let action = resolveTapZoneAction(
+            tapZoneMode: vm.settings.tapZoneMode,
+            normX: Double(normX),
+            normY: Double(normY),
+            viewportWidth: Double(viewportWidth)
+        )
+        switch action {
+        case .prev:
+            pauseAutoFollowIfTtsActive()
+            if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
+        case .next:
+            pauseAutoFollowIfTtsActive()
+            if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
+        case .center:
+            clearCenterSearch()
         }
         #else
         let step = pdfTwoPage ? 2 : 1
@@ -1245,34 +1351,21 @@ struct ReaderView: View {
             vm.pendingSearchQuery = nil
             if !isPdf { webController.clearSearchHighlight() }
         }
-        switch vm.settings.tapZoneMode {
-        case "fullscreennext":
-            if normX >= 0.35 && normX <= 0.65 && normY >= 0.35 && normY <= 0.65 {
-                toggleHud()
-            } else {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            }
-        case "swapped":
-            if normX < 0.33 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else if normX > 0.67 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else {
-                toggleHud()
-            }
-        default:
-            if normX < 0.33 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else if normX > 0.67 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else {
-                toggleHud()
-            }
+        let action = resolveTapZoneAction(
+            tapZoneMode: vm.settings.tapZoneMode,
+            normX: Double(normX),
+            normY: Double(normY),
+            viewportWidth: Double(viewportWidth)
+        )
+        switch action {
+        case .prev:
+            pauseAutoFollowIfTtsActive()
+            if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
+        case .next:
+            pauseAutoFollowIfTtsActive()
+            if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
+        case .center:
+            toggleHud()
         }
         #endif
     }
@@ -1497,7 +1590,7 @@ private struct MacEdgePageButtons: View {
                 Image(systemName: systemName)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(fgColor)
-                    .frame(width: 36, height: 56)
+                    .frame(width: 32, height: 48)
                     .background(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(bgColor.opacity(0.86))
@@ -1512,7 +1605,7 @@ private struct MacEdgePageButtons: View {
             .opacity(hovering.wrappedValue ? 0.88 : 0.0)
             .animation(.easeInOut(duration: 0.16), value: hovering.wrappedValue)
         }
-        .frame(width: 52, height: 140)
+        .frame(width: 44, height: 120)
         .onHover { over in
             hovering.wrappedValue = over
         }
@@ -1824,6 +1917,16 @@ private struct IdentifiableString: Identifiable {
     let value: String
     var id: String { value }
     init(_ value: String) { self.value = value }
+}
+
+private struct SelectionPopoverSizeKey: PreferenceKey {
+    static var defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        let next = nextValue()
+        if next != .zero {
+            value = next
+        }
+    }
 }
 
 private func copyToPlatformClipboard(_ text: String) {

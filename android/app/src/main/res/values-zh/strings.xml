@@ -172,6 +172,14 @@
     <string name="notes_filter_highlights_fmt">划线 (%1$d)</string>
     <string name="notes_filter_notes_fmt">笔记 (%1$d)</string>
     <string name="notes_filter_bookmarks_fmt">书签 (%1$d)</string>
+    <string name="selection_highlight">高亮标记</string>
+    <string name="selection_more">更多</string>
+    <string name="selection_back">返回</string>
+    <string name="highlight_color_yellow">黄色</string>
+    <string name="highlight_color_green">绿色</string>
+    <string name="highlight_color_blue">蓝色</string>
+    <string name="highlight_color_pink">粉色</string>
+    <string name="highlight_color_purple">紫色</string>
     <string name="selection_underline">下划线</string>
     <string name="selection_add_note">写笔记</string>
     <string name="selection_copy">复制</string>

@@ -57,6 +57,7 @@ data class ReaderUiState(
     val book: BookSummaryDto? = null,
     val toc: List<TocItemDto> = emptyList(),
     val epubSpine: List<String> = emptyList(),
+    val txtChapterCount: Int = 0,
     val sectionWeights: List<Long> = emptyList(),
     val observedSectionPages: Map<Int, Int> = emptyMap(),
     val exactSectionPages: List<Int>? = null,
@@ -96,6 +97,7 @@ data class ReaderUiState(
     val showNotes: Boolean = false,
     val undoSnapshot: JumpSnapshot? = null,
     val hasTextSelection: Boolean = false,
+    val showSelectionMenu: Boolean = false,
     val selectionAnchorX: Float = 0.5f,
     val selectionTopY: Float = 0.0f,
     val selectionBottomY: Float = 0.0f,
@@ -116,6 +118,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     private var initializedBookId: String? = null
     private var saveProgressJob: Job? = null
     private var bookStateSyncJob: Job? = null
+    private var deferredMetadataJob: Job? = null
     private var openSessionToken: Int = 0
     private var isInitialBookSyncInFlight: Boolean = false
     private var userNavigatedSinceOpen: Boolean = false
@@ -141,6 +144,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 showNotes = false,
                 showPdfCropEditor = false,
                 hasTextSelection = false,
+                showSelectionMenu = false,
                 pendingNoteEdit = null,
                 footnotePopup = null,
                 fullscreenImageUrl = null,
@@ -154,6 +158,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val sessionToken = openSessionToken
         bookStateSyncJob?.cancel()
         bookStateSyncJob = null
+        deferredMetadataJob?.cancel()
+        deferredMetadataJob = null
         isInitialBookSyncInFlight = false
         userNavigatedSinceOpen = false
         if (initializedBookId == book.bookId) {
@@ -249,6 +255,31 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         initialPdfPage = nextPdfPage,
                         sessionToken = sessionToken,
                     )
+                    if (_uiState.value.toc.isEmpty() || (!isPdf && _uiState.value.sectionWeights.isEmpty())) {
+                        val conv = p.settings.chineseConversion
+                        val engine = ReaderCoreHolder.engine()
+                        deferredMetadataJob = viewModelScope.launch {
+                            val meta = withContext(Dispatchers.IO) {
+                                val toc = runCatching { engine.getBookTocWithConv(book.bookId, conv) }.getOrDefault(emptyList())
+                                val weights = if (isPdf) {
+                                    emptyList()
+                                } else {
+                                    runCatching {
+                                        engine.getBookSectionWeights(book.bookId).map { it.toLong().coerceAtLeast(1L) }
+                                    }.getOrDefault(emptyList())
+                                }
+                                toc to weights
+                            }
+                            if (openSessionToken == sessionToken && _uiState.value.book?.bookId == book.bookId) {
+                                _uiState.update { state ->
+                                    state.copy(
+                                        toc = if (state.toc.isEmpty()) meta.first else state.toc,
+                                        sectionWeights = if (state.sectionWeights.isEmpty()) meta.second else state.sectionWeights,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
             return
@@ -261,6 +292,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 isLoading = true,
                 errorMessage = null,
                 hasTextSelection = false,
+                showSelectionMenu = false,
+                txtChapterCount = 0,
             )
         }
 
@@ -268,35 +301,24 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
                     val engine = ReaderCoreHolder.engine()
-                    val freshBook = engine.getBook(book.bookId) ?: book
-                    val hasOverride = runCatching { engine.hasBookViewSettings(book.bookId) }.getOrDefault(false)
-                    val settingsJson = engine.getViewSettingsJson(isTablet, book.bookId)
-                    val parsedSettings = ViewSettingsState.fromJson(settingsJson)
-                    val toc = runCatching {
-                        engine.getBookTocWithConv(book.bookId, parsedSettings.chineseConversion)
-                    }.getOrDefault(emptyList())
-                    val spine = if (freshBook.format.equals("EPUB", ignoreCase = true)) {
-                        runCatching { engine.getEpubSpine(book.bookId) }.getOrDefault(emptyList())
-                    } else {
-                        emptyList()
-                    }
-                    val weights = runCatching {
-                        engine.getBookSectionWeights(book.bookId).map { it.toLong().coerceAtLeast(1L) }
-                    }.getOrDefault(emptyList())
-                    val notes = runCatching { engine.listNotes(book.bookId) }.getOrDefault(emptyList())
-                    val fonts = runCatching { engine.listCustomAssets("font") }.getOrDefault(emptyList())
-                    val textures = runCatching { engine.listCustomAssets("texture") }.getOrDefault(emptyList())
-                    val txtMeta = if (freshBook.format.equals("TXT", ignoreCase = true)) {
-                        runCatching { engine.getTxtMeta(book.bookId) }.getOrNull()
-                    } else {
-                        null
-                    }
-                    val progress = runCatching { engine.getProgress(book.bookId) }.getOrNull()
+                    val bundle = BookOpenPrefetchCache.consumeBundle(book.bookId, isTablet)
+                        ?: engine.prepareOpenBook(book.bookId, isTablet)
+                    val freshBook = bundle.book
+                    val hasOverride = bundle.hasBookOverride
+                    val parsedSettings = ViewSettingsState.fromJson(bundle.viewSettingsJson)
+                    val spine = bundle.epubSpine
+                    val txtChapCount = bundle.txtChapterCount.toInt()
+                    val notes = bundle.notes
+                    val fonts = bundle.customFonts
+                    val textures = bundle.customTextures
+                    val txtMeta = bundle.txtMeta
+                    val progress = bundle.progress
                     LoadedBookPayload(
                         book = freshBook,
-                        toc = toc,
+                        toc = emptyList(),
                         epubSpine = spine,
-                        sectionWeights = weights,
+                        txtChapterCount = txtChapCount,
+                        sectionWeights = emptyList(),
                         notes = notes,
                         fonts = fonts,
                         textures = textures,
@@ -318,7 +340,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     val isPdf = p.book.format.equals("PDF", ignoreCase = true)
                     val cropPaginated = if (isPdf) PdfCropStore.load(getApplication(), p.book.bookId, isScrolled = false) else PdfCropInsets.Zero
                     val cropScrolled = if (isPdf) PdfCropStore.load(getApplication(), p.book.bookId, isScrolled = true) else PdfCropInsets.Zero
-                    val totalSections = sectionCountFor(p.book, p.epubSpine, p.toc)
+                    val totalSections = sectionCountFor(p.book, p.epubSpine, p.toc, p.txtChapterCount)
                     val latestTts = TtsPlayer.state.value
                     val liveTtsSec = activeTtsSection
                         ?: if (latestTts.active && latestTts.bookId == p.book.bookId) latestTts.section else null
@@ -346,9 +368,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     val initialPageTot = if (isPdf) pdfTotal else 0
                     val initialFraction = when {
                         isPdf -> if (pdfTotal <= 1) 0.0 else pdfPage.toDouble() / (pdfTotal - 1).toDouble()
-                        liveTtsSec != null && initialEst != null -> initialEst.overallFraction
+                        liveTtsSec != null -> initialEst?.overallFraction ?: estimateSectionFraction(clampedSec, totalSections)
                         p.progressFraction > 0.0 -> p.progressFraction
-                        else -> initialEst?.overallFraction ?: 0.0
+                        else -> initialEst?.overallFraction ?: estimateSectionFraction(clampedSec, totalSections)
                     }.coerceIn(0.0, 1.0)
 
                     _uiState.update {
@@ -356,6 +378,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             book = p.book,
                             toc = p.toc,
                             epubSpine = p.epubSpine,
+                            txtChapterCount = p.txtChapterCount,
                             sectionWeights = p.sectionWeights,
                             observedSectionPages = emptyMap(),
                             exactSectionPages = null,
@@ -389,6 +412,50 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         initialPdfPage = pdfPage,
                         sessionToken = sessionToken,
                     )
+
+                    val loadedBookId = p.book.bookId
+                    val conv = p.settings.chineseConversion
+                    val engine = ReaderCoreHolder.engine()
+                    deferredMetadataJob = viewModelScope.launch {
+                        val meta = withContext(Dispatchers.IO) {
+                            val toc = runCatching { engine.getBookTocWithConv(loadedBookId, conv) }.getOrDefault(emptyList())
+                            val weights = if (isPdf) {
+                                emptyList()
+                            } else {
+                                runCatching {
+                                    engine.getBookSectionWeights(loadedBookId).map { it.toLong().coerceAtLeast(1L) }
+                                }.getOrDefault(emptyList())
+                            }
+                            toc to weights
+                        }
+                        if (openSessionToken != sessionToken || _uiState.value.book?.bookId != loadedBookId) {
+                            return@launch
+                        }
+                        val (toc, weights) = meta
+                        _uiState.update { state ->
+                            val nextFraction = if (!state.isExactPaginationReady &&
+                                weights.isNotEmpty() &&
+                                !userNavigatedSinceOpen &&
+                                (p.progressFraction <= 0.0 || liveTtsSec != null)
+                            ) {
+                                estimateWholeBookPagination(
+                                    sectionWeights = weights,
+                                    observedSectionPages = state.observedSectionPages,
+                                    currentSection = state.sectionIndex,
+                                    chapterPageCurrent = state.chapterPageCurrent,
+                                    chapterPageTotal = state.chapterPageTotal,
+                                    exactSectionPages = state.exactSectionPages,
+                                ).overallFraction
+                            } else {
+                                state.overallFraction
+                            }
+                            state.copy(
+                                toc = toc,
+                                sectionWeights = weights,
+                                overallFraction = nextFraction,
+                            )
+                        }
+                    }
                 }
                 .onFailure { err ->
                     _uiState.update {
@@ -405,9 +472,10 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         book: BookSummaryDto,
         spine: List<String>,
         toc: List<TocItemDto>,
+        txtChapterCount: Int = _uiState.value.txtChapterCount,
     ): Int = when (book.format.uppercase()) {
         "EPUB" -> spine.size.coerceAtLeast(1)
-        "TXT" -> (book.pageCount?.toInt() ?: toc.size).coerceAtLeast(1)
+        "TXT" -> maxOf(1, txtChapterCount, book.pageCount?.toInt() ?: 0, toc.size)
         else -> (book.pageCount?.toInt() ?: 1).coerceAtLeast(1)
     }
 
@@ -487,6 +555,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             put("readingFlow", s.readingFlow)
             put("pageTurnAnimation", "push")
             put("nativeChapterPager", true)
+            put("nativeFirstPaint", true)
+            put("selectionTrigger", "mobile_deferred")
             put("scrollNextHint", str(R.string.reader_scroll_next_chapter_hint))
             put("scrollPrevHint", str(R.string.reader_scroll_prev_chapter_hint))
             put("effectiveColumns", effCols)
@@ -549,8 +619,10 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onExactPaginationPending(layoutKey: String) {
         _uiState.update { state ->
-            val isPdf = state.book?.format.equals("PDF", ignoreCase = true)
-            if (isPdf || state.sectionWeights.size <= 1) {
+            val book = state.book ?: return@update state
+            val isPdf = book.format.equals("PDF", ignoreCase = true)
+            val secTotal = sectionCountFor(book, state.epubSpine, state.toc, state.txtChapterCount)
+            if (isPdf || secTotal <= 1) {
                 state
             } else {
                 state.copy(
@@ -680,6 +752,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 pendingWebAnchor = null,
                 pendingSearchQuery = null,
                 hasTextSelection = false,
+                showSelectionMenu = false,
                 footnotePopup = null,
             )
         }
@@ -750,6 +823,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 pageTotal = if (hasExact) est.pageTotal else it.pageTotal,
                 overallFraction = est.overallFraction,
                 hasTextSelection = false,
+                showSelectionMenu = false,
                 footnotePopup = null,
             )
         }
@@ -929,6 +1003,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 pageTotal = if (hasExact) est.pageTotal else it.pageTotal,
                 overallFraction = est.overallFraction,
                 hasTextSelection = false,
+                showSelectionMenu = false,
                 footnotePopup = null,
             )
         }
@@ -1031,6 +1106,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         pendingWebAnchor = "frac:$localFrac",
                         overallFraction = clamped,
                         hasTextSelection = false,
+                        showSelectionMenu = false,
                     )
                 }
             }
@@ -1047,6 +1123,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         pendingWebAnchor = "char:0",
                         overallFraction = clamped,
                         hasTextSelection = false,
+                        showSelectionMenu = false,
                     )
                 }
             }
@@ -1178,6 +1255,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             _uiState.update {
                 it.copy(
                     hasTextSelection = false,
+                    showSelectionMenu = false,
                     pendingNoteEdit = null,
                     snackbarMessage = str(
                         if (noteText.isNullOrBlank()) R.string.reader_highlight_added else R.string.reader_note_saved,
@@ -1305,6 +1383,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             _uiState.update {
                 it.copy(
                     hasTextSelection = false,
+                    showSelectionMenu = false,
                     snackbarMessage = str(R.string.reader_note_deleted),
                 )
             }
@@ -1401,6 +1480,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         toc = toc,
                         book = book ?: it.book,
+                        txtChapterCount = toc.size,
                         sectionWeights = weights,
                         observedSectionPages = emptyMap(),
                         exactSectionPages = null,
@@ -1447,6 +1527,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         toc = toc,
                         book = book ?: it.book,
+                        txtChapterCount = toc.size,
                         sectionWeights = weights,
                         observedSectionPages = emptyMap(),
                         exactSectionPages = null,
@@ -1574,10 +1655,12 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         normX: Float = 0.5f,
         normTop: Float = 0.0f,
         normBottom: Float = 0.0f,
+        showMenu: Boolean = false,
     ) {
         _uiState.update {
             it.copy(
                 hasTextSelection = hasSelection,
+                showSelectionMenu = hasSelection && showMenu,
                 selectionAnchorX = normX,
                 selectionTopY = normTop,
                 selectionBottomY = normBottom,
@@ -1861,6 +1944,7 @@ private data class LoadedBookPayload(
     val book: BookSummaryDto,
     val toc: List<TocItemDto>,
     val epubSpine: List<String>,
+    val txtChapterCount: Int,
     val sectionWeights: List<Long>,
     val notes: List<BookNoteDto>,
     val fonts: List<CustomAssetDto>,

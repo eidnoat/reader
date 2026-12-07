@@ -68,6 +68,7 @@ import com.eidnoat.reader.ui.adaptive.rememberDeviceLayoutClass
 import com.eidnoat.reader.ui.library.BookCoverHeroSurface
 import com.eidnoat.reader.ui.library.LibraryScreen
 import com.eidnoat.reader.ui.library.formatFileSize
+import com.eidnoat.reader.ui.reader.BookOpenPrefetchCache
 import com.eidnoat.reader.ui.reader.ReaderScreen
 import com.eidnoat.reader.ui.reader.ViewSettingsState
 import com.eidnoat.reader.ui.reader.parseHexColor
@@ -200,6 +201,7 @@ fun ReaderRoot(
         postCloseSyncJob?.cancel()
         postCloseSyncJob = null
         isTransitioningBook = true
+        BookOpenPrefetchCache.prefetch(appContext, book.bookId, book.format, layoutClass.isTabletLike())
         activeBookOrigin = origin
         readerPaperBg = resolveBookPaperBg(book.bookId)
         mountReader = false
@@ -208,10 +210,10 @@ fun ReaderRoot(
         scope.launch {
             heroProgress.snapTo(0f)
             curtainAlpha.snapTo(1f)
-            // Phase 1: Calm, fluid pure-GPU cover expansion (420ms, zero WebView layout hitch)
+            // Phase 1: Calm, fluid pure-GPU cover expansion (260ms, zero WebView layout hitch)
             heroProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 420, easing = heroEasing),
+                animationSpec = tween(durationMillis = 260, easing = heroEasing),
             )
             // Phase 2: Mount full-size ReaderScreen at solid alpha = 1f behind the opaque paper curtain
             // and wait until WebView/PDF first paint is actually ready before revealing.
@@ -221,12 +223,12 @@ fun ReaderRoot(
                 delay(16)
                 waitedMs += 16
             }
-            // Allow initChapter + requestAnimationFrame reveal + GPU surface commit before lifting curtain.
-            delay(96)
+            // Allow 1 frame for GPU surface commit before lifting curtain.
+            delay(16)
             // Phase 3: Dissolve ONLY the top paper curtain away (total opacity stays 100%, zero bleed-through)
             curtainAlpha.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
             )
             isTransitioningBook = false
         }

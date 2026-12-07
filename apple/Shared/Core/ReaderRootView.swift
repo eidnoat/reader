@@ -42,6 +42,11 @@ struct ReaderRootView: View {
             MacLibraryView(
                 vm: libraryVM,
                 onOpenBook: { book in
+                    BookOpenPrefetchCache.shared.prefetch(
+                        bookId: book.bookId,
+                        format: book.format,
+                        isTablet: ReaderEngineHolder.isTabletLike
+                    )
                     MacOpenBookCache.shared.store(book)
                     if !MacWindowMonitorHub.shared.focusReaderWindow(forBookId: book.bookId) {
                         openWindow(id: MacSceneID.reader, value: book.bookId)
@@ -55,6 +60,11 @@ struct ReaderRootView: View {
                     vm: libraryVM,
                     bookZoomNamespace: bookZoomNamespace,
                     onOpenBook: { book in
+                        BookOpenPrefetchCache.shared.prefetch(
+                            bookId: book.bookId,
+                            format: book.format,
+                            isTablet: ReaderEngineHolder.isTabletLike
+                        )
                         openedBook = IdentifiableOpenBook(book: book)
                     },
                     onOpenSettings: {

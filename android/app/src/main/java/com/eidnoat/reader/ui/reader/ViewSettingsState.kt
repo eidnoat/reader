@@ -814,3 +814,46 @@ private class MiniJsonParser(private val src: String) {
         while (idx < src.length && src[idx].isWhitespace()) idx++
     }
 }
+
+enum class TapZoneAction {
+    Prev,
+    Next,
+    Center,
+}
+
+fun computeTapEdgeFraction(viewportWidthDp: Float): Float {
+    val w = viewportWidthDp.coerceAtLeast(320f)
+    val edgeDp = (w * 0.16f).coerceIn(48f, 96f)
+    return (edgeDp / w).coerceIn(0.06f, 0.20f)
+}
+
+fun resolveTapZoneAction(
+    tapZoneMode: String,
+    normX: Float,
+    normY: Float,
+    viewportWidthDp: Float,
+): TapZoneAction {
+    val x = normX.coerceIn(0f, 1f)
+    val y = normY.coerceIn(0f, 1f)
+    return when (tapZoneMode) {
+        "fullscreennext" -> {
+            if (x in 0.30f..0.70f && y in 0.30f..0.70f) TapZoneAction.Center else TapZoneAction.Next
+        }
+        "swapped" -> {
+            val edge = computeTapEdgeFraction(viewportWidthDp)
+            when {
+                x < edge -> TapZoneAction.Next
+                x > 1f - edge -> TapZoneAction.Prev
+                else -> TapZoneAction.Center
+            }
+        }
+        else -> {
+            val edge = computeTapEdgeFraction(viewportWidthDp)
+            when {
+                x < edge -> TapZoneAction.Prev
+                x > 1f - edge -> TapZoneAction.Next
+                else -> TapZoneAction.Center
+            }
+        }
+    }
+}

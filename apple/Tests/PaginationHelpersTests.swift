@@ -552,4 +552,66 @@ final class PaginationHelpersTests: XCTestCase {
         XCTAssertNil(computePdfChapterRemainingPages(pdfPageIndex: 2, pdfPageCount: 141, currentTocIdx: -1, toc: Array(toc.prefix(2))))
         XCTAssertNil(computePdfChapterRemainingPages(pdfPageIndex: 10, pdfPageCount: 141, currentTocIdx: -1, toc: []))
     }
+
+    func testComputeTapEdgeFractionAndResolveTapZoneAction() {
+        // Narrow phone (375pt -> 60pt -> 16%)
+        XCTAssertEqual(computeTapEdgeFraction(viewportWidth: 375), 0.16, accuracy: 0.001)
+        // Tablet (820pt -> capped at 96pt -> ~11.7%)
+        XCTAssertEqual(computeTapEdgeFraction(viewportWidth: 820), 96.0 / 820.0, accuracy: 0.001)
+        // Desktop wide (1200pt -> 96pt = 8%)
+        XCTAssertEqual(computeTapEdgeFraction(viewportWidth: 1200), 0.08, accuracy: 0.001)
+        // Ultra wide (2400pt -> min clamped at 6%)
+        XCTAssertEqual(computeTapEdgeFraction(viewportWidth: 2400), 0.06, accuracy: 0.001)
+
+        // Default three-zone at 375pt (edge = 0.16): 0.25 used to flip prev, now stays center
+        XCTAssertEqual(resolveTapZoneAction(tapZoneMode: "threezone", normX: 0.10, normY: 0.5, viewportWidth: 375), .prev)
+        XCTAssertEqual(resolveTapZoneAction(tapZoneMode: "threezone", normX: 0.25, normY: 0.5, viewportWidth: 375), .center)
+        XCTAssertEqual(resolveTapZoneAction(tapZoneMode: "threezone", normX: 0.75, normY: 0.5, viewportWidth: 375), .center)
+        XCTAssertEqual(resolveTapZoneAction(tapZoneMode: "threezone", normX: 0.90, normY: 0.5, viewportWidth: 375), .next)
+
+        // Swapped three-zone at 820pt (edge ~0.117)
+        XCTAssertEqual(resolveTapZoneAction(tapZoneMode: "swapped", normX: 0.08, normY: 0.5, viewportWidth: 820), .next)
+        XCTAssertEqual(resolveTapZoneAction(tapZoneMode: "swapped", normX: 0.25, normY: 0.5, viewportWidth: 820), .center)
+        XCTAssertEqual(resolveTapZoneAction(tapZoneMode: "swapped", normX: 0.92, normY: 0.5, viewportWidth: 820), .prev)
+
+        // Fullscreennext center box expanded to 0.30...0.70
+        XCTAssertEqual(resolveTapZoneAction(tapZoneMode: "fullscreennext", normX: 0.32, normY: 0.32, viewportWidth: 390), .center)
+        XCTAssertEqual(resolveTapZoneAction(tapZoneMode: "fullscreennext", normX: 0.68, normY: 0.68, viewportWidth: 390), .center)
+        XCTAssertEqual(resolveTapZoneAction(tapZoneMode: "fullscreennext", normX: 0.20, normY: 0.50, viewportWidth: 390), .next)
+    }
+
+    func testPdfActiveSelectionHitTestAndPopoverClamping() {
+        let crop = PdfCropInsets(top: 0.1, bottom: 0.1, left: 0.1, right: 0.1)
+        let rects = [PdfNormRect(left: 0.1, top: 0.1, right: 0.5, bottom: 0.3)]
+        XCTAssertTrue(
+            pdfActiveSelectionHitTest(
+                pointInPage: CGPoint(x: 100, y: 80),
+                pageSize: CGSize(width: 400, height: 800),
+                crop: crop,
+                rects: rects
+            )
+        )
+        XCTAssertFalse(
+            pdfActiveSelectionHitTest(
+                pointInPage: CGPoint(x: 350, y: 700),
+                pageSize: CGSize(width: 400, height: 800),
+                crop: crop,
+                rects: rects
+            )
+        )
+
+        // Popover clamping near top-right corner
+        let vp = CGSize(width: 390, height: 844)
+        let pop = CGSize(width: 240, height: 180)
+        let topRight = computeSelectionPopoverPosition(
+            viewportSize: vp,
+            popoverSize: pop,
+            anchorNormX: 0.96,
+            selTopNormY: 0.05,
+            selBottomNormY: 0.08
+        )
+        XCTAssertLessThanOrEqual(topRight.x + pop.width * 0.5, vp.width - 12 + 0.01)
+        XCTAssertGreaterThanOrEqual(topRight.y - pop.height * 0.5, 12 - 0.01)
+        XCTAssertLessThanOrEqual(topRight.y + pop.height * 0.5, vp.height - 12 + 0.01)
+    }
 }

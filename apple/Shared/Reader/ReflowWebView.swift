@@ -237,6 +237,225 @@ final class ReflowWebController: ObservableObject {
 private let readerLocalScheme = "reader"
 private let readerLocalHost = "reader.local"
 
+private enum ReaderBridgeAssetCache {
+    private static let lock = NSLock()
+    private static var cachedCssData: Data?
+    private static var cachedCssString: String?
+    private static var cachedJsData: Data?
+
+    static func cssData() -> Data? {
+        lock.lock()
+        if let cached = cachedCssData {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        guard let url = Bundle.main.url(forResource: "bridge", withExtension: "css", subdirectory: "reader_bridge"),
+              let data = try? Data(contentsOf: url)
+        else { return nil }
+        let str = String(decoding: data, as: UTF8.self)
+        lock.lock()
+        cachedCssData = data
+        cachedCssString = str
+        lock.unlock()
+        return data
+    }
+
+    static func cssString() -> String? {
+        lock.lock()
+        if let cached = cachedCssString {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        _ = cssData()
+        lock.lock()
+        defer { lock.unlock() }
+        return cachedCssString
+    }
+
+    static func jsData() -> Data? {
+        lock.lock()
+        if let cached = cachedJsData {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        guard let url = Bundle.main.url(forResource: "bridge", withExtension: "js", subdirectory: "reader_bridge"),
+              let data = try? Data(contentsOf: url)
+        else { return nil }
+        lock.lock()
+        cachedJsData = data
+        lock.unlock()
+        return data
+    }
+}
+
+final class BookOpenPrefetchCache: @unchecked Sendable {
+    static let shared = BookOpenPrefetchCache()
+
+    private enum PrefetchChapterResult {
+        case txt(String)
+        case epub(mimeType: String, bytes: Data)
+    }
+
+    private final class Entry {
+        let bookId: String
+        let isTablet: Bool
+        var bundleTask: Task<OpenBookBundleDto?, Never>?
+        let chapterLock = NSLock()
+        var chapterKey: String? = nil
+        var chapterTask: Task<PrefetchChapterResult?, Never>? = nil
+        var bundleConsumed = false
+        var chapterConsumed = false
+
+        init(bookId: String, isTablet: Bool) {
+            self.bookId = bookId
+            self.isTablet = isTablet
+        }
+
+        func cancel() {
+            bundleTask?.cancel()
+            chapterLock.lock()
+            let ct = chapterTask
+            chapterTask = nil
+            chapterLock.unlock()
+            ct?.cancel()
+        }
+    }
+
+    private let lock = NSLock()
+    private var current: Entry? = nil
+
+    private init() {}
+
+    func prefetch(bookId: String, format: String, isTablet: Bool) {
+        guard !bookId.isEmpty else { return }
+        _ = ReaderBridgeAssetCache.cssData()
+        _ = ReaderBridgeAssetCache.jsData()
+
+        let entry = Entry(bookId: bookId, isTablet: isTablet)
+        lock.lock()
+        let old = current
+        current = entry
+        lock.unlock()
+        old?.cancel()
+
+        entry.bundleTask = Task.detached(priority: .userInitiated) { [weak entry] in
+            guard let engine = try? ReaderEngineHolder.shared.engine(),
+                  let bundle = try? await engine.prepareOpenBook(bookId: bookId, isTablet: isTablet),
+                  !Task.isCancelled
+            else { return nil }
+
+            let isPdf = bundle.book.format.caseInsensitiveCompare("PDF") == .orderedSame
+            if !isPdf, let entry {
+                let settings = ViewSettingsState.fromJson(bundle.viewSettingsJson)
+                let conv = settings.chineseConversion
+                let sec = max(0, Int(bundle.progress?.sectionIndex ?? 0))
+                if bundle.book.format.caseInsensitiveCompare("EPUB") == .orderedSame, !bundle.epubSpine.isEmpty {
+                    let clampedSec = min(sec, bundle.epubSpine.count - 1)
+                    let href = bundle.epubSpine[clampedSec]
+                    let key = "EPUB:\(href):\(conv)"
+                    let cTask = Task.detached(priority: .userInitiated) { () -> PrefetchChapterResult? in
+                        guard let res = try? await engine.readEpubResourceWithConv(
+                            bookId: bookId,
+                            href: href,
+                            chineseMode: conv
+                        ) else { return nil }
+                        return .epub(mimeType: res.mimeType, bytes: res.bytes)
+                    }
+                    entry.chapterLock.lock()
+                    entry.chapterKey = key
+                    entry.chapterTask = cTask
+                    entry.chapterLock.unlock()
+                } else if bundle.book.format.caseInsensitiveCompare("TXT") == .orderedSame {
+                    let total = max(1, Int(bundle.txtChapterCount))
+                    let clampedSec = min(sec, total - 1)
+                    let key = "TXT:\(clampedSec):\(conv)"
+                    let cTask = Task.detached(priority: .userInitiated) { () -> PrefetchChapterResult? in
+                        guard let xhtml = try? await engine.getTxtChapterXhtmlWithConv(
+                            bookId: bookId,
+                            chapterIndex: UInt32(clampedSec),
+                            chineseMode: conv
+                        ) else { return nil }
+                        return .txt(xhtml)
+                    }
+                    entry.chapterLock.lock()
+                    entry.chapterKey = key
+                    entry.chapterTask = cTask
+                    entry.chapterLock.unlock()
+                }
+            }
+            return bundle
+        }
+
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 10.0) { [weak self, weak entry] in
+            guard let self, let entry else { return }
+            self.lock.lock()
+            let shouldEvict = self.current === entry
+            if shouldEvict {
+                self.current = nil
+            }
+            self.lock.unlock()
+            if shouldEvict {
+                entry.cancel()
+            }
+        }
+    }
+
+    func consumeBundle(bookId: String, isTablet: Bool) async -> OpenBookBundleDto? {
+        lock.lock()
+        guard let entry = current,
+              entry.bookId == bookId,
+              entry.isTablet == isTablet,
+              !entry.bundleConsumed,
+              let task = entry.bundleTask
+        else {
+            lock.unlock()
+            return nil
+        }
+        entry.bundleConsumed = true
+        lock.unlock()
+        return await task.value
+    }
+
+    func consumeTxtChapter(bookId: String, chapterIndex: Int, chineseMode: String) async -> String? {
+        let key = "TXT:\(chapterIndex):\(chineseMode)"
+        guard let result = await consumeChapterTask(bookId: bookId, key: key) else { return nil }
+        if case .txt(let html) = result { return html }
+        return nil
+    }
+
+    func consumeEpubResource(bookId: String, href: String, chineseMode: String) async -> (mimeType: String, bytes: Data)? {
+        let key = "EPUB:\(href):\(chineseMode)"
+        guard let result = await consumeChapterTask(bookId: bookId, key: key) else { return nil }
+        if case .epub(let mimeType, let bytes) = result { return (mimeType, bytes) }
+        return nil
+    }
+
+    private func consumeChapterTask(bookId: String, key: String) async -> PrefetchChapterResult? {
+        lock.lock()
+        guard let entry = current, entry.bookId == bookId else {
+            lock.unlock()
+            return nil
+        }
+        entry.chapterLock.lock()
+        let matches = entry.chapterKey == key && !entry.chapterConsumed
+        let task = matches ? entry.chapterTask : nil
+        if matches {
+            entry.chapterConsumed = true
+            entry.chapterTask = nil
+        }
+        entry.chapterLock.unlock()
+        let shouldClear = entry.bundleConsumed && entry.chapterConsumed
+        if shouldClear {
+            current = nil
+        }
+        lock.unlock()
+        return await task?.value
+    }
+}
+
 final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
     private static func loadBuiltinWenKaiFontData() -> Data? {
         guard let bundleUrl = Bundle.main.url(
@@ -250,12 +469,26 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
 
     private let lock = NSLock()
     private var activeTasks = Set<ObjectIdentifier>()
+    private var pendingBootByUrl: [String: String] = [:]
     private var isCancelled = false
+
+    func registerPendingBoot(url: String, bootJson: String) {
+        lock.lock()
+        pendingBootByUrl[url] = bootJson
+        lock.unlock()
+    }
+
+    private func consumePendingBoot(url: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return pendingBootByUrl.removeValue(forKey: url)
+    }
 
     func cancelAll() {
         lock.lock()
         isCancelled = true
         activeTasks.removeAll()
+        pendingBootByUrl.removeAll()
         lock.unlock()
     }
 
@@ -281,6 +514,11 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
         let bgHex = paletteBgHex
         let fgHex = paletteFgHex
         let url = urlSchemeTask.request.url
+        let isMeasureSubDoc = url?.query?.contains("measure=1") == true
+        let bootJson: String? = {
+            guard !isMeasureSubDoc, let urlStr = url?.absoluteString else { return nil }
+            return consumePendingBoot(url: urlStr)
+        }()
 
         Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
@@ -290,7 +528,9 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                 bookTitle: currentBookTitle,
                 chineseMode: currentChinese,
                 bgHex: bgHex,
-                fgHex: fgHex
+                fgHex: fgHex,
+                bootJson: bootJson,
+                isMeasureSubDoc: isMeasureSubDoc
             )
 
             guard self.isActive(taskId) else { return }
@@ -301,7 +541,9 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                     || result.mimeType == "application/javascript"
                     || result.mimeType == "application/xhtml+xml"
                 let contentType = isText ? "\(result.mimeType); charset=utf-8" : result.mimeType
-                let isImmutableAsset = url.path.hasPrefix("/bridge/fonts/")
+                let isImmutableAsset = url.path == "/bridge/bridge.css"
+                    || url.path == "/bridge/bridge.js"
+                    || url.path.hasPrefix("/bridge/fonts/")
                     || url.path.hasPrefix("/assets/font/")
                     || url.path.hasPrefix("/assets/texture/")
                 let cacheControl = isImmutableAsset
@@ -349,7 +591,9 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
         bookTitle: String,
         chineseMode: String,
         bgHex: String,
-        fgHex: String
+        fgHex: String,
+        bootJson: String?,
+        isMeasureSubDoc: Bool
     ) async -> (statusCode: Int, mimeType: String, data: Data) {
         guard let url, url.host == readerLocalHost else {
             return (403, "text/plain", Data())
@@ -358,17 +602,13 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
 
         do {
             if path == "/bridge/bridge.css" {
-                if let bundleUrl = Bundle.main.url(forResource: "bridge", withExtension: "css", subdirectory: "reader_bridge"),
-                   let data = try? Data(contentsOf: bundleUrl)
-                {
+                if let data = ReaderBridgeAssetCache.cssData() {
                     return (200, "text/css", data)
                 }
                 return (404, "text/plain", Data())
             }
             if path == "/bridge/bridge.js" {
-                if let bundleUrl = Bundle.main.url(forResource: "bridge", withExtension: "js", subdirectory: "reader_bridge"),
-                   let data = try? Data(contentsOf: bundleUrl)
-                {
+                if let data = ReaderBridgeAssetCache.jsData() {
                     return (200, "application/javascript", data)
                 }
                 return (404, "text/plain", Data())
@@ -400,12 +640,30 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
             if path.hasPrefix(txtPrefix) {
                 let rawIdx = String(path.dropFirst(txtPrefix.count)).replacingOccurrences(of: ".html", with: "")
                 let chapterIdx = UInt32(rawIdx) ?? 0
-                let article = try await engine.getTxtChapterXhtmlWithConv(
-                    bookId: bookId,
-                    chapterIndex: chapterIdx,
-                    chineseMode: chineseMode
+                let article: String
+                if !isMeasureSubDoc,
+                   let prefetched = await BookOpenPrefetchCache.shared.consumeTxtChapter(
+                       bookId: bookId,
+                       chapterIndex: Int(chapterIdx),
+                       chineseMode: chineseMode
+                   )
+                {
+                    article = prefetched
+                } else {
+                    article = try await engine.getTxtChapterXhtmlWithConv(
+                        bookId: bookId,
+                        chapterIndex: chapterIdx,
+                        chineseMode: chineseMode
+                    )
+                }
+                let html = Self.wrapTxtXhtml(
+                    title: bookTitle,
+                    article: article,
+                    bgHex: bgHex,
+                    fgHex: fgHex,
+                    bootJson: bootJson,
+                    inlineBridgeCss: !isMeasureSubDoc
                 )
-                let html = Self.wrapTxtXhtml(title: bookTitle, article: article, bgHex: bgHex, fgHex: fgHex)
                 return (200, "text/html", Data(html.utf8))
             }
 
@@ -413,19 +671,40 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
             if path.hasPrefix(epubPrefix) {
                 let encodedHref = String(path.dropFirst(epubPrefix.count))
                 let relHref = encodedHref.removingPercentEncoding ?? encodedHref
-                let res = try await engine.readEpubResourceWithConv(
-                    bookId: bookId,
-                    href: relHref,
-                    chineseMode: chineseMode
-                )
-                let isHtml = res.mimeType == "application/xhtml+xml" || res.mimeType == "text/html"
+                let mimeType: String
+                let bytes: Data
+                if !isMeasureSubDoc,
+                   let prefetched = await BookOpenPrefetchCache.shared.consumeEpubResource(
+                       bookId: bookId,
+                       href: relHref,
+                       chineseMode: chineseMode
+                   )
+                {
+                    mimeType = prefetched.mimeType
+                    bytes = prefetched.bytes
+                } else {
+                    let res = try await engine.readEpubResourceWithConv(
+                        bookId: bookId,
+                        href: relHref,
+                        chineseMode: chineseMode
+                    )
+                    mimeType = res.mimeType
+                    bytes = res.bytes
+                }
+                let isHtml = mimeType == "application/xhtml+xml" || mimeType == "text/html"
                 let isMainDoc = url.query?.contains("reader_frame=1") == true
                 if isHtml && isMainDoc {
-                    let rawStr = String(decoding: res.bytes, as: UTF8.self)
-                    let injected = Self.injectBridgeIntoEpubHtml(rawStr, bgHex: bgHex, fgHex: fgHex)
+                    let rawStr = String(decoding: bytes, as: UTF8.self)
+                    let injected = Self.injectBridgeIntoEpubHtml(
+                        rawStr,
+                        bgHex: bgHex,
+                        fgHex: fgHex,
+                        bootJson: bootJson,
+                        inlineBridgeCss: !isMeasureSubDoc
+                    )
                     return (200, "text/html", Data(injected.utf8))
                 }
-                return (200, res.mimeType, res.bytes)
+                return (200, mimeType, bytes)
             }
 
             return (404, "text/plain", Data())
@@ -447,7 +726,36 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
         return "<style id=\"reader-boot-style\">:root{--reader-bg:\(bg);--reader-fg:\(fg);--reader-accent:\(fg);}html,body{background-color:transparent !important;color:\(fg) !important;}body{opacity:0 !important;}</style>"
     }
 
-    private static func wrapTxtXhtml(title: String, article: String, bgHex: String, fgHex: String) -> String {
+    private static func bridgeStyleTag(inlineBridgeCss: Bool) -> String {
+        if inlineBridgeCss, let css = ReaderBridgeAssetCache.cssString(), !css.isEmpty {
+            let safeCss = css.replacingOccurrences(of: "</style", with: "<\\/style", options: .caseInsensitive)
+            return "<style id=\"reader-bridge-css\">\(safeCss)</style>"
+        }
+        return "<link rel=\"stylesheet\" href=\"\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.css\"/>"
+    }
+
+    private static func escapeScriptJson(_ json: String) -> String {
+        json
+            .replacingOccurrences(of: "</", with: "<\\/")
+            .replacingOccurrences(of: "<!--", with: "<\\!--")
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+    }
+
+    private static func bridgeScriptTags(bootJson: String?) -> String {
+        let jsTag = "<script src=\"\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.js\"></script>"
+        guard let bootJson, !bootJson.isEmpty else { return jsTag }
+        return "<script>window.__READER_BOOT__=\(escapeScriptJson(bootJson));</script>\(jsTag)"
+    }
+
+    private static func wrapTxtXhtml(
+        title: String,
+        article: String,
+        bgHex: String,
+        fgHex: String,
+        bootJson: String?,
+        inlineBridgeCss: Bool
+    ) -> String {
         let safeTitle = title.replacingOccurrences(of: "<", with: "&lt;")
         return """
         <!DOCTYPE html>
@@ -456,21 +764,27 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
         <meta charset="utf-8"/>
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
         <title>\(safeTitle)</title>
-        <link rel="stylesheet" href="\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.css"/>
+        \(bridgeStyleTag(inlineBridgeCss: inlineBridgeCss))
         \(bootStyleTag(bgHex: bgHex, fgHex: fgHex))
         </head>
         <body>
         \(article)
-        <script src="\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.js"></script>
+        \(bridgeScriptTags(bootJson: bootJson))
         </body>
         </html>
         """
     }
 
-    private static func injectBridgeIntoEpubHtml(_ rawHtml: String, bgHex: String, fgHex: String) -> String {
-        let headInject = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\"/><link rel=\"stylesheet\" href=\"\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.css\"/>\(bootStyleTag(bgHex: bgHex, fgHex: fgHex))"
-        let jsTag = "<script src=\"\(readerLocalScheme)://\(readerLocalHost)/bridge/bridge.js\"></script>"
-        var html = expandSelfClosingXhtmlTags(rawHtml).replacingOccurrences(
+    private static func injectBridgeIntoEpubHtml(
+        _ rawHtml: String,
+        bgHex: String,
+        fgHex: String,
+        bootJson: String?,
+        inlineBridgeCss: Bool
+    ) -> String {
+        let headInject = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\"/>\(bridgeStyleTag(inlineBridgeCss: inlineBridgeCss))\(bootStyleTag(bgHex: bgHex, fgHex: fgHex))"
+        let jsTags = bridgeScriptTags(bootJson: bootJson)
+        var html = rawHtml.replacingOccurrences(
             of: "(?i)<meta\\b[^>]*name\\s*=\\s*[\"']viewport[\"'][^>]*>",
             with: "",
             options: .regularExpression
@@ -489,9 +803,9 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
         if let lastBodyMatch = bodyCloseRegex?.matches(in: html, range: fullNsRange).last,
            let bodyRange = Range(lastBodyMatch.range, in: html)
         {
-            html.insert(contentsOf: jsTag, at: bodyRange.lowerBound)
+            html.insert(contentsOf: jsTags, at: bodyRange.lowerBound)
         } else {
-            html += jsTag
+            html += jsTags
         }
         return html
     }
@@ -668,6 +982,13 @@ private final class ReaderMacWebView: WKWebView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control),
+           isActiveSlot,
+           let coord = pagerCoordinator,
+           coord.handleMacContextMenu(event: event, in: self)
+        {
+            return
+        }
         if let win = window {
             if !(NSApp?.isActive ?? true) {
                 NSApp?.activate(ignoringOtherApps: true)
@@ -680,6 +1001,16 @@ private final class ReaderMacWebView: WKWebView {
             }
         }
         super.mouseDown(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if isActiveSlot,
+           let coord = pagerCoordinator,
+           coord.handleMacContextMenu(event: event, in: self)
+        {
+            return
+        }
+        super.rightMouseDown(with: event)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -858,6 +1189,8 @@ fileprivate final class WebViewSlot {
     var initialAnchor: String = "char:0"
     var appliedConfig: String = ""
     var appliedNotesJson: String = ""
+    var bootedConfig: String = ""
+    var bootedNotesJson: String = ""
 
     init(webView: PlatformSlotWebView) {
         self.webView = webView
@@ -942,13 +1275,17 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private var hasTextSelection: Bool = false
     private var isHorizontalPaginated: Bool = true
     private var animatePageTurn: Bool = true
+    private var canLoadContent: Bool = true
 
     // Callbacks pushed from SwiftUI
     private var onTap: (Float, Float) -> Void = { _, _ in }
     private var onChapterBoundary: (Int) -> Void = { _ in }
     private var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Void = { _, _, _, _, _ in }
     private var onPositionChanged: (Int, Int, Double, String) -> Void = { _, _, _, _ in }
-    private var onSelectionChanged: (Bool, Float, Float, Float) -> Void = { _, _, _, _ in }
+    private var onSelectionChanged: (Bool, Bool, Float, Float, Float, SelectionPayload?) -> Void = { _, _, _, _, _, _ in }
+    #if os(macOS)
+    private var onMacContextMenu: (NSEvent, NSView) -> Bool = { _, _ in false }
+    #endif
     private var onHighlightTap: (String) -> Void = { _ in }
     private var onImageTap: (String) -> Void = { _ in }
     private var onFootnoteTap: (String, String, Float, Float, Float) -> Void = { _, _, _, _, _ in }
@@ -964,6 +1301,12 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     func notifyUserNavigate() {
         onUserNavigate()
     }
+
+    #if os(macOS)
+    func handleMacContextMenu(event: NSEvent, in view: NSView) -> Bool {
+        onMacContextMenu(event, view)
+    }
+    #endif
 
     // Cross-chapter drag & animation state
     private var isDraggingBoundary: Bool = false
@@ -1086,6 +1429,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         existing.isPainted = false
         existing.appliedConfig = ""
         existing.appliedNotesJson = ""
+        existing.bootedConfig = ""
+        existing.bootedNotesJson = ""
         setSlotVisible(existing, visible: false, animated: false)
         existing.webView.stopLoading()
         existing.webView.loadHTMLString("", baseURL: nil)
@@ -1230,6 +1575,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     }
 
     func syncFromSwiftUI(
+        canLoadContent: Bool = true,
         bookId: String,
         bookTitle: String,
         format: String,
@@ -1253,7 +1599,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         onChapterBoundary: @escaping (Int) -> Void,
         onSeamlessChapterTransition: @escaping (Int, Int, Int, Double, String) -> Void,
         onPositionChanged: @escaping (Int, Int, Double, String) -> Void,
-        onSelectionChanged: @escaping (Bool, Float, Float, Float) -> Void,
+        onSelectionChanged: @escaping (Bool, Bool, Float, Float, Float, SelectionPayload?) -> Void,
         onHighlightTap: @escaping (String) -> Void,
         onImageTap: @escaping (String) -> Void,
         onFootnoteTap: @escaping (String, String, Float, Float, Float) -> Void,
@@ -1263,13 +1609,15 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         onExactPaginationPending: @escaping (String) -> Void,
         onExactPaginationReady: @escaping (String, [Int]) -> Void,
         onUserNavigate: @escaping () -> Void = {},
-        onTtsMarkVisible: @escaping () -> Void = {}
+        onTtsMarkVisible: @escaping () -> Void = {},
+        onMacContextMenu: ((_ event: Any, _ view: Any) -> Bool)? = nil
     ) {
         guard !destroyed, activeSlot != nil else { return }
 
         let wasPaginated = self.isHorizontalPaginated
         let bgChanged = self.bgHex != paletteBgHex
 
+        self.canLoadContent = canLoadContent
         self.bookId = bookId
         self.bookTitle = bookTitle
         self.format = format
@@ -1304,6 +1652,17 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         self.onExactPaginationReady = onExactPaginationReady
         self.onUserNavigate = onUserNavigate
         self.onTtsMarkVisible = onTtsMarkVisible
+        #if os(macOS)
+        if let onMacContextMenu {
+            self.onMacContextMenu = { event, view in
+                onMacContextMenu(event, view)
+            }
+        } else {
+            self.onMacContextMenu = { _, _ in false }
+        }
+        #else
+        _ = onMacContextMenu
+        #endif
 
         schemeHandler.bookId = bookId
         schemeHandler.bookTitle = bookTitle
@@ -1322,15 +1681,17 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             #endif
         }
 
-        let targetUrl = buildAppleChapterUrl(
-            bookId: bookId,
-            format: format,
-            sectionIndex: sectionIndex,
-            epubSpine: epubSpine,
-            totalSections: self.totalSections,
-            chineseMode: chineseMode,
-            contentRevision: contentRevision
-        )
+        let targetUrl = canLoadContent
+            ? buildAppleChapterUrl(
+                bookId: bookId,
+                format: format,
+                sectionIndex: sectionIndex,
+                epubSpine: epubSpine,
+                totalSections: self.totalSections,
+                chineseMode: chineseMode,
+                contentRevision: contentRevision
+            )
+            : nil
 
         if let targetUrl, activeSlot.sectionIndex != sectionIndex || activeSlot.loadedUrl != targetUrl {
             cancelTransitionOnly()
@@ -1412,15 +1773,20 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             }
             destroySlot(&prevSlot)
             destroySlot(&nextSlot)
-        } else if activeSlot.isReady {
+        } else if canLoadContent && activeSlot.isReady {
             ensureAdjacentPreloaded()
         }
 
-        refreshExactPaginationIfNeeded()
+        if canLoadContent && activeSlot.isPainted {
+            refreshExactPaginationIfNeeded()
+        }
     }
 
     private func refreshExactPaginationIfNeeded() {
         guard !destroyed,
+              canLoadContent,
+              activeSlot != nil,
+              activeSlot.isPainted,
               let bounds = containerView?.bounds,
               bounds.width > 0,
               bounds.height > 0,
@@ -1447,55 +1813,64 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             controller.evalOn(mwv, "window.ReaderMeasurer && window.ReaderMeasurer.cancel()")
         }
 
-        if let cached = PaginationCacheStore.load(bookId: bookId, layoutKey: layoutKey, expectedSections: totalSections) {
-            teardownMeasurerWebView()
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !self.destroyed, self.activePaginationLayoutKey == layoutKey else { return }
-                self.onExactPaginationReady(layoutKey, cached)
-            }
-            return
-        }
-
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.destroyed, self.activePaginationLayoutKey == layoutKey else { return }
-            self.onExactPaginationPending(layoutKey)
-        }
-
-        paginationJobCounter += 1
-        let jobId = paginationJobCounter
+        let capturedBookId = bookId
+        let capturedFormat = format
+        let capturedSpine = epubSpine
         let expectedSections = totalSections
-        let urls: [String] = (0..<expectedSections).compactMap { sec in
-            buildAppleChapterUrl(
-                bookId: bookId,
-                format: format,
-                sectionIndex: sec,
-                epubSpine: epubSpine,
-                totalSections: expectedSections,
-                chineseMode: chineseMode,
-                contentRevision: contentRevision
-            )
-        }
-        guard urls.count == expectedSections,
-              let urlsData = try? JSONSerialization.data(withJSONObject: urls),
-              let urlsJson = String(data: urlsData, encoding: .utf8)
-        else { return }
+        let capturedConv = chineseMode
+        let capturedRev = contentRevision
 
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.destroyed, self.activePaginationLayoutKey == layoutKey else { return }
-            self.pendingMeasureWorkItem = nil
-            self.queuedMeasureJob = (jobId: jobId, layoutKey: layoutKey, urlsJson: urlsJson)
-            guard let mwv = self.ensureMeasurerWebView() else { return }
-            if !self.measurerLoaded {
-                self.measurerLoaded = true
-                if let url = URL(string: "\(readerLocalScheme)://\(readerLocalHost)/bridge/measure.html") {
-                    mwv.load(URLRequest(url: url))
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let cached = PaginationCacheStore.load(
+                bookId: capturedBookId,
+                layoutKey: layoutKey,
+                expectedSections: expectedSections
+            )
+            DispatchQueue.main.async {
+                guard let self, !self.destroyed, self.activePaginationLayoutKey == layoutKey else { return }
+                if let cached {
+                    self.teardownMeasurerWebView()
+                    self.onExactPaginationReady(layoutKey, cached)
+                    return
                 }
-            } else if self.measurerReady {
-                self.dispatchQueuedMeasureIfReady()
+
+                self.onExactPaginationPending(layoutKey)
+                self.paginationJobCounter += 1
+                let jobId = self.paginationJobCounter
+                let urls: [String] = (0..<expectedSections).compactMap { sec in
+                    buildAppleChapterUrl(
+                        bookId: capturedBookId,
+                        format: capturedFormat,
+                        sectionIndex: sec,
+                        epubSpine: capturedSpine,
+                        totalSections: expectedSections,
+                        chineseMode: capturedConv,
+                        contentRevision: capturedRev
+                    )
+                }
+                guard urls.count == expectedSections,
+                      let urlsData = try? JSONSerialization.data(withJSONObject: urls),
+                      let urlsJson = String(data: urlsData, encoding: .utf8)
+                else { return }
+
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, !self.destroyed, self.activePaginationLayoutKey == layoutKey else { return }
+                    self.pendingMeasureWorkItem = nil
+                    self.queuedMeasureJob = (jobId: jobId, layoutKey: layoutKey, urlsJson: urlsJson)
+                    guard let mwv = self.ensureMeasurerWebView() else { return }
+                    if !self.measurerLoaded {
+                        self.measurerLoaded = true
+                        if let url = URL(string: "\(readerLocalScheme)://\(readerLocalHost)/bridge/measure.html") {
+                            mwv.load(URLRequest(url: url))
+                        }
+                    } else if self.measurerReady {
+                        self.dispatchQueuedMeasureIfReady()
+                    }
+                }
+                self.pendingMeasureWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.40, execute: work)
             }
         }
-        pendingMeasureWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55, execute: work)
     }
 
     private func dispatchQueuedMeasureIfReady() {
@@ -1586,6 +1961,30 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         slot.locator = slot.initialAnchor == "__LAST__" ? "__LAST__" : "char:0"
         slot.appliedConfig = ""
         slot.appliedNotesJson = ""
+        let slotConfig = configForSection(sectionIndex)
+        let slotNotes = notesForSection(sectionIndex)
+        let slotNotesJson = controller.encodeNotesJson(slotNotes)
+        let anchor: String = isActive
+            ? ((pendingAnchor?.isEmpty == false) ? pendingAnchor! : slot.initialAnchor)
+            : slot.initialAnchor
+        let search: String = isActive ? (pendingSearchQuery ?? "") : ""
+        let tts: String = isActive ? (activeTtsText ?? "") : ""
+        let follow: Bool = isActive ? ttsAutoFollow : false
+        slot.bootedConfig = slotConfig
+        slot.bootedNotesJson = slotNotesJson
+        let bootDict: [String: Any] = [
+            "configJson": slotConfig,
+            "notesJson": slotNotesJson,
+            "anchor": anchor,
+            "searchQuery": search,
+            "ttsSnippet": tts,
+            "ttsAutoFollow": follow,
+        ]
+        if let bootData = try? JSONSerialization.data(withJSONObject: bootDict, options: []),
+           let bootJson = String(data: bootData, encoding: .utf8)
+        {
+            schemeHandler.registerPendingBoot(url: urlString, bootJson: bootJson)
+        }
         setSlotVisible(slot, visible: false, animated: false)
         if isActive {
             controller.bridgeReady = false
@@ -2217,6 +2616,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         switch fn {
         case "onTouchHeartbeat":
             break
+        case "onBridgeBooted":
+            handleSlotBridgeBooted(slot)
         case "onBridgeReady":
             handleSlotBridgeReady(slot)
         case "onFirstPaintReady":
@@ -2249,7 +2650,10 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             let nx = (args.count > 1 ? (args[1] as? NSNumber)?.floatValue : nil) ?? 0.5
             let top = (args.count > 2 ? (args[2] as? NSNumber)?.floatValue : nil) ?? 0.0
             let bot = (args.count > 3 ? (args[3] as? NSNumber)?.floatValue : nil) ?? 0.0
-            onSelectionChanged(hasSel, nx, top, bot)
+            let showMenu = (args.count > 4 ? (args[4] as? NSNumber)?.boolValue : nil) ?? false
+            let payloadJson = (args.count > 5 ? args[5] as? String : nil) ?? ""
+            let payload = Self.parseSelectionPayloadJson(payloadJson)
+            onSelectionChanged(hasSel, showMenu, nx, top, bot, payload)
         case "onHighlightTap":
             guard slot === activeSlot else { return }
             if let noteId = args.first as? String {
@@ -2275,6 +2679,58 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             }
         default:
             break
+        }
+    }
+
+    private static func parseSelectionPayloadJson(_ jsonStr: String) -> SelectionPayload? {
+        let trimmed = jsonStr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let data = trimmed.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let quote = (obj["quote"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !quote.isEmpty
+        else { return nil }
+        let start = (obj["startChar"] as? NSNumber)?.intValue ?? 0
+        let end = (obj["endChar"] as? NSNumber)?.intValue ?? 0
+        let rawSnippet = (obj["readSnippet"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return SelectionPayload(
+            quote: quote,
+            startChar: start,
+            endChar: end,
+            readSnippet: rawSnippet.isEmpty ? quote : rawSnippet
+        )
+    }
+
+    private func handleSlotBridgeBooted(_ slot: WebViewSlot) {
+        guard !destroyed, !slot.loadedUrl.isEmpty, slot.sectionIndex >= 0 else { return }
+        let liveConfig = configForSection(slot.sectionIndex)
+        let liveNotes = notesForSection(slot.sectionIndex)
+        let liveNotesJson = controller.encodeNotesJson(liveNotes)
+        slot.isReady = true
+        slot.appliedConfig = slot.bootedConfig
+        slot.appliedNotesJson = slot.bootedNotesJson
+
+        if liveConfig != slot.appliedConfig {
+            slot.appliedConfig = liveConfig
+            controller.applySettingsJsonOn(slot.webView, configJson: liveConfig)
+        }
+        if liveNotesJson != slot.appliedNotesJson {
+            slot.appliedNotesJson = liveNotesJson
+            controller.renderHighlightsOn(slot.webView, notes: liveNotes)
+        }
+
+        if slot === activeSlot {
+            controller.bridgeReady = true
+            controller.bridgeReadyTick &+= 1
+            if !(pendingAnchor?.isEmpty ?? true) {
+                pendingAnchor = nil
+                onAnchorApplied()
+            }
+            if !(pendingSearchQuery?.isEmpty ?? true) {
+                pendingSearchQuery = nil
+                onSearchHighlightApplied()
+            }
+            scheduleAdjacentPreload()
         }
     }
 
@@ -2330,10 +2786,11 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         guard !destroyed, !slot.loadedUrl.isEmpty else { return }
         slot.isPainted = true
         if slot === activeSlot {
-            setSlotVisible(slot, visible: true, animated: true)
+            setSlotVisible(slot, visible: true, animated: false)
             if !controller.hasPaintedActiveSlot {
                 controller.hasPaintedActiveSlot = true
             }
+            refreshExactPaginationIfNeeded()
         } else {
             let activeTransitionDir = isDraggingBoundary ? dragDir : (isAnimatingTransition ? animDir : 0)
             let isCurrentAdj = (activeTransitionDir > 0 && slot === nextSlot)
@@ -2447,6 +2904,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
 }
 
 struct ReflowWebView: View {
+    var canLoadContent: Bool = true
     let bookId: String
     let bookTitle: String
     let format: String
@@ -2473,7 +2931,7 @@ struct ReflowWebView: View {
     var onChapterBoundary: (Int) -> Void
     var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Void
     var onPositionChanged: (Int, Int, Double, String) -> Void
-    var onSelectionChanged: (Bool, Float, Float, Float) -> Void
+    var onSelectionChanged: (Bool, Bool, Float, Float, Float, SelectionPayload?) -> Void
     var onHighlightTap: (String) -> Void
     var onImageTap: (String) -> Void
     var onFootnoteTap: (String, String, Float, Float, Float) -> Void
@@ -2484,9 +2942,19 @@ struct ReflowWebView: View {
     var onExactPaginationReady: (String, [Int]) -> Void = { _, _ in }
     var onUserNavigate: () -> Void = {}
     var onTtsMarkVisible: () -> Void = {}
+    #if os(macOS)
+    var onMacContextMenu: ((NSEvent, NSView) -> Bool)? = nil
+
+    func macContextMenuHandler(_ handler: @escaping (NSEvent, NSView) -> Bool) -> Self {
+        var copy = self
+        copy.onMacContextMenu = handler
+        return copy
+    }
+    #endif
 
     var body: some View {
         PlatformReflowWebViewRepresentable(
+            canLoadContent: canLoadContent,
             bookId: bookId,
             bookTitle: bookTitle,
             format: format,
@@ -2521,13 +2989,27 @@ struct ReflowWebView: View {
             onExactPaginationPending: onExactPaginationPending,
             onExactPaginationReady: onExactPaginationReady,
             onUserNavigate: onUserNavigate,
-            onTtsMarkVisible: onTtsMarkVisible
+            onTtsMarkVisible: onTtsMarkVisible,
+            onMacContextMenu: {
+                #if os(macOS)
+                if let cb = onMacContextMenu {
+                    return { event, view in
+                        guard let nsEvent = event as? NSEvent, let nsView = view as? NSView else { return false }
+                        return cb(nsEvent, nsView)
+                    }
+                }
+                return nil
+                #else
+                return nil
+                #endif
+            }()
         )
     }
 }
 
 #if os(iOS)
 private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
+    let canLoadContent: Bool
     let bookId: String
     let bookTitle: String
     let format: String
@@ -2553,7 +3035,7 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
     var onChapterBoundary: (Int) -> Void
     var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Void
     var onPositionChanged: (Int, Int, Double, String) -> Void
-    var onSelectionChanged: (Bool, Float, Float, Float) -> Void
+    var onSelectionChanged: (Bool, Bool, Float, Float, Float, SelectionPayload?) -> Void
     var onHighlightTap: (String) -> Void
     var onImageTap: (String) -> Void
     var onFootnoteTap: (String, String, Float, Float, Float) -> Void
@@ -2564,6 +3046,7 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
     var onExactPaginationReady: (String, [Int]) -> Void
     var onUserNavigate: () -> Void
     var onTtsMarkVisible: () -> Void
+    var onMacContextMenu: ((_ event: Any, _ view: Any) -> Bool)? = nil
 
     func makeCoordinator() -> ReflowWebPagerCoordinator {
         ReflowWebPagerCoordinator(controller: controller)
@@ -2577,6 +3060,7 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
 
     func updateUIView(_ uiView: ReflowPagerUIView, context: Context) {
         context.coordinator.syncFromSwiftUI(
+            canLoadContent: canLoadContent,
             bookId: bookId,
             bookTitle: bookTitle,
             format: format,
@@ -2610,7 +3094,8 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
             onExactPaginationPending: onExactPaginationPending,
             onExactPaginationReady: onExactPaginationReady,
             onUserNavigate: onUserNavigate,
-            onTtsMarkVisible: onTtsMarkVisible
+            onTtsMarkVisible: onTtsMarkVisible,
+            onMacContextMenu: onMacContextMenu
         )
     }
 
@@ -2620,6 +3105,7 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
 }
 #else
 private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
+    let canLoadContent: Bool
     let bookId: String
     let bookTitle: String
     let format: String
@@ -2645,7 +3131,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     var onChapterBoundary: (Int) -> Void
     var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Void
     var onPositionChanged: (Int, Int, Double, String) -> Void
-    var onSelectionChanged: (Bool, Float, Float, Float) -> Void
+    var onSelectionChanged: (Bool, Bool, Float, Float, Float, SelectionPayload?) -> Void
     var onHighlightTap: (String) -> Void
     var onImageTap: (String) -> Void
     var onFootnoteTap: (String, String, Float, Float, Float) -> Void
@@ -2656,6 +3142,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     var onExactPaginationReady: (String, [Int]) -> Void
     var onUserNavigate: () -> Void
     var onTtsMarkVisible: () -> Void
+    var onMacContextMenu: ((_ event: Any, _ view: Any) -> Bool)? = nil
 
     func makeCoordinator() -> ReflowWebPagerCoordinator {
         ReflowWebPagerCoordinator(controller: controller)
@@ -2669,6 +3156,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
 
     func updateNSView(_ nsView: ReflowPagerNSView, context: Context) {
         context.coordinator.syncFromSwiftUI(
+            canLoadContent: canLoadContent,
             bookId: bookId,
             bookTitle: bookTitle,
             format: format,
@@ -2702,7 +3190,8 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
             onExactPaginationPending: onExactPaginationPending,
             onExactPaginationReady: onExactPaginationReady,
             onUserNavigate: onUserNavigate,
-            onTtsMarkVisible: onTtsMarkVisible
+            onTtsMarkVisible: onTtsMarkVisible,
+            onMacContextMenu: onMacContextMenu
         )
     }
 

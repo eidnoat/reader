@@ -43,14 +43,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.eidnoat.reader.core.ReaderCoreHolder
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import uniffi.reader_ffi.BookNoteDto
+import uniffi.reader_ffi.OpenBookBundleDto
 import java.io.ByteArrayInputStream
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 import java.util.function.Consumer
 import kotlin.math.abs
 import kotlin.math.min
@@ -180,6 +191,8 @@ class ReflowWebController {
     private var pagerRef: WeakReference<ReflowPagerContainer>? = null
     internal var bridgeReady: Boolean = false
     var bridgeReadyTick: Int by mutableIntStateOf(0)
+        internal set
+    var firstPaintReadyTick: Int by mutableIntStateOf(0)
         internal set
 
     internal fun attach(webView: WebView) {
@@ -382,6 +395,9 @@ class NativeJsCallbacks(
     private val onTouchHeartbeatCallback: () -> Unit = {},
     private val onUserNavigateCallback: () -> Unit = {},
     private val onTtsMarkVisibleCallback: () -> Unit = {},
+    private val onBridgeBootedCallback: () -> Unit = {},
+    private val onFirstPaintReadyCallback: () -> Unit = {},
+    private val onSelectionStateCallback: ((Boolean, Boolean, Float, Float, Float) -> Unit)? = null,
 ) {
     constructor(
         mainHandler: Handler,
@@ -397,6 +413,9 @@ class NativeJsCallbacks(
         onTouchHeartbeatCallback: () -> Unit = {},
         onUserNavigateCallback: () -> Unit = {},
         onTtsMarkVisibleCallback: () -> Unit = {},
+        onBridgeBootedCallback: () -> Unit = {},
+        onFirstPaintReadyCallback: () -> Unit = {},
+        onSelectionStateCallback: ((Boolean, Boolean, Float, Float, Float) -> Unit)? = null,
     ) : this(
         dispatch = { block -> mainHandler.post(block) },
         onReadyCallback = onReadyCallback,
@@ -411,6 +430,9 @@ class NativeJsCallbacks(
         onTouchHeartbeatCallback = onTouchHeartbeatCallback,
         onUserNavigateCallback = onUserNavigateCallback,
         onTtsMarkVisibleCallback = onTtsMarkVisibleCallback,
+        onBridgeBootedCallback = onBridgeBootedCallback,
+        onFirstPaintReadyCallback = onFirstPaintReadyCallback,
+        onSelectionStateCallback = onSelectionStateCallback,
     )
 
     @JavascriptInterface
@@ -426,6 +448,16 @@ class NativeJsCallbacks(
     @JavascriptInterface
     fun onTtsMarkVisible() {
         dispatch { onTtsMarkVisibleCallback() }
+    }
+
+    @JavascriptInterface
+    fun onBridgeBooted() {
+        dispatch { onBridgeBootedCallback() }
+    }
+
+    @JavascriptInterface
+    fun onFirstPaintReady() {
+        dispatch { onFirstPaintReadyCallback() }
     }
 
     @JavascriptInterface
@@ -457,6 +489,24 @@ class NativeJsCallbacks(
                 normTop.toFloat(),
                 normBottom.toFloat(),
             )
+        }
+    }
+
+    @JavascriptInterface
+    fun onSelectionState(
+        hasSelection: Boolean,
+        showMenu: Boolean,
+        normX: Double,
+        normTop: Double,
+        normBottom: Double,
+    ) {
+        dispatch {
+            val cb = onSelectionStateCallback
+            if (cb != null) {
+                cb(hasSelection, showMenu, normX.toFloat(), normTop.toFloat(), normBottom.toFloat())
+            } else {
+                onSelectionChangedCallback(hasSelection, normX.toFloat(), normTop.toFloat(), normBottom.toFloat())
+            }
         }
     }
 
@@ -514,27 +564,268 @@ private fun safeCssHex(raw: String, fallback: String): String =
 private fun parseAndroidHexColor(raw: String, fallback: Int): Int =
     runCatching { Color.parseColor(safeCssHex(raw, "")) }.getOrDefault(fallback)
 
+internal object ReaderBridgeAssetCache {
+    private val lock = Any()
+    private var cachedCssBytes: ByteArray? = null
+    private var cachedCssText: String? = null
+    private var cachedJsBytes: ByteArray? = null
+
+    fun cssBytes(context: Context): ByteArray {
+        synchronized(lock) {
+            cachedCssBytes?.let { return it }
+        }
+        val bytes = context.applicationContext.assets.open("reader_bridge/bridge.css").use { it.readBytes() }
+        val text = bytes.toString(Charsets.UTF_8)
+        synchronized(lock) {
+            if (cachedCssBytes == null) {
+                cachedCssBytes = bytes
+                cachedCssText = text
+            }
+            return cachedCssBytes!!
+        }
+    }
+
+    fun cssText(context: Context): String {
+        synchronized(lock) {
+            cachedCssText?.let { return it }
+        }
+        cssBytes(context)
+        synchronized(lock) {
+            return cachedCssText!!
+        }
+    }
+
+    fun jsBytes(context: Context): ByteArray {
+        synchronized(lock) {
+            cachedJsBytes?.let { return it }
+        }
+        val bytes = context.applicationContext.assets.open("reader_bridge/bridge.js").use { it.readBytes() }
+        synchronized(lock) {
+            if (cachedJsBytes == null) {
+                cachedJsBytes = bytes
+            }
+            return cachedJsBytes!!
+        }
+    }
+
+    fun warm(context: Context) {
+        runCatching { cssBytes(context) }
+        runCatching { jsBytes(context) }
+    }
+}
+
+internal object BookOpenPrefetchCache {
+    private sealed class PrefetchChapter {
+        data class Txt(val xhtml: String) : PrefetchChapter()
+        data class Epub(val mimeType: String, val bytes: ByteArray) : PrefetchChapter()
+    }
+
+    private class Entry(
+        val bookId: String,
+        val isTablet: Boolean,
+        val bundleDeferred: CompletableDeferred<OpenBookBundleDto?> = CompletableDeferred(),
+    ) {
+        @Volatile
+        var bundleJob: Job? = null
+
+        @Volatile
+        var chapterKey: String? = null
+
+        @Volatile
+        var chapterDeferred: Deferred<PrefetchChapter?>? = null
+
+        var bundleConsumed: Boolean = false
+        var chapterConsumed: Boolean = false
+
+        fun cancel() {
+            bundleJob?.cancel()
+            bundleDeferred.cancel()
+            chapterDeferred?.cancel()
+            chapterDeferred = null
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
+    private var current: Entry? = null
+    private var evictJob: Job? = null
+
+    fun prefetch(context: Context, bookId: String, @Suppress("UNUSED_PARAMETER") format: String, isTablet: Boolean) {
+        if (bookId.isBlank()) return
+        val appCtx = context.applicationContext
+        val entry = Entry(bookId = bookId, isTablet = isTablet)
+        val old: Entry?
+        val oldEvict: Job?
+        synchronized(lock) {
+            old = current
+            oldEvict = evictJob
+            current = entry
+            evictJob = scope.launch {
+                delay(10_000L)
+                synchronized(lock) {
+                    if (current === entry) {
+                        current = null
+                        entry.cancel()
+                    }
+                }
+            }
+        }
+        oldEvict?.cancel()
+        old?.cancel()
+
+        entry.bundleJob = scope.launch {
+            try {
+                ReaderBridgeAssetCache.warm(appCtx)
+                val engine = runCatching { ReaderCoreHolder.engine() }.getOrNull()
+                val bundle = engine?.let { runCatching { it.prepareOpenBook(bookId, isTablet) }.getOrNull() }
+                if (bundle != null && engine != null) {
+                    val isPdf = bundle.book.format.equals("PDF", ignoreCase = true)
+                    if (!isPdf) {
+                        val conv = ViewSettingsState.fromJson(bundle.viewSettingsJson).chineseConversion
+                        val sec = (bundle.progress?.sectionIndex?.toInt() ?: 0).coerceAtLeast(0)
+                        if (bundle.book.format.equals("EPUB", ignoreCase = true) && bundle.epubSpine.isNotEmpty()) {
+                            val href = bundle.epubSpine[sec.coerceAtMost(bundle.epubSpine.lastIndex)]
+                            val key = "EPUB:$href:$conv"
+                            val cDef = scope.async {
+                                runCatching {
+                                    val res = engine.readEpubResourceWithConv(bookId, href, conv)
+                                    PrefetchChapter.Epub(res.mimeType, res.bytes)
+                                }.getOrNull()
+                            }
+                            synchronized(lock) {
+                                if (current === entry && !entry.chapterConsumed) {
+                                    entry.chapterKey = key
+                                    entry.chapterDeferred = cDef
+                                } else {
+                                    cDef.cancel()
+                                }
+                            }
+                        } else if (bundle.book.format.equals("TXT", ignoreCase = true)) {
+                            val total = maxOf(1, bundle.txtChapterCount.toInt())
+                            val clampedSec = sec.coerceAtMost(total - 1)
+                            val key = "TXT:$clampedSec:$conv"
+                            val cDef = scope.async {
+                                runCatching {
+                                    val xhtml = engine.getTxtChapterXhtmlWithConv(bookId, clampedSec.toUInt(), conv)
+                                    PrefetchChapter.Txt(xhtml)
+                                }.getOrNull()
+                            }
+                            synchronized(lock) {
+                                if (current === entry && !entry.chapterConsumed) {
+                                    entry.chapterKey = key
+                                    entry.chapterDeferred = cDef
+                                } else {
+                                    cDef.cancel()
+                                }
+                            }
+                        }
+                    }
+                }
+                entry.bundleDeferred.complete(bundle)
+            } catch (t: Throwable) {
+                entry.bundleDeferred.complete(null)
+            }
+        }
+    }
+
+    suspend fun consumeBundle(bookId: String, isTablet: Boolean): OpenBookBundleDto? {
+        val entry: Entry
+        val deferred: Deferred<OpenBookBundleDto?>
+        synchronized(lock) {
+            val cur = current ?: return null
+            if (cur.bookId != bookId || cur.isTablet != isTablet || cur.bundleConsumed) {
+                return null
+            }
+            cur.bundleConsumed = true
+            entry = cur
+            deferred = cur.bundleDeferred
+        }
+        val res = runCatching { deferred.await() }.getOrNull()
+        synchronized(lock) {
+            if (current === entry && entry.bundleConsumed && (entry.chapterDeferred == null || entry.chapterConsumed)) {
+                current = null
+                evictJob?.cancel()
+                evictJob = null
+            }
+        }
+        return res
+    }
+
+    suspend fun consumeTxtChapter(bookId: String, chapterIndex: Int, chineseMode: String): String? {
+        val res = consumeChapter(bookId, "TXT:$chapterIndex:$chineseMode") as? PrefetchChapter.Txt
+        return res?.xhtml
+    }
+
+    suspend fun consumeEpubResource(bookId: String, href: String, chineseMode: String): Pair<String, ByteArray>? {
+        val res = consumeChapter(bookId, "EPUB:$href:$chineseMode") as? PrefetchChapter.Epub
+        return res?.let { it.mimeType to it.bytes }
+    }
+
+    private suspend fun consumeChapter(bookId: String, key: String): PrefetchChapter? {
+        val deferred: Deferred<PrefetchChapter?>?
+        synchronized(lock) {
+            val cur = current ?: return null
+            if (cur.bookId != bookId || cur.chapterConsumed || cur.chapterKey != key) {
+                return null
+            }
+            cur.chapterConsumed = true
+            deferred = cur.chapterDeferred
+            cur.chapterDeferred = null
+            if (cur.bundleConsumed) {
+                current = null
+                evictJob?.cancel()
+                evictJob = null
+            }
+        }
+        return runCatching { deferred?.await() }.getOrNull()
+    }
+}
+
+private fun escapeInlineScriptJson(json: String): String =
+    json.replace("</", "<\\/")
+        .replace("<!--", "<\\!--")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+
 private fun bootStyleTag(bgHex: String, fgHex: String): String {
     val bg = safeCssHex(bgHex, "#F6EFE1")
     val fg = safeCssHex(fgHex, "#3A2E21")
     return """<style id="reader-boot-style">:root{--reader-bg:$bg;--reader-fg:$fg;--reader-accent:$fg;}html,body{background-color:transparent !important;color:$fg !important;}body{opacity:0 !important;}</style>"""
 }
 
-private fun wrapTxtXhtml(title: String, articleXhtml: String, bgHex: String, fgHex: String): String =
-    """<!DOCTYPE html>
+private fun wrapTxtXhtml(
+    title: String,
+    articleXhtml: String,
+    bgHex: String,
+    fgHex: String,
+    inlineBridgeCss: String? = null,
+    bootJson: String? = null,
+): String {
+    val cssTag = if (inlineBridgeCss != null) {
+        """<style id="reader-bridge-css">$inlineBridgeCss</style>"""
+    } else {
+        """<link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>"""
+    }
+    val bootTag = if (bootJson != null) {
+        """<script>window.__READER_BOOT__=${escapeInlineScriptJson(bootJson)};</script>"""
+    } else {
+        ""
+    }
+    return """<!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
 <title>${title.replace("<", "&lt;")}</title>
-<link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>
+$cssTag
 ${bootStyleTag(bgHex, fgHex)}
 </head>
 <body>
 $articleXhtml
-<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>
+$bootTag<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>
 </body>
 </html>"""
+}
 
 private val VIEWPORT_META_REGEX = Regex("""<meta\b[^>]*name\s*=\s*["']viewport["'][^>]*>""", RegexOption.IGNORE_CASE)
 
@@ -697,10 +988,26 @@ internal fun expandSelfClosingXhtmlTags(rawHtml: String): String {
     return out.toString()
 }
 
-private fun injectBridgeIntoEpubHtml(rawHtml: String, bgHex: String, fgHex: String): String {
-    val headInject = """<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/><link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>${bootStyleTag(bgHex, fgHex)}"""
-    val jsTag = """<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>"""
-    var html = VIEWPORT_META_REGEX.replace(expandSelfClosingXhtmlTags(rawHtml), "")
+private fun injectBridgeIntoEpubHtml(
+    rawHtml: String,
+    bgHex: String,
+    fgHex: String,
+    inlineBridgeCss: String? = null,
+    bootJson: String? = null,
+): String {
+    val cssTag = if (inlineBridgeCss != null) {
+        """<style id="reader-bridge-css">$inlineBridgeCss</style>"""
+    } else {
+        """<link rel="stylesheet" href="https://$LOCAL_HOST/bridge/bridge.css"/>"""
+    }
+    val headInject = """<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>$cssTag${bootStyleTag(bgHex, fgHex)}"""
+    val bootTag = if (bootJson != null) {
+        """<script>window.__READER_BOOT__=${escapeInlineScriptJson(bootJson)};</script>"""
+    } else {
+        ""
+    }
+    val jsTag = """$bootTag<script src="https://$LOCAL_HOST/bridge/bridge.js"></script>"""
+    var html = VIEWPORT_META_REGEX.replace(rawHtml, "")
     val headClose = Regex("</head\\s*>", RegexOption.IGNORE_CASE).find(html)
     html = if (headClose != null) {
         html.substring(0, headClose.range.first) + headInject + html.substring(headClose.range.first)
@@ -747,6 +1054,8 @@ private fun interceptLocalRequest(
     bookTitle: String,
     chineseModeProvider: () -> String,
     paletteProvider: () -> Pair<String, String>,
+    consumeBootJson: (String) -> String? = { null },
+    usePrefetch: Boolean = false,
 ): WebResourceResponse? {
     val url = request.url
     if (url.host != LOCAL_HOST) {
@@ -761,17 +1070,24 @@ private fun interceptLocalRequest(
         )
     }
     val path = url.path.orEmpty()
+    val isMeasureSubDoc = url.getQueryParameter("measure") == "1"
     return runCatching {
         val appCtx = context.applicationContext
         val engine = ReaderCoreHolder.engine()
         when {
             path == "/bridge/bridge.css" -> {
-                val bytes = appCtx.assets.open("reader_bridge/bridge.css").use { it.readBytes() }
-                localResponse("text/css", bytes)
+                localResponse(
+                    "text/css",
+                    ReaderBridgeAssetCache.cssBytes(appCtx),
+                    cacheControl = "public, max-age=31536000, immutable",
+                )
             }
             path == "/bridge/bridge.js" -> {
-                val bytes = appCtx.assets.open("reader_bridge/bridge.js").use { it.readBytes() }
-                localResponse("application/javascript", bytes)
+                localResponse(
+                    "application/javascript",
+                    ReaderBridgeAssetCache.jsBytes(appCtx),
+                    cacheControl = "public, max-age=31536000, immutable",
+                )
             }
             path == "/bridge/measure.html" -> {
                 val bytes = appCtx.assets.open("reader_bridge/measure.html").use { it.readBytes() }
@@ -806,23 +1122,53 @@ private fun interceptLocalRequest(
                 val conv = chineseModeProvider()
                 val (bgHex, fgHex) = paletteProvider()
                 val article = runBlocking(Dispatchers.IO) {
-                    engine.getTxtChapterXhtmlWithConv(bookId, chapterIdx, conv)
+                    val prefetched = if (usePrefetch && !isMeasureSubDoc) {
+                        BookOpenPrefetchCache.consumeTxtChapter(bookId, chapterIdx.toInt(), conv)
+                    } else {
+                        null
+                    }
+                    prefetched ?: engine.getTxtChapterXhtmlWithConv(bookId, chapterIdx, conv)
                 }
-                localResponse("text/html", wrapTxtXhtml(bookTitle, article, bgHex, fgHex).toByteArray(Charsets.UTF_8))
+                val inlineCss = if (isMeasureSubDoc) null else ReaderBridgeAssetCache.cssText(appCtx)
+                val bootJson = if (isMeasureSubDoc) null else consumeBootJson(url.toString())
+                localResponse(
+                    "text/html",
+                    wrapTxtXhtml(
+                        title = bookTitle,
+                        articleXhtml = article,
+                        bgHex = bgHex,
+                        fgHex = fgHex,
+                        inlineBridgeCss = inlineCss,
+                        bootJson = bootJson,
+                    ).toByteArray(Charsets.UTF_8),
+                )
             }
             path.startsWith("/book/$bookId/epub/") -> {
                 val relHref = Uri.decode(path.removePrefix("/book/$bookId/epub/"))
                 val conv = chineseModeProvider()
                 val (bgHex, fgHex) = paletteProvider()
-                val res = runBlocking(Dispatchers.IO) {
-                    engine.readEpubResourceWithConv(bookId, relHref, conv)
+                val (mimeType, bytes) = runBlocking(Dispatchers.IO) {
+                    val prefetched = if (usePrefetch && !isMeasureSubDoc) {
+                        BookOpenPrefetchCache.consumeEpubResource(bookId, relHref, conv)
+                    } else {
+                        null
+                    }
+                    prefetched ?: engine.readEpubResourceWithConv(bookId, relHref, conv).let { it.mimeType to it.bytes }
                 }
-                val isHtmlDoc = res.mimeType == "application/xhtml+xml" || res.mimeType == "text/html"
+                val isHtmlDoc = mimeType == "application/xhtml+xml" || mimeType == "text/html"
                 if (isHtmlDoc && (request.isForMainFrame || url.getQueryParameter("reader_frame") == "1")) {
-                    val injected = injectBridgeIntoEpubHtml(res.bytes.toString(Charsets.UTF_8), bgHex, fgHex)
+                    val inlineCss = if (isMeasureSubDoc) null else ReaderBridgeAssetCache.cssText(appCtx)
+                    val bootJson = if (isMeasureSubDoc) null else consumeBootJson(url.toString())
+                    val injected = injectBridgeIntoEpubHtml(
+                        rawHtml = bytes.toString(Charsets.UTF_8),
+                        bgHex = bgHex,
+                        fgHex = fgHex,
+                        inlineBridgeCss = inlineCss,
+                        bootJson = bootJson,
+                    )
                     localResponse("text/html", injected.toByteArray(Charsets.UTF_8))
                 } else {
-                    localResponse(res.mimeType, res.bytes)
+                    localResponse(mimeType, bytes)
                 }
             }
             else -> WebResourceResponse(
@@ -1082,6 +1428,7 @@ private class WebViewSlot(val webView: ReaderWebView) {
     var sectionIndex: Int = -1
     var loadedUrl: String = ""
     var isReady: Boolean = false
+    var isPainted: Boolean = false
     var pageCur: Int = 1
     var pageTotal: Int = 1
     var fraction: Double = 0.0
@@ -1089,6 +1436,8 @@ private class WebViewSlot(val webView: ReaderWebView) {
     var initialAnchor: String = "char:0"
     var appliedConfig: String = ""
     var appliedNotesJson: String = ""
+    var bootedConfig: String = ""
+    var bootedNotesJson: String = ""
 }
 
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
@@ -1129,6 +1478,7 @@ internal class ReflowPagerContainer(
     private var onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Unit = { _, _, _, _, _ -> }
     private var onPositionChanged: (Int, Int, Double, String) -> Unit = { _, _, _, _ -> }
     private var onSelectionChanged: (Boolean, Float, Float, Float) -> Unit = { _, _, _, _ -> }
+    private var onSelectionState: ((Boolean, Boolean, Float, Float, Float) -> Unit)? = null
     private var onHighlightTap: (String) -> Unit = {}
     private var onImageTap: (String) -> Unit = {}
     private var onFootnoteTap: (String, String, Float, Float, Float) -> Unit = { _, _, _, _, _ -> }
@@ -1151,6 +1501,9 @@ internal class ReflowPagerContainer(
     private var paginationJobCounter: Int = 0
     private var pendingMeasureRunnable: Runnable? = null
     private var queuedMeasureJob: Triple<Int, String, String>? = null // (jobId, layoutKey, urlsJson)
+    private val pendingBootByUrl = ConcurrentHashMap<String, String>()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var pendingCacheLookupJob: Job? = null
     private var destroyed = false
 
     // Cross-chapter drag & animation state
@@ -1232,11 +1585,17 @@ internal class ReflowPagerContainer(
 
     private fun destroySlot(slot: WebViewSlot?) {
         slot ?: return
+        if (slot.loadedUrl.isNotEmpty()) {
+            pendingBootByUrl.remove(slot.loadedUrl)
+        }
         slot.sectionIndex = -1
         slot.loadedUrl = ""
         slot.isReady = false
+        slot.isPainted = false
         slot.appliedConfig = ""
         slot.appliedNotesJson = ""
+        slot.bootedConfig = ""
+        slot.bootedNotesJson = ""
         runCatching {
             slot.webView.stopLoading()
             slot.webView.loadUrl("about:blank")
@@ -1360,6 +1719,13 @@ internal class ReflowPagerContainer(
                 onTtsMarkVisibleCallback = {
                     if (!destroyed && slot === activeSlot) onTtsMarkVisible()
                 },
+                onBridgeBootedCallback = { handleSlotBridgeBooted(slot) },
+                onFirstPaintReadyCallback = { handleSlotFirstPaintReady(slot) },
+                onSelectionStateCallback = { has, show, ax, ty, by ->
+                    if (!destroyed && slot === activeSlot) {
+                        onSelectionState?.invoke(has, show, ax, ty, by) ?: onSelectionChanged(has, ax, ty, by)
+                    }
+                },
             )
             addJavascriptInterface(bridgeObj, "AndroidReaderBridge")
             webViewClient = object : WebViewClient() {
@@ -1373,6 +1739,8 @@ internal class ReflowPagerContainer(
                     bookTitle = bookTitle,
                     chineseModeProvider = { chineseConversion },
                     paletteProvider = { bgHex to fgHex },
+                    consumeBootJson = { u -> pendingBootByUrl.remove(u) },
+                    usePrefetch = true,
                 )
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -1407,6 +1775,62 @@ internal class ReflowPagerContainer(
             hasNext = sec + 1 < totalSections,
         )
 
+    private fun schedulePaintFallbackIfNeeded(slot: WebViewSlot, expectedUrl: String) {
+        mainHandler.postDelayed(
+            {
+                if (!destroyed && slot === activeSlot && slot.loadedUrl == expectedUrl && !slot.isPainted) {
+                    slot.isPainted = true
+                    controller.firstPaintReadyTick += 1
+                    refreshExactPaginationIfNeeded()
+                }
+            },
+            500L,
+        )
+    }
+
+    private fun handleSlotBridgeBooted(slot: WebViewSlot) {
+        if (destroyed || slot.loadedUrl.isEmpty() || slot.sectionIndex < 0) return
+        val liveConfig = configForSection(slot.sectionIndex)
+        val liveNotes = notesForSection(slot.sectionIndex)
+        val liveNotesJson = controller.encodeNotesJson(liveNotes)
+        slot.isReady = true
+        slot.appliedConfig = slot.bootedConfig
+        slot.appliedNotesJson = slot.bootedNotesJson
+
+        if (liveConfig != slot.appliedConfig) {
+            slot.appliedConfig = liveConfig
+            controller.applySettingsJsonOn(slot.webView, liveConfig)
+        }
+        if (liveNotesJson != slot.appliedNotesJson) {
+            slot.appliedNotesJson = liveNotesJson
+            controller.renderHighlightsOn(slot.webView, liveNotes)
+        }
+
+        if (slot === activeSlot) {
+            controller.bridgeReady = true
+            controller.bridgeReadyTick += 1
+            if (!pendingAnchor.isNullOrEmpty()) {
+                pendingAnchor = null
+                onAnchorApplied()
+            }
+            if (!pendingSearchQuery.isNullOrBlank()) {
+                pendingSearchQuery = null
+                onSearchHighlightApplied()
+            }
+            scheduleAdjacentPreload()
+            schedulePaintFallbackIfNeeded(slot, slot.loadedUrl)
+        }
+    }
+
+    private fun handleSlotFirstPaintReady(slot: WebViewSlot) {
+        if (destroyed || slot.loadedUrl.isEmpty() || slot.sectionIndex < 0) return
+        slot.isPainted = true
+        if (slot === activeSlot) {
+            controller.firstPaintReadyTick += 1
+            refreshExactPaginationIfNeeded()
+        }
+    }
+
     private fun handleSlotBridgeReady(slot: WebViewSlot) {
         if (destroyed || slot.loadedUrl.isEmpty() || slot.sectionIndex < 0) return
         val slotConfig = configForSection(slot.sectionIndex)
@@ -1438,6 +1862,7 @@ internal class ReflowPagerContainer(
                 onSearchHighlightApplied()
             }
             scheduleAdjacentPreload()
+            schedulePaintFallbackIfNeeded(slot, slot.loadedUrl)
         } else {
             val anchor = if (slot === prevSlot) "__LAST__" else "char:0"
             slot.initialAnchor = anchor
@@ -1540,6 +1965,7 @@ internal class ReflowPagerContainer(
         onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Unit,
         onPositionChanged: (Int, Int, Double, String) -> Unit,
         onSelectionChanged: (Boolean, Float, Float, Float) -> Unit,
+        onSelectionState: ((Boolean, Boolean, Float, Float, Float) -> Unit)? = null,
         onHighlightTap: (String) -> Unit,
         onImageTap: (String) -> Unit,
         onFootnoteTap: (String, String, Float, Float, Float) -> Unit,
@@ -1576,6 +2002,7 @@ internal class ReflowPagerContainer(
         this.onSeamlessChapterTransition = onSeamlessChapterTransition
         this.onPositionChanged = onPositionChanged
         this.onSelectionChanged = onSelectionChanged
+        this.onSelectionState = onSelectionState
         this.onHighlightTap = onHighlightTap
         this.onImageTap = onImageTap
         this.onFootnoteTap = onFootnoteTap
@@ -1661,7 +2088,7 @@ internal class ReflowPagerContainer(
     }
 
     private fun refreshExactPaginationIfNeeded() {
-        if (destroyed || width <= 0 || height <= 0 || totalSections <= 1) return
+        if (destroyed || width <= 0 || height <= 0 || totalSections <= 1 || !activeSlot.isPainted) return
         val viewportW = (width / density).toInt().coerceAtLeast(300)
         val viewportH = (height / density).toInt().coerceAtLeast(200)
         val layoutKey = computePaginationLayoutKey(
@@ -1675,6 +2102,8 @@ internal class ReflowPagerContainer(
         if (layoutKey == activePaginationLayoutKey) return
         activePaginationLayoutKey = layoutKey
 
+        pendingCacheLookupJob?.cancel()
+        pendingCacheLookupJob = null
         pendingMeasureRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingMeasureRunnable = null
         queuedMeasureJob = null
@@ -1682,44 +2111,54 @@ internal class ReflowPagerContainer(
             measurerWebView?.evaluateJavascript("window.ReaderMeasurer && window.ReaderMeasurer.cancel()", null)
         }
 
-        val cached = PaginationCacheStore.load(context, bookId, layoutKey, totalSections)
-        if (cached != null) {
-            teardownMeasurerWebView()
-            onExactPaginationReady(layoutKey, cached)
-            return
-        }
-
-        onExactPaginationPending(layoutKey)
-        val jobId = ++paginationJobCounter
         val expectedSections = totalSections
-        val urls = (0 until expectedSections).mapNotNull { sec ->
-            buildChapterUrl(
-                bookId = bookId,
-                format = format,
-                sectionIndex = sec,
-                epubSpine = epubSpine,
-                totalSections = expectedSections,
-                chineseConversion = chineseConversion,
-                contentRevision = contentRevision,
-            )
-        }
-        if (urls.size != expectedSections) return
-        val urlsJson = JSONArray(urls).toString()
+        val snapshotBookId = bookId
+        val snapshotFormat = format
+        val snapshotSpine = epubSpine
+        val snapshotConv = chineseConversion
+        val snapshotRev = contentRevision
+        pendingCacheLookupJob = ioScope.launch {
+            val cached = PaginationCacheStore.load(context, snapshotBookId, layoutKey, expectedSections)
+            mainHandler.post {
+                if (destroyed || layoutKey != activePaginationLayoutKey) return@post
+                if (cached != null) {
+                    teardownMeasurerWebView()
+                    onExactPaginationReady(layoutKey, cached)
+                    return@post
+                }
 
-        val runnable = Runnable {
-            pendingMeasureRunnable = null
-            if (destroyed || layoutKey != activePaginationLayoutKey) return@Runnable
-            queuedMeasureJob = Triple(jobId, layoutKey, urlsJson)
-            val mwv = ensureMeasurerWebView()
-            if (!measurerLoaded) {
-                measurerLoaded = true
-                mwv.loadUrl("https://$LOCAL_HOST/bridge/measure.html")
-            } else if (measurerReady) {
-                dispatchQueuedMeasureIfReady()
+                onExactPaginationPending(layoutKey)
+                val jobId = ++paginationJobCounter
+                val urls = (0 until expectedSections).mapNotNull { sec ->
+                    buildChapterUrl(
+                        bookId = snapshotBookId,
+                        format = snapshotFormat,
+                        sectionIndex = sec,
+                        epubSpine = snapshotSpine,
+                        totalSections = expectedSections,
+                        chineseConversion = snapshotConv,
+                        contentRevision = snapshotRev,
+                    )
+                }
+                if (urls.size != expectedSections) return@post
+                val urlsJson = JSONArray(urls).toString()
+
+                val runnable = Runnable {
+                    pendingMeasureRunnable = null
+                    if (destroyed || layoutKey != activePaginationLayoutKey) return@Runnable
+                    queuedMeasureJob = Triple(jobId, layoutKey, urlsJson)
+                    val mwv = ensureMeasurerWebView()
+                    if (!measurerLoaded) {
+                        measurerLoaded = true
+                        mwv.loadUrl("https://$LOCAL_HOST/bridge/measure.html")
+                    } else if (measurerReady) {
+                        dispatchQueuedMeasureIfReady()
+                    }
+                }
+                pendingMeasureRunnable = runnable
+                mainHandler.postDelayed(runnable, 400L)
             }
         }
-        pendingMeasureRunnable = runnable
-        mainHandler.postDelayed(runnable, 180L)
     }
 
     private fun dispatchQueuedMeasureIfReady() {
@@ -1749,21 +2188,52 @@ internal class ReflowPagerContainer(
             List(arr.length()) { i -> arr.optInt(i, 1).coerceAtLeast(1) }
         }.getOrNull() ?: return
         if (pages.size != totalSections) return
-        PaginationCacheStore.save(context, bookId, layoutKey, pages)
+        val snapshotBookId = bookId
+        ioScope.launch {
+            PaginationCacheStore.save(context, snapshotBookId, layoutKey, pages)
+        }
         teardownMeasurerWebView()
         onExactPaginationReady(layoutKey, pages)
     }
 
     private fun loadSlot(slot: WebViewSlot, sectionIndex: Int, url: String, isActive: Boolean) {
+        if (slot.loadedUrl.isNotEmpty() && slot.loadedUrl != url) {
+            pendingBootByUrl.remove(slot.loadedUrl)
+        }
         slot.sectionIndex = sectionIndex
         slot.loadedUrl = url
         slot.isReady = false
+        slot.isPainted = false
         slot.pageCur = 1
         slot.pageTotal = 1
         slot.fraction = 0.0
         slot.locator = if (slot.initialAnchor == "__LAST__") "__LAST__" else "char:0"
         slot.appliedConfig = ""
         slot.appliedNotesJson = ""
+
+        val slotConfig = configForSection(sectionIndex)
+        val slotNotes = notesForSection(sectionIndex)
+        val slotNotesJson = controller.encodeNotesJson(slotNotes)
+        val anchor = if (isActive) {
+            pendingAnchor?.takeIf { it.isNotEmpty() } ?: slot.initialAnchor
+        } else {
+            slot.initialAnchor
+        }
+        val search = if (isActive) pendingSearchQuery else null
+        val tts = if (isActive) activeTtsText else null
+        val follow = isActive && ttsAutoFollow
+        slot.bootedConfig = slotConfig
+        slot.bootedNotesJson = slotNotesJson
+        val bootJson = JSONObject().apply {
+            put("configJson", slotConfig)
+            put("notesJson", slotNotesJson)
+            put("anchor", anchor)
+            put("searchQuery", search.orEmpty())
+            put("ttsSnippet", tts.orEmpty())
+            put("ttsAutoFollow", follow)
+        }.toString()
+        pendingBootByUrl[url] = bootJson
+
         if (isActive) {
             controller.bridgeReady = false
             lastActivePageCur = if (slot.initialAnchor == "__LAST__") Int.MAX_VALUE else 1
@@ -2063,7 +2533,9 @@ internal class ReflowPagerContainer(
         controller.attach(activeSlot.webView)
         controller.bridgeReady = activeSlot.isReady
         if (activeSlot.isReady) {
+            activeSlot.isPainted = true
             controller.bridgeReadyTick += 1
+            controller.firstPaintReadyTick += 1
         }
     }
 
@@ -2308,6 +2780,10 @@ internal class ReflowPagerContainer(
     fun destroyAll() {
         if (destroyed) return
         destroyed = true
+        pendingCacheLookupJob?.cancel()
+        pendingCacheLookupJob = null
+        ioScope.cancel()
+        pendingBootByUrl.clear()
         pendingPreloadRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingPreloadRunnable = null
         pendingMeasureRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -2353,6 +2829,7 @@ fun ReflowReaderView(
     onSeamlessChapterTransition: (Int, Int, Int, Double, String) -> Unit,
     onPositionChanged: (Int, Int, Double, String) -> Unit,
     onSelectionChanged: (Boolean, Float, Float, Float) -> Unit,
+    onSelectionState: ((Boolean, Boolean, Float, Float, Float) -> Unit)? = null,
     onHighlightTap: (String) -> Unit,
     onImageTap: (String) -> Unit,
     onFootnoteTap: (String, String, Float, Float, Float) -> Unit,
@@ -2368,6 +2845,7 @@ fun ReflowReaderView(
     val latestOnSeamlessTransition by rememberUpdatedState(onSeamlessChapterTransition)
     val latestOnPosition by rememberUpdatedState(onPositionChanged)
     val latestOnSelection by rememberUpdatedState(onSelectionChanged)
+    val latestOnSelectionState by rememberUpdatedState(onSelectionState)
     val latestOnHighlightTap by rememberUpdatedState(onHighlightTap)
     val latestOnImageTap by rememberUpdatedState(onImageTap)
     val latestOnFootnoteTap by rememberUpdatedState(onFootnoteTap)
@@ -2470,6 +2948,7 @@ fun ReflowReaderView(
                 onSeamlessChapterTransition = latestOnSeamlessTransition,
                 onPositionChanged = latestOnPosition,
                 onSelectionChanged = latestOnSelection,
+                onSelectionState = latestOnSelectionState,
                 onHighlightTap = latestOnHighlightTap,
                 onImageTap = latestOnImageTap,
                 onFootnoteTap = latestOnFootnoteTap,

@@ -18,20 +18,17 @@ type EpubCacheKey = (PathBuf, u64, Option<SystemTime>);
 struct EpubEntryIndex {
     exact: HashMap<String, usize>,
     ci: HashMap<String, usize>,
-    sizes: Vec<u64>,
 }
 
 impl EpubEntryIndex {
-    fn build(archive: &mut ZipArchive<File>) -> Self {
+    fn build(archive: &ZipArchive<File>) -> Self {
         let count = archive.len();
         let mut exact = HashMap::with_capacity(count);
         let mut ci = HashMap::with_capacity(count);
-        let mut sizes = vec![1u64; count];
 
-        for (i, size_slot) in sizes.iter_mut().enumerate() {
-            if let Ok(entry) = archive.by_index(i) {
-                *size_slot = entry.size().max(1);
-                let raw = entry.name().to_string();
+        for i in 0..count {
+            if let Some(raw_ref) = archive.name_for_index(i) {
+                let raw = raw_ref.to_string();
                 let name_norm = raw.replace('\\', "/");
                 let name_dec = percent_decode_str(&name_norm)
                     .decode_utf8_lossy()
@@ -58,7 +55,7 @@ impl EpubEntryIndex {
             }
         }
 
-        Self { exact, ci, sizes }
+        Self { exact, ci }
     }
 
     fn resolve(&self, target: &str) -> Option<usize> {
@@ -75,9 +72,10 @@ impl EpubEntryIndex {
             .copied()
     }
 
-    fn entry_size(&self, target: &str) -> u64 {
+    fn entry_size(&self, archive: &mut ZipArchive<File>, target: &str) -> u64 {
         self.resolve(target)
-            .and_then(|idx| self.sizes.get(idx).copied())
+            .and_then(|idx| archive.by_index_raw(idx).ok())
+            .map(|entry| entry.size())
             .unwrap_or(1)
             .max(1)
     }
@@ -113,9 +111,9 @@ struct CachedEpub {
 impl CachedEpub {
     fn open(path: &Path, key: EpubCacheKey) -> ReaderResult<Self> {
         let file = File::open(path)?;
-        let mut archive = ZipArchive::new(file)
+        let archive = ZipArchive::new(file)
             .map_err(|e| ReaderError::InvalidFormat(format!("invalid EPUB archive: {e}")))?;
-        let index = EpubEntryIndex::build(&mut archive);
+        let index = EpubEntryIndex::build(&archive);
         Ok(Self {
             key,
             archive,
@@ -219,7 +217,7 @@ impl CachedEpub {
             let spine = build_spine(self.ensure_opf()?);
             let weights: Vec<u64> = spine
                 .into_iter()
-                .map(|item| self.index.entry_size(&item.href))
+                .map(|item| self.index.entry_size(&mut self.archive, &item.href))
                 .collect();
             self.weights = Some(weights);
         }
@@ -981,7 +979,7 @@ where
     let file = File::open(path)?;
     let mut archive = ZipArchive::new(file)
         .map_err(|e| ReaderError::InvalidFormat(format!("invalid EPUB archive: {e}")))?;
-    let index = EpubEntryIndex::build(&mut archive);
+    let index = EpubEntryIndex::build(&archive);
     let container_xml = index.read_text(&mut archive, "META-INF/container.xml")?;
     let opf_path = parse_container_rootfile(&container_xml)?;
     let opf_dir = dir_of(&opf_path).to_string();

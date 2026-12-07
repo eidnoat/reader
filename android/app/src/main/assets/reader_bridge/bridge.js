@@ -65,7 +65,24 @@
   let pendingRelayout = false;
   let lastRelayoutMetricsKey = "";
   let hasDemotedTall = false;
+  let imagesClassified = false;
+  let footnotesEnhanced = false;
   let selectionTimer = null;
+  let selSessionActive = false;
+  let selMenuVisible = false;
+  let selInitialAtMs = 0;
+  let selInitialTouchEnded = false;
+  let selDragSettleTimer = null;
+  let lastSelStartNode = null;
+  let lastSelStartOff = -1;
+  let lastSelEndNode = null;
+  let lastSelEndOff = -1;
+  let savedTapRange = null;
+  let savedTapInSelection = false;
+  let savedTapStartX = 0;
+  let savedTapStartY = 0;
+  let savedTapAtMs = 0;
+  let suppressEmptyUntilMs = 0;
   let mediaRelayoutTimer = null;
   let lastTtsNormIdx = 0;
   let lastTtsEndNormIdx = 0;
@@ -152,6 +169,12 @@
   }
 
   function notifyFirstPaintReady() {
+    if (currentCfg && currentCfg.nativeFirstPaint) {
+      requestAnimationFrame(() => {
+        callNative("onFirstPaintReady");
+      });
+      return;
+    }
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         callNative("onFirstPaintReady");
@@ -267,8 +290,6 @@
       scrollHintEl.style.setProperty("margin", "0", "important");
       document.body.appendChild(scrollHintEl);
     }
-    classifyImages();
-    enhanceFootnotes();
   }
 
   function cleanFootnoteText(raw) {
@@ -584,7 +605,8 @@
   }
 
   function enhanceFootnotes() {
-    if (!contentEl) return;
+    if (!contentEl || footnotesEnhanced || (currentCfg && currentCfg.isTxt)) return;
+    footnotesEnhanced = true;
     let fnCounter = 0;
     const links = contentEl.querySelectorAll("a[href]");
     for (const link of links) {
@@ -622,9 +644,12 @@
     }
   }
 
-  function classifyImages() {
-    if (!contentEl) return;
+  function classifyImages(force) {
+    if (!contentEl || (currentCfg && currentCfg.isTxt)) return;
+    if (imagesClassified && !force) return;
+    imagesClassified = true;
     const media = contentEl.querySelectorAll("img, svg");
+    if (media.length === 0) return;
     for (const el of media) {
       if (el.classList.contains("reader-footnote-raw-icon")) {
         el.classList.add("reader-inline-img");
@@ -982,13 +1007,16 @@
   function demoteTallUnfragmentable(maxHeightPx) {
     if (!contentEl || hasDemotedTall) return;
     hasDemotedTall = true;
+    if (currentCfg && currentCfg.isTxt) return;
     const map = {
       "inline-block": "block",
       "inline-flex": "flex",
       "inline-grid": "grid",
       "inline-table": "table",
     };
-    const candidates = contentEl.querySelectorAll("div, section, article, aside, table, figure, blockquote, p, span");
+    const candidates = contentEl.querySelectorAll(
+      "div, section, article, aside, table, figure, blockquote, [style*='inline-block'], [style*='inline-flex']"
+    );
     for (const el of candidates) {
       if (
         el.classList.contains("reader-inline-img") ||
@@ -1010,23 +1038,136 @@
     return !!(sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.toString().trim().length > 0);
   }
 
-  function notifySelectionState() {
+  function getSelectionTriggerMode() {
+    return (currentCfg && currentCfg.selectionTrigger) || "immediate";
+  }
+
+  function clearSelDragTimer() {
+    if (selDragSettleTimer !== null) {
+      clearTimeout(selDragSettleTimer);
+      selDragSettleTimer = null;
+    }
+  }
+
+  function resetSelectionSession() {
+    selSessionActive = false;
+    selMenuVisible = false;
+    selInitialAtMs = 0;
+    selInitialTouchEnded = false;
+    lastSelStartNode = null;
+    lastSelStartOff = -1;
+    lastSelEndNode = null;
+    lastSelEndOff = -1;
+    savedTapRange = null;
+    savedTapInSelection = false;
+    suppressEmptyUntilMs = 0;
+    clearSelDragTimer();
+  }
+
+  function recordSelectionEndpoints(range) {
+    if (!range) return false;
+    const changed =
+      lastSelStartNode !== range.startContainer ||
+      lastSelStartOff !== range.startOffset ||
+      lastSelEndNode !== range.endContainer ||
+      lastSelEndOff !== range.endOffset;
+    lastSelStartNode = range.startContainer;
+    lastSelStartOff = range.startOffset;
+    lastSelEndNode = range.endContainer;
+    lastSelEndOff = range.endOffset;
+    return changed;
+  }
+
+  function isPointInSelectionRects(clientX, clientY, padPx) {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false;
+    const pad = padPx || 16;
+    const range = sel.getRangeAt(0);
+    const rects = range.getClientRects ? range.getClientRects() : null;
+    if (rects && rects.length > 0) {
+      for (let i = 0; i < rects.length; i++) {
+        const r = rects[i];
+        if (r.width === 0 && r.height === 0) continue;
+        if (
+          clientX >= r.left - pad &&
+          clientX <= r.right + pad &&
+          clientY >= r.top - pad &&
+          clientY <= r.bottom + pad
+        ) {
+          return true;
+        }
+      }
+    }
+    const br = range.getBoundingClientRect();
+    if (br && (br.width > 0 || br.height > 0)) {
+      return (
+        clientX >= br.left - pad &&
+        clientX <= br.right + pad &&
+        clientY >= br.top - pad &&
+        clientY <= br.bottom + pad
+      );
+    }
+    return false;
+  }
+
+  function emitSelectionToNative(hasSelection, showMenu, ax, ty, by, payloadJson) {
+    if (window.AndroidReaderBridge) {
+      if (typeof window.AndroidReaderBridge.onSelectionState === "function") {
+        callNative("onSelectionState", !!hasSelection, !!showMenu, ax, ty, by);
+      } else {
+        callNative("onSelectionChanged", !!hasSelection, ax, ty, by);
+      }
+    } else {
+      callNative("onSelectionChanged", !!hasSelection, ax, ty, by, !!showMenu, payloadJson || "");
+    }
+  }
+
+  function emitSelectionFromCurrent(showMenu) {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !sel.toString().trim()) {
-      callNative("onSelectionChanged", false, 0.5, 0.0, 0.0);
+      emitSelectionToNative(false, false, 0.5, 0.0, 0.0, "");
       return;
     }
     const rect = sel.getRangeAt(0).getBoundingClientRect();
     const w = Math.max(1, winWidthPx || window.innerWidth);
     const h = Math.max(1, winHeightPx || window.innerHeight);
-    if (rect.width === 0 && rect.height === 0) {
-      callNative("onSelectionChanged", true, 0.5, 0.45, 0.52);
+    let centerX = 0.5;
+    let topY = 0.45;
+    let bottomY = 0.52;
+    if (rect.width !== 0 || rect.height !== 0) {
+      centerX = Math.max(0, Math.min(1, (rect.left + rect.right) / 2 / w));
+      topY = Math.max(0, Math.min(1, rect.top / h));
+      bottomY = Math.max(topY, Math.min(1, rect.bottom / h));
+    }
+    const mode = getSelectionTriggerMode();
+    let payloadJson = "";
+    if (!window.AndroidReaderBridge && mode === "contextmenu") {
+      payloadJson = window.ReaderBridge ? window.ReaderBridge.getSelectionJson() : "";
+    }
+    emitSelectionToNative(true, !!showMenu, centerX, topY, bottomY, payloadJson);
+  }
+
+  function notifySelectionState() {
+    const mode = getSelectionTriggerMode();
+    if (!hasNonEmptySelection()) {
+      if (mode === "mobile_deferred" && (savedTapInSelection || Date.now() < suppressEmptyUntilMs)) {
+        return;
+      }
+      resetSelectionSession();
+      emitSelectionToNative(false, false, 0.5, 0.0, 0.0, "");
       return;
     }
-    const centerX = Math.max(0, Math.min(1, (rect.left + rect.right) / 2 / w));
-    const topY = Math.max(0, Math.min(1, rect.top / h));
-    const bottomY = Math.max(topY, Math.min(1, rect.bottom / h));
-    callNative("onSelectionChanged", true, centerX, topY, bottomY);
+    if (mode === "contextmenu") {
+      selSessionActive = true;
+      selMenuVisible = false;
+      emitSelectionFromCurrent(false);
+    } else if (mode === "mobile_deferred") {
+      emitSelectionFromCurrent(selMenuVisible);
+    } else {
+      selSessionActive = true;
+      selMenuVisible = true;
+      emitSelectionFromCurrent(true);
+    }
   }
 
   function hideScrollHint() {
@@ -1485,6 +1626,7 @@
       }
     }
 
+    enhanceFootnotes();
     recalcLayout(preserveOffset, silent);
     if (pendingNotes.length > 0) renderHighlightsInternal(pendingNotes);
   }
@@ -1910,6 +2052,27 @@
       if (!t) return;
       activeTouchId = t.identifier;
       hadSelectionAtTouchStart = hasNonEmptySelection();
+      if (getSelectionTriggerMode() === "mobile_deferred" && e.touches.length === 1 && hadSelectionAtTouchStart) {
+        if (isPointInSelectionRects(t.clientX, t.clientY, 18)) {
+          try {
+            savedTapRange = window.getSelection().getRangeAt(0).cloneRange();
+            savedTapInSelection = true;
+            savedTapStartX = t.clientX;
+            savedTapStartY = t.clientY;
+            savedTapAtMs = now;
+            suppressEmptyUntilMs = now + 500;
+          } catch (_) {
+            savedTapRange = null;
+            savedTapInSelection = false;
+          }
+        } else {
+          savedTapRange = null;
+          savedTapInSelection = false;
+        }
+      } else {
+        savedTapRange = null;
+        savedTapInSelection = false;
+      }
       touchStartX = t.clientX;
       touchStartY = t.clientY;
       touchStartTime = now;
@@ -2019,13 +2182,20 @@
 
     document.addEventListener("touchend", (e) => {
       lastTouchEndMs = Date.now();
+      if (selSessionActive) {
+        selInitialTouchEnded = true;
+      }
       if (!isPointerDown) {
+        savedTapRange = null;
+        savedTapInSelection = false;
         resetDragState();
         return;
       }
       const touch = findTouchById(e.changedTouches, activeTouchId);
       if (!touch) {
         if (!findTouchById(e.touches, activeTouchId)) {
+          savedTapRange = null;
+          savedTapInSelection = false;
           abortDragAndRestore();
         }
         return;
@@ -2040,8 +2210,41 @@
       const hadSelAtStart = hadSelectionAtTouchStart;
       const pullDir = scrollPullDir;
       const pullAmt = scrollPullAmount;
+      const tapOnSel = savedTapInSelection;
+      const tapRangeToRestore = savedTapRange;
+      const tapAtMs = savedTapAtMs;
+      savedTapInSelection = false;
+      savedTapRange = null;
       resetDragState();
       hideScrollHint();
+
+      if (tapOnSel && Math.hypot(dx, dy) < 16 && (Date.now() - tapAtMs) < 450) {
+        if (hadHDrag && curOrig >= 0) {
+          pageIndex = Math.max(0, Math.min(pageTotal - 1, curOrig));
+          applyPageTransform(true);
+        }
+        setTimeout(() => {
+          if (tapRangeToRestore && !hasNonEmptySelection()) {
+            try {
+              const s = window.getSelection();
+              if (s) {
+                s.removeAllRanges();
+                s.addRange(tapRangeToRestore);
+              }
+            } catch (_) {}
+          }
+          suppressEmptyUntilMs = 0;
+          if (hasNonEmptySelection()) {
+            selSessionActive = true;
+            selMenuVisible = true;
+            const s = window.getSelection();
+            if (s && s.rangeCount > 0) recordSelectionEndpoints(s.getRangeAt(0));
+            emitSelectionFromCurrent(true);
+          }
+        }, 30);
+        return;
+      }
+      suppressEmptyUntilMs = 0;
 
       if (hasNonEmptySelection()) {
         if (hadHDrag && curOrig >= 0) {
@@ -2058,6 +2261,9 @@
           notifySelectionState();
           return;
         }
+      } else if (hadSelAtStart && Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 380) {
+        window.ReaderBridge.clearSelection();
+        return;
       }
 
       const isVertical = currentCfg && currentCfg.writingMode === "vertical-rl";
@@ -2114,7 +2320,13 @@
       }
     }, { passive: true });
 
-    document.addEventListener("touchcancel", abortDragAndRestore, { passive: true });
+    document.addEventListener("touchcancel", () => {
+      if (selSessionActive) selInitialTouchEnded = true;
+      savedTapInSelection = false;
+      savedTapRange = null;
+      suppressEmptyUntilMs = 0;
+      abortDragAndRestore();
+    }, { passive: true });
     document.addEventListener("pointercancel", abortDragAndRestore, { passive: true });
     window.addEventListener("blur", abortDragAndRestore);
     document.addEventListener("visibilitychange", () => {
@@ -2190,6 +2402,23 @@
       mouseDownX = e.clientX;
       mouseDownY = e.clientY;
       hadSelectionAtMouseDown = hasNonEmptySelection();
+      if ((e.button === 2 || e.ctrlKey) && getSelectionTriggerMode() === "contextmenu") {
+        if (selectionTimer) {
+          clearTimeout(selectionTimer);
+          selectionTimer = null;
+        }
+        notifySelectionState();
+      }
+    });
+
+    document.addEventListener("mouseup", () => {
+      if (getSelectionTriggerMode() === "contextmenu" && hasNonEmptySelection()) {
+        if (selectionTimer) {
+          clearTimeout(selectionTimer);
+          selectionTimer = null;
+        }
+        notifySelectionState();
+      }
     });
 
     document.addEventListener("click", (e) => {
@@ -2296,6 +2525,56 @@
     }, { passive: true });
 
     document.addEventListener("selectionchange", () => {
+      const mode = getSelectionTriggerMode();
+      if (mode === "contextmenu") {
+        if (selectionTimer) clearTimeout(selectionTimer);
+        selectionTimer = setTimeout(notifySelectionState, 30);
+        return;
+      }
+      if (mode === "mobile_deferred") {
+        if (!hasNonEmptySelection()) {
+          if (savedTapInSelection || Date.now() < suppressEmptyUntilMs) {
+            return;
+          }
+          clearSelDragTimer();
+          if (selSessionActive) {
+            resetSelectionSession();
+            emitSelectionToNative(false, false, 0.5, 0.0, 0.0, "");
+          }
+          return;
+        }
+        const sel = window.getSelection();
+        const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+        const changed = recordSelectionEndpoints(range);
+        if (!selSessionActive) {
+          selSessionActive = true;
+          selMenuVisible = false;
+          selInitialAtMs = Date.now();
+          selInitialTouchEnded = false;
+          emitSelectionFromCurrent(false);
+          return;
+        }
+        if (changed) {
+          const pastInitialSnap = selInitialTouchEnded || (Date.now() - selInitialAtMs >= 350);
+          if (!pastInitialSnap) {
+            emitSelectionFromCurrent(false);
+            return;
+          }
+          if (selMenuVisible) {
+            selMenuVisible = false;
+            emitSelectionFromCurrent(false);
+          }
+          clearSelDragTimer();
+          selDragSettleTimer = setTimeout(() => {
+            selDragSettleTimer = null;
+            if (selSessionActive && hasNonEmptySelection()) {
+              selMenuVisible = true;
+              emitSelectionFromCurrent(true);
+            }
+          }, 200);
+        }
+        return;
+      }
       if (selectionTimer) clearTimeout(selectionTimer);
       selectionTimer = setTimeout(notifySelectionState, 90);
     });
@@ -2362,7 +2641,7 @@
     for (const img of imgs) {
       if (!img.complete) {
         img.addEventListener("load", () => {
-          classifyImages();
+          classifyImages(true);
           if (mediaRelayoutTimer) clearTimeout(mediaRelayoutTimer);
           mediaRelayoutTimer = setTimeout(() => {
             if (!currentCfg) return;
@@ -2383,6 +2662,9 @@
       lastTtsEndNormIdx = 0;
       lastTtsTarget = "";
       hasDemotedTall = false;
+      imagesClassified = false;
+      footnotesEnhanced = false;
+      resetSelectionSession();
       boundaryInFlight = false;
       pendingRelayout = false;
       documentRevealed = false;
@@ -2534,7 +2816,8 @@
       const sel = window.getSelection();
       if (sel) sel.removeAllRanges();
       hadSelectionAtTouchStart = false;
-      callNative("onSelectionChanged", false, 0.5, 0.0, 0.0);
+      resetSelectionSession();
+      emitSelectionToNative(false, false, 0.5, 0.0, 0.0, "");
     },
 
     clearTtsHighlight() {
@@ -2568,6 +2851,7 @@
         sel.removeAllRanges();
       }
       hadSelectionAtTouchStart = false;
+      resetSelectionSession();
       pinnedToLast = !!pinToLast;
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
         pageIndex = pinnedToLast ? Math.max(0, pageTotal - 1) : 0;
@@ -2650,6 +2934,7 @@
     measureHostHtml(innerHtml) {
       ensureStage();
       hasDemotedTall = false;
+      imagesClassified = false;
       if (contentEl) {
         contentEl.innerHTML = innerHtml || "";
       }
@@ -2758,16 +3043,34 @@
     }
   } else if (!isMeasureHostMode()) {
     revealTimerId = setTimeout(revealDocument, 1200);
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", () => {
+    const onDomReady = () => {
+      const boot = window.__READER_BOOT__;
+      if (boot && typeof boot === "object" && boot.configJson) {
+        try {
+          delete window.__READER_BOOT__;
+        } catch (_) {
+          window.__READER_BOOT__ = null;
+        }
+        window.ReaderBridge.initChapter(
+          boot.configJson,
+          boot.notesJson || "[]",
+          boot.anchor || "",
+          boot.searchQuery || "",
+          boot.ttsSnippet || "",
+          boot.ttsAutoFollow !== false
+        );
+        setupListeners();
+        callNative("onBridgeBooted");
+      } else {
         ensureStage();
         setupListeners();
         callNative("onBridgeReady");
-      });
+      }
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", onDomReady);
     } else {
-      ensureStage();
-      setupListeners();
-      callNative("onBridgeReady");
+      onDomReady();
     }
   }
 })();

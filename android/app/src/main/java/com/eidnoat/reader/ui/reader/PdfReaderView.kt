@@ -253,6 +253,7 @@ data class PdfActiveSelection(
     val anchorNormX: Float,
     val topNormY: Float,
     val bottomNormY: Float,
+    val showMenu: Boolean = false,
 ) {
     fun toSelectionPayload(): SelectionPayload = SelectionPayload(
         quote = text,
@@ -371,6 +372,29 @@ internal fun pdfHighlightHitTest(
         }
     }
     return null
+}
+
+internal fun pdfActiveSelectionHitTest(
+    pointXInPage: Float,
+    pointYInPage: Float,
+    pageW: Float,
+    pageH: Float,
+    crop: PdfCropInsets,
+    rects: List<PdfNormRect>,
+    padNorm: Float = 0.015f,
+): Boolean {
+    val vx = pointXInPage / pageW.coerceAtLeast(1f)
+    val vy = pointYInPage / pageH.coerceAtLeast(1f)
+    if (vx !in -0.02f..1.02f || vy !in -0.02f..1.02f) return false
+    for (r in rects) {
+        val mapped = mapPdfRectToCroppedView(r, crop) ?: continue
+        if (vx in (mapped.left - padNorm)..(mapped.right + padNorm) &&
+            vy in (mapped.top - padNorm)..(mapped.bottom + padNorm)
+        ) {
+            return true
+        }
+    }
+    return false
 }
 
 private class PdfSelectionCoalescer(private val scope: CoroutineScope) {
@@ -641,7 +665,26 @@ fun PdfReaderView(
                                     if (latestIsSelecting || now - lastSelectionGestureEndMs < 180L) {
                                         return@detectTapGestures
                                     }
-                                    if (latestActiveSelection == null && pageSpread != null) {
+                                    val activeSel = latestActiveSelection
+                                    if (activeSel != null && pageSpread != null) {
+                                        val rootPt = Offset(viewportBounds.left + pos.x, viewportBounds.top + pos.y)
+                                        val pRect = pageBoundsMap[activeSel.pageIndex]
+                                        if (pRect != null && pRect.contains(rootPt) &&
+                                            pdfActiveSelectionHitTest(
+                                                pointXInPage = rootPt.x - pRect.left,
+                                                pointYInPage = rootPt.y - pRect.top,
+                                                pageW = pRect.width,
+                                                pageH = pRect.height,
+                                                crop = latestCrop,
+                                                rects = activeSel.rects,
+                                            )
+                                        ) {
+                                            if (!activeSel.showMenu) {
+                                                latestOnSelectionChanged(activeSel.copy(showMenu = true))
+                                            }
+                                            return@detectTapGestures
+                                        }
+                                    } else if (activeSel == null && pageSpread != null) {
                                         val rootPt = Offset(viewportBounds.left + pos.x, viewportBounds.top + pos.y)
                                         val visiblePages = listOfNotNull(pageSpread.leftPage, pageSpread.rightPage)
                                         for (pIdx in visiblePages) {
@@ -941,6 +984,7 @@ private fun PdfSinglePageCanvas(
     var pageBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
     var pageSizePx by remember { mutableStateOf(IntSize.Zero) }
     var dragAnchorRange by remember(bookId, pageIndex) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var showMenuAfterHandleDrag by remember(bookId, pageIndex) { mutableStateOf(false) }
 
     val latestCrop by rememberUpdatedState(cropInsets)
     val latestViewportBounds by rememberUpdatedState(viewportBounds)
@@ -989,7 +1033,7 @@ private fun PdfSinglePageCanvas(
         syncBoundsAndAnchor()
     }
 
-    fun publishSelectionDto(dto: PdfTextSelectionDto, sizePx: IntSize) {
+    fun publishSelectionDto(dto: PdfTextSelectionDto, sizePx: IntSize, showMenu: Boolean = false) {
         val rects = dto.rects.map { PdfNormRect(it.left, it.top, it.right, it.bottom) }
         if (rects.isEmpty()) return
         val pw = sizePx.width.coerceAtLeast(1).toFloat()
@@ -1019,6 +1063,7 @@ private fun PdfSinglePageCanvas(
                 anchorNormX = ax,
                 topNormY = topY,
                 bottomNormY = botY,
+                showMenu = showMenu,
             ),
         )
     }
@@ -1038,7 +1083,7 @@ private fun PdfSinglePageCanvas(
         } ?: return
         if (gen != coalescer.generation) return
         dragAnchorRange = dto.startChar.toInt() to dto.endChar.toInt()
-        publishSelectionDto(dto, sizePx)
+        publishSelectionDto(dto, sizePx, showMenu = false)
     }
 
     suspend fun extendDragSelection(pointInPage: Offset, sizePx: IntSize, gen: Int) {
@@ -1067,7 +1112,7 @@ private fun PdfSinglePageCanvas(
             }.getOrNull()
         } ?: return
         if (gen != coalescer.generation) return
-        publishSelectionDto(dto, sizePx)
+        publishSelectionDto(dto, sizePx, showMenu = false)
     }
 
     suspend fun updateHandleRange(
@@ -1075,6 +1120,7 @@ private fun PdfSinglePageCanvas(
         sizePx: IntSize,
         fixedChar: Int,
         gen: Int,
+        showMenuProvider: () -> Boolean,
     ) {
         val (nx, ny) = mapCroppedViewPointToPdfNorm(
             viewX = pointInPage.x,
@@ -1097,7 +1143,7 @@ private fun PdfSinglePageCanvas(
             }.getOrNull()
         } ?: return
         if (gen != coalescer.generation) return
-        publishSelectionDto(dto, sizePx)
+        publishSelectionDto(dto, sizePx, showMenu = showMenuProvider())
     }
 
     val aspect = displayBitmap?.let { if (it.height > 0) it.width.toFloat() / it.height.toFloat() else 0.7f } ?: 0.7f
@@ -1131,6 +1177,7 @@ private fun PdfSinglePageCanvas(
                         detectDragGesturesAfterLongPress(
                             onDragStart = { startOffset ->
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showMenuAfterHandleDrag = false
                                 onSelectingStateChanged(true)
                                 dragAnchorRange = null
                                 coalescer.reset()
@@ -1275,6 +1322,12 @@ private fun PdfSinglePageCanvas(
                                 detectDragGestures(
                                     onDragStart = { startOffset ->
                                         coalescer.reset()
+                                        showMenuAfterHandleDrag = false
+                                        latestPageSel?.let { cur ->
+                                            if (cur.showMenu) {
+                                                latestOnSelectionChanged(cur.copy(showMenu = false))
+                                            }
+                                        }
                                         onSelectingStateChanged(true)
                                         fixedEnd = latestPageSel?.endChar
                                         val lineCenterInBox = padPx + knobSizePx + latestStartLineHPx * 0.5f
@@ -1295,18 +1348,26 @@ private fun PdfSinglePageCanvas(
                                                 sizePx = sz,
                                                 fixedChar = endChar,
                                                 gen = gen,
+                                                showMenuProvider = { showMenuAfterHandleDrag },
                                             )
                                         }
                                     },
                                     onDragEnd = {
                                         fixedEnd = null
                                         dragYOffset = 0f
+                                        showMenuAfterHandleDrag = true
+                                        latestPageSel?.let { cur ->
+                                            if (!cur.showMenu) {
+                                                latestOnSelectionChanged(cur.copy(showMenu = true))
+                                            }
+                                        }
                                         onSelectingStateChanged(false)
                                         onSelectionGestureFinished()
                                     },
                                     onDragCancel = {
                                         fixedEnd = null
                                         dragYOffset = 0f
+                                        showMenuAfterHandleDrag = false
                                         onSelectingStateChanged(false)
                                         onSelectionGestureFinished()
                                     },
@@ -1354,6 +1415,12 @@ private fun PdfSinglePageCanvas(
                                 detectDragGestures(
                                     onDragStart = { startOffset ->
                                         coalescer.reset()
+                                        showMenuAfterHandleDrag = false
+                                        latestPageSel?.let { cur ->
+                                            if (cur.showMenu) {
+                                                latestOnSelectionChanged(cur.copy(showMenu = false))
+                                            }
+                                        }
                                         onSelectingStateChanged(true)
                                         fixedStart = latestPageSel?.startChar
                                         val lineCenterInBox = padPx + latestEndLineHPx * 0.5f
@@ -1374,18 +1441,26 @@ private fun PdfSinglePageCanvas(
                                                 sizePx = sz,
                                                 fixedChar = startChar,
                                                 gen = gen,
+                                                showMenuProvider = { showMenuAfterHandleDrag },
                                             )
                                         }
                                     },
                                     onDragEnd = {
                                         fixedStart = null
                                         dragYOffset = 0f
+                                        showMenuAfterHandleDrag = true
+                                        latestPageSel?.let { cur ->
+                                            if (!cur.showMenu) {
+                                                latestOnSelectionChanged(cur.copy(showMenu = true))
+                                            }
+                                        }
                                         onSelectingStateChanged(false)
                                         onSelectionGestureFinished()
                                     },
                                     onDragCancel = {
                                         fixedStart = null
                                         dragYOffset = 0f
+                                        showMenuAfterHandleDrag = false
                                         onSelectingStateChanged(false)
                                         onSelectionGestureFinished()
                                     },

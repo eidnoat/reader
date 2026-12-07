@@ -168,6 +168,14 @@
 "notes_filter_highlights_fmt" = "Highlights (%1$ld)";
 "notes_filter_notes_fmt" = "Notes (%1$ld)";
 "notes_filter_bookmarks_fmt" = "Bookmarks (%1$ld)";
+"selection_highlight" = "Highlight";
+"selection_more" = "More";
+"selection_back" = "Back";
+"highlight_color_yellow" = "Yellow";
+"highlight_color_green" = "Green";
+"highlight_color_blue" = "Blue";
+"highlight_color_pink" = "Pink";
+"highlight_color_purple" = "Purple";
 "selection_underline" = "Underline";
 "selection_add_note" = "Add note";
 "selection_copy" = "Copy";

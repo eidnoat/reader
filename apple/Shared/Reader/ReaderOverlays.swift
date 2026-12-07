@@ -1,4 +1,8 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+import ObjectiveC
+#endif
 
 let HIGHLIGHT_COLORS: [(id: String, color: Color)] = [
     ("yellow", Color(hex: "#FFD54F")),
@@ -451,96 +455,438 @@ private struct ExportedNotesSheetItem: Identifiable {
     init(_ value: String) { self.value = value }
 }
 
+private enum SelectionMenuMode: Equatable {
+    case capsule
+    case colors
+    case expanded
+}
+
 struct SelectionActionPillView: View {
     let containerColor: Color
     let contentColor: Color
     var hasOverlappingHighlight: Bool = false
     var onHighlightColor: (_ colorId: String, _ style: String) -> Void
     var onAddNote: () -> Void
+    var onSearch: () -> Void = {}
     var onReadFromHere: (() -> Void)? = nil
     var onCopy: () -> Void
     var onDeleteHighlight: () -> Void = {}
-    var onDismiss: () -> Void
+    var onDismiss: () -> Void = {}
 
+    @State private var menuMode: SelectionMenuMode = .capsule
     @State private var underlineMode = false
 
+    private var surfaceFill: Color {
+        containerColor.opacity(0.62)
+    }
+
     var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
-                    Button {
-                        onHighlightColor(item.id, underlineMode ? "underline" : "highlight")
-                    } label: {
-                        Circle()
-                            .fill(item.color)
-                            .frame(width: 22, height: 22)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Button {
-                    underlineMode.toggle()
-                } label: {
-                    Text(L10n.string("selection_underline"))
-                        .font(.caption.weight(underlineMode ? .bold : .regular))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(underlineMode ? contentColor.opacity(0.16) : Color.clear)
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-
-            HStack(spacing: 14) {
-                if let onReadFromHere {
-                    Button(action: onReadFromHere) {
-                        Image(systemName: "speaker.wave.2")
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.string("selection_read_from_here"))
-                }
-
-                Button(action: onAddNote) {
-                    Image(systemName: "square.and.pencil")
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string("selection_add_note"))
-
-                Button(action: onCopy) {
-                    Image(systemName: "doc.on.doc")
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string("selection_copy"))
-
-                if hasOverlappingHighlight {
-                    Button(role: .destructive, action: onDeleteHighlight) {
-                        Image(systemName: "trash")
-                            .foregroundColor(.red)
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.string("selection_delete_highlight"))
-                }
-
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string("selection_clear"))
+        Group {
+            switch menuMode {
+            case .capsule:
+                capsuleBar
+            case .colors:
+                colorSwatchBar
+            case .expanded:
+                expandedCard
             }
         }
         .foregroundColor(contentColor)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .animation(.easeOut(duration: 0.16), value: menuMode)
+    }
+
+    @ViewBuilder
+    private var capsuleBar: some View {
+        HStack(spacing: 0) {
+            capsuleButton(title: L10n.string("selection_highlight")) {
+                menuMode = .colors
+            }
+            capsuleDivider
+            capsuleButton(title: L10n.string("selection_add_note"), action: onAddNote)
+            capsuleDivider
+            capsuleButton(title: L10n.string("reader_hud_search"), action: onSearch)
+            capsuleDivider
+            capsuleButton(title: L10n.string("selection_copy"), action: onCopy)
+            capsuleDivider
+            Button {
+                menuMode = .expanded
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 30, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.string("selection_more"))
+        }
+        .padding(.horizontal, 4)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(containerColor)
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(contentColor.opacity(0.16), lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.22), radius: 8, y: 3)
+            Capsule(style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule(style: .continuous).fill(surfaceFill))
+                .overlay(Capsule(style: .continuous).stroke(contentColor.opacity(0.15), lineWidth: 0.75))
+                .shadow(color: Color.black.opacity(0.20), radius: 10, y: 4)
         )
     }
+
+    @ViewBuilder
+    private var colorSwatchBar: some View {
+        HStack(spacing: 8) {
+            Button {
+                menuMode = .capsule
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 26, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.string("selection_back"))
+
+            capsuleDivider
+
+            ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
+                Button {
+                    onHighlightColor(item.id, underlineMode ? "underline" : "highlight")
+                } label: {
+                    VStack(spacing: 2) {
+                        Circle()
+                            .fill(item.color)
+                            .frame(width: 22, height: 22)
+                            .overlay(
+                                Circle()
+                                    .stroke(contentColor.opacity(0.20), lineWidth: 0.75)
+                            )
+                        if underlineMode {
+                            Capsule()
+                                .fill(item.color)
+                                .frame(width: 14, height: 2.5)
+                        }
+                    }
+                    .frame(height: 28)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            capsuleDivider
+
+            Button {
+                underlineMode.toggle()
+            } label: {
+                Image(systemName: "underline")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 30, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(underlineMode ? contentColor.opacity(0.16) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.string("selection_underline"))
+
+            if hasOverlappingHighlight {
+                Button(role: .destructive, action: onDeleteHighlight) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.red)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.string("selection_delete_highlight"))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(
+            Capsule(style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule(style: .continuous).fill(surfaceFill))
+                .overlay(Capsule(style: .continuous).stroke(contentColor.opacity(0.15), lineWidth: 0.75))
+                .shadow(color: Color.black.opacity(0.20), radius: 10, y: 4)
+        )
+    }
+
+    @ViewBuilder
+    private var expandedCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            expandedRow(
+                title: L10n.string("selection_highlight"),
+                systemImage: "highlighter"
+            ) {
+                menuMode = .colors
+            }
+            rowDivider
+            expandedRow(
+                title: L10n.string("selection_add_note"),
+                systemImage: "square.and.pencil",
+                action: onAddNote
+            )
+            if hasOverlappingHighlight {
+                rowDivider
+                expandedRow(
+                    title: L10n.string("selection_delete_highlight"),
+                    systemImage: "trash",
+                    tint: .red,
+                    action: onDeleteHighlight
+                )
+            }
+
+            Rectangle()
+                .fill(contentColor.opacity(0.10))
+                .frame(height: 6)
+
+            expandedRow(
+                title: L10n.string("selection_copy"),
+                systemImage: "doc.on.doc",
+                action: onCopy
+            )
+            rowDivider
+            expandedRow(
+                title: L10n.string("reader_hud_search"),
+                systemImage: "magnifyingglass",
+                action: onSearch
+            )
+            if let onReadFromHere {
+                rowDivider
+                expandedRow(
+                    title: L10n.string("selection_read_from_here"),
+                    systemImage: "speaker.wave.2",
+                    action: onReadFromHere
+                )
+            }
+
+            Rectangle()
+                .fill(contentColor.opacity(0.10))
+                .frame(height: 6)
+
+            expandedRow(
+                title: L10n.string("selection_back"),
+                systemImage: "chevron.left"
+            ) {
+                menuMode = .capsule
+            }
+        }
+        .frame(width: 224)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(surfaceFill))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(contentColor.opacity(0.15), lineWidth: 0.75))
+                .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
+        )
+    }
+
+    @ViewBuilder
+    private func capsuleButton(title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var capsuleDivider: some View {
+        Rectangle()
+            .fill(contentColor.opacity(0.16))
+            .frame(width: 0.75, height: 18)
+    }
+
+    @ViewBuilder
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(contentColor.opacity(0.12))
+            .frame(height: 0.5)
+    }
+
+    @ViewBuilder
+    private func expandedRow(
+        title: String,
+        systemImage: String,
+        tint: Color? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundColor(tint ?? contentColor)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Image(systemName: systemImage)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(tint ?? contentColor.opacity(0.82))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 }
+
+#if os(macOS)
+private var macMenuTargetAssocKey: UInt8 = 0
+
+@MainActor
+private final class MacSelectionMenuTarget: NSObject {
+    var handlers: [Int: () -> Void] = [:]
+    private var nextTag = 1
+
+    func register(_ handler: @escaping () -> Void) -> Int {
+        let tag = nextTag
+        nextTag += 1
+        handlers[tag] = handler
+        return tag
+    }
+
+    @objc func handleAction(_ sender: NSMenuItem) {
+        handlers[sender.tag]?()
+    }
+}
+
+@MainActor
+enum MacSelectionMenuBuilder {
+    private static let colorEntries: [(id: String, nameKey: String, hex: String)] = [
+        ("yellow", "highlight_color_yellow", "#FFD54F"),
+        ("green", "highlight_color_green", "#81C784"),
+        ("blue", "highlight_color_blue", "#64B5F6"),
+        ("pink", "highlight_color_pink", "#F06292"),
+        ("purple", "highlight_color_purple", "#BA68C8"),
+    ]
+
+    private static func nsColor(hex: String) -> NSColor {
+        let rgb = parseRgbHex(hex) ?? (1.0, 0.84, 0.31)
+        return NSColor(srgbRed: CGFloat(rgb.r), green: CGFloat(rgb.g), blue: CGFloat(rgb.b), alpha: 1.0)
+    }
+
+    private static func circleSwatchImage(hex: String) -> NSImage {
+        let size = NSSize(width: 14, height: 14)
+        let img = NSImage(size: size)
+        img.lockFocus()
+        let rect = NSRect(x: 1, y: 1, width: 12, height: 12)
+        nsColor(hex: hex).setFill()
+        NSBezierPath(ovalIn: rect).fill()
+        NSColor.black.withAlphaComponent(0.18).setStroke()
+        let stroke = NSBezierPath(ovalIn: rect)
+        stroke.lineWidth = 0.75
+        stroke.stroke()
+        img.unlockFocus()
+        img.isTemplate = false
+        return img
+    }
+
+    private static func underlineSwatchImage(hex: String) -> NSImage {
+        let size = NSSize(width: 14, height: 14)
+        let img = NSImage(size: size)
+        img.lockFocus()
+        let lineRect = NSRect(x: 1, y: 2, width: 12, height: 3)
+        nsColor(hex: hex).setFill()
+        NSBezierPath(roundedRect: lineRect, xRadius: 1.5, yRadius: 1.5).fill()
+        img.unlockFocus()
+        img.isTemplate = false
+        return img
+    }
+
+    private static func makeSymbolImage(_ name: String) -> NSImage? {
+        let img = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        img?.isTemplate = true
+        return img
+    }
+
+    static func build(
+        hasOverlappingHighlight: Bool,
+        onHighlightColor: @escaping (_ colorId: String, _ style: String) -> Void,
+        onAddNote: @escaping () -> Void,
+        onSearch: @escaping () -> Void,
+        onCopy: @escaping () -> Void,
+        onReadFromHere: (() -> Void)?,
+        onDeleteHighlight: @escaping () -> Void
+    ) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let target = MacSelectionMenuTarget()
+        objc_setAssociatedObject(menu, &macMenuTargetAssocKey, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+
+        func addActionItem(to parent: NSMenu, title: String, symbolName: String? = nil, image: NSImage? = nil, handler: @escaping () -> Void) {
+            let item = NSMenuItem(
+                title: title,
+                action: #selector(MacSelectionMenuTarget.handleAction(_:)),
+                keyEquivalent: ""
+            )
+            item.target = target
+            item.tag = target.register(handler)
+            item.image = image ?? symbolName.flatMap { makeSymbolImage($0) }
+            parent.addItem(item)
+        }
+
+        // 1. Highlight > (colored circles + separator + Underline >)
+        let highlightRoot = NSMenuItem(title: L10n.string("selection_highlight"), action: nil, keyEquivalent: "")
+        highlightRoot.image = makeSymbolImage("highlighter")
+        let highlightSubmenu = NSMenu(title: L10n.string("selection_highlight"))
+        highlightSubmenu.autoenablesItems = false
+        for entry in colorEntries {
+            addActionItem(
+                to: highlightSubmenu,
+                title: L10n.string(entry.nameKey),
+                image: circleSwatchImage(hex: entry.hex)
+            ) {
+                onHighlightColor(entry.id, "highlight")
+            }
+        }
+        highlightSubmenu.addItem(.separator())
+
+        let underlineRoot = NSMenuItem(title: L10n.string("selection_underline"), action: nil, keyEquivalent: "")
+        underlineRoot.image = makeSymbolImage("underline")
+        let underlineSubmenu = NSMenu(title: L10n.string("selection_underline"))
+        underlineSubmenu.autoenablesItems = false
+        for entry in colorEntries {
+            addActionItem(
+                to: underlineSubmenu,
+                title: L10n.string(entry.nameKey),
+                image: underlineSwatchImage(hex: entry.hex)
+            ) {
+                onHighlightColor(entry.id, "underline")
+            }
+        }
+        underlineRoot.submenu = underlineSubmenu
+        highlightSubmenu.addItem(underlineRoot)
+        highlightRoot.submenu = highlightSubmenu
+        menu.addItem(highlightRoot)
+
+        // 2. Add Note
+        addActionItem(to: menu, title: L10n.string("selection_add_note"), symbolName: "square.and.pencil", handler: onAddNote)
+
+        // 3. Remove Highlight (conditional)
+        if hasOverlappingHighlight {
+            addActionItem(to: menu, title: L10n.string("selection_delete_highlight"), symbolName: "trash", handler: onDeleteHighlight)
+        }
+
+        menu.addItem(.separator())
+
+        // 4. Copy
+        addActionItem(to: menu, title: L10n.string("selection_copy"), symbolName: "doc.on.doc", handler: onCopy)
+
+        // 5. Search
+        addActionItem(to: menu, title: L10n.string("reader_hud_search"), symbolName: "magnifyingglass", handler: onSearch)
+
+        // 6. Read from Here (Reflow only)
+        if let onReadFromHere {
+            addActionItem(to: menu, title: L10n.string("selection_read_from_here"), symbolName: "speaker.wave.2", handler: onReadFromHere)
+        }
+
+        return menu
+    }
+}
+#endif
 
 struct NoteEditorSheet: View {
     let quote: String?
@@ -556,98 +902,193 @@ struct NoteEditorSheet: View {
     @State private var color: String = "yellow"
     @State private var style: String = "highlight"
 
+    private var activeSwatchColor: Color {
+        HIGHLIGHT_COLORS.first(where: { $0.id == color })?.color ?? Color(hex: "#FFD54F")
+    }
+
     var body: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button(L10n.string("action_cancel"), action: onDismiss)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Text(L10n.string(existingNote == nil ? "note_editor_new" : "note_editor_edit"))
+                    .font(.headline)
+                Spacer()
+                Button(L10n.string("action_save")) {
+                    onSave(isPageNote ? titleText : nil, color, style, noteText)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+
+            Divider()
+
+            editorCoreContent
+        }
+        .frame(minWidth: 580, idealWidth: 660, maxWidth: 740, minHeight: 480, idealHeight: 560, maxHeight: 680)
+        .onAppear(perform: populateInitialValues)
+        #else
         NavigationStack {
-            Form {
-                if isPageNote {
-                    Section(L10n.string("note_editor_title_label")) {
-                        #if os(macOS)
-                        TextField("", text: $titleText, prompt: Text(defaultTitle ?? L10n.string("note_editor_title_hint")))
-                            .labelsHidden()
-                        #else
-                        TextField(defaultTitle ?? L10n.string("note_editor_title_hint"), text: $titleText)
-                        #endif
+            editorCoreContent
+                .navigationTitle(L10n.string(existingNote == nil ? "note_editor_new" : "note_editor_edit"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.string("action_cancel"), action: onDismiss)
                     }
-                } else if let q = existingNote?.quoteText ?? quote, !q.isEmpty {
-                    Section {
-                        Text(q)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .lineLimit(4)
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(L10n.string("action_save")) {
+                            onSave(isPageNote ? titleText : nil, color, style, noteText)
+                        }
+                        .fontWeight(.semibold)
+                    }
+                }
+        }
+        .onAppear(perform: populateInitialValues)
+        #endif
+    }
+
+    private func populateInitialValues() {
+        if isPageNote {
+            titleText = existingNote?.quoteText ?? ""
+        }
+        noteText = existingNote?.noteText ?? ""
+        color = existingNote?.color ?? "yellow"
+        style = existingNote?.style ?? "highlight"
+    }
+
+    @ViewBuilder
+    private var editorCoreContent: some View {
+        VStack(spacing: 0) {
+            if isPageNote {
+                TextField(defaultTitle ?? L10n.string("note_editor_title_hint"), text: $titleText)
+                    .textFieldStyle(.plain)
+                    .font(.subheadline)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(0.05))
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+            } else if let q = (existingNote?.quoteText ?? quote)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !q.isEmpty
+            {
+                HStack(alignment: .top, spacing: 10) {
+                    Capsule()
+                        .fill(activeSwatchColor)
+                        .frame(width: 3)
+                        .padding(.vertical, 2)
+                    Text(q)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.045))
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+            }
+
+            let hint = L10n.string(isPageNote ? "note_editor_page_note_hint" : "note_editor_hint")
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $noteText)
+                    .font(.body)
+                    .scrollContentBackground(.hidden)
+                    .padding(EdgeInsets(top: 8, leading: 6, bottom: 8, trailing: 6))
+                if noteText.isEmpty {
+                    Text(hint)
+                        .font(.body)
+                        .foregroundStyle(.tertiary)
+                        .padding(EdgeInsets(top: 10, leading: 11, bottom: 8, trailing: 10))
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.primary.opacity(0.03))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+                    )
+            )
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
+                        let selected = color == item.id
+                        Button {
+                            color = item.id
+                        } label: {
+                            Circle()
+                                .fill(item.color)
+                                .frame(width: selected ? 22 : 20, height: selected ? 22 : 20)
+                                .overlay(
+                                    Circle()
+                                        .stroke(Color.primary.opacity(selected ? 0.85 : 0.14), lineWidth: selected ? 2 : 0.75)
+                                )
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
 
-                Section {
-                    let hint = L10n.string(isPageNote ? "note_editor_page_note_hint" : "note_editor_hint")
+                if !isPageNote {
+                    Picker("", selection: $style) {
+                        Text(L10n.string("note_editor_style_highlight")).tag("highlight")
+                        Text(L10n.string("note_editor_style_underline")).tag("underline")
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(.small)
                     #if os(macOS)
-                    TextField("", text: $noteText, prompt: Text(hint), axis: .vertical)
-                        .labelsHidden()
-                        .lineLimit(3...6)
+                    .fixedSize()
                     #else
-                    TextField(hint, text: $noteText, axis: .vertical)
-                        .lineLimit(2...5)
+                    .frame(maxWidth: 164)
                     #endif
-
-                    HStack(spacing: 12) {
-                        ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
-                            Button {
-                                color = item.id
-                            } label: {
-                                Circle()
-                                    .fill(item.color)
-                                    .frame(width: color == item.id ? 28 : 22, height: color == item.id ? 28 : 22)
-                                    .overlay(
-                                        Circle().stroke(Color.primary.opacity(color == item.id ? 0.8 : 0.0), lineWidth: 2)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    if !isPageNote {
-                        Picker("", selection: $style) {
-                            Text(L10n.string("note_editor_style_highlight")).tag("highlight")
-                            Text(L10n.string("note_editor_style_underline")).tag("underline")
-                        }
-                        .pickerStyle(.segmented)
-                    }
                 }
+
+                Spacer(minLength: 4)
 
                 if let onDeleteExisting {
-                    Section {
-                        Button(L10n.string("action_delete"), role: .destructive, action: onDeleteExisting)
+                    #if os(macOS)
+                    Button(role: .destructive, action: onDeleteExisting) {
+                        Label(L10n.string("action_delete"), systemImage: "trash")
+                            .font(.callout)
                     }
-                }
-            }
-            #if os(macOS)
-            .formStyle(.grouped)
-            #endif
-            .navigationTitle(L10n.string(existingNote == nil ? "note_editor_new" : "note_editor_edit"))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L10n.string("action_cancel"), action: onDismiss)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L10n.string("action_save")) {
-                        onSave(isPageNote ? titleText : nil, color, style, noteText)
+                    .buttonStyle(.borderless)
+                    .foregroundColor(.red)
+                    #else
+                    Button(role: .destructive, action: onDeleteExisting) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(.red)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.string("action_delete"))
+                    #endif
                 }
             }
-            .onAppear {
-                if isPageNote {
-                    titleText = existingNote?.quoteText ?? ""
-                }
-                noteText = existingNote?.noteText ?? ""
-                color = existingNote?.color ?? "yellow"
-                style = existingNote?.style ?? "highlight"
-            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
         }
-        #if os(macOS)
-        .frame(minWidth: 400, minHeight: 340)
-        #endif
     }
 }
 

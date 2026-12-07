@@ -306,6 +306,20 @@ pub struct TxtMetaDto {
     pub custom_regex: Option<String>,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OpenBookBundleDto {
+    pub book: BookSummaryDto,
+    pub has_book_override: bool,
+    pub view_settings_json: String,
+    pub progress: Option<BookProgressDto>,
+    pub notes: Vec<BookNoteDto>,
+    pub epub_spine: Vec<String>,
+    pub txt_chapter_count: u32,
+    pub txt_meta: Option<TxtMetaDto>,
+    pub custom_fonts: Vec<CustomAssetDto>,
+    pub custom_textures: Vec<CustomAssetDto>,
+}
+
 #[derive(uniffi::Object)]
 pub struct ReaderEngine {
     core: Arc<AppCore>,
@@ -396,6 +410,42 @@ impl ReaderEngine {
     pub async fn get_book(&self, book_id: String) -> Result<Option<BookSummaryDto>, FfiError> {
         let book = self.blocking(move |core| core.get_book(&book_id)).await?;
         Ok(book.map(Into::into))
+    }
+
+    pub async fn prepare_open_book(
+        &self,
+        book_id: String,
+        is_tablet: bool,
+    ) -> Result<OpenBookBundleDto, FfiError> {
+        let form = if is_tablet {
+            DeviceFormFactor::Tablet
+        } else {
+            DeviceFormFactor::Phone
+        };
+        let prepared = self
+            .blocking(move |core| core.prepare_open_book(&book_id, form))
+            .await?;
+        Ok(OpenBookBundleDto {
+            book: prepared.book.into(),
+            has_book_override: prepared.has_book_override,
+            view_settings_json: prepared.view_settings_json,
+            progress: prepared.progress.map(Into::into),
+            notes: prepared.notes.into_iter().map(Into::into).collect(),
+            epub_spine: prepared.epub_spine,
+            txt_chapter_count: prepared.txt_chapter_count,
+            txt_meta: prepared
+                .txt_meta
+                .map(|(encoding, custom_regex)| TxtMetaDto {
+                    encoding,
+                    custom_regex,
+                }),
+            custom_fonts: prepared.custom_fonts.into_iter().map(Into::into).collect(),
+            custom_textures: prepared
+                .custom_textures
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        })
     }
 
     pub async fn list_groups(&self) -> Result<Vec<String>, FfiError> {

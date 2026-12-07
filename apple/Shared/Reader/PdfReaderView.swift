@@ -133,6 +133,9 @@ struct PdfReaderView: View {
     var notes: [BookNoteDto] = []
     var activeSelection: Binding<PdfActiveSelection?>? = nil
     var macZoomScale: Binding<CGFloat>? = nil
+    #if os(macOS)
+    var onMacContextMenu: ((NSEvent, NSView) -> Bool)? = nil
+    #endif
 
     var onPageSelected: (Int) -> Void
     var onNextPage: () -> Void
@@ -308,9 +311,16 @@ struct PdfReaderView: View {
                                         if isPdfSelecting || (now - lastSelectionEndUptime < 0.18) {
                                             return
                                         }
-                                        if activeSelection?.wrappedValue == nil,
-                                           let hitNoteId = hitTestSavedHighlight(viewportPoint: value.location, spread: sp)
-                                        {
+                                        if let existingSel = activeSelection?.wrappedValue {
+                                            if isPointInActiveSelection(viewportPoint: value.location, selection: existingSel) {
+                                                if !existingSel.showMenu {
+                                                    var updated = existingSel
+                                                    updated.showMenu = true
+                                                    activeSelection?.wrappedValue = updated
+                                                }
+                                                return
+                                            }
+                                        } else if let hitNoteId = hitTestSavedHighlight(viewportPoint: value.location, spread: sp) {
                                             onHighlightTap?(hitNoteId)
                                             return
                                         }
@@ -476,7 +486,8 @@ struct PdfReaderView: View {
                                     spreads: spreads,
                                     curIdx: curIdx
                                 )
-                            }
+                            },
+                            onContextMenu: onMacContextMenu
                         )
                     )
                     .onAppear {
@@ -802,6 +813,19 @@ struct PdfReaderView: View {
         }
     }
 
+    private func isPointInActiveSelection(viewportPoint: CGPoint, selection: PdfActiveSelection) -> Bool {
+        guard let frame = pageFrames[selection.pageIndex],
+              frame.contains(viewportPoint)
+        else { return false }
+        let localPt = CGPoint(x: viewportPoint.x - frame.minX, y: viewportPoint.y - frame.minY)
+        return pdfActiveSelectionHitTest(
+            pointInPage: localPt,
+            pageSize: frame.size,
+            crop: cropInsets,
+            rects: selection.rects
+        )
+    }
+
     private func hitTestSavedHighlight(viewportPoint: CGPoint, spread: PdfSpread) -> String? {
         let visiblePages = [spread.leftPage, spread.rightPage].compactMap { $0 }
         for pageIdx in visiblePages {
@@ -863,6 +887,12 @@ struct PdfReaderView: View {
     }
 
     #if os(macOS)
+    func macContextMenuHandler(_ handler: @escaping (NSEvent, NSView) -> Bool) -> Self {
+        var copy = self
+        copy.onMacContextMenu = handler
+        return copy
+    }
+
     private func clampedPanOffset(
         _ raw: CGSize,
         width: CGFloat,
@@ -1032,6 +1062,7 @@ private struct PdfSinglePageView: View {
     @State private var handleDragFixedChar: Int? = nil
     @State private var isDraggingHandle = false
     @State private var handleDragYOffset: CGFloat = 0
+    @State private var showMenuAfterHandleDrag = false
     #if os(macOS)
     @State private var macHoverLocation: CGPoint? = nil
     @State private var macHoverCharIndex: Int? = nil
@@ -1185,6 +1216,10 @@ private struct PdfSinglePageView: View {
                         .onChanged { val in
                             isDraggingHandle = true
                             isPdfSelecting = true
+                            showMenuAfterHandleDrag = false
+                            if activeSelection?.wrappedValue?.showMenu == true {
+                                activeSelection?.wrappedValue?.showMenu = false
+                            }
                             if handleDragFixedChar == nil {
                                 selectionCoalescer.reset()
                                 handleDragFixedChar = selection.endChar
@@ -1209,6 +1244,12 @@ private struct PdfSinglePageView: View {
                             isDraggingHandle = false
                             isPdfSelecting = false
                             lastSelectionEndUptime = ProcessInfo.processInfo.systemUptime
+                            #if os(iOS)
+                            showMenuAfterHandleDrag = true
+                            if activeSelection?.wrappedValue != nil {
+                                activeSelection?.wrappedValue?.showMenu = true
+                            }
+                            #endif
                         }
                 )
                 .position(x: startX, y: startTopY + (startLineH - 11) / 2)
@@ -1231,6 +1272,10 @@ private struct PdfSinglePageView: View {
                         .onChanged { val in
                             isDraggingHandle = true
                             isPdfSelecting = true
+                            showMenuAfterHandleDrag = false
+                            if activeSelection?.wrappedValue?.showMenu == true {
+                                activeSelection?.wrappedValue?.showMenu = false
+                            }
                             if handleDragFixedChar == nil {
                                 selectionCoalescer.reset()
                                 handleDragFixedChar = selection.startChar
@@ -1255,6 +1300,12 @@ private struct PdfSinglePageView: View {
                             isDraggingHandle = false
                             isPdfSelecting = false
                             lastSelectionEndUptime = ProcessInfo.processInfo.systemUptime
+                            #if os(iOS)
+                            showMenuAfterHandleDrag = true
+                            if activeSelection?.wrappedValue != nil {
+                                activeSelection?.wrappedValue?.showMenu = true
+                            }
+                            #endif
                         }
                 )
                 .position(x: endX, y: endTopY + (endLineH + 11) / 2)
@@ -1264,7 +1315,7 @@ private struct PdfSinglePageView: View {
     }
 
     @MainActor
-    private func publishSelection(_ dto: PdfTextSelectionDto, pageSize: CGSize) {
+    private func publishSelection(_ dto: PdfTextSelectionDto, pageSize: CGSize, showMenu: Bool) {
         let rects = dto.rects.map {
             PdfNormRect(left: $0.left, top: $0.top, right: $0.right, bottom: $0.bottom)
         }
@@ -1277,6 +1328,11 @@ private struct PdfSinglePageView: View {
             pageFrame: frame,
             viewportSize: vp
         )
+        #if os(macOS)
+        let resolvedShowMenu = false
+        #else
+        let resolvedShowMenu = showMenu
+        #endif
         activeSelection?.wrappedValue = PdfActiveSelection(
             pageIndex: pageIndex,
             startChar: Int(dto.startChar),
@@ -1285,7 +1341,8 @@ private struct PdfSinglePageView: View {
             rects: rects,
             anchorNormX: anchor.anchorX,
             topNormY: anchor.topY,
-            bottomNormY: anchor.bottomY
+            bottomNormY: anchor.bottomY,
+            showMenu: resolvedShowMenu
         )
     }
 
@@ -1307,7 +1364,7 @@ private struct PdfSinglePageView: View {
         ) else { return }
         guard generation == selectionCoalescer.generation, !Task.isCancelled else { return }
         dragAnchorRange = (Int(dto.startChar), Int(dto.endChar))
-        publishSelection(dto, pageSize: pageSize)
+        publishSelection(dto, pageSize: pageSize, showMenu: false)
     }
 
     @MainActor
@@ -1333,7 +1390,7 @@ private struct PdfSinglePageView: View {
             normY: mapped.normY
         ) else { return }
         guard generation == selectionCoalescer.generation, !Task.isCancelled else { return }
-        publishSelection(dto, pageSize: pageSize)
+        publishSelection(dto, pageSize: pageSize, showMenu: false)
     }
 
     #if os(macOS)
@@ -1443,7 +1500,7 @@ private struct PdfSinglePageView: View {
             normY: curMapped.normY
         ) else { return }
         guard generation == selectionCoalescer.generation, !Task.isCancelled else { return }
-        publishSelection(dto, pageSize: pageSize)
+        publishSelection(dto, pageSize: pageSize, showMenu: false)
     }
     #endif
 
@@ -1472,7 +1529,7 @@ private struct PdfSinglePageView: View {
             normY: mapped.normY
         ) else { return }
         guard generation == selectionCoalescer.generation, !Task.isCancelled else { return }
-        publishSelection(dto, pageSize: pageSize)
+        publishSelection(dto, pageSize: pageSize, showMenu: showMenuAfterHandleDrag)
     }
 
     @MainActor
@@ -1500,7 +1557,7 @@ private struct PdfSinglePageView: View {
             normY: mapped.normY
         ) else { return }
         guard generation == selectionCoalescer.generation, !Task.isCancelled else { return }
-        publishSelection(dto, pageSize: pageSize)
+        publishSelection(dto, pageSize: pageSize, showMenu: showMenuAfterHandleDrag)
     }
 
     private var pageNotes: [BookNoteDto] {
@@ -1600,7 +1657,8 @@ private struct PdfSinglePageView: View {
                                 rects: active.rects,
                                 anchorNormX: anchor.anchorX,
                                 topNormY: anchor.topY,
-                                bottomNormY: anchor.bottomY
+                                bottomNormY: anchor.bottomY,
+                                showMenu: active.showMenu
                             )
                         }
                     }
@@ -1629,6 +1687,7 @@ private struct PdfSinglePageView: View {
                 }(),
                 onBegan: { pt, sz in
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    showMenuAfterHandleDrag = false
                     isPdfSelecting = true
                     hasTriggeredWordForGesture = true
                     dragAnchorRange = nil
@@ -2345,6 +2404,7 @@ private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
     var onZoomedPanStep: (_ dx: CGFloat, _ dy: CGFloat) -> CGFloat
     var onHorizontalDragChanged: (_ accumX: CGFloat, _ velocityX: CGFloat) -> Void
     var onHorizontalDragEnded: (_ accumX: CGFloat, _ velocityX: CGFloat, _ durationMs: Double, _ cancelled: Bool) -> Void
+    var onContextMenu: ((NSEvent, NSView) -> Bool)? = nil
 
     func makeNSView(context: Context) -> MacPdfScrollWheelNSView {
         let view = MacPdfScrollWheelNSView()
@@ -2362,6 +2422,7 @@ private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
         view.onZoomedPanStep = onZoomedPanStep
         view.onHorizontalDragChanged = onHorizontalDragChanged
         view.onHorizontalDragEnded = onHorizontalDragEnded
+        view.onContextMenu = onContextMenu
     }
 }
 
@@ -2377,6 +2438,7 @@ private final class MacPdfScrollWheelNSView: NSView {
     var onZoomedPanStep: ((_ dx: CGFloat, _ dy: CGFloat) -> CGFloat)?
     var onHorizontalDragChanged: ((_ accumX: CGFloat, _ velocityX: CGFloat) -> Void)?
     var onHorizontalDragEnded: ((_ accumX: CGFloat, _ velocityX: CGFloat, _ durationMs: Double, _ cancelled: Bool) -> Void)?
+    var onContextMenu: ((NSEvent, NSView) -> Bool)?
 
     private var monitor: Any?
     private var gestureAxis: GestureAxis = .undecided
@@ -2406,10 +2468,34 @@ private final class MacPdfScrollWheelNSView: NSView {
 
     private func installMonitorIfNeeded() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .rightMouseDown, .leftMouseDown]) { [weak self] event in
             guard let self else { return event }
+            if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+                return self.handleContextMouseDown(event)
+            }
+            if event.type != .scrollWheel {
+                return event
+            }
             return self.handleScrollWheel(event)
         }
+    }
+
+    private func handleContextMouseDown(_ event: NSEvent) -> NSEvent? {
+        guard let window = self.window,
+              event.window === window,
+              window.attachedSheet == nil,
+              !self.isHiddenOrHasHiddenAncestor
+        else {
+            return event
+        }
+        let localPt = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(localPt) else {
+            return event
+        }
+        if onContextMenu?(event, self) == true {
+            return nil
+        }
+        return event
     }
 
     private func removeMonitor() {

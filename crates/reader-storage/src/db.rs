@@ -286,6 +286,18 @@ impl Storage {
         .map_err(|e| ReaderError::Storage(e.to_string()))
     }
 
+    pub fn count_txt_chapters(&self, book_id: &str) -> ReaderResult<u32> {
+        let conn = self.lock()?;
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM txt_chapters WHERE book_id = ?1",
+                params![book_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(count.max(0) as u32)
+    }
+
     pub fn list_txt_chapters(&self, book_id: &str) -> ReaderResult<Vec<TxtChapterSpan>> {
         let conn = self.lock()?;
         let mut stmt = conn
@@ -1694,5 +1706,33 @@ mod tests {
         assert!(!db
             .append_book_fts_sections("missing_book", &[(0, "noop".to_string())])
             .unwrap());
+    }
+
+    #[test]
+    fn count_txt_chapters_returns_zero_then_exact_count() {
+        let db = Storage::open_in_memory().unwrap();
+        let b = sample_book("b_txt_count");
+        db.upsert_book(&b).unwrap();
+        assert_eq!(db.count_txt_chapters(&b.book_id).unwrap(), 0);
+
+        let chapters = vec![
+            TxtChapterSpan {
+                chapter_index: 0,
+                title: "第1章".to_string(),
+                start_byte: 0,
+                end_byte: 100,
+                is_volume: false,
+            },
+            TxtChapterSpan {
+                chapter_index: 1,
+                title: "第2章".to_string(),
+                start_byte: 100,
+                end_byte: 250,
+                is_volume: false,
+            },
+        ];
+        db.save_txt_index(&b.book_id, "UTF-8", None, &chapters)
+            .unwrap();
+        assert_eq!(db.count_txt_chapters(&b.book_id).unwrap(), 2);
     }
 }

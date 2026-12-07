@@ -73,6 +73,20 @@ pub struct BookExportInfo {
     pub mime_type: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct PreparedOpenBook {
+    pub book: Book,
+    pub has_book_override: bool,
+    pub view_settings_json: String,
+    pub progress: Option<BookProgress>,
+    pub notes: Vec<BookNote>,
+    pub epub_spine: Vec<String>,
+    pub txt_chapter_count: u32,
+    pub txt_meta: Option<(String, Option<String>)>,
+    pub custom_fonts: Vec<CustomAsset>,
+    pub custom_textures: Vec<CustomAsset>,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 struct SyncClientCacheKey {
     backend: String,
@@ -814,6 +828,65 @@ impl AppCore {
             .storage
             .get_book(book_id)?
             .filter(|b| b.deleted_at.is_none()))
+    }
+
+    pub fn prepare_open_book(
+        &self,
+        book_id: &str,
+        form_factor: DeviceFormFactor,
+    ) -> ReaderResult<PreparedOpenBook> {
+        let book = self
+            .get_book(book_id)?
+            .ok_or_else(|| ReaderError::NotFound(format!("book not found: {book_id}")))?;
+        let has_book_override = self.has_book_view_settings(book_id)?;
+        let effective_settings = self.get_effective_view_settings(form_factor, Some(book_id))?;
+        let view_settings_json = serde_json::to_string(&effective_settings)
+            .map_err(|e| ReaderError::Internal(format!("serialize view settings: {e}")))?;
+        let progress = self.get_progress(book_id)?;
+        let notes = self.list_notes(book_id)?;
+
+        let mut epub_spine = Vec::new();
+        let mut txt_chapter_count = 0u32;
+        let mut txt_meta = None;
+
+        match book.format {
+            BookFormat::Epub => {
+                epub_spine = self.get_epub_spine(book_id)?;
+            }
+            BookFormat::Txt => {
+                let (_, path) = self.require_local_book(book_id)?;
+                let mut count = self.storage.count_txt_chapters(book_id)?;
+                if count == 0 {
+                    let indexed = index_txt_file(&path, &book.original_filename, None)?;
+                    self.storage.save_txt_index(
+                        book_id,
+                        &indexed.encoding,
+                        None,
+                        &indexed.chapters,
+                    )?;
+                    count = indexed.chapters.len() as u32;
+                }
+                txt_chapter_count = count;
+                txt_meta = self.get_txt_meta(book_id)?;
+            }
+            BookFormat::Pdf => {}
+        }
+
+        let custom_fonts = self.list_custom_assets(AssetKind::Font)?;
+        let custom_textures = self.list_custom_assets(AssetKind::Texture)?;
+
+        Ok(PreparedOpenBook {
+            book,
+            has_book_override,
+            view_settings_json,
+            progress,
+            notes,
+            epub_spine,
+            txt_chapter_count,
+            txt_meta,
+            custom_fonts,
+            custom_textures,
+        })
     }
 
     pub fn list_groups(&self) -> ReaderResult<Vec<String>> {
@@ -3142,6 +3215,76 @@ mod tests {
             assert!(std::time::Instant::now() < deadline_del);
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_open_book_returns_batched_state_for_txt_and_epub() {
+        let root = test_root("prepare_open_book");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+
+        let txt_src = root.join("batch.txt");
+        std::fs::write(
+            &txt_src,
+            "第一章 初见\n第一段正文内容。\n\n第二章 再见\n第二段正文内容。\n",
+        )
+        .unwrap();
+        let txt_book = core.import_book(&txt_src, "batch.txt").unwrap();
+        core.save_progress(&txt_book.book_id, 1, "char:0".to_string(), 0.5, 1, 2)
+            .unwrap();
+
+        let prepared_txt = core
+            .prepare_open_book(&txt_book.book_id, DeviceFormFactor::Phone)
+            .unwrap();
+        assert_eq!(prepared_txt.book.book_id, txt_book.book_id);
+        assert!(!prepared_txt.has_book_override);
+        assert!(prepared_txt.view_settings_json.contains("fontSizeSp"));
+        assert_eq!(prepared_txt.progress.as_ref().unwrap().section_index, 1);
+        assert_eq!(prepared_txt.txt_chapter_count, 2);
+        assert!(prepared_txt.epub_spine.is_empty());
+        assert!(prepared_txt.txt_meta.is_some());
+
+        let epub_path = root.join("batch.epub");
+        {
+            use std::io::Write;
+            let f = std::fs::File::create(&epub_path).unwrap();
+            let mut zip = zip::ZipWriter::new(f);
+            let stored = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            zip.start_file("mimetype", stored).unwrap();
+            zip.write_all(b"application/epub+zip").unwrap();
+            zip.start_file("META-INF/container.xml", stored).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            )
+            .unwrap();
+            zip.start_file("content.opf", stored).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Batch EPUB</dc:title></metadata>
+  <manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>"#,
+            )
+            .unwrap();
+            zip.start_file("ch1.xhtml", stored).unwrap();
+            zip.write_all(
+                b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Hello</p></body></html>",
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        let epub_book = core.import_book(&epub_path, "batch.epub").unwrap();
+        let prepared_epub = core
+            .prepare_open_book(&epub_book.book_id, DeviceFormFactor::Tablet)
+            .unwrap();
+        assert_eq!(prepared_epub.epub_spine, vec!["ch1.xhtml".to_string()]);
+        assert_eq!(prepared_epub.txt_chapter_count, 0);
+        assert!(prepared_epub.txt_meta.is_none());
 
         let _ = std::fs::remove_dir_all(&root);
     }

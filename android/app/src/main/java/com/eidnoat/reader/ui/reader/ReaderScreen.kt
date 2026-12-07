@@ -133,6 +133,7 @@ import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.findActivity
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.adaptive.rememberFoldableHingeGapDp
+import kotlinx.coroutines.delay
 import uniffi.reader_ffi.BookSummaryDto
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -155,7 +156,9 @@ fun ReaderScreen(
     var showTtsExitConfirm by remember { mutableStateOf(false) }
     val view = LocalView.current
     val isSystemDark = isSystemInDarkTheme()
-    val isLandscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
+    val config = LocalConfiguration.current
+    val screenWidthDp = config.screenWidthDp.toFloat()
+    val isLandscape = config.screenWidthDp > config.screenHeightDp
     val hingeGapDp = rememberFoldableHingeGapDp()
     val webController = remember(book.bookId, book.createdAt) { ReflowWebController() }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -275,13 +278,20 @@ fun ReaderScreen(
         state.errorMessage,
         isPdf,
         webController.bridgeReadyTick,
+        webController.firstPaintReadyTick,
     ) {
         if (didNotifyContentReady) return@LaunchedEffect
-        val ready = state.errorMessage != null ||
-            (!state.isLoading && state.book != null && (isPdf || webController.bridgeReadyTick > 0))
-        if (ready) {
+        val immediate = state.errorMessage != null ||
+            (!state.isLoading && state.book != null && (isPdf || webController.firstPaintReadyTick > 0))
+        if (immediate) {
             didNotifyContentReady = true
             latestOnContentReady()
+        } else if (!state.isLoading && state.book != null && !isPdf && webController.bridgeReadyTick > 0) {
+            delay(450)
+            if (!didNotifyContentReady) {
+                didNotifyContentReady = true
+                latestOnContentReady()
+            }
         }
     }
 
@@ -527,9 +537,10 @@ fun ReaderScreen(
                 normX = sel.anchorNormX,
                 normTop = sel.topNormY,
                 normBottom = sel.bottomNormY,
+                showMenu = sel.showMenu,
             )
         } else {
-            viewModel.onSelectionChanged(hasSelection = false)
+            viewModel.onSelectionChanged(hasSelection = false, showMenu = false)
         }
     }
 
@@ -566,6 +577,7 @@ fun ReaderScreen(
         state.book?.format,
         state.sectionIndex,
         state.epubSpine.size,
+        state.txtChapterCount,
         state.toc.size,
         state.book?.pageCount,
         layoutClass,
@@ -593,21 +605,15 @@ fun ReaderScreen(
                 viewModel.toggleHud()
                 if (!isPdf) webController.clearSearchHighlight()
             }
-            when (state.settings.tapZoneMode) {
-                "fullscreennext" -> {
-                    if (nx in 0.35f..0.65f && ny in 0.35f..0.65f) toggleHudAndClearSearch()
-                    else goNext()
-                }
-                "swapped" -> when {
-                    nx < 0.33f -> goNext()
-                    nx > 0.67f -> goPrev()
-                    else -> toggleHudAndClearSearch()
-                }
-                else -> when {
-                    nx < 0.33f -> goPrev()
-                    nx > 0.67f -> goNext()
-                    else -> toggleHudAndClearSearch()
-                }
+            val viewportWidthDp = if (viewportSize.width > 0) {
+                viewportSize.width / density.density.coerceAtLeast(1f)
+            } else {
+                screenWidthDp
+            }
+            when (resolveTapZoneAction(state.settings.tapZoneMode, nx, ny, viewportWidthDp)) {
+                TapZoneAction.Prev -> goPrev()
+                TapZoneAction.Next -> goNext()
+                TapZoneAction.Center -> toggleHudAndClearSearch()
             }
         }
     }
@@ -720,7 +726,7 @@ fun ReaderScreen(
                         } else {
                             val totalSections = when (book.format.uppercase()) {
                                 "EPUB" -> state.epubSpine.size.coerceAtLeast(1)
-                                "TXT" -> (state.book?.pageCount?.toInt() ?: state.toc.size).coerceAtLeast(1)
+                                "TXT" -> maxOf(1, state.txtChapterCount, state.book?.pageCount?.toInt() ?: 0, state.toc.size)
                                 else -> (state.book?.pageCount?.toInt() ?: 1).coerceAtLeast(1)
                             }
                             val isHorizontalPaginated =
@@ -760,7 +766,12 @@ fun ReaderScreen(
                                     viewModel.onSeamlessChapterTransition(newSec, cur, tot, frac, loc)
                                 },
                                 onPositionChanged = viewModel::onWebPositionChanged,
-                                onSelectionChanged = viewModel::onSelectionChanged,
+                                onSelectionChanged = { has, ax, ty, by ->
+                                    viewModel.onSelectionChanged(has, ax, ty, by, showMenu = false)
+                                },
+                                onSelectionState = { has, show, ax, ty, by ->
+                                    viewModel.onSelectionChanged(has, ax, ty, by, showMenu = show)
+                                },
                                 onHighlightTap = viewModel::onHighlightTap,
                                 onImageTap = viewModel::showFullscreenImage,
                                 onFootnoteTap = viewModel::showFootnote,
@@ -805,7 +816,13 @@ fun ReaderScreen(
                             }
                         }
 
-                        if (state.hasTextSelection) {
+                        LaunchedEffect(state.showSelectionMenu) {
+                            if (!state.showSelectionMenu) {
+                                pillSize = IntSize.Zero
+                            }
+                        }
+
+                        if (state.hasTextSelection && state.showSelectionMenu) {
                             val gapPx = with(density) { 14.dp.roundToPx() }
                             val handleClearancePx = with(density) { 36.dp.roundToPx() }
                             val marginPx = with(density) { 8.dp.roundToPx() }
@@ -843,6 +860,18 @@ fun ReaderScreen(
                                         extractActiveSelection { payload ->
                                             if (payload != null) {
                                                 viewModel.openNoteCreator(payload)
+                                                clearActiveSelection()
+                                            }
+                                        }
+                                    },
+                                    onSearch = {
+                                        extractActiveSelection { payload ->
+                                            if (payload != null) {
+                                                val q = payload.quote.trim()
+                                                if (q.isNotEmpty()) {
+                                                    viewModel.setShowSearch(true)
+                                                    viewModel.runSearch(q)
+                                                }
                                                 clearActiveSelection()
                                             }
                                         }

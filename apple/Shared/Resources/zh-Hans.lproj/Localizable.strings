@@ -168,6 +168,14 @@
 "notes_filter_highlights_fmt" = "划线 (%1$ld)";
 "notes_filter_notes_fmt" = "笔记 (%1$ld)";
 "notes_filter_bookmarks_fmt" = "书签 (%1$ld)";
+"selection_highlight" = "高亮标记";
+"selection_more" = "更多";
+"selection_back" = "返回";
+"highlight_color_yellow" = "黄色";
+"highlight_color_green" = "绿色";
+"highlight_color_blue" = "蓝色";
+"highlight_color_pink" = "粉色";
+"highlight_color_purple" = "紫色";
 "selection_underline" = "下划线";
 "selection_add_note" = "写笔记";
 "selection_copy" = "复制";

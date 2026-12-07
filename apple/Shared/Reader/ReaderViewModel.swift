@@ -32,6 +32,7 @@ final class ReaderViewModel: ObservableObject {
     @Published var book: BookSummaryDto? = nil
     @Published var toc: [TocItemDto] = []
     @Published var epubSpine: [String] = []
+    @Published var txtChapterCount: Int = 0
     @Published var sectionWeights: [Int64] = []
     @Published var observedSectionPages: [Int: Int] = [:]
     @Published var exactSectionPages: [Int]? = nil
@@ -79,9 +80,11 @@ final class ReaderViewModel: ObservableObject {
     @Published var undoSnapshot: JumpSnapshot? = nil
 
     @Published var hasTextSelection: Bool = false
+    @Published var showSelectionMenu: Bool = false
     @Published var selectionAnchorX: Float = 0.5
     @Published var selectionTopY: Float = 0.0
     @Published var selectionBottomY: Float = 0.0
+    var latestSelectionPayload: SelectionPayload? = nil
     @Published var pendingNoteEdit: NoteEditorContext? = nil
     @Published var footnotePopup: FootnotePopupState? = nil
     @Published var fullscreenImageUrl: String? = nil
@@ -98,6 +101,7 @@ final class ReaderViewModel: ObservableObject {
     private var initializedBookId: String? = nil
     private var saveProgressTask: Task<Void, Never>? = nil
     private var bookStateSyncTask: Task<Void, Never>? = nil
+    private var deferredMetadataTask: Task<Void, Never>? = nil
     private var openSessionToken: Int = 0
     private var isInitialBookSyncInFlight: Bool = false
     private var userNavigatedSinceOpen: Bool = false
@@ -116,6 +120,8 @@ final class ReaderViewModel: ObservableObject {
         showSearch = false
         showNotes = false
         hasTextSelection = false
+        showSelectionMenu = false
+        latestSelectionPayload = nil
         pendingNoteEdit = nil
         footnotePopup = nil
         fullscreenImageUrl = nil
@@ -127,6 +133,8 @@ final class ReaderViewModel: ObservableObject {
         let sessionToken = openSessionToken
         bookStateSyncTask?.cancel()
         bookStateSyncTask = nil
+        deferredMetadataTask?.cancel()
+        deferredMetadataTask = nil
         isInitialBookSyncInFlight = false
         userNavigatedSinceOpen = false
         let liveTts = AppleTtsPlayer.shared.state
@@ -204,27 +212,34 @@ final class ReaderViewModel: ObservableObject {
         isLoading = true
         errorMessage = nil
         hasTextSelection = false
+        showSelectionMenu = false
+        latestSelectionPayload = nil
+        txtChapterCount = 0
 
         Task {
             do {
                 let engine = try ReaderEngineHolder.shared.engine()
-                let freshBook = (try? await engine.getBook(bookId: initialBook.bookId)) ?? initialBook
-                let hasOverride = (try? engine.hasBookViewSettings(bookId: freshBook.bookId)) ?? false
-                let settingsJson = try engine.getViewSettingsJson(isTablet: isTablet, bookId: freshBook.bookId)
-                let parsedSettings = ViewSettingsState.fromJson(settingsJson)
-                let toc = (try? await engine.getBookTocWithConv(bookId: freshBook.bookId, chineseMode: parsedSettings.chineseConversion)) ?? []
-                let isEpub = freshBook.format.caseInsensitiveCompare("EPUB") == .orderedSame
-                let spine = isEpub ? ((try? await engine.getEpubSpine(bookId: freshBook.bookId)) ?? []) : []
-                let weights = ((try? await engine.getBookSectionWeights(bookId: freshBook.bookId)) ?? []).map { max(Int64(1), Int64($0)) }
-                let notes = (try? await engine.listNotes(bookId: freshBook.bookId)) ?? []
-                let fonts = (try? await engine.listCustomAssets(kind: "font")) ?? []
-                let textures = (try? await engine.listCustomAssets(kind: "texture")) ?? []
-                let isTxt = freshBook.format.caseInsensitiveCompare("TXT") == .orderedSame
-                let txtMeta = isTxt ? (try? await engine.getTxtMeta(bookId: freshBook.bookId)) : nil
-                let progress = try? await engine.getProgress(bookId: freshBook.bookId)
+                let bundle: OpenBookBundleDto
+                if let prefetched = await BookOpenPrefetchCache.shared.consumeBundle(bookId: initialBook.bookId, isTablet: isTablet) {
+                    bundle = prefetched
+                } else {
+                    bundle = try await engine.prepareOpenBook(bookId: initialBook.bookId, isTablet: isTablet)
+                }
+                guard self.openSessionToken == sessionToken else { return }
+
+                let freshBook = bundle.book
+                let hasOverride = bundle.hasBookOverride
+                let parsedSettings = ViewSettingsState.fromJson(bundle.viewSettingsJson)
+                let spine = bundle.epubSpine
+                let txtChapCount = Int(bundle.txtChapterCount)
+                let notes = bundle.notes
+                let fonts = bundle.customFonts
+                let textures = bundle.customTextures
+                let txtMeta = bundle.txtMeta
+                let progress = bundle.progress
 
                 let isPdf = freshBook.format.caseInsensitiveCompare("PDF") == .orderedSame
-                let totalSections = sectionCountFor(freshBook, spine: spine, toc: toc)
+                let totalSections = sectionCountFor(freshBook, spine: spine, toc: [], txtChapterCount: txtChapCount)
                 let latestTts = AppleTtsPlayer.shared.state
                 let liveTtsSec = activeTtsSection ?? ((latestTts.active && latestTts.bookId == freshBook.bookId) ? latestTts.section : nil)
                 let clampedSec = isPdf ? 0 : min(max(0, liveTtsSec ?? Int(progress?.sectionIndex ?? 0)), max(0, totalSections - 1))
@@ -235,27 +250,27 @@ final class ReaderViewModel: ObservableObject {
                     return min(max(0, raw), max(0, pdfTotal - 1))
                 }()
 
-                let initialEst = (!isPdf && !weights.isEmpty)
-                    ? estimateWholeBookPagination(sectionWeights: weights, observedSectionPages: [:], currentSection: clampedSec, chapterPageCurrent: 1, chapterPageTotal: 1)
-                    : nil
                 let initialPageCur = isPdf ? (pdfPage + 1) : 1
                 let initialPageTot = isPdf ? pdfTotal : 0
                 let initialFraction: Double = {
                     if isPdf {
                         return pdfTotal <= 1 ? 0.0 : Double(pdfPage) / Double(pdfTotal - 1)
                     }
-                    if liveTtsSec != nil, let initialEst { return initialEst.overallFraction }
+                    if liveTtsSec != nil {
+                        return totalSections <= 1 ? 0.0 : Double(clampedSec) / Double(totalSections)
+                    }
                     if let f = progress?.fraction, f > 0.0 { return f }
                     if freshBook.progressFraction > 0.0 { return freshBook.progressFraction }
-                    return initialEst?.overallFraction ?? 0.0
+                    return totalSections <= 1 ? 0.0 : Double(clampedSec) / Double(totalSections)
                 }()
 
                 let locator = (liveTtsSec != nil) ? "char:0" : (progress?.locator ?? (isPdf ? "page:\(pdfPage)" : "char:0"))
 
                 self.book = freshBook
-                self.toc = toc
+                self.toc = []
                 self.epubSpine = spine
-                self.sectionWeights = weights
+                self.txtChapterCount = txtChapCount
+                self.sectionWeights = []
                 self.observedSectionPages = [:]
                 self.exactSectionPages = nil
                 self.exactPaginationLayoutKey = nil
@@ -286,17 +301,55 @@ final class ReaderViewModel: ObservableObject {
                     initialPdfPage: pdfPage,
                     sessionToken: sessionToken
                 )
+
+                let loadedBookId = freshBook.bookId
+                let conv = parsedSettings.chineseConversion
+                self.deferredMetadataTask = Task { [weak self] in
+                    if isPdf {
+                        let toc = (try? await engine.getBookTocWithConv(bookId: loadedBookId, chineseMode: conv)) ?? []
+                        guard let self, !Task.isCancelled, self.openSessionToken == sessionToken, self.book?.bookId == loadedBookId else { return }
+                        self.toc = toc
+                        return
+                    }
+                    async let tocTask = engine.getBookTocWithConv(bookId: loadedBookId, chineseMode: conv)
+                    async let weightsTask = engine.getBookSectionWeights(bookId: loadedBookId)
+                    let toc = (try? await tocTask) ?? []
+                    let rawWeights = (try? await weightsTask) ?? []
+                    guard let self, !Task.isCancelled, self.openSessionToken == sessionToken, self.book?.bookId == loadedBookId else { return }
+                    let weights = rawWeights.map { max(Int64(1), Int64($0)) }
+                    self.toc = toc
+                    self.sectionWeights = weights
+                    if !weights.isEmpty && !self.isExactPaginationReady {
+                        let est = estimateWholeBookPagination(
+                            sectionWeights: weights,
+                            observedSectionPages: self.observedSectionPages,
+                            currentSection: self.sectionIndex,
+                            chapterPageCurrent: self.chapterPageCurrent,
+                            chapterPageTotal: self.chapterPageTotal,
+                            exactSectionPages: self.exactSectionPages
+                        )
+                        if !self.userNavigatedSinceOpen && (progress == nil || liveTtsSec != nil) {
+                            self.overallFraction = est.overallFraction
+                        }
+                    }
+                }
             } catch {
+                guard self.openSessionToken == sessionToken else { return }
                 self.isLoading = false
                 self.errorMessage = error.localizedDescription
             }
         }
     }
 
-    private func sectionCountFor(_ book: BookSummaryDto, spine: [String], toc: [TocItemDto]) -> Int {
+    private func sectionCountFor(
+        _ book: BookSummaryDto,
+        spine: [String],
+        toc: [TocItemDto],
+        txtChapterCount overrideTxtCount: Int? = nil
+    ) -> Int {
         switch book.format.uppercased() {
         case "EPUB": return max(1, spine.count)
-        case "TXT": return max(1, Int(book.pageCount ?? UInt32(toc.count)))
+        case "TXT": return max(1, overrideTxtCount ?? self.txtChapterCount, Int(book.pageCount ?? 0), toc.count)
         default: return max(1, Int(book.pageCount ?? 1))
         }
     }
@@ -307,6 +360,11 @@ final class ReaderViewModel: ObservableObject {
         let effCols = resolveEffectiveColumnCount(settings, isTabletOrDesktop: isTablet, isWideViewport: isWideViewport)
         let totalSections = book.map { sectionCountFor($0, spine: epubSpine, toc: toc) } ?? 1
         let customFont = settings.customFontId.flatMap { id in customFonts.first(where: { $0.assetId == id }) }
+        #if os(macOS)
+        let selectionTrigger = "contextmenu"
+        #else
+        let selectionTrigger = "mobile_deferred"
+        #endif
 
         let dict: [String: Any] = [
             "isTxt": isTxt,
@@ -342,6 +400,7 @@ final class ReaderViewModel: ObservableObject {
             "pageTurnAnimation": "push",
             "nativeChapterPager": true,
             "nativeFirstPaint": true,
+            "selectionTrigger": selectionTrigger,
             "scrollNextHint": L10n.string("reader_scroll_next_chapter_hint"),
             "scrollPrevHint": L10n.string("reader_scroll_prev_chapter_hint"),
             "effectiveColumns": effCols,
@@ -555,6 +614,8 @@ final class ReaderViewModel: ObservableObject {
         pendingWebAnchor = nil
         pendingSearchQuery = nil
         hasTextSelection = false
+        showSelectionMenu = false
+        latestSelectionPayload = nil
         footnotePopup = nil
         recordPageTurnForUndo(pageKey: "web:\(clampedSec):\(safeChapCur)")
         scheduleProgressSave()
@@ -595,6 +656,8 @@ final class ReaderViewModel: ObservableObject {
         }
         overallFraction = est.overallFraction
         hasTextSelection = false
+        showSelectionMenu = false
+        latestSelectionPayload = nil
         footnotePopup = nil
     }
 
@@ -661,6 +724,8 @@ final class ReaderViewModel: ObservableObject {
         }
         overallFraction = est.overallFraction
         hasTextSelection = false
+        showSelectionMenu = false
+        latestSelectionPayload = nil
         footnotePopup = nil
     }
 
@@ -817,6 +882,8 @@ final class ReaderViewModel: ObservableObject {
                 pendingWebAnchor = "frac:\(localFrac)"
                 overallFraction = clamped
                 hasTextSelection = false
+                showSelectionMenu = false
+                latestSelectionPayload = nil
             }
         } else {
             let scaled = clamped * Double(secTotal)
@@ -828,6 +895,8 @@ final class ReaderViewModel: ObservableObject {
                 pendingWebAnchor = "char:0"
                 overallFraction = clamped
                 hasTextSelection = false
+                showSelectionMenu = false
+                latestSelectionPayload = nil
             }
         }
     }
@@ -935,6 +1004,8 @@ final class ReaderViewModel: ObservableObject {
                 _ = try? await engine.upsertNote(note: dto)
                 await refreshNotes(bookId: bookId)
                 self.hasTextSelection = false
+                self.showSelectionMenu = false
+                self.latestSelectionPayload = nil
                 self.pendingNoteEdit = nil
                 self.snackbarMessage = L10n.string(finalNote == nil ? "reader_highlight_added" : "reader_note_saved")
                 WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
@@ -963,6 +1034,8 @@ final class ReaderViewModel: ObservableObject {
                 }
                 await refreshNotes(bookId: bookId)
                 self.hasTextSelection = false
+                self.showSelectionMenu = false
+                self.latestSelectionPayload = nil
                 self.snackbarMessage = L10n.string("reader_note_deleted")
                 WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
             }
@@ -1105,6 +1178,7 @@ final class ReaderViewModel: ObservableObject {
                 let newBook = try? await engine.getBook(bookId: bookId)
                 let weights = ((try? await engine.getBookSectionWeights(bookId: bookId)) ?? []).map { max(Int64(1), Int64($0)) }
                 self.toc = newToc
+                self.txtChapterCount = newToc.count
                 if let newBook { self.book = newBook }
                 self.sectionWeights = weights
                 self.observedSectionPages = [:]
@@ -1136,6 +1210,7 @@ final class ReaderViewModel: ObservableObject {
                 let newBook = try? await engine.getBook(bookId: bookId)
                 let weights = ((try? await engine.getBookSectionWeights(bookId: bookId)) ?? []).map { max(Int64(1), Int64($0)) }
                 self.toc = newToc
+                self.txtChapterCount = newToc.count
                 if let newBook { self.book = newBook }
                 self.sectionWeights = weights
                 self.observedSectionPages = [:]
@@ -1203,11 +1278,24 @@ final class ReaderViewModel: ObservableObject {
         pendingNoteEdit = NoteEditorContext(selection: nil, existingNote: note)
     }
 
-    func onSelectionChanged(hasSelection: Bool, normX: Float, normTop: Float, normBottom: Float) {
+    func onSelectionChanged(
+        hasSelection: Bool,
+        normX: Float,
+        normTop: Float,
+        normBottom: Float,
+        showMenu: Bool = false,
+        payload: SelectionPayload? = nil
+    ) {
         hasTextSelection = hasSelection
+        showSelectionMenu = hasSelection && showMenu
         selectionAnchorX = normX
         selectionTopY = normTop
         selectionBottomY = normBottom
+        if !hasSelection {
+            latestSelectionPayload = nil
+        } else if let payload {
+            latestSelectionPayload = payload
+        }
     }
 
     func showFootnote(title: String, body: String, normX: Float, normTop: Float, normBottom: Float) {

@@ -879,6 +879,7 @@ struct PdfActiveSelection: Equatable {
     let anchorNormX: Float
     let topNormY: Float
     let bottomNormY: Float
+    var showMenu: Bool = false
 
     func toSelectionPayload() -> SelectionPayload {
         SelectionPayload(
@@ -999,4 +1000,107 @@ func pdfHighlightHitTest(
         }
     }
     return nil
+}
+
+enum TapZoneAction: Equatable {
+    case prev
+    case next
+    case center
+}
+
+func computeTapEdgeFraction(viewportWidth: Double) -> Double {
+    let w = max(320.0, viewportWidth)
+    let edgePt = min(96.0, max(48.0, w * 0.16))
+    return min(0.20, max(0.06, edgePt / w))
+}
+
+func resolveTapZoneAction(
+    tapZoneMode: String,
+    normX: Double,
+    normY: Double,
+    viewportWidth: Double
+) -> TapZoneAction {
+    let x = min(1.0, max(0.0, normX))
+    let y = min(1.0, max(0.0, normY))
+    switch tapZoneMode {
+    case "fullscreennext":
+        return (x >= 0.30 && x <= 0.70 && y >= 0.30 && y <= 0.70) ? .center : .next
+    case "swapped":
+        let edge = computeTapEdgeFraction(viewportWidth: viewportWidth)
+        if x < edge { return .next }
+        if x > 1.0 - edge { return .prev }
+        return .center
+    default:
+        let edge = computeTapEdgeFraction(viewportWidth: viewportWidth)
+        if x < edge { return .prev }
+        if x > 1.0 - edge { return .next }
+        return .center
+    }
+}
+
+func pdfActiveSelectionHitTest(
+    pointInPage: CGPoint,
+    pageSize: CGSize,
+    crop: PdfCropInsets,
+    rects: [PdfNormRect],
+    padNorm: Float = 0.015
+) -> Bool {
+    guard !rects.isEmpty else { return false }
+    let pw = max(1.0, pageSize.width)
+    let ph = max(1.0, pageSize.height)
+    let vx = Float(pointInPage.x / pw)
+    let vy = Float(pointInPage.y / ph)
+    guard vx >= -padNorm && vx <= 1.0 + padNorm && vy >= -padNorm && vy <= 1.0 + padNorm else {
+        return false
+    }
+    for r in rects {
+        guard let mapped = mapPdfRectToCroppedView(r, crop: crop) else { continue }
+        if vx >= mapped.left - padNorm && vx <= mapped.right + padNorm
+            && vy >= mapped.top - padNorm && vy <= mapped.bottom + padNorm
+        {
+            return true
+        }
+    }
+    return false
+}
+
+func computeSelectionPopoverPosition(
+    viewportSize: CGSize,
+    popoverSize: CGSize,
+    anchorNormX: Float,
+    selTopNormY: Float,
+    selBottomNormY: Float,
+    gap: CGFloat = 12,
+    handleClearance: CGFloat = 34,
+    margin: CGFloat = 12
+) -> CGPoint {
+    let vw = max(1, viewportSize.width)
+    let vh = max(1, viewportSize.height)
+    let pw = max(44, min(popoverSize.width > 0 ? popoverSize.width : 240, max(44, vw - margin * 2)))
+    let ph = max(36, min(popoverSize.height > 0 ? popoverSize.height : 48, max(36, vh - margin * 2)))
+
+    let halfW = pw * 0.5
+    let halfH = ph * 0.5
+    let rawCenterX = CGFloat(min(1, max(0, anchorNormX))) * vw
+    let minCenterX = margin + halfW
+    let maxCenterX = max(minCenterX, vw - margin - halfW)
+    let clampedCenterX = min(max(rawCenterX, minCenterX), maxCenterX)
+
+    let topPx = CGFloat(min(1, max(0, selTopNormY))) * vh
+    let botPx = CGFloat(min(1, max(0, selBottomNormY))) * vh
+    let minCenterY = margin + halfH
+    let maxCenterY = max(minCenterY, vh - margin - halfH)
+
+    let preferredAboveCenterY = topPx - gap - halfH
+    let preferredBelowCenterY = botPx + handleClearance + halfH
+    let rawCenterY: CGFloat
+    if preferredAboveCenterY >= minCenterY {
+        rawCenterY = preferredAboveCenterY
+    } else if preferredBelowCenterY <= maxCenterY {
+        rawCenterY = preferredBelowCenterY
+    } else {
+        rawCenterY = (vh - botPx) >= topPx ? maxCenterY : minCenterY
+    }
+    let clampedCenterY = min(max(rawCenterY, minCenterY), maxCenterY)
+    return CGPoint(x: clampedCenterX, y: clampedCenterY)
 }
