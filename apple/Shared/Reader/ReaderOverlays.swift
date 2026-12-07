@@ -556,77 +556,137 @@ struct NoteEditorSheet: View {
     @State private var color: String = "yellow"
     @State private var style: String = "highlight"
 
+    private var selectedHighlightColor: Color {
+        HIGHLIGHT_COLORS.first(where: { $0.id == color })?.color ?? Color(hex: "#FFD54F")
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
+            VStack(alignment: .leading, spacing: 10) {
                 if isPageNote {
-                    Section(L10n.string("note_editor_title_label")) {
-                        #if os(macOS)
-                        TextField("", text: $titleText, prompt: Text(defaultTitle ?? L10n.string("note_editor_title_hint")))
-                            .labelsHidden()
-                        #else
-                        TextField(defaultTitle ?? L10n.string("note_editor_title_hint"), text: $titleText)
-                        #endif
-                    }
+                    let titlePrompt = defaultTitle ?? L10n.string("note_editor_title_hint")
+                    #if os(macOS)
+                    TextField("", text: $titleText, prompt: Text(titlePrompt))
+                        .textFieldStyle(.roundedBorder)
+                    #else
+                    TextField(titlePrompt, text: $titleText)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(Color.primary.opacity(0.04))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+                        )
+                    #endif
                 } else if let q = existingNote?.quoteText ?? quote, !q.isEmpty {
-                    Section {
+                    HStack(alignment: .top, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(selectedHighlightColor)
+                            .frame(width: 3)
                         Text(q)
                             .font(.caption)
-                            .foregroundColor(.secondary)
-                            .lineLimit(4)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 2)
                 }
 
-                Section {
-                    let hint = L10n.string(isPageNote ? "note_editor_page_note_hint" : "note_editor_hint")
-                    #if os(macOS)
-                    TextField("", text: $noteText, prompt: Text(hint), axis: .vertical)
-                        .labelsHidden()
-                        .lineLimit(3...6)
-                    #else
-                    TextField(hint, text: $noteText, axis: .vertical)
-                        .lineLimit(2...5)
-                    #endif
+                let hint = L10n.string(isPageNote ? "note_editor_page_note_hint" : "note_editor_hint")
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $noteText)
+                        .scrollContentBackground(.hidden)
+                        .font(.body)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 6)
+                    if noteText.isEmpty {
+                        Text(hint)
+                            .font(.body)
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 14)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.primary.opacity(0.035))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+                )
+                #if os(macOS)
+                .frame(maxWidth: .infinity, minHeight: 240, maxHeight: .infinity)
+                #else
+                .frame(maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
+                #endif
 
-                    HStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 8) {
                         ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
                             Button {
                                 color = item.id
                             } label: {
                                 Circle()
                                     .fill(item.color)
-                                    .frame(width: color == item.id ? 28 : 22, height: color == item.id ? 28 : 22)
+                                    .frame(width: color == item.id ? 24 : 20, height: color == item.id ? 24 : 20)
                                     .overlay(
                                         Circle().stroke(Color.primary.opacity(color == item.id ? 0.8 : 0.0), lineWidth: 2)
                                     )
+                                    .frame(width: 26, height: 26)
+                                    .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
                         }
                     }
+
+                    Spacer(minLength: 8)
 
                     if !isPageNote {
                         Picker("", selection: $style) {
                             Text(L10n.string("note_editor_style_highlight")).tag("highlight")
                             Text(L10n.string("note_editor_style_underline")).tag("underline")
                         }
+                        .labelsHidden()
                         .pickerStyle(.segmented)
+                        #if os(macOS)
+                        .controlSize(.small)
+                        #endif
+                        .fixedSize()
                     }
                 }
+                .padding(.top, 2)
 
+                #if os(iOS)
                 if let onDeleteExisting {
-                    Section {
-                        Button(L10n.string("action_delete"), role: .destructive, action: onDeleteExisting)
+                    Button(role: .destructive, action: onDeleteExisting) {
+                        Label(L10n.string("action_delete"), systemImage: "trash")
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity)
                     }
+                    .padding(.top, 2)
                 }
+                #endif
             }
-            #if os(macOS)
-            .formStyle(.grouped)
-            #endif
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .navigationTitle(L10n.string(existingNote == nil ? "note_editor_new" : "note_editor_edit"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
+                #if os(macOS)
+                if let onDeleteExisting {
+                    ToolbarItem(placement: .destructiveAction) {
+                        Button(L10n.string("action_delete"), role: .destructive, action: onDeleteExisting)
+                    }
+                }
+                #endif
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L10n.string("action_cancel"), action: onDismiss)
                 }
@@ -646,7 +706,7 @@ struct NoteEditorSheet: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 400, minHeight: 340)
+        .frame(minWidth: 520, idealWidth: 560, minHeight: 460, idealHeight: 500)
         #endif
     }
 }

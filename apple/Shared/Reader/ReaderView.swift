@@ -1215,20 +1215,20 @@ struct ReaderView: View {
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             }
         case "swapped":
-            if normX < 0.33 {
+            if normX < 0.15 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else if normX > 0.67 {
+            } else if normX > 0.85 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
             } else {
                 clearCenterSearch()
             }
         default:
-            if normX < 0.33 {
+            if normX < 0.15 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else if normX > 0.67 {
+            } else if normX > 0.85 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             } else {
@@ -1254,20 +1254,20 @@ struct ReaderView: View {
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             }
         case "swapped":
-            if normX < 0.33 {
+            if normX < 0.15 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else if normX > 0.67 {
+            } else if normX > 0.85 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
             } else {
                 toggleHud()
             }
         default:
-            if normX < 0.33 {
+            if normX < 0.15 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else if normX > 0.67 {
+            } else if normX > 0.85 {
                 pauseAutoFollowIfTtsActive()
                 if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
             } else {

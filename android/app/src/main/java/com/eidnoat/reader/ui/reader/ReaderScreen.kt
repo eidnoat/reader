@@ -599,13 +599,13 @@ fun ReaderScreen(
                     else goNext()
                 }
                 "swapped" -> when {
-                    nx < 0.33f -> goNext()
-                    nx > 0.67f -> goPrev()
+                    nx < 0.15f -> goNext()
+                    nx > 0.85f -> goPrev()
                     else -> toggleHudAndClearSearch()
                 }
                 else -> when {
-                    nx < 0.33f -> goPrev()
-                    nx > 0.67f -> goNext()
+                    nx < 0.15f -> goPrev()
+                    nx > 0.85f -> goNext()
                     else -> toggleHudAndClearSearch()
                 }
             }
