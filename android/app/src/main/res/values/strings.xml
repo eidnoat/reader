@@ -126,7 +126,6 @@
     <string name="reader_pdf_rendering_page_fmt">Rendering page %1$d…</string>
     <string name="reader_pdf_crop_title">Page Crop</string>
     <string name="reader_pdf_crop_mode_paginated">Applies to all pages of this book in horizontal page mode</string>
-    <string name="reader_pdf_crop_mode_scrolled">Applies to all pages of this book in vertical scroll mode</string>
     <string name="reader_pdf_crop_reset">Reset</string>
     <string name="reader_pdf_crop_apply">Apply</string>
     <string name="reader_pdf_crop_summary_fmt">Top %1$d%% · Bottom %2$d%% · Left %3$d%% · Right %4$d%%</string>
@@ -209,7 +208,7 @@
     <string name="settings_tab_layout">Layout</string>
     <string name="settings_tab_interaction">Controls</string>
     <string name="settings_pdf_fixed_layout_note">PDF is fixed-layout; typography options apply to TXT / EPUB.</string>
-    <string name="settings_font_section">Fonts &amp; Imported Fonts</string>
+    <string name="settings_font_section">Fonts</string>
     <string name="settings_font_wenkai">LXGW WenKai</string>
     <string name="settings_font_serif">Serif</string>
     <string name="settings_font_sans">Sans Serif</string>
@@ -260,13 +259,12 @@
     <string name="custom_theme_dark_switch">Dark theme</string>
     <string name="settings_reading_flow">Reading Flow &amp; Page Turn</string>
     <string name="settings_flow_paginated">Paginated</string>
-    <string name="settings_flow_scrolled">Scrolled</string>
     <string name="settings_pdf_fit_width">Fit screen width</string>
     <string name="settings_pdf_cover_solo">Keep cover solo in 2-page spread</string>
     <string name="settings_page_turn_anim">Page Turn Animation</string>
     <string name="settings_anim_push">Slide</string>
     <string name="settings_anim_none">None</string>
-    <string name="settings_columns_writing">Columns &amp; Writing Mode</string>
+    <string name="settings_columns_writing">Columns</string>
     <string name="settings_col_auto">Auto (2 on landscape)</string>
     <string name="settings_col_single">Single</string>
     <string name="settings_col_double">Two Columns</string>

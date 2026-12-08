@@ -123,7 +123,6 @@ struct PdfReaderView: View {
     let currentPage: Int
     let twoPageSpread: Bool
     let keepCoverSingle: Bool
-    let isScrolled: Bool
     let fitWidth: Bool
     let isDarkTheme: Bool
     let darkBgHex: String
@@ -2399,7 +2398,6 @@ private final class IosTabViewScrollLockView: UIView {
 #if os(macOS)
 private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
     var isZoomed: Bool
-    var isContinuousScroll: Bool = false
     var hasActiveSelection: Bool = false
     var onRightClick: ((_ normX: Float, _ normY: Float) -> Void)? = nil
     var onZoomedPanStep: (_ dx: CGFloat, _ dy: CGFloat) -> CGFloat
@@ -2418,7 +2416,6 @@ private struct MacPdfScrollWheelMonitorView: NSViewRepresentable {
 
     private func updateCallbacks(on view: MacPdfScrollWheelNSView) {
         view.isZoomed = isZoomed
-        view.isContinuousScroll = isContinuousScroll
         view.hasActiveSelection = hasActiveSelection
         view.onRightClick = onRightClick
         view.onZoomedPanStep = onZoomedPanStep
@@ -2435,7 +2432,6 @@ private final class MacPdfScrollWheelNSView: NSView {
     }
 
     var isZoomed: Bool = false
-    var isContinuousScroll: Bool = false
     var hasActiveSelection: Bool = false
     var onRightClick: ((_ normX: Float, _ normY: Float) -> Void)?
     var onZoomedPanStep: ((_ dx: CGFloat, _ dy: CGFloat) -> CGFloat)?
@@ -2531,18 +2527,6 @@ private final class MacPdfScrollWheelNSView: NSView {
 
         let localPt = convert(event.locationInWindow, from: nil)
         guard bounds.contains(localPt) else {
-            return event
-        }
-
-        if isContinuousScroll {
-            guard isZoomed else { return event }
-            let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 10.0
-            let dx = event.scrollingDeltaX * scale
-            let dy = event.scrollingDeltaY * scale
-            if abs(dx) > abs(dy) * 1.1, dx != 0 {
-                _ = onZoomedPanStep?(dx, 0)
-                return nil
-            }
             return event
         }
 
@@ -2713,7 +2697,6 @@ private final class MacPdfScrollWheelNSView: NSView {
 struct PdfCropEditorSheet: View {
     let bookId: String
     let pageIndex: Int
-    let isScrolled: Bool
     let isDarkTheme: Bool
     let darkBgHex: String
     let darkFgHex: String
@@ -2733,7 +2716,6 @@ struct PdfCropEditorSheet: View {
     init(
         bookId: String,
         pageIndex: Int,
-        isScrolled: Bool,
         isDarkTheme: Bool,
         darkBgHex: String,
         darkFgHex: String,
@@ -2743,7 +2725,6 @@ struct PdfCropEditorSheet: View {
     ) {
         self.bookId = bookId
         self.pageIndex = pageIndex
-        self.isScrolled = isScrolled
         self.isDarkTheme = isDarkTheme
         self.darkBgHex = darkBgHex
         self.darkFgHex = darkFgHex
@@ -2759,7 +2740,7 @@ struct PdfCropEditorSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.string("reader_pdf_crop_title"))
                         .font(.headline)
-                    Text(L10n.string(isScrolled ? "reader_pdf_crop_mode_scrolled" : "reader_pdf_crop_mode_paginated"))
+                    Text(L10n.string("reader_pdf_crop_mode_paginated"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

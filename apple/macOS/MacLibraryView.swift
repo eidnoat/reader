@@ -28,6 +28,7 @@ private let macSidebarWidth: CGFloat = 216
 
 struct MacLibraryView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.openSettings) private var openSettings
     @ObservedObject var vm: LibraryViewModel
     var onOpenBook: (BookSummaryDto) -> Void
@@ -147,6 +148,7 @@ struct MacLibraryView: View {
                     .labelsHidden()
                 } label: {
                     Image(systemName: "arrow.up.arrow.down")
+                        .foregroundStyle(controlActiveState == .inactive ? Color.secondary : Color.primary)
                 }
                 .menuIndicator(.hidden)
                 .help(L10n.string("library_sort"))
@@ -155,6 +157,7 @@ struct MacLibraryView: View {
                     showFileImporter = true
                 } label: {
                     Image(systemName: "plus")
+                        .foregroundStyle(controlActiveState == .inactive ? Color.secondary : Color.primary)
                 }
                 .help(L10n.string("library_add_books"))
 
@@ -162,6 +165,7 @@ struct MacLibraryView: View {
                     openSettings()
                 } label: {
                     Image(systemName: "gearshape")
+                        .foregroundStyle(controlActiveState == .inactive ? Color.secondary : Color.primary)
                 }
                 .help(L10n.string("nav_settings"))
             }

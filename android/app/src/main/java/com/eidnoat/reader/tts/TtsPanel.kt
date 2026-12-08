@@ -22,19 +22,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -120,13 +125,7 @@ fun TtsPanel(
         st.error != null && !st.active -> stringResource(R.string.tts_error_fmt, st.error.orEmpty())
         st.previewing -> stringResource(R.string.tts_previewing)
         st.active && st.preparing -> stringResource(R.string.tts_synthesizing)
-        st.active -> stringResource(
-            R.string.tts_playing_fmt,
-            st.section + 1,
-            st.sentence + 1,
-            st.total.coerceAtLeast(1),
-            st.currentText,
-        )
+        st.active -> "${stringResource(R.string.tts_minibar_reading_sec_fmt, st.section + 1)} · ${st.sentence + 1}/${st.total.coerceAtLeast(1)}"
         else -> stringResource(R.string.tts_idle)
     }
 
@@ -165,68 +164,153 @@ fun TtsPanel(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item(key = "controls") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = status,
-                            style = MaterialTheme.typography.bodySmall,
-                            minLines = 3,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    !promptedNotificationPerm &&
-                                    ContextCompat.checkSelfPermission(
-                                        ctx,
-                                        Manifest.permission.POST_NOTIFICATIONS,
-                                    ) != PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    promptedNotificationPerm = true
-                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                                TtsPlayer.saveSettings(ctx, settings)
-                                onStartFromCurrentPage(settings)
-                                onDismiss()
-                            }) {
-                                Text(stringResource(if (st.active) R.string.tts_restart_section else R.string.tts_start))
-                            }
-                            if (st.active) {
-                                OutlinedButton(onClick = TtsPlayer::togglePause) {
-                                    Text(stringResource(if (st.playing) R.string.tts_pause else R.string.tts_resume))
-                                }
-                                OutlinedButton(onClick = { TtsPlayer.stop(ctx) }) {
-                                    Text(stringResource(R.string.tts_stop))
-                                }
-                            }
-                        }
-                        if (st.active) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val triggerStartOrRestart = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !promptedNotificationPerm &&
+                                ContextCompat.checkSelfPermission(
+                                    ctx,
+                                    Manifest.permission.POST_NOTIFICATIONS,
+                                ) != PackageManager.PERMISSION_GRANTED
                             ) {
-                                if (st.bookId == bookId) {
-                                    FilledTonalButton(onClick = onLocateReadingPosition) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.MyLocation,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(stringResource(R.string.tts_locate_reading))
+                                promptedNotificationPerm = true
+                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            TtsPlayer.saveSettings(ctx, settings)
+                            onStartFromCurrentPage(settings)
+                            onDismiss()
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (st.active) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.VolumeUp,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Text(
+                                                text = status,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        if (st.bookId == bookId) {
+                                            FilledTonalButton(
+                                                onClick = onLocateReadingPosition,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.MyLocation,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    stringResource(R.string.tts_locate_reading),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Button(
+                                            onClick = TtsPlayer::togglePause,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (st.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(stringResource(if (st.playing) R.string.tts_pause else R.string.tts_resume))
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { TtsPlayer.stop(ctx) },
+                                            modifier = Modifier.weight(1f),
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                            ),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Stop,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(stringResource(R.string.tts_stop))
+                                        }
                                     }
                                 }
-                                TextButton(onClick = TtsPlayer::prevSentence) {
-                                    Text(stringResource(R.string.tts_prev_sentence))
-                                }
-                                TextButton(onClick = TtsPlayer::nextSentence) {
-                                    Text(stringResource(R.string.tts_next_sentence))
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.VolumeUp,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = status,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (st.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Button(
+                                        onClick = triggerStartOrRestart,
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(stringResource(R.string.tts_start))
+                                    }
                                 }
                             }
                         }
-
-                        HorizontalDivider()
                         val rateDisplay = ((settings.rate * 100.0).roundToInt() / 100.0).toString()
                         Text(stringResource(R.string.tts_rate_fmt, rateDisplay), style = MaterialTheme.typography.labelLarge)
                         Slider(

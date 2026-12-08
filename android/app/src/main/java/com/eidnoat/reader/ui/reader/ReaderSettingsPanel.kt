@@ -195,7 +195,6 @@ fun ViewSettingsEditor(
         R.string.settings_tab_typography,
         R.string.settings_tab_theme,
         R.string.settings_tab_layout,
-        R.string.settings_tab_interaction,
     )
 
     Column(modifier = modifier) {
@@ -228,11 +227,6 @@ fun ViewSettingsEditor(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                if (hasBookOverride && onResetToDefaults != null) {
-                    TextButton(onClick = onResetToDefaults) {
-                        Text(stringResource(R.string.settings_reset_default_btn))
-                    }
-                }
             }
             if (onDismiss != null) {
                 IconButton(onClick = onDismiss) {
@@ -300,10 +294,6 @@ fun ViewSettingsEditor(
                     onUpdateSettings = onUpdateSettings,
                     onTogglePdfFitWidth = onTogglePdfFitWidth,
                     onTogglePdfKeepCover = onTogglePdfKeepCover,
-                )
-                3 -> InteractionTab(
-                    settings = settings,
-                    onUpdateSettings = onUpdateSettings,
                 )
             }
         }
@@ -469,11 +459,6 @@ private fun ThemeTab(
     var showCustomThemeDialog by remember { mutableStateOf(false) }
     var customThemeCreatorIsDark by remember { mutableStateOf(false) }
 
-    Text(
-        stringResource(R.string.settings_color_mode_themes),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             "system" to R.string.settings_color_system,
@@ -594,23 +579,6 @@ private fun LayoutTab(
                 )
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                "auto" to R.string.settings_write_auto,
-                "horizontal-tb" to R.string.settings_write_htb,
-                "vertical-rl" to R.string.settings_write_vrl,
-            ).forEach { (k, labelRes) ->
-                FilterChip(
-                    selected = s.writingMode == k,
-                    onClick = { onUpdateSettings { it.copy(writingMode = k) } },
-                    label = { Text(stringResource(labelRes)) },
-                )
-            }
-        }
-
-        LabeledSlider(stringResource(R.string.settings_col_gap), "${s.columnGapDp} dp", s.columnGapDp.toFloat(), 12f..72f) { v ->
-            onUpdateSettings { it.copy(columnGapDp = v.roundToInt()) }
-        }
 
         Text(stringResource(R.string.settings_margins), style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -654,58 +622,6 @@ private fun LayoutTab(
     SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter) { c -> onUpdateSettings { it.copy(showFooter = c) } }
     LabeledSlider(stringResource(R.string.settings_hf_font_size), "${s.headerFooterFontSizeSp.roundToInt()} sp", s.headerFooterFontSizeSp, 10f..18f) { v ->
         onUpdateSettings { it.copy(headerFooterFontSizeSp = v.roundToInt().toFloat()) }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun InteractionTab(
-    settings: ViewSettingsState,
-    onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-) {
-    val s = settings
-    Text(
-        stringResource(R.string.settings_tap_zones),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "threezone" to R.string.settings_tap_three,
-            "fullscreennext" to R.string.settings_tap_full_next,
-            "swapped" to R.string.settings_tap_swapped,
-        ).forEach { (k, labelRes) ->
-            FilterChip(
-                selected = s.tapZoneMode == k,
-                onClick = { onUpdateSettings { it.copy(tapZoneMode = k) } },
-                label = { Text(stringResource(labelRes)) },
-            )
-        }
-    }
-    SwitchRow(stringResource(R.string.settings_volume_flip), s.volumeKeysToFlip) { c ->
-        onUpdateSettings { it.copy(volumeKeysToFlip = c) }
-    }
-    SwitchRow(stringResource(R.string.settings_keep_screen_on), s.keepScreenOn) { c ->
-        onUpdateSettings { it.copy(keepScreenOn = c) }
-    }
-
-    Text(
-        stringResource(R.string.settings_orientation_lock),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "auto" to R.string.settings_orient_auto,
-            "portrait" to R.string.settings_orient_portrait,
-            "landscape" to R.string.settings_orient_landscape,
-        ).forEach { (k, labelRes) ->
-            FilterChip(
-                selected = s.orientationLock == k,
-                onClick = { onUpdateSettings { it.copy(orientationLock = k) } },
-                label = { Text(stringResource(labelRes)) },
-            )
-        }
     }
 }
 

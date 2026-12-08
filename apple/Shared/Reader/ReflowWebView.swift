@@ -2848,8 +2848,6 @@ struct ReflowWebView: View {
     let notes: [BookNoteDto]
     let pendingAnchor: String?
     let pendingSearchQuery: String?
-    let readingFlow: String
-    let writingMode: String
     let activeTtsText: String?
     let ttsAutoFollow: Bool
     let hasTextSelection: Bool
@@ -2890,7 +2888,7 @@ struct ReflowWebView: View {
             notes: notes,
             pendingAnchor: pendingAnchor,
             pendingSearchQuery: pendingSearchQuery,
-            isHorizontalPaginated: readingFlow == "paginated" && writingMode != "vertical-rl",
+            isHorizontalPaginated: true,
             animatePageTurn: animatePageTurn,
             activeTtsText: activeTtsText,
             ttsAutoFollow: ttsAutoFollow,

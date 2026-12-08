@@ -123,7 +123,6 @@
 "reader_pdf_no_pages" = "No renderable PDF pages";
 "reader_pdf_crop_title" = "Page Crop";
 "reader_pdf_crop_mode_paginated" = "Applies to all pages of this book in horizontal page mode";
-"reader_pdf_crop_mode_scrolled" = "Applies to all pages of this book in vertical scroll mode";
 "reader_pdf_crop_reset" = "Reset";
 "reader_pdf_crop_apply" = "Apply";
 "reader_pdf_crop_summary_fmt" = "Top %1$ld%% · Bottom %2$ld%% · Left %3$ld%% · Right %4$ld%%";
@@ -204,7 +203,7 @@
 "settings_tab_layout" = "Layout";
 "settings_tab_interaction" = "Controls";
 "settings_pdf_fixed_layout_note" = "PDF is fixed-layout; typography options apply to TXT / EPUB.";
-"settings_font_section" = "Fonts & Imported Fonts";
+"settings_font_section" = "Fonts";
 "settings_font_wenkai" = "LXGW WenKai";
 "settings_font_serif" = "Serif";
 "settings_font_sans" = "Sans Serif";
@@ -255,13 +254,12 @@
 "custom_theme_dark_switch" = "Dark theme";
 "settings_reading_flow" = "Reading Flow & Page Turn";
 "settings_flow_paginated" = "Paginated";
-"settings_flow_scrolled" = "Scrolled";
 "settings_pdf_fit_width" = "Fit screen width";
 "settings_pdf_cover_solo" = "Keep cover solo in 2-page spread";
 "settings_page_turn_anim" = "Page Turn Animation";
 "settings_anim_push" = "Slide";
 "settings_anim_none" = "None";
-"settings_columns_writing" = "Columns & Writing Mode";
+"settings_columns_writing" = "Columns";
 "settings_col_auto" = "Auto (2 on wide screen)";
 "settings_col_single" = "Single";
 "settings_col_double" = "Two Columns";

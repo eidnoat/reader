@@ -661,8 +661,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             put("scrollNextHint", str(R.string.reader_scroll_next_chapter_hint))
             put("scrollPrevHint", str(R.string.reader_scroll_prev_chapter_hint))
             put("effectiveColumns", effCols)
-            put("columnGapDp", s.columnGapDp)
-            put("writingMode", s.writingMode)
+            put("columnGapDp", 32)
+            put("writingMode", "horizontal-tb")
             put("hingeGapDp", hingeGapDp)
         }.toString()
     }

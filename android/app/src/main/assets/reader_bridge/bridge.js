@@ -1198,9 +1198,6 @@
       scrollHintEl.style.opacity = "0";
       scrollHintEl.style.display = "none";
     }
-    if (stageEl && currentCfg && currentCfg.readingFlow === "scrolled") {
-      stageEl.style.transform = "";
-    }
   }
 
   function showScrollHint(dir, pulledPx) {
@@ -1984,8 +1981,6 @@
     if (wasHDrag) {
       pageIndex = Math.max(0, Math.min(pageTotal - 1, orig));
       applyPageTransform(true);
-    } else if (stageEl && currentCfg && currentCfg.readingFlow === "scrolled") {
-      stageEl.style.transform = "";
     }
     resetDragState();
   }
@@ -2514,58 +2509,6 @@
 
     window.addEventListener("wheel", (e) => {
       if (!currentCfg || currentCfg.writingMode === "vertical-rl") {
-        return;
-      }
-      if (currentCfg.readingFlow === "scrolled") {
-        const rawDy = e.deltaY || 0;
-        const rawDx = e.deltaX || 0;
-        if (Math.abs(rawDy) < 1 || Math.abs(rawDx) > Math.abs(rawDy) * 1.4) {
-          return;
-        }
-        const scale = e.deltaMode === 1 ? 32 : (e.deltaMode === 2 ? 240 : 1);
-        const effectiveDy = rawDy * scale;
-        notifyUserNavigate();
-
-        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-        const y = window.scrollY || 0;
-        const atBottom = maxScroll <= 2 || y >= maxScroll - 3;
-        const atTop = maxScroll <= 2 || y <= 3;
-        const wantDir = (atBottom && effectiveDy > 0) ? 1 : ((atTop && effectiveDy < 0) ? -1 : 0);
-        if (wantDir === 0) {
-          resetWheelOverscroll(true);
-          return;
-        }
-        const now = Date.now();
-        if (now - lastScrollBoundaryMs < 650 || now - lastScrollMoveMs < 200) {
-          return;
-        }
-        if (wheelOverscrollDir !== wantDir || now - wheelOverscrollLastMs > 420) {
-          wheelOverscrollDir = wantDir;
-          wheelOverscrollAccum = 0;
-          wheelOverscrollCount = 0;
-          wheelOverscrollFirstMs = now;
-        }
-        wheelOverscrollLastMs = now;
-        wheelOverscrollAccum += Math.abs(effectiveDy);
-        wheelOverscrollCount += 1;
-
-        showScrollHint(wantDir, Math.min(80, Math.round(wheelOverscrollAccum)));
-        if (wheelOverscrollHintTimer) clearTimeout(wheelOverscrollHintTimer);
-        wheelOverscrollHintTimer = setTimeout(() => resetWheelOverscroll(true), 460);
-
-        const enoughAccum = wheelOverscrollAccum >= 70;
-        const enoughNotches =
-          wheelOverscrollCount >= 2 &&
-          wheelOverscrollAccum >= 20 &&
-          now - wheelOverscrollFirstMs >= 70;
-        if (enoughAccum || enoughNotches) {
-          lastScrollBoundaryMs = now;
-          resetWheelOverscroll(true);
-          triggerChapterBoundary(wantDir);
-        }
-        return;
-      }
-      if (currentCfg.readingFlow !== "paginated") {
         return;
       }
       const magX = Math.abs(e.deltaX || 0);

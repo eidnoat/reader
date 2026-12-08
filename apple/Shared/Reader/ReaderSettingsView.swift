@@ -43,7 +43,6 @@ struct ViewSettingsEditor: View {
         "settings_tab_typography",
         "settings_tab_theme",
         "settings_tab_layout",
-        "settings_tab_interaction",
     ]
 
     var body: some View {
@@ -58,15 +57,6 @@ struct ViewSettingsEditor: View {
                         Text(L10n.string(hasBookOverride ? "settings_scope_book_custom" : "settings_scope_book_following_default"))
                             .font(.headline)
                         Spacer()
-                        if hasBookOverride, let onResetToDefaults {
-                            Button(L10n.string("settings_reset_default_btn"), action: onResetToDefaults)
-                                .font(.subheadline)
-                        }
-                    }
-                    if let onDismiss {
-                        if isGlobalDefaultMode { Spacer() }
-                        Button(L10n.string("action_done"), action: onDismiss)
-                            .font(.subheadline.weight(.semibold))
                     }
                 }
                 .padding(.horizontal, 16)
@@ -95,8 +85,7 @@ struct ViewSettingsEditor: View {
                 switch selectedTab {
                 case 0: typographySections
                 case 1: themeSections
-                case 2: layoutSections
-                default: interactionSections
+                default: layoutSections
                 }
             }
             #if os(macOS)
@@ -283,7 +272,7 @@ struct ViewSettingsEditor: View {
 
     @ViewBuilder
     private var themeSections: some View {
-        Section(L10n.string("settings_color_mode_themes")) {
+        Section {
             Picker(
                 L10n.string("settings_color_mode"),
                 selection: Binding(
@@ -462,23 +451,7 @@ struct ViewSettingsEditor: View {
                     Text(L10n.string("settings_col_double")).tag("double")
                 }
                 .pickerStyle(.segmented)
-
-                Picker(
-                    "",
-                    selection: Binding(
-                        get: { settings.writingMode },
-                        set: { k in onUpdateSettings { $0.writingMode = k } }
-                    )
-                ) {
-                    Text(L10n.string("settings_write_auto")).tag("auto")
-                    Text(L10n.string("settings_write_htb")).tag("horizontal-tb")
-                    Text(L10n.string("settings_write_vrl")).tag("vertical-rl")
-                }
-                .pickerStyle(.segmented)
-
-                labeledSlider(L10n.string("settings_col_gap"), "\(settings.columnGapDp) pt", value: Double(settings.columnGapDp), range: 12...72) { v in
-                    onUpdateSettings { $0.columnGapDp = Int(v.rounded()) }
-                }
+                .labelsHidden()
             }
 
             Section(L10n.string("settings_margins")) {
@@ -517,6 +490,7 @@ struct ViewSettingsEditor: View {
                     Text(L10n.string("settings_margin_wide")).tag("wide")
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
 
                 labeledSlider(L10n.string("settings_margin_top"), "\(settings.marginTopDp) pt", value: Double(settings.marginTopDp), range: 0...72) { v in
                     onUpdateSettings { $0.marginTopDp = Int(v.rounded()) }
@@ -540,34 +514,6 @@ struct ViewSettingsEditor: View {
                 onUpdateSettings { $0.headerFooterFontSizeSp = v.rounded() }
             }
         }
-    }
-
-    @ViewBuilder
-    private var interactionSections: some View {
-        Section(L10n.string("settings_tap_zones")) {
-            Picker(
-                L10n.string("settings_tap_zones"),
-                selection: Binding(
-                    get: { settings.tapZoneMode },
-                    set: { k in onUpdateSettings { $0.tapZoneMode = k } }
-                )
-            ) {
-                Text(L10n.string("settings_tap_three")).tag("threezone")
-                Text(L10n.string("settings_tap_full_next")).tag("fullscreennext")
-                Text(L10n.string("settings_tap_swapped")).tag("swapped")
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        }
-
-        #if os(iOS)
-        Section {
-            Toggle(L10n.string("settings_keep_screen_on"), isOn: Binding(
-                get: { settings.keepScreenOn },
-                set: { v in onUpdateSettings { $0.keepScreenOn = v } }
-            ))
-        }
-        #endif
     }
 
     @ViewBuilder

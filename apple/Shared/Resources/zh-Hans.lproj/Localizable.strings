@@ -123,7 +123,6 @@
 "reader_pdf_no_pages" = "无可渲染 PDF 页面";
 "reader_pdf_crop_title" = "页面裁剪";
 "reader_pdf_crop_mode_paginated" = "当前配置仅作用于当前书籍的水平翻页模式";
-"reader_pdf_crop_mode_scrolled" = "当前配置仅作用于当前书籍的垂直滚动模式";
 "reader_pdf_crop_reset" = "重置";
 "reader_pdf_crop_apply" = "应用";
 "reader_pdf_crop_summary_fmt" = "上 %1$ld%% · 下 %2$ld%% · 左 %3$ld%% · 右 %4$ld%%";
@@ -204,7 +203,7 @@
 "settings_tab_layout" = "版面";
 "settings_tab_interaction" = "交互";
 "settings_pdf_fixed_layout_note" = "PDF 为固定版式文档，字排选项仅适用于 TXT / EPUB。";
-"settings_font_section" = "字体与导入字体";
+"settings_font_section" = "字体";
 "settings_font_wenkai" = "霞鹜文楷";
 "settings_font_serif" = "系统衬线";
 "settings_font_sans" = "无衬线";
@@ -255,13 +254,12 @@
 "custom_theme_dark_switch" = "属于深色模式";
 "settings_reading_flow" = "阅读流与翻页";
 "settings_flow_paginated" = "左右分页";
-"settings_flow_scrolled" = "上下滚动";
 "settings_pdf_fit_width" = "适配屏幕宽度";
 "settings_pdf_cover_solo" = "双页对开保持首页封面单页";
 "settings_page_turn_anim" = "翻页动画";
 "settings_anim_push" = "平移";
 "settings_anim_none" = "无";
-"settings_columns_writing" = "分栏与排版方向";
+"settings_columns_writing" = "分栏";
 "settings_col_auto" = "宽屏自动双栏";
 "settings_col_single" = "单栏";
 "settings_col_double" = "双栏";

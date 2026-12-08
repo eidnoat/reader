@@ -253,7 +253,7 @@ func resolveEffectiveColumnCount(
     isTabletOrDesktop: Bool,
     isWideViewport: Bool
 ) -> Int {
-    if settings.readingFlow != "paginated" || settings.writingMode == "vertical-rl" {
+    if settings.writingMode == "vertical-rl" {
         return 1
     }
     switch settings.columnMode {

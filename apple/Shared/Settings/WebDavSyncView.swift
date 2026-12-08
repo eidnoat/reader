@@ -76,8 +76,17 @@ struct WebDavSyncView: View {
                             )
                         )
                     } label: {
-                        Text(L10n.string("sync_s3_advanced_title"))
-                            .font(.subheadline.weight(.medium))
+                        HStack {
+                            Text(L10n.string("sync_s3_advanced_title"))
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showS3Advanced.toggle()
+                            }
+                        }
                     }
                 } else {
                     syncField(
