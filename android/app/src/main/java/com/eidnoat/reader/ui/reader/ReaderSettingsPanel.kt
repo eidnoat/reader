@@ -64,7 +64,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
-import uniffi.reader_ffi.CustomAssetDto
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -89,8 +88,6 @@ fun ReaderSettingsPanel(
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
     onResetToDefaults: () -> Unit,
-    onImportCustomAsset: (String, Uri) -> Unit,
-    onDeleteCustomAsset: (CustomAssetDto) -> Unit,
     onTxtEncodingChange: (String) -> Unit,
     onTxtReindexRegex: (String?) -> Unit,
     onTogglePdfFitWidth: () -> Unit,
@@ -115,8 +112,6 @@ fun ReaderSettingsPanel(
         ) {
             ViewSettingsEditor(
                 settings = state.settings,
-                customFonts = state.customFonts,
-                customTextures = state.customTextures,
                 isGlobalDefaultMode = false,
                 isTablet = state.isTablet,
                 hasBookOverride = state.hasBookOverride,
@@ -130,8 +125,6 @@ fun ReaderSettingsPanel(
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(),
                 onUpdateSettings = onUpdateSettings,
                 onResetToDefaults = onResetToDefaults,
-                onImportCustomAsset = onImportCustomAsset,
-                onDeleteCustomAsset = onDeleteCustomAsset,
                 onTxtEncodingChange = onTxtEncodingChange,
                 onTxtReindexRegex = onTxtReindexRegex,
                 onTogglePdfFitWidth = onTogglePdfFitWidth,
@@ -149,8 +142,6 @@ fun ReaderSettingsPanel(
         ) {
             ViewSettingsEditor(
                 settings = state.settings,
-                customFonts = state.customFonts,
-                customTextures = state.customTextures,
                 isGlobalDefaultMode = false,
                 isTablet = state.isTablet,
                 hasBookOverride = state.hasBookOverride,
@@ -167,8 +158,6 @@ fun ReaderSettingsPanel(
                     .navigationBarsPadding(),
                 onUpdateSettings = onUpdateSettings,
                 onResetToDefaults = onResetToDefaults,
-                onImportCustomAsset = onImportCustomAsset,
-                onDeleteCustomAsset = onDeleteCustomAsset,
                 onTxtEncodingChange = onTxtEncodingChange,
                 onTxtReindexRegex = onTxtReindexRegex,
                 onTogglePdfFitWidth = onTogglePdfFitWidth,
@@ -182,8 +171,6 @@ fun ReaderSettingsPanel(
 @Composable
 fun ViewSettingsEditor(
     settings: ViewSettingsState,
-    customFonts: List<CustomAssetDto>,
-    customTextures: List<CustomAssetDto>,
     isGlobalDefaultMode: Boolean,
     isTablet: Boolean,
     hasBookOverride: Boolean = false,
@@ -197,8 +184,6 @@ fun ViewSettingsEditor(
     modifier: Modifier = Modifier,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
     onResetToDefaults: (() -> Unit)? = null,
-    onImportCustomAsset: (String, Uri) -> Unit,
-    onDeleteCustomAsset: (CustomAssetDto) -> Unit,
     onTxtEncodingChange: (String) -> Unit = {},
     onTxtReindexRegex: (String?) -> Unit = {},
     onTogglePdfFitWidth: () -> Unit = {},
@@ -293,23 +278,18 @@ fun ViewSettingsEditor(
             when (selectedTab) {
                 0 -> TypographyTab(
                     settings = settings,
-                    customFonts = customFonts,
                     isGlobalDefaultMode = isGlobalDefaultMode,
                     isTxt = isTxt,
                     isPdf = isPdf,
                     txtEncoding = txtEncoding,
                     txtCustomRegex = txtCustomRegex,
                     onUpdateSettings = onUpdateSettings,
-                    onImportCustomAsset = onImportCustomAsset,
-                    onDeleteCustomAsset = onDeleteCustomAsset,
                     onTxtEncodingChange = onTxtEncodingChange,
                     onTxtReindexRegex = onTxtReindexRegex,
                 )
                 1 -> ThemeTab(
                     settings = settings,
-                    customTextures = customTextures,
                     onUpdateSettings = onUpdateSettings,
-                    onImportCustomAsset = onImportCustomAsset,
                 )
                 2 -> LayoutTab(
                     settings = settings,
@@ -334,22 +314,16 @@ fun ViewSettingsEditor(
 @Composable
 private fun TypographyTab(
     settings: ViewSettingsState,
-    customFonts: List<CustomAssetDto>,
     isGlobalDefaultMode: Boolean,
     isTxt: Boolean,
     isPdf: Boolean,
     txtEncoding: String,
     txtCustomRegex: String?,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-    onImportCustomAsset: (String, Uri) -> Unit,
-    onDeleteCustomAsset: (CustomAssetDto) -> Unit,
     onTxtEncodingChange: (String) -> Unit,
     onTxtReindexRegex: (String?) -> Unit,
 ) {
     val s = settings
-    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) onImportCustomAsset("font", uri)
-    }
 
     if (!isGlobalDefaultMode && isPdf) {
         Text(stringResource(R.string.settings_pdf_fixed_layout_note), style = MaterialTheme.typography.bodySmall)
@@ -369,31 +343,10 @@ private fun TypographyTab(
             "monospace" to R.string.settings_font_mono,
         ).forEach { (id, lblRes) ->
             FilterChip(
-                selected = s.customFontId == null && s.fontFamily == id,
+                selected = s.fontFamily == id,
                 onClick = { onUpdateSettings { it.copy(customFontId = null, fontFamily = id) } },
                 label = { Text(stringResource(lblRes)) },
             )
-        }
-        customFonts.forEach { font ->
-            FilterChip(
-                selected = s.customFontId == font.assetId,
-                onClick = { onUpdateSettings { it.copy(customFontId = font.assetId) } },
-                label = { Text(font.name) },
-                trailingIcon = {
-                    Icon(
-                        Icons.Outlined.Close,
-                        contentDescription = stringResource(R.string.settings_font_delete_cd),
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clickable { onDeleteCustomAsset(font) },
-                    )
-                },
-            )
-        }
-        OutlinedButton(onClick = { fontPicker.launch(arrayOf("font/*", "*/*")) }) {
-            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(stringResource(R.string.settings_font_import))
         }
     }
 
@@ -510,16 +463,11 @@ private fun TypographyTab(
 @Composable
 private fun ThemeTab(
     settings: ViewSettingsState,
-    customTextures: List<CustomAssetDto>,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-    onImportCustomAsset: (String, Uri) -> Unit,
 ) {
     val s = settings
     var showCustomThemeDialog by remember { mutableStateOf(false) }
     var customThemeCreatorIsDark by remember { mutableStateOf(false) }
-    val texPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) onImportCustomAsset("texture", uri)
-    }
 
     Text(
         stringResource(R.string.settings_color_mode_themes),
@@ -581,44 +529,6 @@ private fun ThemeTab(
     }
     SwitchRow(stringResource(R.string.settings_invert_transparent), s.invertTransparentImagesInDark) { c ->
         onUpdateSettings { it.copy(invertTransparentImagesInDark = c) }
-    }
-
-    Text(
-        stringResource(R.string.settings_paper_texture),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "none" to R.string.settings_tex_none,
-            "paper-warm" to R.string.settings_tex_warm,
-            "linen" to R.string.settings_tex_linen,
-            "kraft" to R.string.settings_tex_kraft,
-        ).forEach { (id, labelRes) ->
-            FilterChip(
-                selected = s.backgroundTextureId == id,
-                onClick = { onUpdateSettings { it.copy(backgroundTextureId = id) } },
-                label = { Text(stringResource(labelRes)) },
-            )
-        }
-        customTextures.forEach { tex ->
-            FilterChip(
-                selected = s.backgroundTextureId == tex.assetId,
-                onClick = { onUpdateSettings { it.copy(backgroundTextureId = tex.assetId) } },
-                label = { Text(tex.name) },
-            )
-        }
-        OutlinedButton(onClick = { texPicker.launch(arrayOf("image/*")) }) {
-            Text(stringResource(R.string.settings_tex_custom_btn))
-        }
-    }
-    if (s.backgroundTextureId != "none") {
-        LabeledSlider(
-            stringResource(R.string.settings_tex_opacity),
-            "${(s.backgroundTextureOpacity * 100).roundToInt()}%",
-            s.backgroundTextureOpacity,
-            0.05f..1.0f,
-        ) { v -> onUpdateSettings { it.copy(backgroundTextureOpacity = v) } }
     }
 
     if (showCustomThemeDialog) {

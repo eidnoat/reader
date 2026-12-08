@@ -125,10 +125,6 @@ struct ReaderView: View {
 
             ZStack(alignment: .topLeading) {
                 bgColor.ignoresSafeArea()
-                PaperTextureBackground(
-                    textureId: vm.settings.backgroundTextureId,
-                    opacity: vm.settings.backgroundTextureOpacity
-                )
 
                 if vm.isLoading {
                     if showDelayedSpinner {
@@ -333,14 +329,8 @@ struct ReaderView: View {
                                 )
                                 #if os(macOS)
                                 if !isPdf && !webController.hasPaintedActiveSlot {
-                                    ZStack {
-                                        bgColor
-                                        PaperTextureBackground(
-                                            textureId: vm.settings.backgroundTextureId,
-                                            opacity: vm.settings.backgroundTextureOpacity
-                                        )
-                                    }
-                                    .allowsHitTesting(false)
+                                    bgColor
+                                        .allowsHitTesting(false)
                                 }
                                 #endif
                             }
@@ -428,18 +418,32 @@ struct ReaderView: View {
                                     containerColor: surfaceHighColor,
                                     contentColor: fgColor,
                                     hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
-                                    onHighlightColor: handleHighlight,
+                                    onQuickHighlight: {
+                                        let anchorX = vm.selectionAnchorX
+                                        let topY = vm.selectionTopY
+                                        let botY = vm.selectionBottomY
+                                        extractActiveSelection { payload in
+                                            guard let payload else { return }
+                                            vm.createQuickHighlight(
+                                                payload: payload,
+                                                anchorX: anchorX,
+                                                topY: topY,
+                                                bottomY: botY
+                                            )
+                                            clearActiveSelection()
+                                        }
+                                    },
                                     onAddNote: handleAddNote,
                                     onReadFromHere: handleReadFromHere,
                                     onCopy: handleCopy,
                                     onDeleteHighlight: handleDeleteHighlight,
                                     onDismiss: { clearActiveSelection() }
                                 )
-                                let pillY: CGFloat = {
-                                    let topPx = CGFloat(vm.selectionTopY) * geo.size.height
-                                    let botPx = CGFloat(vm.selectionBottomY) * geo.size.height
-                                    return topPx >= 96 ? max(24, topPx - 64) : min(max(24, geo.size.height - 90), botPx + 24)
-                                }()
+                                let pillY = mobileSelectionPillY(
+                                    topNorm: vm.selectionTopY,
+                                    bottomNorm: vm.selectionBottomY,
+                                    viewportHeight: geo.size.height
+                                )
                                 VStack {
                                     selectionPill
                                         .padding(.top, pillY)
@@ -447,6 +451,32 @@ struct ReaderView: View {
                                 }
                                 #endif
                             }
+
+                            #if os(iOS)
+                            if let quickMenu = vm.quickHighlightMenu {
+                                let barY = mobileSelectionPillY(
+                                    topNorm: quickMenu.topY,
+                                    bottomNorm: quickMenu.bottomY,
+                                    viewportHeight: geo.size.height
+                                )
+                                VStack {
+                                    QuickHighlightColorBarView(
+                                        containerColor: surfaceHighColor,
+                                        contentColor: fgColor,
+                                        selectedColor: quickMenu.note.color,
+                                        onSelectColor: { colorId in
+                                            vm.updateQuickHighlightColor(colorId)
+                                        },
+                                        onDelete: {
+                                            vm.deleteQuickHighlight()
+                                        }
+                                    )
+                                    .padding(.top, barY)
+                                    Spacer()
+                                }
+                                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                            }
+                            #endif
 
                             if let footnote = vm.footnotePopup {
                                 InlineFootnotePopoverView(
@@ -571,8 +601,6 @@ struct ReaderView: View {
                                 .onTapGesture { vm.showSettings = false }
                             ViewSettingsEditor(
                                 settings: vm.settings,
-                                customFonts: vm.customFonts,
-                                customTextures: vm.customTextures,
                                 isGlobalDefaultMode: false,
                                 isTablet: vm.isTablet,
                                 hasBookOverride: vm.hasBookOverride,
@@ -584,8 +612,6 @@ struct ReaderView: View {
                                 pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
                                 onUpdateSettings: { vm.updateSettings($0) },
                                 onResetToDefaults: { vm.resetToGlobalDefaults() },
-                                onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
-                                onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
                                 onTxtEncodingChange: { vm.setTxtEncoding($0) },
                                 onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
                                 onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
@@ -914,8 +940,6 @@ struct ReaderView: View {
             NavigationStack {
                 ViewSettingsEditor(
                     settings: vm.settings,
-                    customFonts: vm.customFonts,
-                    customTextures: vm.customTextures,
                     isGlobalDefaultMode: false,
                     isTablet: vm.isTablet,
                     hasBookOverride: vm.hasBookOverride,
@@ -928,8 +952,6 @@ struct ReaderView: View {
                     showInlineHeader: false,
                     onUpdateSettings: { vm.updateSettings($0) },
                     onResetToDefaults: { vm.resetToGlobalDefaults() },
-                    onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
-                    onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
                     onTxtEncodingChange: { vm.setTxtEncoding($0) },
                     onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
                     onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
@@ -1022,6 +1044,7 @@ struct ReaderView: View {
                 existingNote: ctx.existingNote,
                 isPageNote: isPage,
                 defaultTitle: isPage ? vm.defaultPdfPageNoteTitle(pageIndex: pageIdx) : nil,
+                defaultColor: vm.defaultHighlightColor,
                 onSave: { title, color, style, body in
                     if let existing = ctx.existingNote {
                         vm.updateExistingNote(existing, color: color, style: style, noteText: body, title: isPage ? title : nil)
@@ -1089,6 +1112,14 @@ struct ReaderView: View {
             webController.extractSelection(completion: completion)
         }
     }
+
+    #if os(iOS)
+    private func mobileSelectionPillY(topNorm: Float, bottomNorm: Float, viewportHeight: CGFloat) -> CGFloat {
+        let topPx = CGFloat(topNorm) * viewportHeight
+        let botPx = CGFloat(bottomNorm) * viewportHeight
+        return topPx >= 96 ? max(24, topPx - 64) : min(max(24, viewportHeight - 90), botPx + 24)
+    }
+    #endif
 
     private func clearActiveSelection() {
         if isPdf {
@@ -1248,6 +1279,12 @@ struct ReaderView: View {
             vm.hasTextSelection = false
             return
         }
+        #if os(iOS)
+        if vm.quickHighlightMenu != nil {
+            vm.dismissQuickHighlightMenu()
+            return
+        }
+        #endif
         if vm.footnotePopup != nil {
             vm.footnotePopup = nil
             return
@@ -1941,119 +1978,3 @@ private struct ReaderModalDismissGuard: UIViewControllerRepresentable {
     }
 }
 #endif
-
-private final class PaperTextureImageCache: @unchecked Sendable {
-    static let shared = PaperTextureImageCache()
-
-    #if canImport(UIKit)
-    private let cache = NSCache<NSString, UIImage>()
-    #elseif canImport(AppKit)
-    private let cache = NSCache<NSString, NSImage>()
-    #endif
-
-    private init() {
-        cache.countLimit = 6
-        cache.totalCostLimit = 12 * 1024 * 1024
-    }
-
-    func cachedImage(for key: String) -> Image? {
-        #if canImport(UIKit)
-        return cache.object(forKey: key as NSString).map { Image(uiImage: $0) }
-        #elseif canImport(AppKit)
-        return cache.object(forKey: key as NSString).map { Image(nsImage: $0) }
-        #else
-        return nil
-        #endif
-    }
-
-    private func downsampleCGImage(data: Data, maxPixelSize: CGFloat = 512) -> CGImage? {
-        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-            return nil
-        }
-        let opts: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
-    }
-
-    func decodeAndCache(data: Data, key: String) -> Image? {
-        if let hit = cachedImage(for: key) {
-            return hit
-        }
-        #if canImport(UIKit)
-        let img: UIImage? = downsampleCGImage(data: data).map { UIImage(cgImage: $0) } ?? UIImage(data: data)
-        guard let img else { return nil }
-        let cost = img.cgImage.map { $0.bytesPerRow * $0.height } ?? data.count
-        cache.setObject(img, forKey: key as NSString, cost: cost)
-        return Image(uiImage: img)
-        #elseif canImport(AppKit)
-        let img: NSImage? = downsampleCGImage(data: data).map {
-            NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height))
-        } ?? NSImage(data: data)
-        guard let img else { return nil }
-        let cost = img
-            .cgImage(forProposedRect: nil, context: nil, hints: nil)
-            .map { $0.bytesPerRow * $0.height } ?? data.count
-        cache.setObject(img, forKey: key as NSString, cost: cost)
-        return Image(nsImage: img)
-        #else
-        return nil
-        #endif
-    }
-}
-
-private struct PaperTextureBackground: View {
-    let textureId: String
-    let opacity: Double
-
-    @State private var customImage: Image?
-
-    private var builtinAssetName: String? {
-        switch textureId {
-        case "paper-warm": return "tex_paper_warm"
-        case "linen": return "tex_linen"
-        case "kraft": return "tex_kraft"
-        default: return nil
-        }
-    }
-
-    var body: some View {
-        Group {
-            if textureId != "none" {
-                if let assetName = builtinAssetName {
-                    Image(assetName)
-                        .resizable(resizingMode: .tile)
-                        .opacity(opacity)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                } else if let customImage {
-                    customImage
-                        .resizable(resizingMode: .tile)
-                        .opacity(opacity)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                }
-            }
-        }
-        .task(id: textureId) {
-            guard textureId != "none", builtinAssetName == nil else {
-                customImage = nil
-                return
-            }
-            if let cached = PaperTextureImageCache.shared.cachedImage(for: textureId) {
-                customImage = cached
-                return
-            }
-            do {
-                let engine = try ReaderEngineHolder.shared.engine()
-                let asset = try await engine.readCustomAssetBytes(assetId: textureId)
-                customImage = PaperTextureImageCache.shared.decodeAndCache(data: asset.bytes, key: textureId)
-            } catch {
-                customImage = nil
-            }
-        }
-    }
-}

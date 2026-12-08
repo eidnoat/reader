@@ -184,6 +184,7 @@ struct TtsPanelView: View {
                                 Button {
                                     settings.save()
                                     onStartFromCurrentPage(settings)
+                                    onDismiss()
                                 } label: {
                                     HStack(spacing: 6) {
                                         Image(systemName: "arrow.counterclockwise")
@@ -227,6 +228,7 @@ struct TtsPanelView: View {
                             Button {
                                 settings.save()
                                 onStartFromCurrentPage(settings)
+                                onDismiss()
                             } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "play.fill")
@@ -446,7 +448,7 @@ struct TtsMiniBarView: View {
 
             if detachedFromReading {
                 Circle()
-                    .fill(Color.accentColor)
+                    .fill(Color.blue)
                     .frame(width: 9, height: 9)
                     .overlay(
                         Circle()

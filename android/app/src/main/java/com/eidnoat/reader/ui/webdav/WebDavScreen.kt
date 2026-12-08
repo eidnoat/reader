@@ -1,36 +1,49 @@
 package com.eidnoat.reader.ui.webdav
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -43,14 +56,6 @@ import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import uniffi.reader_ffi.WebDavConfigDto
 
-private val CONFLICT_POLICY_RES = listOf(
-    "silent" to R.string.conflict_silent,
-    "prompt" to R.string.conflict_prompt,
-    "send" to R.string.conflict_send,
-    "receive" to R.string.conflict_receive,
-)
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WebDavScreen(
     modifier: Modifier = Modifier,
@@ -62,6 +67,7 @@ fun WebDavScreen(
     val cfg = st.config
     val pad = if (layoutClass.isTabletLike()) 24.dp else 16.dp
     val context = LocalContext.current
+    var showS3Advanced by remember { mutableStateOf(false) }
 
     LaunchedEffect(st.toastEvent) {
         val event = st.toastEvent ?: return@LaunchedEffect
@@ -78,51 +84,6 @@ fun WebDavScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (st.busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-
-        // Sync items & conflict resolution first
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Text(
-                    stringResource(R.string.sync_content_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                SwitchRow(stringResource(R.string.sync_item_progress), cfg.syncProgress) { v ->
-                    vm.updateAndPersistConfig { it.copy(syncProgress = v) }
-                }
-                SwitchRow(stringResource(R.string.sync_item_bookmarks), cfg.syncBookmarks) { v ->
-                    vm.updateAndPersistConfig { it.copy(syncBookmarks = v) }
-                }
-                SwitchRow(stringResource(R.string.sync_item_notes), cfg.syncNotes) { v ->
-                    vm.updateAndPersistConfig { it.copy(syncNotes = v) }
-                }
-                SwitchRow(stringResource(R.string.sync_item_shelf), cfg.syncShelf) { v ->
-                    vm.updateAndPersistConfig { it.copy(syncShelf = v) }
-                }
-                SwitchRow(stringResource(R.string.sync_item_books), cfg.syncBooks) { v ->
-                    vm.updateAndPersistConfig { it.copy(syncBooks = v) }
-                }
-                Text(
-                    stringResource(R.string.sync_conflict_policy_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CONFLICT_POLICY_RES.forEach { (key, labelRes) ->
-                        FilterChip(
-                            selected = cfg.conflictPolicy == key,
-                            onClick = { vm.updateAndPersistConfig { it.copy(conflictPolicy = key) } },
-                            label = {
-                                Text(
-                                    text = stringResource(labelRes),
-                                    fontWeight = if (cfg.conflictPolicy == key) FontWeight.Bold else FontWeight.Normal,
-                                )
-                            },
-                        )
-                    }
-                }
-            }
-        }
 
         // Enable Cloud Sync card with backend selector + disabled fields & buttons when switched off
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -172,18 +133,19 @@ fun WebDavScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
-                            value = cfg.s3Region,
-                            onValueChange = { v -> vm.updateConfig { it.copy(s3Region = v) } },
-                            enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_s3_region_label)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
                             value = cfg.s3Bucket,
                             onValueChange = { v -> vm.updateConfig { it.copy(s3Bucket = v) } },
                             enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_s3_bucket_label)) },
+                            label = {
+                                Text(
+                                    if (cfg.s3Bucket.isBlank()) {
+                                        "${stringResource(R.string.sync_s3_bucket_label)} (reader)"
+                                    } else {
+                                        stringResource(R.string.sync_s3_bucket_label)
+                                    },
+                                )
+                            },
+                            placeholder = { Text("reader") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -205,17 +167,79 @@ fun WebDavScreen(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        OutlinedTextField(
-                            value = cfg.rootPath,
-                            onValueChange = { v -> vm.updateConfig { it.copy(rootPath = v) } },
-                            enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_root_path_label)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+
+                        val chevronRotation by animateFloatAsState(
+                            targetValue = if (showS3Advanced) 180f else 0f,
+                            label = "s3AdvancedChevron",
                         )
-                        SwitchRow(stringResource(R.string.sync_s3_path_style_label), cfg.s3PathStyle) { v ->
-                            if (cfg.enabled) {
-                                vm.updateAndPersistConfig { it.copy(s3PathStyle = v) }
+                        androidx.compose.material3.Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                            border = BorderStroke(
+                                0.75.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                            ),
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showS3Advanced = !showS3Advanced }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.sync_s3_advanced_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Outlined.ExpandMore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.rotate(chevronRotation),
+                                    )
+                                }
+
+                                AnimatedVisibility(
+                                    visible = showS3Advanced,
+                                    enter = expandVertically() + fadeIn(),
+                                    exit = shrinkVertically() + fadeOut(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        OutlinedTextField(
+                                            value = cfg.s3Region,
+                                            onValueChange = { v -> vm.updateConfig { it.copy(s3Region = v) } },
+                                            enabled = cfg.enabled,
+                                            label = { Text(stringResource(R.string.sync_s3_region_label)) },
+                                            placeholder = { Text("auto") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        OutlinedTextField(
+                                            value = cfg.rootPath,
+                                            onValueChange = { v -> vm.updateConfig { it.copy(rootPath = v) } },
+                                            enabled = cfg.enabled,
+                                            label = { Text(stringResource(R.string.sync_root_path_label)) },
+                                            placeholder = { Text("/Reader") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        SwitchRow(stringResource(R.string.sync_s3_path_style_label), cfg.s3PathStyle) { v ->
+                                            if (cfg.enabled) {
+                                                vm.updateAndPersistConfig { it.copy(s3PathStyle = v) }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -278,33 +302,6 @@ fun WebDavScreen(
             }
         }
     }
-
-    st.conflicts.firstOrNull()?.let { c ->
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text(stringResource(R.string.sync_conflict_dialog_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.sync_conflict_dialog_body_fmt,
-                        c.title,
-                        percent(c.local.fraction),
-                        percent(c.remote.fraction),
-                    ),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { vm.resolveConflict(c, true, onResolved = onLibraryChanged) }) {
-                    Text(stringResource(R.string.sync_use_cloud))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.resolveConflict(c, false) }) {
-                    Text(stringResource(R.string.sync_keep_local))
-                }
-            },
-        )
-    }
 }
 
 @Composable
@@ -318,8 +315,6 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
-
-private fun percent(f: Double): String = "${(f * 100).toInt()}%"
 
 @Suppress("unused")
 private fun WebDavConfigDto.isConfigured() = serverUrl.isNotBlank()

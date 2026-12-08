@@ -246,10 +246,12 @@ object WebDavActions {
             outcome.statesDownloaded.toInt() > 0 ||
             outcome.coversSynced.toInt() > 0
 
+    fun effectiveS3Bucket(raw: String): String =
+        raw.trim().trim('/').ifEmpty { "reader" }
+
     fun isSyncConfigured(cfg: WebDavConfigDto): Boolean =
         if (cfg.backend == "s3") {
             cfg.s3Endpoint.isNotBlank() &&
-                cfg.s3Bucket.isNotBlank() &&
                 cfg.s3AccessKey.isNotBlank() &&
                 cfg.s3SecretKey.isNotEmpty()
         } else {
@@ -258,9 +260,9 @@ object WebDavActions {
 
     fun syncTargetLabel(cfg: WebDavConfigDto): String =
         if (cfg.backend == "s3") {
-            val bucket = cfg.s3Bucket.trim()
+            val bucket = effectiveS3Bucket(cfg.s3Bucket)
             val endpoint = cfg.s3Endpoint.trim()
-            if (bucket.isEmpty()) endpoint else "$endpoint/$bucket"
+            if (endpoint.isEmpty()) bucket else "$endpoint/$bucket"
         } else {
             cfg.serverUrl
         }

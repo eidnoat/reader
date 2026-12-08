@@ -585,112 +585,47 @@ struct MacSelectionContextMenuView: View {
 #endif
 
 struct SelectionActionPillView: View {
-    private enum MenuMode {
-        case bar
-        case colors
-    }
-
     let containerColor: Color
     let contentColor: Color
     var hasOverlappingHighlight: Bool = false
-    var onHighlightColor: (_ colorId: String, _ style: String) -> Void
+    var onQuickHighlight: () -> Void
     var onAddNote: () -> Void
     var onReadFromHere: (() -> Void)? = nil
     var onCopy: () -> Void
     var onDeleteHighlight: () -> Void = {}
     var onDismiss: () -> Void
 
-    @State private var menuMode: MenuMode = .bar
-
     var body: some View {
-        Group {
-            switch menuMode {
-            case .bar:
-                HStack(spacing: 0) {
-                    pillActionButton(icon: "highlighter", title: L10n.string("selection_highlight")) {
-                        withAnimation(.easeInOut(duration: 0.14)) {
-                            menuMode = .colors
-                        }
-                    }
-                    pillDivider
-                    pillActionButton(icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote)
-                    pillDivider
-                    pillActionButton(icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy)
-                    if let onReadFromHere {
-                        pillDivider
-                        pillActionButton(icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere)
-                    }
-                    if hasOverlappingHighlight {
-                        pillDivider
-                        Button(role: .destructive, action: onDeleteHighlight) {
-                            Image(systemName: "trash")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(.red)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 10)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(L10n.string("selection_delete_highlight"))
-                    }
+        HStack(spacing: 0) {
+            pillActionButton(icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight)
+            pillDivider
+            pillActionButton(icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote)
+            pillDivider
+            pillActionButton(icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy)
+            if let onReadFromHere {
+                pillDivider
+                pillActionButton(icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere)
+            }
+            if hasOverlappingHighlight {
+                pillDivider
+                Button(role: .destructive, action: onDeleteHighlight) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.red)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
                 }
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(containerColor)
-                        .overlay(Capsule(style: .continuous).stroke(contentColor.opacity(0.12), lineWidth: 0.75))
-                        .shadow(color: Color.black.opacity(0.18), radius: 12, y: 4)
-                )
-
-            case .colors:
-                HStack(spacing: 10) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.14)) {
-                            menuMode = .bar
-                        }
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(contentColor.opacity(0.72))
-                            .frame(width: 24, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
-                        Button {
-                            onHighlightColor(item.id, "highlight")
-                        } label: {
-                            Circle()
-                                .fill(item.color)
-                                .frame(width: 22, height: 22)
-                                .overlay(Circle().stroke(contentColor.opacity(0.15), lineWidth: 0.75))
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    if hasOverlappingHighlight {
-                        pillDivider
-                        Button(role: .destructive, action: onDeleteHighlight) {
-                            Image(systemName: "trash")
-                                .font(.system(size: 14))
-                                .foregroundColor(.red)
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(L10n.string("selection_delete_highlight"))
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(containerColor)
-                        .overlay(Capsule(style: .continuous).stroke(contentColor.opacity(0.12), lineWidth: 0.75))
-                        .shadow(color: Color.black.opacity(0.18), radius: 12, y: 4)
-                )
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.string("selection_delete_highlight"))
             }
         }
+        .background(
+            Capsule(style: .continuous)
+                .fill(containerColor)
+                .overlay(Capsule(style: .continuous).stroke(contentColor.opacity(0.12), lineWidth: 0.75))
+                .shadow(color: Color.black.opacity(0.18), radius: 12, y: 4)
+        )
         .foregroundColor(contentColor)
     }
 
@@ -718,11 +653,65 @@ struct SelectionActionPillView: View {
     }
 }
 
+struct QuickHighlightColorBarView: View {
+    let containerColor: Color
+    let contentColor: Color
+    let selectedColor: String
+    var onSelectColor: (String) -> Void
+    var onDelete: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(role: .destructive, action: onDelete) {
+                Image(systemName: "trash")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(.red)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.string("selection_delete_highlight"))
+
+            Rectangle()
+                .fill(contentColor.opacity(0.14))
+                .frame(width: 0.75, height: 18)
+
+            ForEach(HIGHLIGHT_COLORS, id: \.id) { item in
+                let isSelected = item.id == selectedColor
+                Button {
+                    onSelectColor(item.id)
+                } label: {
+                    Circle()
+                        .fill(item.color)
+                        .frame(width: isSelected ? 24 : 20, height: isSelected ? 24 : 20)
+                        .overlay(
+                            Circle().stroke(
+                                contentColor.opacity(isSelected ? 0.82 : 0.15),
+                                lineWidth: isSelected ? 2.0 : 0.75
+                            )
+                        )
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(
+            Capsule(style: .continuous)
+                .fill(containerColor)
+                .overlay(Capsule(style: .continuous).stroke(contentColor.opacity(0.12), lineWidth: 0.75))
+                .shadow(color: Color.black.opacity(0.18), radius: 12, y: 4)
+        )
+    }
+}
+
 struct NoteEditorSheet: View {
     let quote: String?
     let existingNote: BookNoteDto?
     var isPageNote: Bool = false
     var defaultTitle: String? = nil
+    var defaultColor: String = "yellow"
     var onSave: (_ title: String?, _ color: String, _ style: String, _ noteText: String?) -> Void
     var onDeleteExisting: (() -> Void)? = nil
     var onDismiss: () -> Void
@@ -847,6 +836,17 @@ struct NoteEditorSheet: View {
                         .buttonStyle(.plain)
                         .help(L10n.string("action_delete"))
                     }
+
+                    #if os(macOS)
+                    Button(L10n.string("action_cancel"), action: onDismiss)
+                        .keyboardShortcut(.cancelAction)
+
+                    Button(L10n.string("action_save")) {
+                        onSave(isPageNote ? titleText : nil, color, style, noteText)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    #endif
                 }
                 .padding(.top, 2)
             }
@@ -856,7 +856,6 @@ struct NoteEditorSheet: View {
             .navigationTitle(L10n.string(existingNote == nil ? "note_editor_new" : "note_editor_edit"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L10n.string("action_cancel"), action: onDismiss)
@@ -867,12 +866,13 @@ struct NoteEditorSheet: View {
                     }
                 }
             }
+            #endif
             .onAppear {
                 if isPageNote {
                     titleText = existingNote?.quoteText ?? ""
                 }
                 noteText = existingNote?.noteText ?? ""
-                color = existingNote?.color ?? "yellow"
+                color = existingNote?.color ?? defaultColor
                 style = existingNote?.style ?? "highlight"
             }
         }

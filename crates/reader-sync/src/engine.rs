@@ -213,7 +213,6 @@ struct CachedStateEntry {
 fn is_backend_configured(cfg: &WebDavConfig) -> bool {
     if cfg.backend.trim().eq_ignore_ascii_case("s3") {
         !cfg.s3_endpoint.trim().is_empty()
-            && !cfg.s3_bucket.trim().is_empty()
             && !cfg.s3_access_key.trim().is_empty()
             && !cfg.s3_secret_key.is_empty()
     } else {
@@ -238,7 +237,7 @@ fn cache_scope_id(cfg: &WebDavConfig, base: &str) -> String {
     hasher.update(b"|");
     hasher.update(cfg.s3_endpoint.trim().as_bytes());
     hasher.update(b"|");
-    hasher.update(cfg.s3_bucket.trim().as_bytes());
+    hasher.update(reader_model::sync::effective_s3_bucket(&cfg.s3_bucket).as_bytes());
     hasher.update(b"|");
     hasher.update(base.as_bytes());
     let digest = hasher.finalize();
@@ -2400,7 +2399,7 @@ mod tests {
         s3.s3_endpoint = "https://s3.example.com".into();
 
         s3.s3_bucket = String::new();
-        assert!(!is_backend_configured(&s3));
+        assert!(is_backend_configured(&s3));
         s3.s3_bucket = "reader".into();
 
         s3.s3_access_key = "   ".into();

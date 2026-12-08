@@ -79,6 +79,7 @@
   let touchStartedInsideSelection = false;
   let savedRetapRange = null;
   let lastRetapRange = null;
+  let lastActiveSelectionRange = null;
   let lastRetapSelectionMs = 0;
   let mediaRelayoutTimer = null;
   let lastTtsNormIdx = 0;
@@ -1110,11 +1111,9 @@
     return { cx, topY, bottomY };
   }
 
-  function isPointInsideSelection(clientX, clientY, padPx) {
-    const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false;
+  function isPointInsideRange(range, clientX, clientY, padPx) {
+    if (!range) return false;
     const pad = padPx || 14;
-    const range = sel.getRangeAt(0);
     const rects = range.getClientRects();
     for (let i = 0; i < rects.length; i++) {
       const r = rects[i];
@@ -1139,6 +1138,35 @@
     );
   }
 
+  function isPointInsideSelection(clientX, clientY, padPx) {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false;
+    return isPointInsideRange(sel.getRangeAt(0), clientX, clientY, padPx);
+  }
+
+  function triggerSelectionRetap(retapRange) {
+    if (!hasNonEmptySelection() && retapRange) {
+      try {
+        const s = window.getSelection();
+        if (s) {
+          s.removeAllRanges();
+          s.addRange(retapRange);
+        }
+      } catch (_) {}
+    }
+    if (!hasNonEmptySelection()) return false;
+    try {
+      const s = window.getSelection();
+      lastRetapRange = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : retapRange;
+      lastActiveSelectionRange = lastRetapRange;
+    } catch (_) {
+      lastRetapRange = retapRange;
+    }
+    lastRetapSelectionMs = Date.now();
+    requestSelectionMenu();
+    return true;
+  }
+
   function requestSelectionMenu() {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !sel.toString().trim()) {
@@ -1151,9 +1179,13 @@
   function notifySelectionState() {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !sel.toString().trim()) {
+      lastActiveSelectionRange = null;
       callNative("onSelectionChanged", false, 0.5, 0.0, 0.0);
       return;
     }
+    try {
+      lastActiveSelectionRange = sel.getRangeAt(0).cloneRange();
+    } catch (_) {}
     const anchor = getSelectionAnchor(sel);
     callNative("onSelectionChanged", true, anchor.cx, anchor.topY, anchor.bottomY);
   }
@@ -1378,7 +1410,19 @@
       }
       demoteTallUnfragmentable(exactClipH);
 
-      stridePx = activeCols === 1 ? winW : exactClipW + gapPx;
+      const nominalColStride = colWidthPx + gapPx;
+      const totalCols = Math.max(
+        activeCols,
+        Math.round((contentEl.scrollWidth + gapPx) / nominalColStride)
+      );
+      const nominalStride = activeCols === 1 ? nominalColStride : (exactClipW + gapPx);
+      const measuredStride = totalCols > activeCols
+        ? ((contentEl.scrollWidth + gapPx) / totalCols) * activeCols
+        : nominalStride;
+      stridePx = (Number.isFinite(measuredStride) && Math.abs(measuredStride - nominalStride) <= nominalStride * 0.08)
+        ? measuredStride
+        : nominalStride;
+
       if (spineEl) {
         if (activeCols === 2) {
           const halfW = Math.floor(exactClipW / 2);
@@ -1397,10 +1441,6 @@
           spineEl.style.transform = "";
         }
       }
-      const totalCols = Math.max(
-        activeCols,
-        Math.round((contentEl.scrollWidth + gapPx) / (colWidthPx + gapPx))
-      );
       pageTotal = Math.max(1, Math.ceil(totalCols / activeCols));
       lastRelayoutMetricsKey = winW + "x" + winH + ":" + contentEl.scrollWidth + ":" + fontSizePx;
       lastRelayoutLoadedFontCount = countLoadedFonts();
@@ -1920,25 +1960,7 @@
     abortDragAndRestore();
     if (startedInsideSel && dt < 360 && moved < 12) {
       lastTouchEndMs = Date.now();
-      if (!hasNonEmptySelection() && retapRange) {
-        try {
-          const s = window.getSelection();
-          if (s) {
-            s.removeAllRanges();
-            s.addRange(retapRange);
-          }
-        } catch (_) {}
-      }
-      if (hasNonEmptySelection()) {
-        try {
-          const s = window.getSelection();
-          lastRetapRange = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : retapRange;
-        } catch (_) {
-          lastRetapRange = retapRange;
-        }
-        lastRetapSelectionMs = Date.now();
-        requestSelectionMenu();
-      }
+      triggerSelectionRetap(retapRange);
     }
   }
 
@@ -2283,28 +2305,7 @@
       hideScrollHint();
 
       if (startedInsideSel && Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 360) {
-        if (!hasNonEmptySelection() && retapRange) {
-          try {
-            const s = window.getSelection();
-            if (s) {
-              s.removeAllRanges();
-              s.addRange(retapRange);
-            }
-          } catch (_) {}
-        }
-        if (hasNonEmptySelection()) {
-          if (!retapRange) {
-            try {
-              const s = window.getSelection();
-              lastRetapRange = s && s.rangeCount > 0 ? s.getRangeAt(0).cloneRange() : null;
-            } catch (_) {
-              lastRetapRange = null;
-            }
-          } else {
-            lastRetapRange = retapRange;
-          }
-          lastRetapSelectionMs = Date.now();
-          requestSelectionMenu();
+        if (triggerSelectionRetap(retapRange)) {
           return;
         }
       }
@@ -2405,6 +2406,11 @@
     });
 
     document.addEventListener("click", (e) => {
+      if (Date.now() - lastRetapSelectionMs < 400) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       const link = e.target && e.target.closest ? e.target.closest("a[href]") : null;
       if (!link) return;
       const rawHref = (link.getAttribute("href") || "").trim();
@@ -2579,6 +2585,18 @@
     }, { passive: true });
 
     document.addEventListener("selectionchange", () => {
+      if (Date.now() - lastRetapSelectionMs < 600 && lastRetapRange && !hasNonEmptySelection()) {
+        try {
+          const sel = window.getSelection();
+          if (sel) {
+            sel.removeAllRanges();
+            sel.addRange(lastRetapRange);
+          }
+        } catch (_) {}
+        if (hasNonEmptySelection()) {
+          return;
+        }
+      }
       if (selectionTimer) clearTimeout(selectionTimer);
       selectionTimer = setTimeout(() => {
         const sel = window.getSelection();
@@ -2863,6 +2881,7 @@
       touchStartedInsideSelection = false;
       savedRetapRange = null;
       lastRetapRange = null;
+      lastActiveSelectionRange = null;
       lastRetapSelectionMs = 0;
       wasSelectionActive = false;
       lastSelectionSig = "";
@@ -2871,6 +2890,18 @@
         selectionMenuTimer = null;
       }
       callNative("onSelectionChanged", false, 0.5, 0.0, 0.0);
+    },
+
+    handleNativeSelectionTap(clientX, clientY) {
+      if (hasNonEmptySelection()) {
+        if (isPointInsideSelection(clientX, clientY, 22)) {
+          triggerSelectionRetap(null);
+        }
+        return;
+      }
+      if (lastActiveSelectionRange && isPointInsideRange(lastActiveSelectionRange, clientX, clientY, 22)) {
+        triggerSelectionRetap(lastActiveSelectionRange);
+      }
     },
 
     clearTtsHighlight() {

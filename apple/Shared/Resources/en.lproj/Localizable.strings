@@ -119,8 +119,6 @@
 "reader_encoding_failed_fmt" = "Encoding change failed: %1$@";
 "reader_reindexed_fmt" = "Re-split complete (%1$ld sections)";
 "reader_regex_invalid_fmt" = "Invalid regex: %1$@";
-"reader_font_imported_fmt" = "Imported font \"%1$@\"";
-"reader_texture_imported_fmt" = "Imported texture \"%1$@\"";
 "reader_pdf_rendering_page_fmt" = "Rendering page %1$ld…";
 "reader_pdf_no_pages" = "No renderable PDF pages";
 "reader_pdf_crop_title" = "Page Crop";
@@ -211,7 +209,6 @@
 "settings_font_serif" = "Serif";
 "settings_font_sans" = "Sans Serif";
 "settings_font_mono" = "Monospace";
-"settings_font_import" = "Import Font";
 "settings_font_size" = "Font Size";
 "settings_font_weight" = "Font Weight";
 "settings_line_height" = "Line Height";
@@ -249,13 +246,6 @@
 "settings_theme_new" = "New Theme";
 "settings_dim_images" = "Dim images in dark mode";
 "settings_invert_transparent" = "Invert transparent images in dark";
-"settings_paper_texture" = "Paper Texture";
-"settings_tex_none" = "None";
-"settings_tex_warm" = "Warm Paper";
-"settings_tex_linen" = "Linen";
-"settings_tex_kraft" = "Kraft";
-"settings_tex_custom_btn" = "Custom Texture";
-"settings_tex_opacity" = "Texture Opacity";
 "custom_theme_title" = "Create Custom Theme";
 "custom_theme_default_name" = "Custom Eye Care";
 "custom_theme_name_label" = "Theme Name";
@@ -311,11 +301,6 @@
 "settings_tts_cache_loading" = "Reading cache stats…";
 "settings_tts_cache_clear" = "Clear TTS Cache";
 "settings_tts_cache_cleared_fmt" = "Removed %1$ld TTS cache file(s)";
-"settings_custom_assets_title" = "Custom Fonts & Paper Textures";
-"settings_custom_assets_empty" = "No imported fonts or textures yet. You can import them from Default Reading Layout or inside a book.";
-"settings_asset_font_tag" = "Font";
-"settings_asset_texture_tag" = "Texture";
-"settings_asset_deleted_fmt" = "Deleted asset: %1$@";
 
 "sync_provider_webdav" = "WebDAV";
 "sync_provider_s3" = "Object Storage (S3)";
@@ -331,35 +316,18 @@
 "sync_s3_access_key_label" = "Access Key ID";
 "sync_s3_secret_key_label" = "Secret Access Key (Keychain encrypted)";
 "sync_s3_path_style_label" = "Path-style URL (R2 / MinIO)";
+"sync_s3_advanced_title" = "Advanced Settings";
 "sync_root_path_label" = "Sync root folder (<root>/Reader)";
-"sync_content_title" = "Sync Items";
-"sync_item_progress" = "Reading Progress";
-"sync_item_bookmarks" = "Bookmarks";
-"sync_item_shelf" = "Bookshelf & Book Info";
-"sync_item_notes" = "Notes & Highlights";
-"sync_item_books" = "Book Files & Covers";
-"sync_conflict_policy_title" = "Conflict Resolution";
-"conflict_silent" = "Auto (Newest Wins)";
-"conflict_prompt" = "Ask on Conflict";
-"conflict_send" = "Always Local";
-"conflict_receive" = "Always Cloud";
 "sync_test_btn" = "Test";
 "sync_now_btn" = "Sync Now";
-"sync_conflict_dialog_title" = "Progress Conflict";
-"sync_conflict_dialog_body_fmt" = "%1$@\nLocal: %2$@\nCloud: %3$@";
-"sync_use_cloud" = "Use Cloud";
-"sync_keep_local" = "Keep Local";
 "sync_saved" = "Saved";
 "sync_test_ok" = "Connection succeeded";
 "sync_label_save" = "Save";
 "sync_label_test" = "Test";
 "sync_label_sync" = "Sync";
-"sync_label_conflict" = "Conflict";
 "sync_failed_fmt" = "%1$@ failed: %2$@";
 "sync_done_fmt" = "Sync complete: %1$ld total, %2$ld added, %3$ld uploaded, state ↑%4$ld ↓%5$ld";
 "sync_done_failures_fmt" = ", %1$ld failed";
-"sync_applied_cloud" = "Applied cloud progress";
-"sync_applied_local" = "Kept local progress";
 
 /* TTS */
 "tts_panel_title" = "Read Aloud (Edge TTS)";

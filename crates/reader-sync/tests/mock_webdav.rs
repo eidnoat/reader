@@ -1348,7 +1348,7 @@ fn s3_sync_book_state_works_without_server_url_and_skips_incomplete_config() {
     assert_eq!(out_disabled.result.total_books, 0);
 
     let mut incomplete = cb.clone();
-    incomplete.s3_bucket = String::new();
+    incomplete.s3_access_key = String::new();
     let out_incomplete = reader_sync::sync_book_state(&b, &incomplete, "bk_s3").unwrap();
     assert_eq!(out_incomplete.result.total_books, 0);
     assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());

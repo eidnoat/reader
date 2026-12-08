@@ -4,7 +4,6 @@ enum WebDavAction: Equatable {
     case save
     case test
     case sync
-    case conflict
 }
 
 @MainActor
@@ -32,7 +31,6 @@ final class WebDavViewModel: ObservableObject {
     @Published var loaded = false
     @Published var activeAction: WebDavAction? = nil
     @Published var toastMessage: String?
-    @Published var conflicts: [ProgressConflictDto] = []
 
     var busy: Bool { activeAction != nil }
 
@@ -71,7 +69,6 @@ final class WebDavViewModel: ObservableObject {
         runAction(.sync, labelKey: "sync_label_sync", onSuccess: onSynced) {
             try await WebDavActions.saveConfig(self.config)
             let outcome = try await WebDavActions.syncNow()
-            self.conflicts = outcome.conflicts
             var msg = L10n.format(
                 "sync_done_fmt",
                 Int(outcome.totalBooks),
@@ -84,18 +81,6 @@ final class WebDavViewModel: ObservableObject {
                 msg += L10n.format("sync_done_failures_fmt", outcome.failures.count)
             }
             return msg
-        }
-    }
-
-    func resolveConflict(_ conflict: ProgressConflictDto, useRemote: Bool, onResolved: @escaping () -> Void = {}) {
-        runAction(.conflict, labelKey: "sync_label_conflict", onSuccess: onResolved) {
-            try await ReaderEngineHolder.shared.engine().resolveSyncConflict(
-                cfg: self.config,
-                bookId: conflict.bookId,
-                useRemote: useRemote
-            )
-            self.conflicts.removeAll { $0.bookId == conflict.bookId }
-            return L10n.string(useRemote ? "sync_applied_cloud" : "sync_applied_local")
         }
     }
 

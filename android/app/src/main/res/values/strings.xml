@@ -123,8 +123,6 @@
     <string name="reader_encoding_failed_fmt">Encoding change failed: %1$s</string>
     <string name="reader_reindexed_fmt">Re-split complete (%1$d sections)</string>
     <string name="reader_regex_invalid_fmt">Invalid regex: %1$s</string>
-    <string name="reader_font_imported_fmt">Imported font \"%1$s\"</string>
-    <string name="reader_texture_imported_fmt">Imported texture \"%1$s\"</string>
     <string name="reader_pdf_rendering_page_fmt">Rendering page %1$d…</string>
     <string name="reader_pdf_crop_title">Page Crop</string>
     <string name="reader_pdf_crop_mode_paginated">Applies to all pages of this book in horizontal page mode</string>
@@ -216,8 +214,6 @@
     <string name="settings_font_serif">Serif</string>
     <string name="settings_font_sans">Sans Serif</string>
     <string name="settings_font_mono">Monospace</string>
-    <string name="settings_font_delete_cd">Delete font</string>
-    <string name="settings_font_import">Import Font</string>
     <string name="settings_font_size">Font Size</string>
     <string name="settings_font_weight">Font Weight</string>
     <string name="settings_line_height">Line Height</string>
@@ -255,13 +251,6 @@
     <string name="settings_theme_new">New Theme</string>
     <string name="settings_dim_images">Dim images in dark mode</string>
     <string name="settings_invert_transparent">Invert transparent images in dark</string>
-    <string name="settings_paper_texture">Paper Texture</string>
-    <string name="settings_tex_none">None</string>
-    <string name="settings_tex_warm">Warm Paper</string>
-    <string name="settings_tex_linen">Linen</string>
-    <string name="settings_tex_kraft">Kraft</string>
-    <string name="settings_tex_custom_btn">Custom Texture</string>
-    <string name="settings_tex_opacity">Texture Opacity</string>
     <string name="custom_theme_title">Create Custom Theme</string>
     <string name="custom_theme_default_name">Custom Eye Care</string>
     <string name="custom_theme_name_label">Theme Name</string>
@@ -322,12 +311,6 @@
     <string name="settings_tts_cache_loading">Reading cache stats…</string>
     <string name="settings_tts_cache_clear">Clear TTS Cache</string>
     <string name="settings_tts_cache_cleared_fmt">Removed %1$d TTS cache file(s)</string>
-    <string name="settings_custom_assets_title">Custom Fonts &amp; Paper Textures</string>
-    <string name="settings_custom_assets_empty">No imported fonts or textures yet. You can import them from Default Reading Layout or inside a book.</string>
-    <string name="settings_asset_font_tag">Font</string>
-    <string name="settings_asset_texture_tag">Texture</string>
-    <string name="settings_asset_delete_cd">Delete asset</string>
-    <string name="settings_asset_deleted_fmt">Deleted asset: %1$s</string>
 
     <string name="sync_provider_webdav">WebDAV</string>
     <string name="sync_provider_s3">Object Storage (S3)</string>
@@ -343,35 +326,18 @@
     <string name="sync_s3_access_key_label">Access Key ID</string>
     <string name="sync_s3_secret_key_label">Secret Access Key (Keystore encrypted)</string>
     <string name="sync_s3_path_style_label">Path-style URL (R2 / MinIO)</string>
+    <string name="sync_s3_advanced_title">Advanced Settings</string>
     <string name="sync_root_path_label">Sync root folder (&lt;root&gt;/Reader)</string>
-    <string name="sync_content_title">Sync Items</string>
-    <string name="sync_item_progress">Reading Progress</string>
-    <string name="sync_item_bookmarks">Bookmarks</string>
-    <string name="sync_item_shelf">Bookshelf &amp; Book Info</string>
-    <string name="sync_item_notes">Notes &amp; Highlights</string>
-    <string name="sync_item_books">Book Files &amp; Covers</string>
-    <string name="sync_conflict_policy_title">Conflict Resolution</string>
-    <string name="conflict_silent">Auto (Newest Wins)</string>
-    <string name="conflict_prompt">Ask on Conflict</string>
-    <string name="conflict_send">Always Local</string>
-    <string name="conflict_receive">Always Cloud</string>
     <string name="sync_test_btn">Test</string>
     <string name="sync_now_btn">Sync Now</string>
-    <string name="sync_conflict_dialog_title">Progress Conflict</string>
-    <string name="sync_conflict_dialog_body_fmt">%1$s\nLocal: %2$s\nCloud: %3$s</string>
-    <string name="sync_use_cloud">Use Cloud</string>
-    <string name="sync_keep_local">Keep Local</string>
     <string name="sync_saved">Saved</string>
     <string name="sync_test_ok">Connection succeeded</string>
     <string name="sync_label_save">Save</string>
     <string name="sync_label_test">Test</string>
     <string name="sync_label_sync">Sync</string>
-    <string name="sync_label_conflict">Conflict</string>
     <string name="sync_failed_fmt">%1$s failed: %2$s</string>
     <string name="sync_done_fmt">Sync complete: %1$d total, %2$d added, %3$d uploaded, state ↑%4$d ↓%5$d</string>
     <string name="sync_done_failures_fmt">, %1$d failed</string>
-    <string name="sync_applied_cloud">Applied cloud progress</string>
-    <string name="sync_applied_local">Kept local progress</string>
 
     <!-- TTS -->
     <string name="tts_panel_title">Read Aloud (Edge TTS)</string>

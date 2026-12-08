@@ -188,6 +188,7 @@ fun TtsPanel(
                                 }
                                 TtsPlayer.saveSettings(ctx, settings)
                                 onStartFromCurrentPage(settings)
+                                onDismiss()
                             }) {
                                 Text(stringResource(if (st.active) R.string.tts_restart_section else R.string.tts_start))
                             }

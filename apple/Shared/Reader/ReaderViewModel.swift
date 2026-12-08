@@ -27,6 +27,13 @@ struct NoteEditorContext: Identifiable {
     var isPageNote: Bool = false
 }
 
+struct QuickHighlightMenuState {
+    var note: BookNoteDto
+    var anchorX: Float
+    var topY: Float
+    var bottomY: Float
+}
+
 func shouldScheduleProgressSave(userNavigatedSinceOpen: Bool) -> Bool {
     userNavigatedSinceOpen
 }
@@ -42,8 +49,6 @@ final class ReaderViewModel: ObservableObject {
     var exactPaginationLayoutKey: String? = nil
     @Published var isExactPaginationReady: Bool = false
     @Published var notes: [BookNoteDto] = []
-    @Published var customFonts: [CustomAssetDto] = []
-    @Published var customTextures: [CustomAssetDto] = []
     @Published var txtEncoding: String = "UTF-8"
     @Published var txtCustomRegex: String? = nil
     @Published var isTablet: Bool = ReaderEngineHolder.isTabletLike
@@ -73,13 +78,33 @@ final class ReaderViewModel: ObservableObject {
         settings.readingFlow == "scrolled" ? pdfCropScrolled : pdfCropPaginated
     }
 
+    private static let defaultHighlightColorKey = "reader.defaultHighlightColor"
+
+    private static func loadDefaultHighlightColor() -> String {
+        if let saved = UserDefaults.standard.string(forKey: defaultHighlightColorKey),
+           HIGHLIGHT_COLORS.contains(where: { $0.id == saved }) {
+            return saved
+        }
+        return "yellow"
+    }
+
     @Published var isLoading: Bool = true
     @Published var errorMessage: String? = nil
-    @Published var showHud: Bool = false
-    @Published var showToc: Bool = false
-    @Published var showSettings: Bool = false
-    @Published var showSearch: Bool = false
-    @Published var showNotes: Bool = false
+    @Published var showHud: Bool = false {
+        didSet { if showHud { quickHighlightMenu = nil } }
+    }
+    @Published var showToc: Bool = false {
+        didSet { if showToc { quickHighlightMenu = nil } }
+    }
+    @Published var showSettings: Bool = false {
+        didSet { if showSettings { quickHighlightMenu = nil } }
+    }
+    @Published var showSearch: Bool = false {
+        didSet { if showSearch { quickHighlightMenu = nil } }
+    }
+    @Published var showNotes: Bool = false {
+        didSet { if showNotes { quickHighlightMenu = nil } }
+    }
     @Published var undoSnapshot: JumpSnapshot? = nil
 
     @Published var hasTextSelection: Bool = false {
@@ -95,7 +120,11 @@ final class ReaderViewModel: ObservableObject {
     @Published var selectionBottomY: Float = 0.0
     @Published var selectionMenuAnchorX: Float = 0.5
     @Published var selectionMenuAnchorY: Float = 0.5
-    @Published var pendingNoteEdit: NoteEditorContext? = nil
+    @Published var defaultHighlightColor: String = ReaderViewModel.loadDefaultHighlightColor()
+    @Published var quickHighlightMenu: QuickHighlightMenuState? = nil
+    @Published var pendingNoteEdit: NoteEditorContext? = nil {
+        didSet { if pendingNoteEdit != nil { quickHighlightMenu = nil } }
+    }
     @Published var footnotePopup: FootnotePopupState? = nil
     @Published var fullscreenImageUrl: String? = nil
 
@@ -120,6 +149,7 @@ final class ReaderViewModel: ObservableObject {
     private var userNavigatedSinceOpen: Bool = false
     private var lastBookStateSyncUptime: TimeInterval? = nil
     private var searchTask: Task<Void, Never>? = nil
+    private var quickHighlightDbTask: Task<Void, Never>? = nil
     private var undoExpiryTask: Task<Void, Never>? = nil
     private var undoAwaitingLanding: Bool = false
     private var undoLastTrackedPageKey: String? = nil
@@ -127,7 +157,6 @@ final class ReaderViewModel: ObservableObject {
     private var chineseConversionEditSeq: Int = 0
     private var pdfCropEditSeq: Int = 0
     private var notesEditSeq: Int = 0
-    private var customAssetsEditSeq: Int = 0
 
     private struct DeferredBookSyncParams {
         let bookId: String
@@ -282,7 +311,6 @@ final class ReaderViewModel: ObservableObject {
                 let isTxt = initialBook.format.caseInsensitiveCompare("TXT") == .orderedSame
                 let isPdf = initialBook.format.caseInsensitiveCompare("PDF") == .orderedSame
                 let needCriticalToc = isTxt && (initialBook.pageCount == nil || initialBook.pageCount == 0)
-                let needCriticalFonts = parsedSettings.customFontId != nil
 
                 async let progressTask = try? await engine.getProgress(bookId: initialBook.bookId)
                 async let spineTask: [String] = isEpub
@@ -291,14 +319,10 @@ final class ReaderViewModel: ObservableObject {
                 async let criticalTocTask: [TocItemDto] = needCriticalToc
                     ? ((try? await engine.getBookTocWithConv(bookId: initialBook.bookId, chineseMode: parsedSettings.chineseConversion)) ?? [])
                     : []
-                async let criticalFontsTask: [CustomAssetDto] = needCriticalFonts
-                    ? ((try? await engine.listCustomAssets(kind: "font")) ?? [])
-                    : []
 
                 let progress = await progressTask
                 let spine = await spineTask
                 let criticalToc = await criticalTocTask
-                let criticalFonts = await criticalFontsTask
                 guard self.openSessionToken == sessionToken else { return }
 
                 let cropPaginated = isPdf ? self.loadBookPdfCrop(engine: engine, bookId: initialBook.bookId, isScrolled: false) : .zero
@@ -337,8 +361,6 @@ final class ReaderViewModel: ObservableObject {
                 self.exactPaginationLayoutKey = nil
                 self.isExactPaginationReady = isPdf || totalSections <= 1
                 self.notes = []
-                self.customFonts = criticalFonts
-                self.customTextures = []
                 self.txtEncoding = "UTF-8"
                 self.txtCustomRegex = nil
                 self.hasBookOverride = false
@@ -365,7 +387,6 @@ final class ReaderViewModel: ObservableObject {
 
                 let capturedConv = parsedSettings.chineseConversion
                 let capturedNotesSeq = self.notesEditSeq
-                let capturedAssetsSeq = self.customAssetsEditSeq
                 self.secondaryLoadTask = Task { [weak self] in
                     guard let self else { return }
                     async let freshBookTask = try? await engine.getBook(bookId: initialBook.bookId)
@@ -376,10 +397,6 @@ final class ReaderViewModel: ObservableObject {
                         ? ((try? await engine.getBookSectionWeights(bookId: initialBook.bookId)) ?? []).map { max(Int64(1), Int64($0)) }
                         : []
                     async let notesTask = (try? await engine.listNotes(bookId: initialBook.bookId)) ?? []
-                    async let fontsTask: [CustomAssetDto] = needCriticalFonts
-                        ? criticalFonts
-                        : ((try? await engine.listCustomAssets(kind: "font")) ?? [])
-                    async let texturesTask = (try? await engine.listCustomAssets(kind: "texture")) ?? []
                     async let txtMetaTask = isTxt ? (try? await engine.getTxtMeta(bookId: initialBook.bookId)) : nil
 
                     let freshBook = await freshBookTask
@@ -387,8 +404,6 @@ final class ReaderViewModel: ObservableObject {
                     let loadedToc = await tocTask
                     let weights = await weightsTask
                     let notes = await notesTask
-                    let fonts = await fontsTask
-                    let textures = await texturesTask
                     let txtMeta = await txtMetaTask
 
                     guard !Task.isCancelled,
@@ -413,12 +428,6 @@ final class ReaderViewModel: ObservableObject {
                     self.sectionWeights = weights
                     if self.notesEditSeq == capturedNotesSeq {
                         self.notes = notes
-                    }
-                    if self.customAssetsEditSeq == capturedAssetsSeq {
-                        if !needCriticalFonts {
-                            self.customFonts = fonts
-                        }
-                        self.customTextures = textures
                     }
                     if let txtMeta {
                         self.txtEncoding = txtMeta.encoding
@@ -456,7 +465,6 @@ final class ReaderViewModel: ObservableObject {
         let isTxt = book?.format.caseInsensitiveCompare("TXT") == .orderedSame
         let effCols = resolveEffectiveColumnCount(settings, isTabletOrDesktop: isTablet, isWideViewport: isWideViewport)
         let totalSections = book.map { sectionCountFor($0, spine: epubSpine, toc: toc) } ?? 1
-        let customFont = settings.customFontId.flatMap { id in customFonts.first(where: { $0.assetId == id }) }
 
         let dict: [String: Any] = [
             "isTxt": isTxt,
@@ -467,8 +475,8 @@ final class ReaderViewModel: ObservableObject {
             "accentHex": palette.accentHex,
             "isDark": palette.isDark,
             "fontFamily": settings.fontFamily,
-            "customFontId": customFont?.assetId ?? "",
-            "customFontFamily": customFont?.family ?? "",
+            "customFontId": "",
+            "customFontFamily": "",
             "fontSizeSp": settings.fontSizeSp,
             "fontWeight": settings.fontWeight,
             "lineHeight": settings.lineHeight,
@@ -482,8 +490,8 @@ final class ReaderViewModel: ObservableObject {
             "overrideBookColor": settings.overrideBookColor,
             "dimImagesInDark": settings.dimImagesInDark,
             "invertTransparentImagesInDark": settings.invertTransparentImagesInDark,
-            "backgroundTextureId": settings.backgroundTextureId,
-            "backgroundTextureOpacity": settings.backgroundTextureOpacity,
+            "backgroundTextureId": "none",
+            "backgroundTextureOpacity": 0,
             "marginTopDp": settings.marginTopDp,
             "marginBottomDp": settings.marginBottomDp,
             "marginLeftDp": settings.marginLeftDp,
@@ -730,6 +738,7 @@ final class ReaderViewModel: ObservableObject {
         pendingWebAnchor = nil
         pendingSearchQuery = nil
         hasTextSelection = false
+        quickHighlightMenu = nil
         footnotePopup = nil
         recordPageTurnForUndo(pageKey: "web:\(clampedSec):\(safeChapCur)")
         scheduleProgressSave()
@@ -770,6 +779,7 @@ final class ReaderViewModel: ObservableObject {
         }
         overallFraction = est.overallFraction
         hasTextSelection = false
+        quickHighlightMenu = nil
         footnotePopup = nil
     }
 
@@ -778,6 +788,7 @@ final class ReaderViewModel: ObservableObject {
         if clamped != pdfPageIndex {
             userNavigatedSinceOpen = true
             pendingSearchQuery = nil
+            quickHighlightMenu = nil
         }
         let frac = pdfPageCount <= 1 ? 1.0 : Double(clamped) / Double(pdfPageCount - 1)
         pdfPageIndex = clamped
@@ -815,6 +826,7 @@ final class ReaderViewModel: ObservableObject {
         let clamped = min(max(0, targetSection), max(0, secTotal - 1))
         if clamped == sectionIndex { return }
         userNavigatedSinceOpen = true
+        quickHighlightMenu = nil
         let chapPages = (exactSectionPages != nil && clamped < exactSectionPages!.count)
             ? exactSectionPages![clamped]
             : (observedSectionPages[clamped] ?? 1)
@@ -1121,6 +1133,101 @@ final class ReaderViewModel: ObservableObject {
         }
     }
 
+    func createQuickHighlight(payload: SelectionPayload, anchorX: Float, topY: Float, bottomY: Float) {
+        guard let bookId = book?.bookId else { return }
+        let isPdf = book?.format.caseInsensitiveCompare("PDF") == .orderedSame
+        let targetSec = payload.sectionIndex ?? (isPdf ? pdfPageIndex : sectionIndex)
+        let dto = BookNoteDto(
+            noteId: UUID().uuidString.lowercased(),
+            bookId: bookId,
+            noteType: "highlight",
+            sectionIndex: UInt32(max(0, targetSec)),
+            locator: "range:\(payload.startChar):\(payload.endChar)",
+            quoteText: payload.quote,
+            noteText: nil,
+            color: defaultHighlightColor,
+            style: "highlight",
+            createdAt: 0,
+            updatedAt: 0
+        )
+        notesEditSeq += 1
+        let seq = notesEditSeq
+        notes.append(dto)
+        hasTextSelection = false
+        showSelectionMenu = false
+        quickHighlightMenu = QuickHighlightMenuState(
+            note: dto,
+            anchorX: anchorX,
+            topY: topY,
+            bottomY: bottomY
+        )
+        let prevTask = quickHighlightDbTask
+        quickHighlightDbTask = Task {
+            _ = await prevTask?.value
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                let saved = try? await engine.upsertNote(note: dto)
+                if self.notesEditSeq == seq {
+                    await refreshNotes(bookId: bookId)
+                    if let saved, self.quickHighlightMenu?.note.noteId == saved.noteId {
+                        self.quickHighlightMenu?.note = saved
+                    }
+                }
+                WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+            }
+        }
+    }
+
+    func updateQuickHighlightColor(_ colorId: String) {
+        guard HIGHLIGHT_COLORS.contains(where: { $0.id == colorId }) else { return }
+        defaultHighlightColor = colorId
+        UserDefaults.standard.set(colorId, forKey: Self.defaultHighlightColorKey)
+        guard let menu = quickHighlightMenu else { return }
+        quickHighlightMenu = nil
+        if menu.note.color == colorId { return }
+        var updated = menu.note
+        updated.color = colorId
+        notesEditSeq += 1
+        let seq = notesEditSeq
+        if let idx = notes.firstIndex(where: { $0.noteId == updated.noteId }) {
+            notes[idx] = updated
+        }
+        let prevTask = quickHighlightDbTask
+        quickHighlightDbTask = Task {
+            _ = await prevTask?.value
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                _ = try? await engine.upsertNote(note: updated)
+                if self.notesEditSeq == seq {
+                    await refreshNotes(bookId: updated.bookId)
+                }
+                WebDavActions.triggerDebouncedBookStateSync(bookId: updated.bookId)
+            }
+        }
+    }
+
+    func deleteQuickHighlight() {
+        guard let menu = quickHighlightMenu else { return }
+        let note = menu.note
+        quickHighlightMenu = nil
+        notesEditSeq += 1
+        let seq = notesEditSeq
+        notes.removeAll { $0.noteId == note.noteId }
+        let prevTask = quickHighlightDbTask
+        quickHighlightDbTask = Task {
+            _ = await prevTask?.value
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                _ = try? await engine.deleteNote(noteId: note.noteId)
+                if self.notesEditSeq == seq {
+                    await refreshNotes(bookId: note.bookId)
+                }
+                WebDavActions.triggerDebouncedBookStateSync(bookId: note.bookId)
+            }
+        }
+    }
+
+    func dismissQuickHighlightMenu() {
+        quickHighlightMenu = nil
+    }
+
     func findOverlappingNotes(startChar: Int, endChar: Int, sectionIndex overrideSection: Int? = nil) -> [BookNoteDto] {
         let isPdf = book?.format.caseInsensitiveCompare("PDF") == .orderedSame
         let sec = UInt32(max(0, overrideSection ?? (isPdf ? pdfPageIndex : sectionIndex)))
@@ -1336,54 +1443,8 @@ final class ReaderViewModel: ObservableObject {
         }
     }
 
-    func importCustomAsset(kind: String, url: URL) {
-        customAssetsEditSeq += 1
-        Task {
-            do {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let name = sanitizedAssetImportName(kind: kind, rawName: url.lastPathComponent)
-                // The engine derives the stored format from this path's extension, so the
-                // fixed-length temp name must carry it instead of the long title.
-                let tmpFile = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("\(UUID().uuidString).\((name as NSString).pathExtension)")
-                defer { try? FileManager.default.removeItem(at: tmpFile) }
-                try copyFileStreaming(from: url, to: tmpFile)
-                let engine = try ReaderEngineHolder.shared.engine()
-                let asset = try await engine.importCustomAsset(kind: kind, sourcePath: tmpFile.path, displayName: name)
-                let updated = (try? await engine.listCustomAssets(kind: kind)) ?? []
-                if kind == "font" {
-                    self.customFonts = updated
-                    self.updateSettings { $0.customFontId = asset.assetId }
-                    self.snackbarMessage = L10n.format("reader_font_imported_fmt", asset.name)
-                } else {
-                    self.customTextures = updated
-                    self.updateSettings { $0.backgroundTextureId = asset.assetId }
-                    self.snackbarMessage = L10n.format("reader_texture_imported_fmt", asset.name)
-                }
-            } catch {
-                self.snackbarMessage = L10n.format("library_import_failed_fmt", error.localizedDescription)
-            }
-        }
-    }
-
-    func deleteCustomAsset(_ asset: CustomAssetDto) {
-        customAssetsEditSeq += 1
-        Task {
-            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
-            try? await engine.deleteCustomAsset(assetId: asset.assetId)
-            let updated = (try? await engine.listCustomAssets(kind: asset.kind)) ?? []
-            if asset.kind == "font" {
-                self.customFonts = updated
-                if self.settings.customFontId == asset.assetId { self.updateSettings { $0.customFontId = nil } }
-            } else {
-                self.customTextures = updated
-                if self.settings.backgroundTextureId == asset.assetId { self.updateSettings { $0.backgroundTextureId = "none" } }
-            }
-        }
-    }
-
     func onHighlightTap(_ noteId: String) {
+        quickHighlightMenu = nil
         guard let note = notes.first(where: { $0.noteId == noteId }) else { return }
         pendingNoteEdit = NoteEditorContext(selection: nil, existingNote: note)
     }
@@ -1393,7 +1454,9 @@ final class ReaderViewModel: ObservableObject {
         selectionAnchorX = normX
         selectionTopY = normTop
         selectionBottomY = normBottom
-        if !hasSelection {
+        if hasSelection {
+            quickHighlightMenu = nil
+        } else {
             showSelectionMenu = false
         }
     }
@@ -1420,11 +1483,13 @@ final class ReaderViewModel: ObservableObject {
     }
 
     func showFootnote(title: String, body: String, normX: Float, normTop: Float, normBottom: Float) {
+        quickHighlightMenu = nil
         footnotePopup = FootnotePopupState(title: title, body: body, anchorX: normX, anchorTopY: normTop, anchorBottomY: normBottom)
     }
 
     func markUserNavigated() {
         userNavigatedSinceOpen = true
+        quickHighlightMenu = nil
     }
 
     private func scheduleDeferredOpenBookStateSync(

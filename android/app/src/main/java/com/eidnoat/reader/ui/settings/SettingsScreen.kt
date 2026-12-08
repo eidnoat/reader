@@ -57,25 +57,18 @@ import com.eidnoat.reader.ui.webdav.WebDavActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.reader_ffi.CustomAssetDto
 import uniffi.reader_ffi.TtsCacheStatsDto
 import uniffi.reader_ffi.WebDavConfigDto
-import java.io.File
-import java.util.UUID
 import kotlin.math.roundToInt
 
 private data class SettingsMainSnapshot(
     val ttsStats: TtsCacheStatsDto? = null,
-    val fonts: List<CustomAssetDto> = emptyList(),
-    val textures: List<CustomAssetDto> = emptyList(),
     val webdav: WebDavConfigDto? = null,
     val defaultSettings: ViewSettingsState? = null,
 )
 
 private data class DefaultLayoutSnapshot(
     val settings: ViewSettingsState,
-    val customFonts: List<CustomAssetDto> = emptyList(),
-    val customTextures: List<CustomAssetDto> = emptyList(),
 )
 
 private object SettingsScreenCache {
@@ -106,8 +99,6 @@ fun SettingsScreen(
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     val ttsStats = snapshot.ttsStats
-    val fonts = snapshot.fonts
-    val textures = snapshot.textures
     val webdav = snapshot.webdav
     val defaultSettings = snapshot.defaultSettings
 
@@ -116,8 +107,6 @@ fun SettingsScreen(
             val engine = ReaderCoreHolder.engine()
             SettingsMainSnapshot(
                 ttsStats = runCatching { engine.getTtsCacheStats() }.getOrNull(),
-                fonts = runCatching { engine.listCustomAssets("font") }.getOrDefault(emptyList()),
-                textures = runCatching { engine.listCustomAssets("texture") }.getOrDefault(emptyList()),
                 webdav = runCatching { WebDavActions.loadConfig(ctx) }.getOrNull(),
                 defaultSettings = runCatching {
                     ViewSettingsState.fromJson(engine.getViewSettingsJson(isTablet, null))
@@ -221,7 +210,7 @@ fun SettingsScreen(
                 val isS3 = wd?.backend == "s3"
                 val providerName = stringResource(if (isS3) R.string.sync_provider_s3 else R.string.sync_provider_webdav)
                 val hasTarget = wd != null && if (isS3) {
-                    wd.s3Endpoint.isNotBlank() && wd.s3Bucket.isNotBlank()
+                    wd.s3Endpoint.isNotBlank()
                 } else {
                     wd.serverUrl.isNotBlank()
                 }
@@ -288,56 +277,6 @@ fun SettingsScreen(
                 }
             }
         }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    stringResource(R.string.settings_custom_assets_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (fonts.isEmpty() && textures.isEmpty()) {
-                    Text(
-                        stringResource(R.string.settings_custom_assets_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    (fonts + textures).forEach { asset ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            val tag = stringResource(
-                                if (asset.kind == "font") R.string.settings_asset_font_tag else R.string.settings_asset_texture_tag,
-                            )
-                            Text(
-                                text = "[$tag] ${asset.name}",
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(
-                                onClick = {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            runCatching { ReaderCoreHolder.engine().deleteCustomAsset(asset.assetId) }
-                                        }
-                                        statusMessage = ctx.getString(R.string.settings_asset_deleted_fmt, asset.name)
-                                        reload()
-                                    }
-                                },
-                            ) {
-                                Icon(
-                                    Icons.Outlined.Delete,
-                                    contentDescription = stringResource(R.string.settings_asset_delete_cd),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -361,8 +300,6 @@ fun DefaultReadingLayoutScreen(
                 ?: if (isTablet) ViewSettingsState.defaultForTablet() else ViewSettingsState(),
         )
     }
-    var customFonts by remember(isTablet) { mutableStateOf(cachedLayout?.customFonts ?: emptyList()) }
-    var customTextures by remember(isTablet) { mutableStateOf(cachedLayout?.customTextures ?: emptyList()) }
 
     LaunchedEffect(isTablet) {
         val loaded = withContext(Dispatchers.IO) {
@@ -370,11 +307,7 @@ fun DefaultReadingLayoutScreen(
             val parsedSettings = runCatching { engine.getViewSettingsJson(isTablet, null) }.getOrNull()?.let { raw ->
                 ViewSettingsState.fromJson(raw)
             } ?: if (isTablet) ViewSettingsState.defaultForTablet() else ViewSettingsState()
-            DefaultLayoutSnapshot(
-                settings = parsedSettings,
-                customFonts = runCatching { engine.listCustomAssets("font") }.getOrDefault(emptyList()),
-                customTextures = runCatching { engine.listCustomAssets("texture") }.getOrDefault(emptyList()),
-            )
+            DefaultLayoutSnapshot(settings = parsedSettings)
         }
         if (isTablet) {
             SettingsScreenCache.defaultLayoutTablet = loaded
@@ -382,14 +315,12 @@ fun DefaultReadingLayoutScreen(
             SettingsScreenCache.defaultLayoutPhone = loaded
         }
         settings = loaded.settings
-        customFonts = loaded.customFonts
-        customTextures = loaded.customTextures
     }
 
     fun updateGlobal(transform: (ViewSettingsState) -> ViewSettingsState) {
         val updated = transform(settings)
         settings = updated
-        val snap = DefaultLayoutSnapshot(updated, customFonts, customTextures)
+        val snap = DefaultLayoutSnapshot(updated)
         if (isTablet) {
             SettingsScreenCache.defaultLayoutTablet = snap
         } else {
@@ -406,73 +337,10 @@ fun DefaultReadingLayoutScreen(
     Box(modifier = modifier.fillMaxSize()) {
         ViewSettingsEditor(
             settings = settings,
-            customFonts = customFonts,
-            customTextures = customTextures,
             isGlobalDefaultMode = true,
             isTablet = isTablet,
             modifier = Modifier.fillMaxSize(),
             onUpdateSettings = ::updateGlobal,
-            onImportCustomAsset = { kind, uri ->
-                val appCtx = ctx.applicationContext
-                scope.launch {
-                    val res = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val name = sanitizeAssetImportName(kind, resolveAssetDisplayName(appCtx, uri))
-                            val tmpDir = File(appCtx.cacheDir, "asset_tmp").apply { mkdirs() }
-                            // The engine derives the stored format from this path's extension, so
-                            // the fixed-length temp name must carry it instead of the long title.
-                            val tmpFile = File(tmpDir, "${UUID.randomUUID()}.${name.substringAfterLast('.')}")
-                            try {
-                                val input = appCtx.contentResolver.openInputStream(uri)
-                                    ?: error(appCtx.getString(R.string.library_unreadable_file))
-                                input.use { src -> tmpFile.outputStream().use { dst -> src.copyTo(dst) } }
-                                ReaderCoreHolder.engine().importCustomAsset(kind, tmpFile.absolutePath, name)
-                            } finally {
-                                tmpFile.delete()
-                            }
-                        }
-                    }
-                    res.onSuccess { asset ->
-                        val updatedList = withContext(Dispatchers.IO) {
-                            runCatching { ReaderCoreHolder.engine().listCustomAssets(kind) }.getOrDefault(emptyList())
-                        }
-                        if (kind == "font") {
-                            customFonts = updatedList
-                            updateGlobal { it.copy(customFontId = asset.assetId) }
-                            snackbarHostState.showSnackbar(ctx.getString(R.string.reader_font_imported_fmt, asset.name))
-                        } else {
-                            customTextures = updatedList
-                            updateGlobal { it.copy(backgroundTextureId = asset.assetId) }
-                            snackbarHostState.showSnackbar(ctx.getString(R.string.reader_texture_imported_fmt, asset.name))
-                        }
-                    }.onFailure { err ->
-                        snackbarHostState.showSnackbar(
-                            ctx.getString(R.string.library_import_failed_fmt, err.message.orEmpty()),
-                        )
-                    }
-                }
-            },
-            onDeleteCustomAsset = { asset ->
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        runCatching { ReaderCoreHolder.engine().deleteCustomAsset(asset.assetId) }
-                    }
-                    val updatedList = withContext(Dispatchers.IO) {
-                        runCatching { ReaderCoreHolder.engine().listCustomAssets(asset.kind) }.getOrDefault(emptyList())
-                    }
-                    if (asset.kind == "font") {
-                        customFonts = updatedList
-                        if (settings.customFontId == asset.assetId) {
-                            updateGlobal { it.copy(customFontId = null) }
-                        }
-                    } else {
-                        customTextures = updatedList
-                        if (settings.backgroundTextureId == asset.assetId) {
-                            updateGlobal { it.copy(backgroundTextureId = "none") }
-                        }
-                    }
-                }
-            },
         )
         SnackbarHost(
             hostState = snackbarHostState,
@@ -481,14 +349,4 @@ fun DefaultReadingLayoutScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         )
     }
-}
-
-private fun resolveAssetDisplayName(context: Context, uri: Uri): String? {
-    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-        if (c.moveToFirst()) {
-            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0) return c.getString(idx)
-        }
-    }
-    return uri.lastPathSegment
 }

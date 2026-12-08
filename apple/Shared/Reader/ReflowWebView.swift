@@ -720,6 +720,19 @@ final class ReflowPagerUIView: UIView, UIGestureRecognizerDelegate {
         return pan
     }()
 
+    /// Non-cancelling tap gesture that detects taps inside an active text selection even when
+    /// WKContentView's internal UITextInteraction consumes DOM touch events.
+    private lazy var selectionRetapGesture: UITapGestureRecognizer = {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleSelectionRetap(_:)))
+        tap.numberOfTapsRequired = 1
+        tap.numberOfTouchesRequired = 1
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        return tap
+    }()
+
     private var lastBoundsSize: CGSize = .zero
 
     override init(frame: CGRect) {
@@ -727,6 +740,7 @@ final class ReflowPagerUIView: UIView, UIGestureRecognizerDelegate {
         clipsToBounds = true
         addGestureRecognizer(boundaryPanGesture)
         addGestureRecognizer(dismissGuardPanGesture)
+        addGestureRecognizer(selectionRetapGesture)
     }
 
     @available(*, unavailable)
@@ -748,6 +762,9 @@ final class ReflowPagerUIView: UIView, UIGestureRecognizerDelegate {
         if gestureRecognizer === dismissGuardPanGesture {
             return coordinator?.canBeginIosDismissGuardPan(dismissGuardPanGesture, in: self) ?? false
         }
+        if gestureRecognizer === selectionRetapGesture {
+            return coordinator?.canBeginIosSelectionRetap() ?? false
+        }
         return true
     }
 
@@ -763,6 +780,9 @@ final class ReflowPagerUIView: UIView, UIGestureRecognizerDelegate {
         if gestureRecognizer === dismissGuardPanGesture {
             guard otherGestureRecognizer !== boundaryPanGesture else { return false }
             return otherGestureRecognizer.view?.isDescendant(of: self) ?? false
+        }
+        if gestureRecognizer === selectionRetapGesture {
+            return otherGestureRecognizer !== boundaryPanGesture
         }
         return false
     }
@@ -790,6 +810,11 @@ final class ReflowPagerUIView: UIView, UIGestureRecognizerDelegate {
     @objc private func handleDismissGuardPan(_ pan: UIPanGestureRecognizer) {
         // Intentionally no-op: recognizing this non-cancelling pan causes ancestor modal
         // zoom-dismiss pan gestures to fail without cancelling WKWebView's touch stream.
+    }
+
+    @objc private func handleSelectionRetap(_ tap: UITapGestureRecognizer) {
+        guard tap.state == .ended else { return }
+        coordinator?.handleIosSelectionRetap(tap)
     }
 }
 #else
@@ -2315,6 +2340,20 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             return false
         }
         return true
+    }
+
+    func canBeginIosSelectionRetap() -> Bool {
+        guard !destroyed, activeSlot != nil else { return false }
+        return hasTextSelection
+    }
+
+    func handleIosSelectionRetap(_ tap: UITapGestureRecognizer) {
+        guard !destroyed, hasTextSelection, let slot = activeSlot else { return }
+        let pt = tap.location(in: slot.webView)
+        slot.webView.evaluateJavaScript(
+            "window.ReaderBridge && window.ReaderBridge.handleNativeSelectionTap && window.ReaderBridge.handleNativeSelectionTap(\(pt.x), \(pt.y))",
+            completionHandler: nil
+        )
     }
 
     func handleIosBoundaryPan(_ pan: UIPanGestureRecognizer, in view: UIView) {

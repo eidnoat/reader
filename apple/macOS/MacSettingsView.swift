@@ -81,8 +81,6 @@ private struct MacGeneralSettingsTab: View {
 
 private struct MacStorageSettingsTab: View {
     @State private var ttsStats: TtsCacheStatsDto? = nil
-    @State private var fonts: [CustomAssetDto] = []
-    @State private var textures: [CustomAssetDto] = []
     @State private var statusMessage: String? = nil
 
     var body: some View {
@@ -120,37 +118,6 @@ private struct MacStorageSettingsTab: View {
                 }
                 .disabled((ttsStats?.entryCount ?? 0) == 0)
             }
-
-            Section(L10n.string("settings_custom_assets_title")) {
-                if fonts.isEmpty && textures.isEmpty {
-                    Text(L10n.string("settings_custom_assets_empty"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(fonts + textures, id: \.assetId) { asset in
-                        HStack(spacing: 12) {
-                            SettingsRowIcon(
-                                systemName: asset.kind == "font" ? "textformat" : "photo",
-                                color: asset.kind == "font" ? .indigo : .teal
-                            )
-                            let tag = L10n.string(asset.kind == "font" ? "settings_asset_font_tag" : "settings_asset_texture_tag")
-                            Text("[\(tag)] \(asset.name)")
-                                .font(.subheadline)
-                            Spacer()
-                            Button(role: .destructive) {
-                                Task {
-                                    try? await ReaderEngineHolder.shared.engine().deleteCustomAsset(assetId: asset.assetId)
-                                    statusMessage = L10n.format("settings_asset_deleted_fmt", asset.name)
-                                    await reload()
-                                }
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
-                }
-            }
         }
         .formStyle(.grouped)
         .task { await reload() }
@@ -169,7 +136,5 @@ private struct MacStorageSettingsTab: View {
     private func reload() async {
         guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
         ttsStats = try? await engine.getTtsCacheStats()
-        fonts = (try? await engine.listCustomAssets(kind: "font")) ?? []
-        textures = (try? await engine.listCustomAssets(kind: "texture")) ?? []
     }
 }
