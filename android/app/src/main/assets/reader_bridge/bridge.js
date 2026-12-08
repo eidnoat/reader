@@ -1287,83 +1287,6 @@
     animRafId = requestAnimationFrame(tick);
   }
 
-  function measureActualColStride(originX, nominalColStride, gapPx) {
-    if (!contentEl || nominalColStride <= 0) return nominalColStride;
-    const walker = document.createTreeWalker(contentEl, NodeFilter.SHOW_TEXT, null, false);
-    const range = document.createRange();
-    const rawRects = [];
-    let maxNominalCol = 0;
-    let node;
-    let inspected = 0;
-    while ((node = walker.nextNode())) {
-      const val = node.nodeValue;
-      if (!val || !val.trim()) continue;
-      inspected++;
-      if (inspected > 600 && maxNominalCol >= 6) break;
-      range.selectNodeContents(node);
-      const rects = range.getClientRects();
-      if (!rects || rects.length === 0) continue;
-      for (let i = 0; i < rects.length; i++) {
-        const r = rects[i];
-        if (r.width <= 0 || r.height <= 0) continue;
-        const x = r.left - originX;
-        if (x < -8) continue;
-        const approxCol = Math.floor((x + gapPx * 0.5) / nominalColStride);
-        if (approxCol < 0 || approxCol > 32) continue;
-        rawRects.push(x);
-        if (approxCol > maxNominalCol) maxNominalCol = approxCol;
-      }
-      if (maxNominalCol >= 12) break;
-    }
-    if (rawRects.length === 0) return nominalColStride;
-
-    const earlyMin = Object.create(null);
-    for (let i = 0; i < rawRects.length; i++) {
-      const x = rawRects[i];
-      const c = Math.floor((x + gapPx * 0.5) / nominalColStride);
-      if (c >= 0 && c <= 3 && (earlyMin[c] === undefined || x < earlyMin[c])) {
-        earlyMin[c] = x;
-      }
-    }
-    const base = earlyMin[0];
-    if (base === undefined) return nominalColStride;
-
-    let estStride = nominalColStride;
-    for (let c = 3; c >= 1; c--) {
-      if (earlyMin[c] !== undefined) {
-        const cand = (earlyMin[c] - base) / c;
-        if (Number.isFinite(cand) && Math.abs(cand - nominalColStride) <= nominalColStride * 0.15) {
-          estStride = cand;
-          break;
-        }
-      }
-    }
-
-    const colMinX = Object.create(null);
-    let maxCol = 0;
-    for (let i = 0; i < rawRects.length; i++) {
-      const x = rawRects[i];
-      const c = Math.floor((x - base + gapPx * 0.5) / estStride);
-      if (c < 0 || c > 32) continue;
-      if (colMinX[c] === undefined || x < colMinX[c]) {
-        colMinX[c] = x;
-      }
-      if (c > maxCol) maxCol = c;
-    }
-
-    const samples = [];
-    for (let c = 2; c <= maxCol; c++) {
-      if (colMinX[c] === undefined) continue;
-      const cand = (colMinX[c] - base) / c;
-      if (Number.isFinite(cand) && Math.abs(cand - nominalColStride) <= nominalColStride * 0.15) {
-        samples.push(cand);
-      }
-    }
-    if (samples.length === 0) return estStride;
-    samples.sort((a, b) => a - b);
-    return samples[Math.floor(samples.length / 2)];
-  }
-
   function recalcLayout(preserveOffset, silent, fromResize) {
     if (!currentCfg || !clipEl || !contentEl) return;
     cancelOngoingAnimation();
@@ -1404,7 +1327,10 @@
     if (paginated) {
       activeCols = currentCfg.effectiveColumns === 2 ? 2 : 1;
       const rawAvailW = Math.max(160, winW - mLeftBase - mRightBase);
-      const baseGap = Math.max(20, Math.round(currentCfg.columnGapDp || 40), hingeGap);
+      const minSafeSpreadGap = activeCols === 2
+        ? Math.ceil((mLeftBase + mRightBase + 1) / 2)
+        : 0;
+      const baseGap = Math.max(20, Math.round(currentCfg.columnGapDp || 40), hingeGap, minSafeSpreadGap);
       const targetMaxW = rawAvailW;
 
       let exactClipW;
@@ -1488,13 +1414,11 @@
       demoteTallUnfragmentable(exactClipH);
 
       const nominalColStride = colWidthPx + gapPx;
-      const originX = clipEl.getBoundingClientRect().left + contentLeftPx;
-      const actualColStride = measureActualColStride(originX, nominalColStride, gapPx);
       const totalCols = Math.max(
         activeCols,
-        Math.round((contentEl.scrollWidth + gapPx) / actualColStride)
+        Math.round((contentEl.scrollWidth + gapPx) / nominalColStride)
       );
-      stridePx = actualColStride * activeCols;
+      stridePx = activeCols === 1 ? nominalColStride : (exactClipW + gapPx);
 
       if (spineEl) {
         if (activeCols === 2) {
