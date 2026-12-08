@@ -229,8 +229,7 @@ fun ReaderScreen(
     val chromeColor = fgColor.copy(alpha = 0.62f)
     val pdfTwoPage = isPdf &&
         layoutClass == DeviceLayoutClass.TabletExpanded &&
-        isLandscape &&
-        state.settings.readingFlow != "scrolled"
+        isLandscape
     val dockSettings = layoutClass == DeviceLayoutClass.TabletExpanded && isLandscape
 
     val tocRefs = remember(state.toc) {
@@ -551,7 +550,7 @@ fun ReaderScreen(
         }
     }
 
-    val activePdfCropForEffects = if (state.settings.readingFlow == "scrolled") state.pdfCropScrolled else state.pdfCropPaginated
+    val activePdfCropForEffects = state.pdfCropPaginated
     LaunchedEffect(isPdf, state.pdfPageIndex, activePdfCropForEffects) {
         if (isPdf && pdfSelection != null) {
             pdfSelection = null
@@ -682,13 +681,12 @@ fun ReaderScreen(
                             .onSizeChanged { viewportSize = it },
                     ) {
                         if (isPdf) {
-                            val activePdfCrop = if (state.settings.readingFlow == "scrolled") state.pdfCropScrolled else state.pdfCropPaginated
+                            val activePdfCrop = state.pdfCropPaginated
                             PdfReaderView(
                                 modifier = Modifier.fillMaxSize(),
                                 bookId = book.bookId,
                                 pageCount = state.pdfPageCount,
                                 currentPage = state.pdfPageIndex,
-                                isContinuousScroll = state.settings.readingFlow == "scrolled",
                                 animatePageTurn = true,
                                 isTwoPageSpread = pdfTwoPage,
                                 keepCoverSolo = state.pdfKeepCoverSpread,
@@ -727,8 +725,7 @@ fun ReaderScreen(
                                 else -> (state.book?.pageCount?.toInt() ?: 1).coerceAtLeast(1)
                             }
                             val isHorizontalPaginated =
-                                state.settings.readingFlow == "paginated" &&
-                                    state.settings.writingMode != "vertical-rl"
+                                state.settings.writingMode != "vertical-rl"
                             ReflowReaderView(
                                 modifier = Modifier.fillMaxSize(),
                                 controller = webController,
@@ -1238,12 +1235,10 @@ fun ReaderScreen(
         }
 
         if (state.showPdfCropEditor && isPdf) {
-            val isScrolled = state.settings.readingFlow == "scrolled"
-            val activePdfCrop = if (isScrolled) state.pdfCropScrolled else state.pdfCropPaginated
+            val activePdfCrop = state.pdfCropPaginated
             PdfCropEditorDialog(
                 bookId = book.bookId,
                 pageIndex = state.pdfPageIndex,
-                isScrolled = isScrolled,
                 isDarkInvert = palette.isDark,
                 darkBgColor = bgColor,
                 darkFgColor = fgColor,
@@ -1554,7 +1549,7 @@ private fun ReaderHudOverlay(
                             }
                         }
                         if (isPdf) {
-                            val activePdfCrop = if (state.settings.readingFlow == "scrolled") state.pdfCropScrolled else state.pdfCropPaginated
+                            val activePdfCrop = state.pdfCropPaginated
                             IconButton(onClick = onOpenPdfCrop) {
                                 Icon(
                                     Icons.Outlined.Crop,

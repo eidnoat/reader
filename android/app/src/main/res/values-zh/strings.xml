@@ -126,7 +126,6 @@
     <string name="reader_pdf_rendering_page_fmt">第 %1$d 页渲染中…</string>
     <string name="reader_pdf_crop_title">页面裁剪</string>
     <string name="reader_pdf_crop_mode_paginated">当前配置仅作用于当前书籍的水平翻页模式</string>
-    <string name="reader_pdf_crop_mode_scrolled">当前配置仅作用于当前书籍的垂直滚动模式</string>
     <string name="reader_pdf_crop_reset">重置</string>
     <string name="reader_pdf_crop_apply">应用</string>
     <string name="reader_pdf_crop_summary_fmt">上 %1$d%% · 下 %2$d%% · 左 %3$d%% · 右 %4$d%%</string>
@@ -260,7 +259,6 @@
     <string name="custom_theme_dark_switch">属于深色模式</string>
     <string name="settings_reading_flow">阅读流与翻页</string>
     <string name="settings_flow_paginated">左右分页</string>
-    <string name="settings_flow_scrolled">上下滚动</string>
     <string name="settings_pdf_fit_width">适配屏幕宽度</string>
     <string name="settings_pdf_cover_solo">双页对开保持首页封面单页</string>
     <string name="settings_page_turn_anim">翻页动画</string>

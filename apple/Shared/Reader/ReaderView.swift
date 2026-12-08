@@ -182,7 +182,6 @@ struct ReaderView: View {
                                     currentPage: vm.pdfPageIndex,
                                     twoPageSpread: pdfTwoPage,
                                     keepCoverSingle: vm.pdfKeepCoverSpread,
-                                    isScrolled: vm.settings.readingFlow == "scrolled",
                                     fitWidth: vm.pdfFitWidth,
                                     isDarkTheme: palette.isDark,
                                     darkBgHex: palette.bgHex,
@@ -255,7 +254,6 @@ struct ReaderView: View {
                                     notes: vm.notes,
                                     pendingAnchor: vm.pendingWebAnchor,
                                     pendingSearchQuery: vm.pendingSearchQuery,
-                                    readingFlow: vm.settings.readingFlow,
                                     writingMode: vm.settings.writingMode,
                                     activeTtsText: activeTtsText,
                                     ttsAutoFollow: tts.state.autoFollow,
@@ -1068,7 +1066,6 @@ struct ReaderView: View {
                 PdfCropEditorSheet(
                     bookId: book.bookId,
                     pageIndex: vm.pdfPageIndex,
-                    isScrolled: vm.settings.readingFlow == "scrolled",
                     isDarkTheme: palette.isDark,
                     darkBgHex: palette.bgHex,
                     darkFgHex: palette.fgHex,

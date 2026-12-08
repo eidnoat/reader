@@ -424,7 +424,6 @@ fun PdfReaderView(
     bookId: String,
     pageCount: Int,
     currentPage: Int,
-    isContinuousScroll: Boolean,
     animatePageTurn: Boolean = true,
     isTwoPageSpread: Boolean,
     keepCoverSolo: Boolean,
@@ -1497,7 +1496,6 @@ private enum class AndroidCropHandle {
 fun PdfCropEditorDialog(
     bookId: String,
     pageIndex: Int,
-    isScrolled: Boolean,
     isDarkInvert: Boolean,
     darkBgColor: Color,
     darkFgColor: Color,
@@ -1555,9 +1553,7 @@ fun PdfCropEditorDialog(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = stringResource(
-                                if (isScrolled) R.string.reader_pdf_crop_mode_scrolled else R.string.reader_pdf_crop_mode_paginated,
-                            ),
+                            text = stringResource(R.string.reader_pdf_crop_mode_paginated),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

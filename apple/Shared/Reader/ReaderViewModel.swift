@@ -70,12 +70,11 @@ final class ReaderViewModel: ObservableObject {
     @Published var pdfFitWidth: Bool = true
     @Published var pdfKeepCoverSpread: Bool = true
     @Published var pdfCropPaginated: PdfCropInsets = .zero
-    @Published var pdfCropScrolled: PdfCropInsets = .zero
     @Published var showPdfCropEditor: Bool = false
     @Published var contentRevision: Int = 0
 
     var activePdfCrop: PdfCropInsets {
-        settings.readingFlow == "scrolled" ? pdfCropScrolled : pdfCropPaginated
+        pdfCropPaginated
     }
 
     private static let defaultHighlightColorKey = "reader.defaultHighlightColor"
@@ -261,7 +260,6 @@ final class ReaderViewModel: ObservableObject {
                 self.sectionIndex = nextSec
                 self.pdfPageIndex = nextPdfPage
                 self.pdfCropPaginated = cropPaginated
-                self.pdfCropScrolled = cropScrolled
                 self.exactSectionPages = isPdf ? nil : currentExact
                 self.isExactPaginationReady = isPdf || secTotal <= 1 || currentExact != nil
                 if isPdf {
@@ -369,7 +367,6 @@ final class ReaderViewModel: ObservableObject {
                 self.pdfPageIndex = pdfPage
                 self.pdfPageCount = pdfTotal
                 self.pdfCropPaginated = cropPaginated
-                self.pdfCropScrolled = cropScrolled
                 self.pageCurrent = initialPageCur
                 self.pageTotal = initialPageTot
                 self.overallFraction = min(1.0, max(0.0, initialFraction))
@@ -515,18 +512,13 @@ final class ReaderViewModel: ObservableObject {
 
     func setActivePdfCrop(_ crop: PdfCropInsets) {
         guard let bookId = book?.bookId else { return }
-        let isScrolled = settings.readingFlow == "scrolled"
         let normalized = crop.clamped()
         pdfCropEditSeq += 1
-        if isScrolled {
-            pdfCropScrolled = normalized
-        } else {
-            pdfCropPaginated = normalized
-        }
-        PdfCropStore.save(normalized, bookId: bookId, isScrolled: isScrolled)
+        pdfCropPaginated = normalized
+        PdfCropStore.save(normalized, bookId: bookId, isScrolled: false)
         let dto = PdfCropInsetsDto(top: normalized.top, bottom: normalized.bottom, left: normalized.left, right: normalized.right)
         Task.detached(priority: .utility) {
-            try? ReaderEngineHolder.shared.engine().setBookPdfCrop(bookId: bookId, isScrolled: isScrolled, crop: dto)
+            try? ReaderEngineHolder.shared.engine().setBookPdfCrop(bookId: bookId, isScrolled: false, crop: dto)
             WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
         }
     }
@@ -1608,10 +1600,6 @@ final class ReaderViewModel: ObservableObject {
                     if let syncedPag {
                         self.pdfCropPaginated = syncedPag
                         PdfCropStore.save(syncedPag, bookId: bookId, isScrolled: false)
-                    }
-                    if let syncedScr {
-                        self.pdfCropScrolled = syncedScr
-                        PdfCropStore.save(syncedScr, bookId: bookId, isScrolled: true)
                     }
                 }
                 let liveTts = AppleTtsPlayer.shared.state

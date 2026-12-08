@@ -123,7 +123,6 @@
 "reader_pdf_no_pages" = "No renderable PDF pages";
 "reader_pdf_crop_title" = "Page Crop";
 "reader_pdf_crop_mode_paginated" = "Applies to all pages of this book in horizontal page mode";
-"reader_pdf_crop_mode_scrolled" = "Applies to all pages of this book in vertical scroll mode";
 "reader_pdf_crop_reset" = "Reset";
 "reader_pdf_crop_apply" = "Apply";
 "reader_pdf_crop_summary_fmt" = "Top %1$ld%% · Bottom %2$ld%% · Left %3$ld%% · Right %4$ld%%";
@@ -255,7 +254,6 @@
 "custom_theme_dark_switch" = "Dark theme";
 "settings_reading_flow" = "Reading Flow & Page Turn";
 "settings_flow_paginated" = "Paginated";
-"settings_flow_scrolled" = "Scrolled";
 "settings_pdf_fit_width" = "Fit screen width";
 "settings_pdf_cover_solo" = "Keep cover solo in 2-page spread";
 "settings_page_turn_anim" = "Page Turn Animation";
