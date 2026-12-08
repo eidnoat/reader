@@ -3,6 +3,11 @@ package com.eidnoat.reader.ui.webdav
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -188,7 +193,15 @@ fun WebDavScreen(
                             value = cfg.s3Bucket,
                             onValueChange = { v -> vm.updateConfig { it.copy(s3Bucket = v) } },
                             enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_s3_bucket_label)) },
+                            label = {
+                                Text(
+                                    if (cfg.s3Bucket.isBlank()) {
+                                        "${stringResource(R.string.sync_s3_bucket_label)} (reader)"
+                                    } else {
+                                        stringResource(R.string.sync_s3_bucket_label)
+                                    },
+                                )
+                            },
                             placeholder = { Text("reader") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
@@ -216,51 +229,72 @@ fun WebDavScreen(
                             targetValue = if (showS3Advanced) 180f else 0f,
                             label = "s3AdvancedChevron",
                         )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { showS3Advanced = !showS3Advanced }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                        androidx.compose.material3.Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                            border = BorderStroke(
+                                0.75.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                            ),
                         ) {
-                            Text(
-                                text = stringResource(R.string.sync_s3_advanced_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Icon(
-                                imageVector = Icons.Outlined.ExpandMore,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.rotate(chevronRotation),
-                            )
-                        }
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showS3Advanced = !showS3Advanced }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.sync_s3_advanced_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Outlined.ExpandMore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.rotate(chevronRotation),
+                                    )
+                                }
 
-                        AnimatedVisibility(visible = showS3Advanced) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedTextField(
-                                    value = cfg.s3Region,
-                                    onValueChange = { v -> vm.updateConfig { it.copy(s3Region = v) } },
-                                    enabled = cfg.enabled,
-                                    label = { Text(stringResource(R.string.sync_s3_region_label)) },
-                                    placeholder = { Text("auto") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                OutlinedTextField(
-                                    value = cfg.rootPath,
-                                    onValueChange = { v -> vm.updateConfig { it.copy(rootPath = v) } },
-                                    enabled = cfg.enabled,
-                                    label = { Text(stringResource(R.string.sync_root_path_label)) },
-                                    placeholder = { Text("/Reader") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                SwitchRow(stringResource(R.string.sync_s3_path_style_label), cfg.s3PathStyle) { v ->
-                                    if (cfg.enabled) {
-                                        vm.updateAndPersistConfig { it.copy(s3PathStyle = v) }
+                                AnimatedVisibility(
+                                    visible = showS3Advanced,
+                                    enter = expandVertically() + fadeIn(),
+                                    exit = shrinkVertically() + fadeOut(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        OutlinedTextField(
+                                            value = cfg.s3Region,
+                                            onValueChange = { v -> vm.updateConfig { it.copy(s3Region = v) } },
+                                            enabled = cfg.enabled,
+                                            label = { Text(stringResource(R.string.sync_s3_region_label)) },
+                                            placeholder = { Text("auto") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        OutlinedTextField(
+                                            value = cfg.rootPath,
+                                            onValueChange = { v -> vm.updateConfig { it.copy(rootPath = v) } },
+                                            enabled = cfg.enabled,
+                                            label = { Text(stringResource(R.string.sync_root_path_label)) },
+                                            placeholder = { Text("/Reader") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        SwitchRow(stringResource(R.string.sync_s3_path_style_label), cfg.s3PathStyle) { v ->
+                                            if (cfg.enabled) {
+                                                vm.updateAndPersistConfig { it.copy(s3PathStyle = v) }
+                                            }
+                                        }
                                     }
                                 }
                             }

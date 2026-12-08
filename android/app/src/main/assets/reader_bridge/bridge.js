@@ -2398,6 +2398,11 @@
     });
 
     document.addEventListener("click", (e) => {
+      if (Date.now() - lastRetapSelectionMs < 400) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       const link = e.target && e.target.closest ? e.target.closest("a[href]") : null;
       if (!link) return;
       const rawHref = (link.getAttribute("href") || "").trim();
@@ -2572,6 +2577,18 @@
     }, { passive: true });
 
     document.addEventListener("selectionchange", () => {
+      if (Date.now() - lastRetapSelectionMs < 600 && lastRetapRange && !hasNonEmptySelection()) {
+        try {
+          const sel = window.getSelection();
+          if (sel) {
+            sel.removeAllRanges();
+            sel.addRange(lastRetapRange);
+          }
+        } catch (_) {}
+        if (hasNonEmptySelection()) {
+          return;
+        }
+      }
       if (selectionTimer) clearTimeout(selectionTimer);
       selectionTimer = setTimeout(() => {
         const sel = window.getSelection();
