@@ -1357,7 +1357,7 @@ private fun TtsMiniBar(
                     .align(Alignment.TopEnd)
                     .padding(top = 2.dp, end = 2.dp)
                     .size(9.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+                    .background(Color(0xFF007AFF), CircleShape),
             )
         }
 

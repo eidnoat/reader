@@ -847,6 +847,17 @@ struct NoteEditorSheet: View {
                         .buttonStyle(.plain)
                         .help(L10n.string("action_delete"))
                     }
+
+                    #if os(macOS)
+                    Button(L10n.string("action_cancel"), action: onDismiss)
+                        .keyboardShortcut(.cancelAction)
+
+                    Button(L10n.string("action_save")) {
+                        onSave(isPageNote ? titleText : nil, color, style, noteText)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    #endif
                 }
                 .padding(.top, 2)
             }
@@ -856,7 +867,6 @@ struct NoteEditorSheet: View {
             .navigationTitle(L10n.string(existingNote == nil ? "note_editor_new" : "note_editor_edit"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L10n.string("action_cancel"), action: onDismiss)
@@ -867,6 +877,7 @@ struct NoteEditorSheet: View {
                     }
                 }
             }
+            #endif
             .onAppear {
                 if isPageNote {
                     titleText = existingNote?.quoteText ?? ""

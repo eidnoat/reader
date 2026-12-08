@@ -89,6 +89,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.eidnoat.reader.ui.adaptive.isTabletLike
+import com.eidnoat.reader.ui.adaptive.rememberDeviceLayoutClass
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -761,6 +763,7 @@ fun NoteEditorDialog(
     val selectedAccent = remember(color) {
         HIGHLIGHT_COLORS.firstOrNull { it.first == color }?.second ?: Color(0xFFF6D55C)
     }
+    val isTablet = rememberDeviceLayoutClass().isTabletLike()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -790,11 +793,22 @@ fun NoteEditorDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = stringResource(if (existingNote == null) R.string.note_editor_new else R.string.note_editor_edit),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = stringResource(if (existingNote == null) R.string.note_editor_new else R.string.note_editor_edit),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (isTablet) {
+                            NoteColorPickerRow(
+                                selectedColor = color,
+                                onSelectColor = { color = it },
+                            )
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -892,33 +906,46 @@ fun NoteEditorDialog(
                     shape = RoundedCornerShape(12.dp),
                 )
 
-                // Compact single-row color selector footer
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Start,
-                ) {
+                // Compact single-row color selector footer on phone; on tablet, colors sit beside the title
+                if (!isTablet) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Start,
                     ) {
-                        HIGHLIGHT_COLORS.forEach { (id, c) ->
-                            val isSelected = color == id
-                            Surface(
-                                onClick = { color = id },
-                                modifier = Modifier.size(if (isSelected) 24.dp else 20.dp),
-                                shape = CircleShape,
-                                color = c,
-                                border = if (isSelected) {
-                                    BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
-                                } else {
-                                    null
-                                },
-                            ) {}
-                        }
+                        NoteColorPickerRow(
+                            selectedColor = color,
+                            onSelectColor = { color = it },
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun NoteColorPickerRow(
+    selectedColor: String,
+    onSelectColor: (String) -> Unit,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HIGHLIGHT_COLORS.forEach { (id, c) ->
+            val isSelected = selectedColor == id
+            Surface(
+                onClick = { onSelectColor(id) },
+                modifier = Modifier.size(if (isSelected) 24.dp else 20.dp),
+                shape = CircleShape,
+                color = c,
+                border = if (isSelected) {
+                    BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
+                } else {
+                    null
+                },
+            ) {}
         }
     }
 }

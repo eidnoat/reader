@@ -424,12 +424,10 @@ struct LibraryView: View {
                             }
                         },
                         onOpenSettings: {
-                            withAnimation(.easeOut(duration: 0.16)) {
+                            withAnimation(.easeOut(duration: 0.12)) {
                                 showOverflowPopover = false
                             }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                                onOpenSettings()
-                            }
+                            onOpenSettings()
                         }
                     )
                     .iosFloatingMenuSurface()

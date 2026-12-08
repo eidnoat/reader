@@ -54,10 +54,7 @@ impl S3Client {
             .host_str()
             .ok_or_else(|| ReaderError::Network("S3 endpoint missing host".to_string()))?
             .to_string();
-        let bucket = cfg.s3_bucket.trim().trim_matches('/').to_string();
-        if bucket.is_empty() {
-            return Err(ReaderError::Network("S3 bucket is empty".to_string()));
-        }
+        let bucket = reader_model::sync::effective_s3_bucket(&cfg.s3_bucket);
         let region = {
             let r = cfg.s3_region.trim();
             if r.is_empty() {

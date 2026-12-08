@@ -22,6 +22,17 @@ fn default_s3_region() -> String {
     "auto".to_string()
 }
 
+pub const DEFAULT_S3_BUCKET: &str = "reader";
+
+pub fn effective_s3_bucket(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        DEFAULT_S3_BUCKET.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ShelfState {

@@ -343,6 +343,7 @@
     <string name="sync_s3_access_key_label">Access Key ID</string>
     <string name="sync_s3_secret_key_label">Secret Access Key (Keystore encrypted)</string>
     <string name="sync_s3_path_style_label">Path-style URL (R2 / MinIO)</string>
+    <string name="sync_s3_advanced_title">Advanced Settings</string>
     <string name="sync_root_path_label">Sync root folder (&lt;root&gt;/Reader)</string>
     <string name="sync_content_title">Sync Items</string>
     <string name="sync_item_progress">Reading Progress</string>

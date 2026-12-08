@@ -256,10 +256,16 @@ enum WebDavActions {
     }
     private static let foregroundGate = ForegroundSyncGate()
 
+    static func effectiveS3Bucket(_ raw: String) -> String {
+        let trimmed = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return trimmed.isEmpty ? "reader" : trimmed
+    }
+
     static func isSyncConfigured(_ cfg: WebDavConfigDto) -> Bool {
         if cfg.backend == "s3" {
             return !cfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && !cfg.s3Bucket.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && !cfg.s3AccessKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && !cfg.s3SecretKey.isEmpty
         }
@@ -268,9 +274,9 @@ enum WebDavActions {
 
     static func syncTargetLabel(_ cfg: WebDavConfigDto) -> String {
         if cfg.backend == "s3" {
-            let bucket = cfg.s3Bucket.trimmingCharacters(in: .whitespacesAndNewlines)
+            let bucket = effectiveS3Bucket(cfg.s3Bucket)
             let endpoint = cfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-            return bucket.isEmpty ? endpoint : "\(endpoint)/\(bucket)"
+            return endpoint.isEmpty ? bucket : "\(endpoint)/\(bucket)"
         }
         return cfg.serverUrl
     }

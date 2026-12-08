@@ -120,7 +120,9 @@ struct SettingsView: View {
                     let provider = L10n.string(isS3 ? "sync_provider_s3" : "sync_provider_webdav")
                     let hasTarget: Bool = {
                         guard let wd = webdav else { return false }
-                        return isS3 ? (!wd.s3Endpoint.isEmpty && !wd.s3Bucket.isEmpty) : !wd.serverUrl.isEmpty
+                        return isS3
+                            ? !wd.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            : !wd.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     }()
                     let summary: String = {
                         if let wd = webdav, wd.enabled, hasTarget {

@@ -9,6 +9,7 @@ private let conflictPolicyOptions: [(key: String, l10nKey: String)] = [
 
 struct WebDavSyncView: View {
     @StateObject private var vm = WebDavViewModel()
+    @State private var showS3Advanced = false
     var onLibraryChanged: () -> Void
 
     private var activeConflict: ProgressConflictDto? {
@@ -99,11 +100,6 @@ struct WebDavSyncView: View {
                         isUrl: true
                     )
                     syncField(
-                        title: L10n.string("sync_s3_region_label"),
-                        placeholder: "auto",
-                        text: $vm.config.s3Region
-                    )
-                    syncField(
                         title: L10n.string("sync_s3_bucket_label"),
                         placeholder: "reader",
                         text: $vm.config.s3Bucket
@@ -119,20 +115,30 @@ struct WebDavSyncView: View {
                         text: $vm.config.s3SecretKey,
                         isSecure: true
                     )
-                    syncField(
-                        title: L10n.string("sync_root_path_label"),
-                        placeholder: "/Reader",
-                        text: $vm.config.rootPath
-                    )
-                    Toggle(
-                        L10n.string("sync_s3_path_style_label"),
-                        isOn: Binding(
-                            get: { vm.config.s3PathStyle },
-                            set: { newVal in
-                                vm.updateAndPersistConfig { $0.s3PathStyle = newVal }
-                            }
+                    DisclosureGroup(isExpanded: $showS3Advanced) {
+                        syncField(
+                            title: L10n.string("sync_s3_region_label"),
+                            placeholder: "auto",
+                            text: $vm.config.s3Region
                         )
-                    )
+                        syncField(
+                            title: L10n.string("sync_root_path_label"),
+                            placeholder: "/Reader",
+                            text: $vm.config.rootPath
+                        )
+                        Toggle(
+                            L10n.string("sync_s3_path_style_label"),
+                            isOn: Binding(
+                                get: { vm.config.s3PathStyle },
+                                set: { newVal in
+                                    vm.updateAndPersistConfig { $0.s3PathStyle = newVal }
+                                }
+                            )
+                        )
+                    } label: {
+                        Text(L10n.string("sync_s3_advanced_title"))
+                            .font(.subheadline.weight(.medium))
+                    }
                 } else {
                     syncField(
                         title: L10n.string("sync_server_url_label"),

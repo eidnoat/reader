@@ -343,6 +343,7 @@
     <string name="sync_s3_access_key_label">Access Key ID</string>
     <string name="sync_s3_secret_key_label">Secret Access Key (Keystore 加密保存)</string>
     <string name="sync_s3_path_style_label">Path-style 路径模式（R2 / MinIO）</string>
+    <string name="sync_s3_advanced_title">高级设置</string>
     <string name="sync_root_path_label">同步根目录 (将创建 &lt;根目录&gt;/Reader)</string>
     <string name="sync_content_title">同步内容</string>
     <string name="sync_item_progress">阅读进度</string>

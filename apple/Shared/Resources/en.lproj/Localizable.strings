@@ -331,6 +331,7 @@
 "sync_s3_access_key_label" = "Access Key ID";
 "sync_s3_secret_key_label" = "Secret Access Key (Keychain encrypted)";
 "sync_s3_path_style_label" = "Path-style URL (R2 / MinIO)";
+"sync_s3_advanced_title" = "Advanced Settings";
 "sync_root_path_label" = "Sync root folder (<root>/Reader)";
 "sync_content_title" = "Sync Items";
 "sync_item_progress" = "Reading Progress";

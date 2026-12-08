@@ -446,7 +446,7 @@ struct TtsMiniBarView: View {
 
             if detachedFromReading {
                 Circle()
-                    .fill(Color.accentColor)
+                    .fill(Color.blue)
                     .frame(width: 9, height: 9)
                     .overlay(
                         Circle()

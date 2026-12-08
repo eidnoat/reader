@@ -221,7 +221,7 @@ fun SettingsScreen(
                 val isS3 = wd?.backend == "s3"
                 val providerName = stringResource(if (isS3) R.string.sync_provider_s3 else R.string.sync_provider_webdav)
                 val hasTarget = wd != null && if (isS3) {
-                    wd.s3Endpoint.isNotBlank() && wd.s3Bucket.isNotBlank()
+                    wd.s3Endpoint.isNotBlank()
                 } else {
                     wd.serverUrl.isNotBlank()
                 }
