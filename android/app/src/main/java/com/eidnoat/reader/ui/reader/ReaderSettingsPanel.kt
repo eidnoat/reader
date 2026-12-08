@@ -325,11 +325,6 @@ private fun TypographyTab(
         return
     }
 
-    Text(
-        stringResource(R.string.settings_font_section),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             "lxgw-wenkai" to R.string.settings_font_wenkai,
@@ -464,11 +459,6 @@ private fun ThemeTab(
     var showCustomThemeDialog by remember { mutableStateOf(false) }
     var customThemeCreatorIsDark by remember { mutableStateOf(false) }
 
-    Text(
-        stringResource(R.string.settings_color_mode_themes),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             "system" to R.string.settings_color_system,

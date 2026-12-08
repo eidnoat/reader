@@ -137,7 +137,7 @@ struct ViewSettingsEditor: View {
                     .foregroundColor(.secondary)
             }
         } else {
-            Section(L10n.string("settings_font_section")) {
+            Section {
                 Picker(
                     L10n.string("settings_font_section"),
                     selection: Binding<String>(
@@ -281,7 +281,7 @@ struct ViewSettingsEditor: View {
 
     @ViewBuilder
     private var themeSections: some View {
-        Section(L10n.string("settings_color_mode_themes")) {
+        Section {
             Picker(
                 L10n.string("settings_color_mode"),
                 selection: Binding(
