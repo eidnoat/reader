@@ -428,18 +428,32 @@ struct ReaderView: View {
                                     containerColor: surfaceHighColor,
                                     contentColor: fgColor,
                                     hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
-                                    onHighlightColor: handleHighlight,
+                                    onQuickHighlight: {
+                                        let anchorX = vm.selectionAnchorX
+                                        let topY = vm.selectionTopY
+                                        let botY = vm.selectionBottomY
+                                        extractActiveSelection { payload in
+                                            guard let payload else { return }
+                                            vm.createQuickHighlight(
+                                                payload: payload,
+                                                anchorX: anchorX,
+                                                topY: topY,
+                                                bottomY: botY
+                                            )
+                                            clearActiveSelection()
+                                        }
+                                    },
                                     onAddNote: handleAddNote,
                                     onReadFromHere: handleReadFromHere,
                                     onCopy: handleCopy,
                                     onDeleteHighlight: handleDeleteHighlight,
                                     onDismiss: { clearActiveSelection() }
                                 )
-                                let pillY: CGFloat = {
-                                    let topPx = CGFloat(vm.selectionTopY) * geo.size.height
-                                    let botPx = CGFloat(vm.selectionBottomY) * geo.size.height
-                                    return topPx >= 96 ? max(24, topPx - 64) : min(max(24, geo.size.height - 90), botPx + 24)
-                                }()
+                                let pillY = mobileSelectionPillY(
+                                    topNorm: vm.selectionTopY,
+                                    bottomNorm: vm.selectionBottomY,
+                                    viewportHeight: geo.size.height
+                                )
                                 VStack {
                                     selectionPill
                                         .padding(.top, pillY)
@@ -447,6 +461,32 @@ struct ReaderView: View {
                                 }
                                 #endif
                             }
+
+                            #if os(iOS)
+                            if let quickMenu = vm.quickHighlightMenu {
+                                let barY = mobileSelectionPillY(
+                                    topNorm: quickMenu.topY,
+                                    bottomNorm: quickMenu.bottomY,
+                                    viewportHeight: geo.size.height
+                                )
+                                VStack {
+                                    QuickHighlightColorBarView(
+                                        containerColor: surfaceHighColor,
+                                        contentColor: fgColor,
+                                        selectedColor: quickMenu.note.color,
+                                        onSelectColor: { colorId in
+                                            vm.updateQuickHighlightColor(colorId)
+                                        },
+                                        onDelete: {
+                                            vm.deleteQuickHighlight()
+                                        }
+                                    )
+                                    .padding(.top, barY)
+                                    Spacer()
+                                }
+                                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                            }
+                            #endif
 
                             if let footnote = vm.footnotePopup {
                                 InlineFootnotePopoverView(
@@ -1022,6 +1062,7 @@ struct ReaderView: View {
                 existingNote: ctx.existingNote,
                 isPageNote: isPage,
                 defaultTitle: isPage ? vm.defaultPdfPageNoteTitle(pageIndex: pageIdx) : nil,
+                defaultColor: vm.defaultHighlightColor,
                 onSave: { title, color, style, body in
                     if let existing = ctx.existingNote {
                         vm.updateExistingNote(existing, color: color, style: style, noteText: body, title: isPage ? title : nil)
@@ -1089,6 +1130,14 @@ struct ReaderView: View {
             webController.extractSelection(completion: completion)
         }
     }
+
+    #if os(iOS)
+    private func mobileSelectionPillY(topNorm: Float, bottomNorm: Float, viewportHeight: CGFloat) -> CGFloat {
+        let topPx = CGFloat(topNorm) * viewportHeight
+        let botPx = CGFloat(bottomNorm) * viewportHeight
+        return topPx >= 96 ? max(24, topPx - 64) : min(max(24, viewportHeight - 90), botPx + 24)
+    }
+    #endif
 
     private func clearActiveSelection() {
         if isPdf {
@@ -1248,6 +1297,12 @@ struct ReaderView: View {
             vm.hasTextSelection = false
             return
         }
+        #if os(iOS)
+        if vm.quickHighlightMenu != nil {
+            vm.dismissQuickHighlightMenu()
+            return
+        }
+        #endif
         if vm.footnotePopup != nil {
             vm.footnotePopup = nil
             return

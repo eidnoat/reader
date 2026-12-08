@@ -163,6 +163,7 @@ fun ReaderScreen(
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var pillSize by remember { mutableStateOf(IntSize.Zero) }
+    var quickColorBarSize by remember { mutableStateOf(IntSize.Zero) }
     var pdfSelection by remember(book.bookId, book.createdAt) { mutableStateOf<PdfActiveSelection?>(null) }
     val density = LocalDensity.current
 
@@ -565,6 +566,7 @@ fun ReaderScreen(
             state.footnotePopup != null -> viewModel.dismissFootnote()
             state.pendingNoteEdit != null -> viewModel.dismissNoteEditor()
             state.hasTextSelection -> clearActiveSelection()
+            state.quickHighlightMenu != null -> viewModel.dismissQuickHighlightMenu()
             state.showSettings -> viewModel.setShowSettings(false)
             state.showToc -> viewModel.setShowToc(false)
             state.showSearch -> viewModel.setShowSearch(false)
@@ -593,6 +595,8 @@ fun ReaderScreen(
     val handleTapZone: (Float, Float) -> Unit = { nx, ny ->
         if (state.hasTextSelection) {
             clearActiveSelection()
+        } else if (state.quickHighlightMenu != null) {
+            viewModel.dismissQuickHighlightMenu()
         } else {
             val step = if (pdfTwoPage) 2 else 1
             val goNext = {
@@ -847,10 +851,13 @@ fun ReaderScreen(
                                     containerColor = surfaceHighColor,
                                     contentColor = fgColor,
                                     hasOverlappingHighlight = overlappingSelectionNotes.isNotEmpty(),
-                                    onHighlightColor = { color, style ->
+                                    onQuickHighlight = {
+                                        val anchorX = state.selectionAnchorX
+                                        val topY = state.selectionTopY
+                                        val botY = state.selectionBottomY
                                         extractActiveSelection { payload ->
                                             if (payload != null) {
-                                                viewModel.saveSelectionHighlight(payload, color, style, null)
+                                                viewModel.createQuickHighlight(payload, anchorX, topY, botY)
                                                 clearActiveSelection()
                                             }
                                         }
@@ -898,6 +905,37 @@ fun ReaderScreen(
                                         }
                                     },
                                     onDismiss = { clearActiveSelection() },
+                                )
+                            }
+                        } else if (state.quickHighlightMenu != null) {
+                            val quickMenu = state.quickHighlightMenu!!
+                            val gapPx = with(density) { 14.dp.roundToPx() }
+                            val handleClearancePx = with(density) { 14.dp.roundToPx() }
+                            val marginPx = with(density) { 8.dp.roundToPx() }
+                            val barPos = computeSelectionPillOffset(
+                                viewportW = viewportSize.width.coerceAtLeast(1),
+                                viewportH = viewportSize.height.coerceAtLeast(1),
+                                pillW = quickColorBarSize.width,
+                                pillH = quickColorBarSize.height,
+                                anchorNormX = quickMenu.anchorX,
+                                selTopNormY = quickMenu.topY,
+                                selBottomNormY = quickMenu.bottomY,
+                                gapPx = gapPx,
+                                handleClearancePx = handleClearancePx,
+                                marginPx = marginPx,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .offset { IntOffset(barPos.first, barPos.second) }
+                                    .onSizeChanged { quickColorBarSize = it }
+                                    .graphicsLayer { alpha = if (quickColorBarSize.width > 0) 1f else 0f },
+                            ) {
+                                QuickHighlightColorBar(
+                                    containerColor = surfaceHighColor,
+                                    contentColor = fgColor,
+                                    selectedColor = quickMenu.note.color,
+                                    onSelectColor = viewModel::updateQuickHighlightColor,
+                                    onDelete = viewModel::deleteQuickHighlight,
                                 )
                             }
                         }
@@ -1189,6 +1227,7 @@ fun ReaderScreen(
                 existingNote = existingNote,
                 isPageNote = isPageNote,
                 defaultTitle = if (isPageNote) viewModel.defaultPdfPageNoteTitle(pageIdx) else null,
+                defaultColor = state.defaultHighlightColor,
                 onDismiss = viewModel::dismissNoteEditor,
                 onSave = { title, color, style, body ->
                     if (existingNote != null) {

@@ -49,6 +49,8 @@ data class JumpSnapshot(
 
 private const val UNDO_JUMP_MAX_PAGE_TURNS = 3
 private const val UNDO_JUMP_TIMEOUT_MS = 120_000L
+private const val READER_PREFS_NAME = "reader_prefs"
+private const val DEFAULT_HIGHLIGHT_COLOR_KEY = "default_highlight_color"
 
 internal fun shouldScheduleProgressSave(userNavigatedSinceOpen: Boolean): Boolean =
     userNavigatedSinceOpen
@@ -59,6 +61,13 @@ data class FootnotePopupState(
     val anchorX: Float,
     val anchorTopY: Float,
     val anchorBottomY: Float,
+)
+
+data class QuickHighlightMenuState(
+    val note: BookNoteDto,
+    val anchorX: Float,
+    val topY: Float,
+    val bottomY: Float,
 )
 
 data class ReaderUiState(
@@ -108,6 +117,8 @@ data class ReaderUiState(
     val selectionAnchorX: Float = 0.5f,
     val selectionTopY: Float = 0.0f,
     val selectionBottomY: Float = 0.0f,
+    val defaultHighlightColor: String = "yellow",
+    val quickHighlightMenu: QuickHighlightMenuState? = null,
     val pendingNoteEdit: Triple<SelectionPayload?, BookNoteDto?, Boolean>? = null,
     val footnotePopup: FootnotePopupState? = null,
     val fullscreenImageUrl: String? = null,
@@ -119,8 +130,13 @@ data class ReaderUiState(
 )
 
 class ReaderViewModel(app: Application) : AndroidViewModel(app) {
-    private val _uiState = MutableStateFlow(ReaderUiState())
+    private val readerPrefs = app.getSharedPreferences(READER_PREFS_NAME, Context.MODE_PRIVATE)
+    private val _uiState = MutableStateFlow(
+        ReaderUiState(defaultHighlightColor = loadDefaultHighlightColor(readerPrefs)),
+    )
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
+
+    private var quickHighlightDbJob: Job? = null
 
     private var initializedBookId: String? = null
     private var saveProgressJob: Job? = null
@@ -886,6 +902,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 pendingSearchQuery = null,
                 hasTextSelection = false,
                 showSelectionMenu = false,
+                quickHighlightMenu = null,
                 footnotePopup = null,
             )
         }
@@ -957,6 +974,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 overallFraction = est.overallFraction,
                 hasTextSelection = false,
                 showSelectionMenu = false,
+                quickHighlightMenu = null,
                 footnotePopup = null,
             )
         }
@@ -977,6 +995,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 overallFraction = frac.coerceIn(0.0, 1.0),
                 currentLocator = "page:$clamped",
                 pendingSearchQuery = if (clamped != state.pdfPageIndex) null else it.pendingSearchQuery,
+                quickHighlightMenu = if (clamped != state.pdfPageIndex) null else it.quickHighlightMenu,
             )
         }
         recordPageTurnForUndo("pdf:$clamped")
@@ -1146,6 +1165,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 overallFraction = est.overallFraction,
                 hasTextSelection = false,
                 showSelectionMenu = false,
+                quickHighlightMenu = null,
                 footnotePopup = null,
             )
         }
@@ -1411,6 +1431,129 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun loadDefaultHighlightColor(prefs: android.content.SharedPreferences): String {
+        val saved = prefs.getString(DEFAULT_HIGHLIGHT_COLOR_KEY, null)
+        return if (saved != null && HIGHLIGHT_COLORS.any { it.first == saved }) saved else "yellow"
+    }
+
+    fun createQuickHighlight(
+        payload: SelectionPayload,
+        anchorX: Float,
+        topY: Float,
+        bottomY: Float,
+    ) {
+        val state = _uiState.value
+        val book = state.book ?: return
+        val targetSection = payload.sectionIndex
+            ?: if (book.format.equals("PDF", ignoreCase = true)) state.pdfPageIndex else state.sectionIndex
+        val dto = BookNoteDto(
+            noteId = UUID.randomUUID().toString(),
+            bookId = book.bookId,
+            noteType = "highlight",
+            sectionIndex = targetSection.toUInt(),
+            locator = "range:${payload.startChar}:${payload.endChar}",
+            quoteText = payload.quote,
+            noteText = null,
+            color = state.defaultHighlightColor,
+            style = "highlight",
+            createdAt = 0L,
+            updatedAt = 0L,
+        )
+        notesEditSeq += 1
+        val seq = notesEditSeq
+        _uiState.update {
+            it.copy(
+                notes = it.notes + dto,
+                hasTextSelection = false,
+                showSelectionMenu = false,
+                quickHighlightMenu = QuickHighlightMenuState(
+                    note = dto,
+                    anchorX = anchorX,
+                    topY = topY,
+                    bottomY = bottomY,
+                ),
+            )
+        }
+        val prevJob = quickHighlightDbJob
+        quickHighlightDbJob = viewModelScope.launch {
+            prevJob?.join()
+            val saved = withContext(Dispatchers.IO) {
+                runCatching { ReaderCoreHolder.engine().upsertNote(dto) }.getOrNull()
+            }
+            if (notesEditSeq == seq) {
+                refreshNotes(book.bookId)
+                if (saved != null) {
+                    _uiState.update { st ->
+                        if (st.quickHighlightMenu?.note?.noteId == saved.noteId) {
+                            st.copy(quickHighlightMenu = st.quickHighlightMenu.copy(note = saved))
+                        } else {
+                            st
+                        }
+                    }
+                }
+            }
+            WebDavActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
+        }
+    }
+
+    fun updateQuickHighlightColor(colorId: String) {
+        if (HIGHLIGHT_COLORS.none { it.first == colorId }) return
+        readerPrefs.edit().putString(DEFAULT_HIGHLIGHT_COLOR_KEY, colorId).apply()
+        val menu = _uiState.value.quickHighlightMenu
+        if (menu == null || menu.note.color == colorId) {
+            _uiState.update { it.copy(defaultHighlightColor = colorId, quickHighlightMenu = null) }
+            return
+        }
+        val updated = menu.note.copy(color = colorId)
+        notesEditSeq += 1
+        val seq = notesEditSeq
+        _uiState.update { st ->
+            st.copy(
+                defaultHighlightColor = colorId,
+                quickHighlightMenu = null,
+                notes = st.notes.map { if (it.noteId == updated.noteId) updated else it },
+            )
+        }
+        val prevJob = quickHighlightDbJob
+        quickHighlightDbJob = viewModelScope.launch {
+            prevJob?.join()
+            withContext(Dispatchers.IO) {
+                runCatching { ReaderCoreHolder.engine().upsertNote(updated) }
+            }
+            if (notesEditSeq == seq) {
+                refreshNotes(updated.bookId)
+            }
+            WebDavActions.triggerDebouncedBookStateSync(getApplication(), updated.bookId)
+        }
+    }
+
+    fun deleteQuickHighlight() {
+        val note = _uiState.value.quickHighlightMenu?.note ?: return
+        notesEditSeq += 1
+        val seq = notesEditSeq
+        _uiState.update { st ->
+            st.copy(
+                quickHighlightMenu = null,
+                notes = st.notes.filterNot { it.noteId == note.noteId },
+            )
+        }
+        val prevJob = quickHighlightDbJob
+        quickHighlightDbJob = viewModelScope.launch {
+            prevJob?.join()
+            withContext(Dispatchers.IO) {
+                runCatching { ReaderCoreHolder.engine().deleteNote(note.noteId) }
+            }
+            if (notesEditSeq == seq) {
+                refreshNotes(note.bookId)
+            }
+            WebDavActions.triggerDebouncedBookStateSync(getApplication(), note.bookId)
+        }
+    }
+
+    fun dismissQuickHighlightMenu() {
+        _uiState.update { it.copy(quickHighlightMenu = null) }
+    }
+
     fun defaultPdfPageNoteTitle(pageIndex: Int): String {
         val pageLabel = str(R.string.search_page_label_fmt, pageIndex + 1)
         val toc = _uiState.value.toc
@@ -1426,7 +1569,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openPdfPageNoteEditor() {
-        _uiState.update { it.copy(pendingNoteEdit = Triple(null, null, true)) }
+        _uiState.update { it.copy(quickHighlightMenu = null, pendingNoteEdit = Triple(null, null, true)) }
     }
 
     fun savePageNote(title: String?, color: String, noteText: String?) {
@@ -1776,7 +1919,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         if (snap != null && System.currentTimeMillis() - snap.createdAtMs >= UNDO_JUMP_TIMEOUT_MS) {
             clearUndoSnapshotState()
         }
-        _uiState.update { it.copy(showHud = !it.showHud, pendingSearchQuery = null) }
+        _uiState.update { it.copy(showHud = !it.showHud, pendingSearchQuery = null, quickHighlightMenu = null) }
     }
 
     fun hideHud() {
@@ -1784,19 +1927,51 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setShowToc(show: Boolean) {
-        _uiState.update { it.copy(showToc = show, showSettings = false, showSearch = false, showNotes = false) }
+        _uiState.update {
+            it.copy(
+                showToc = show,
+                showSettings = false,
+                showSearch = false,
+                showNotes = false,
+                quickHighlightMenu = if (show) null else it.quickHighlightMenu,
+            )
+        }
     }
 
     fun setShowSettings(show: Boolean) {
-        _uiState.update { it.copy(showSettings = show, showToc = false, showSearch = false, showNotes = false) }
+        _uiState.update {
+            it.copy(
+                showSettings = show,
+                showToc = false,
+                showSearch = false,
+                showNotes = false,
+                quickHighlightMenu = if (show) null else it.quickHighlightMenu,
+            )
+        }
     }
 
     fun setShowSearch(show: Boolean) {
-        _uiState.update { it.copy(showSearch = show, showToc = false, showSettings = false, showNotes = false) }
+        _uiState.update {
+            it.copy(
+                showSearch = show,
+                showToc = false,
+                showSettings = false,
+                showNotes = false,
+                quickHighlightMenu = if (show) null else it.quickHighlightMenu,
+            )
+        }
     }
 
     fun setShowNotes(show: Boolean) {
-        _uiState.update { it.copy(showNotes = show, showToc = false, showSettings = false, showSearch = false) }
+        _uiState.update {
+            it.copy(
+                showNotes = show,
+                showToc = false,
+                showSettings = false,
+                showSearch = false,
+                quickHighlightMenu = if (show) null else it.quickHighlightMenu,
+            )
+        }
     }
 
     fun onSelectionChanged(
@@ -1809,6 +1984,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 hasTextSelection = hasSelection,
                 showSelectionMenu = if (hasSelection) it.showSelectionMenu else false,
+                quickHighlightMenu = if (hasSelection) null else it.quickHighlightMenu,
                 selectionAnchorX = normX,
                 selectionTopY = normTop,
                 selectionBottomY = normBottom,
@@ -1834,11 +2010,11 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onHighlightTap(noteId: String) {
         val note = _uiState.value.notes.firstOrNull { it.noteId == noteId } ?: return
-        _uiState.update { it.copy(pendingNoteEdit = Triple(null, note, false)) }
+        _uiState.update { it.copy(quickHighlightMenu = null, pendingNoteEdit = Triple(null, note, false)) }
     }
 
     fun openNoteCreator(payload: SelectionPayload) {
-        _uiState.update { it.copy(pendingNoteEdit = Triple(payload, null, false)) }
+        _uiState.update { it.copy(quickHighlightMenu = null, pendingNoteEdit = Triple(payload, null, false)) }
     }
 
     fun dismissNoteEditor() {
@@ -1854,6 +2030,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         _uiState.update {
             it.copy(
+                quickHighlightMenu = null,
                 footnotePopup = FootnotePopupState(
                     title = title,
                     body = body,
@@ -1902,6 +2079,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun markUserNavigated() {
         userNavigatedSinceOpen = true
+        _uiState.update { if (it.quickHighlightMenu != null) it.copy(quickHighlightMenu = null) else it }
     }
 
     private fun scheduleDeferredOpenBookStateSync(

@@ -27,6 +27,13 @@ struct NoteEditorContext: Identifiable {
     var isPageNote: Bool = false
 }
 
+struct QuickHighlightMenuState {
+    var note: BookNoteDto
+    var anchorX: Float
+    var topY: Float
+    var bottomY: Float
+}
+
 func shouldScheduleProgressSave(userNavigatedSinceOpen: Bool) -> Bool {
     userNavigatedSinceOpen
 }
@@ -73,13 +80,33 @@ final class ReaderViewModel: ObservableObject {
         settings.readingFlow == "scrolled" ? pdfCropScrolled : pdfCropPaginated
     }
 
+    private static let defaultHighlightColorKey = "reader.defaultHighlightColor"
+
+    private static func loadDefaultHighlightColor() -> String {
+        if let saved = UserDefaults.standard.string(forKey: defaultHighlightColorKey),
+           HIGHLIGHT_COLORS.contains(where: { $0.id == saved }) {
+            return saved
+        }
+        return "yellow"
+    }
+
     @Published var isLoading: Bool = true
     @Published var errorMessage: String? = nil
-    @Published var showHud: Bool = false
-    @Published var showToc: Bool = false
-    @Published var showSettings: Bool = false
-    @Published var showSearch: Bool = false
-    @Published var showNotes: Bool = false
+    @Published var showHud: Bool = false {
+        didSet { if showHud { quickHighlightMenu = nil } }
+    }
+    @Published var showToc: Bool = false {
+        didSet { if showToc { quickHighlightMenu = nil } }
+    }
+    @Published var showSettings: Bool = false {
+        didSet { if showSettings { quickHighlightMenu = nil } }
+    }
+    @Published var showSearch: Bool = false {
+        didSet { if showSearch { quickHighlightMenu = nil } }
+    }
+    @Published var showNotes: Bool = false {
+        didSet { if showNotes { quickHighlightMenu = nil } }
+    }
     @Published var undoSnapshot: JumpSnapshot? = nil
 
     @Published var hasTextSelection: Bool = false {
@@ -95,7 +122,11 @@ final class ReaderViewModel: ObservableObject {
     @Published var selectionBottomY: Float = 0.0
     @Published var selectionMenuAnchorX: Float = 0.5
     @Published var selectionMenuAnchorY: Float = 0.5
-    @Published var pendingNoteEdit: NoteEditorContext? = nil
+    @Published var defaultHighlightColor: String = ReaderViewModel.loadDefaultHighlightColor()
+    @Published var quickHighlightMenu: QuickHighlightMenuState? = nil
+    @Published var pendingNoteEdit: NoteEditorContext? = nil {
+        didSet { if pendingNoteEdit != nil { quickHighlightMenu = nil } }
+    }
     @Published var footnotePopup: FootnotePopupState? = nil
     @Published var fullscreenImageUrl: String? = nil
 
@@ -120,6 +151,7 @@ final class ReaderViewModel: ObservableObject {
     private var userNavigatedSinceOpen: Bool = false
     private var lastBookStateSyncUptime: TimeInterval? = nil
     private var searchTask: Task<Void, Never>? = nil
+    private var quickHighlightDbTask: Task<Void, Never>? = nil
     private var undoExpiryTask: Task<Void, Never>? = nil
     private var undoAwaitingLanding: Bool = false
     private var undoLastTrackedPageKey: String? = nil
@@ -730,6 +762,7 @@ final class ReaderViewModel: ObservableObject {
         pendingWebAnchor = nil
         pendingSearchQuery = nil
         hasTextSelection = false
+        quickHighlightMenu = nil
         footnotePopup = nil
         recordPageTurnForUndo(pageKey: "web:\(clampedSec):\(safeChapCur)")
         scheduleProgressSave()
@@ -770,6 +803,7 @@ final class ReaderViewModel: ObservableObject {
         }
         overallFraction = est.overallFraction
         hasTextSelection = false
+        quickHighlightMenu = nil
         footnotePopup = nil
     }
 
@@ -778,6 +812,7 @@ final class ReaderViewModel: ObservableObject {
         if clamped != pdfPageIndex {
             userNavigatedSinceOpen = true
             pendingSearchQuery = nil
+            quickHighlightMenu = nil
         }
         let frac = pdfPageCount <= 1 ? 1.0 : Double(clamped) / Double(pdfPageCount - 1)
         pdfPageIndex = clamped
@@ -815,6 +850,7 @@ final class ReaderViewModel: ObservableObject {
         let clamped = min(max(0, targetSection), max(0, secTotal - 1))
         if clamped == sectionIndex { return }
         userNavigatedSinceOpen = true
+        quickHighlightMenu = nil
         let chapPages = (exactSectionPages != nil && clamped < exactSectionPages!.count)
             ? exactSectionPages![clamped]
             : (observedSectionPages[clamped] ?? 1)
@@ -1121,6 +1157,101 @@ final class ReaderViewModel: ObservableObject {
         }
     }
 
+    func createQuickHighlight(payload: SelectionPayload, anchorX: Float, topY: Float, bottomY: Float) {
+        guard let bookId = book?.bookId else { return }
+        let isPdf = book?.format.caseInsensitiveCompare("PDF") == .orderedSame
+        let targetSec = payload.sectionIndex ?? (isPdf ? pdfPageIndex : sectionIndex)
+        let dto = BookNoteDto(
+            noteId: UUID().uuidString.lowercased(),
+            bookId: bookId,
+            noteType: "highlight",
+            sectionIndex: UInt32(max(0, targetSec)),
+            locator: "range:\(payload.startChar):\(payload.endChar)",
+            quoteText: payload.quote,
+            noteText: nil,
+            color: defaultHighlightColor,
+            style: "highlight",
+            createdAt: 0,
+            updatedAt: 0
+        )
+        notesEditSeq += 1
+        let seq = notesEditSeq
+        notes.append(dto)
+        hasTextSelection = false
+        showSelectionMenu = false
+        quickHighlightMenu = QuickHighlightMenuState(
+            note: dto,
+            anchorX: anchorX,
+            topY: topY,
+            bottomY: bottomY
+        )
+        let prevTask = quickHighlightDbTask
+        quickHighlightDbTask = Task {
+            _ = await prevTask?.value
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                let saved = try? await engine.upsertNote(note: dto)
+                if self.notesEditSeq == seq {
+                    await refreshNotes(bookId: bookId)
+                    if let saved, self.quickHighlightMenu?.note.noteId == saved.noteId {
+                        self.quickHighlightMenu?.note = saved
+                    }
+                }
+                WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+            }
+        }
+    }
+
+    func updateQuickHighlightColor(_ colorId: String) {
+        guard HIGHLIGHT_COLORS.contains(where: { $0.id == colorId }) else { return }
+        defaultHighlightColor = colorId
+        UserDefaults.standard.set(colorId, forKey: Self.defaultHighlightColorKey)
+        guard let menu = quickHighlightMenu else { return }
+        quickHighlightMenu = nil
+        if menu.note.color == colorId { return }
+        var updated = menu.note
+        updated.color = colorId
+        notesEditSeq += 1
+        let seq = notesEditSeq
+        if let idx = notes.firstIndex(where: { $0.noteId == updated.noteId }) {
+            notes[idx] = updated
+        }
+        let prevTask = quickHighlightDbTask
+        quickHighlightDbTask = Task {
+            _ = await prevTask?.value
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                _ = try? await engine.upsertNote(note: updated)
+                if self.notesEditSeq == seq {
+                    await refreshNotes(bookId: updated.bookId)
+                }
+                WebDavActions.triggerDebouncedBookStateSync(bookId: updated.bookId)
+            }
+        }
+    }
+
+    func deleteQuickHighlight() {
+        guard let menu = quickHighlightMenu else { return }
+        let note = menu.note
+        quickHighlightMenu = nil
+        notesEditSeq += 1
+        let seq = notesEditSeq
+        notes.removeAll { $0.noteId == note.noteId }
+        let prevTask = quickHighlightDbTask
+        quickHighlightDbTask = Task {
+            _ = await prevTask?.value
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                _ = try? await engine.deleteNote(noteId: note.noteId)
+                if self.notesEditSeq == seq {
+                    await refreshNotes(bookId: note.bookId)
+                }
+                WebDavActions.triggerDebouncedBookStateSync(bookId: note.bookId)
+            }
+        }
+    }
+
+    func dismissQuickHighlightMenu() {
+        quickHighlightMenu = nil
+    }
+
     func findOverlappingNotes(startChar: Int, endChar: Int, sectionIndex overrideSection: Int? = nil) -> [BookNoteDto] {
         let isPdf = book?.format.caseInsensitiveCompare("PDF") == .orderedSame
         let sec = UInt32(max(0, overrideSection ?? (isPdf ? pdfPageIndex : sectionIndex)))
@@ -1384,6 +1515,7 @@ final class ReaderViewModel: ObservableObject {
     }
 
     func onHighlightTap(_ noteId: String) {
+        quickHighlightMenu = nil
         guard let note = notes.first(where: { $0.noteId == noteId }) else { return }
         pendingNoteEdit = NoteEditorContext(selection: nil, existingNote: note)
     }
@@ -1393,7 +1525,9 @@ final class ReaderViewModel: ObservableObject {
         selectionAnchorX = normX
         selectionTopY = normTop
         selectionBottomY = normBottom
-        if !hasSelection {
+        if hasSelection {
+            quickHighlightMenu = nil
+        } else {
             showSelectionMenu = false
         }
     }
@@ -1420,11 +1554,13 @@ final class ReaderViewModel: ObservableObject {
     }
 
     func showFootnote(title: String, body: String, normX: Float, normTop: Float, normBottom: Float) {
+        quickHighlightMenu = nil
         footnotePopup = FootnotePopupState(title: title, body: body, anchorX: normX, anchorTopY: normTop, anchorBottomY: normBottom)
     }
 
     func markUserNavigated() {
         userNavigatedSinceOpen = true
+        quickHighlightMenu = nil
     }
 
     private func scheduleDeferredOpenBookStateSync(
