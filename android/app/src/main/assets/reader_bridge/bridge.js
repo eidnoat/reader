@@ -1327,7 +1327,10 @@
     if (paginated) {
       activeCols = currentCfg.effectiveColumns === 2 ? 2 : 1;
       const rawAvailW = Math.max(160, winW - mLeftBase - mRightBase);
-      const baseGap = Math.max(20, Math.round(currentCfg.columnGapDp || 40), hingeGap);
+      const minSafeSpreadGap = activeCols === 2
+        ? Math.ceil((mLeftBase + mRightBase + 1) / 2)
+        : 0;
+      const baseGap = Math.max(20, Math.round(currentCfg.columnGapDp || 40), hingeGap, minSafeSpreadGap);
       const targetMaxW = rawAvailW;
 
       let exactClipW;
@@ -1415,13 +1418,7 @@
         activeCols,
         Math.round((contentEl.scrollWidth + gapPx) / nominalColStride)
       );
-      const nominalStride = activeCols === 1 ? nominalColStride : (exactClipW + gapPx);
-      const measuredStride = totalCols > activeCols
-        ? ((contentEl.scrollWidth + gapPx) / totalCols) * activeCols
-        : nominalStride;
-      stridePx = (Number.isFinite(measuredStride) && Math.abs(measuredStride - nominalStride) <= nominalStride * 0.08)
-        ? measuredStride
-        : nominalStride;
+      stridePx = activeCols === 1 ? nominalColStride : (exactClipW + gapPx);
 
       if (spineEl) {
         if (activeCols === 2) {
