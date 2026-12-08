@@ -460,23 +460,7 @@ struct ViewSettingsEditor: View {
                     Text(L10n.string("settings_col_double")).tag("double")
                 }
                 .pickerStyle(.segmented)
-
-                Picker(
-                    "",
-                    selection: Binding(
-                        get: { settings.writingMode },
-                        set: { k in onUpdateSettings { $0.writingMode = k } }
-                    )
-                ) {
-                    Text(L10n.string("settings_write_auto")).tag("auto")
-                    Text(L10n.string("settings_write_htb")).tag("horizontal-tb")
-                    Text(L10n.string("settings_write_vrl")).tag("vertical-rl")
-                }
-                .pickerStyle(.segmented)
-
-                labeledSlider(L10n.string("settings_col_gap"), "\(settings.columnGapDp) pt", value: Double(settings.columnGapDp), range: 12...72) { v in
-                    onUpdateSettings { $0.columnGapDp = Int(v.rounded()) }
-                }
+                .labelsHidden()
             }
 
             Section(L10n.string("settings_margins")) {
@@ -515,6 +499,7 @@ struct ViewSettingsEditor: View {
                     Text(L10n.string("settings_margin_wide")).tag("wide")
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
 
                 labeledSlider(L10n.string("settings_margin_top"), "\(settings.marginTopDp) pt", value: Double(settings.marginTopDp), range: 0...72) { v in
                     onUpdateSettings { $0.marginTopDp = Int(v.rounded()) }

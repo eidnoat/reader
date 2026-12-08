@@ -254,7 +254,6 @@ struct ReaderView: View {
                                     notes: vm.notes,
                                     pendingAnchor: vm.pendingWebAnchor,
                                     pendingSearchQuery: vm.pendingSearchQuery,
-                                    writingMode: vm.settings.writingMode,
                                     activeTtsText: activeTtsText,
                                     ttsAutoFollow: tts.state.autoFollow,
                                     hasTextSelection: vm.hasTextSelection,

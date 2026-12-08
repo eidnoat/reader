@@ -264,7 +264,7 @@
     <string name="settings_page_turn_anim">Page Turn Animation</string>
     <string name="settings_anim_push">Slide</string>
     <string name="settings_anim_none">None</string>
-    <string name="settings_columns_writing">Columns &amp; Writing Mode</string>
+    <string name="settings_columns_writing">Columns</string>
     <string name="settings_col_auto">Auto (2 on landscape)</string>
     <string name="settings_col_single">Single</string>
     <string name="settings_col_double">Two Columns</string>

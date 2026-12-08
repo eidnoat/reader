@@ -589,23 +589,6 @@ private fun LayoutTab(
                 )
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                "auto" to R.string.settings_write_auto,
-                "horizontal-tb" to R.string.settings_write_htb,
-                "vertical-rl" to R.string.settings_write_vrl,
-            ).forEach { (k, labelRes) ->
-                FilterChip(
-                    selected = s.writingMode == k,
-                    onClick = { onUpdateSettings { it.copy(writingMode = k) } },
-                    label = { Text(stringResource(labelRes)) },
-                )
-            }
-        }
-
-        LabeledSlider(stringResource(R.string.settings_col_gap), "${s.columnGapDp} dp", s.columnGapDp.toFloat(), 12f..72f) { v ->
-            onUpdateSettings { it.copy(columnGapDp = v.roundToInt()) }
-        }
 
         Text(stringResource(R.string.settings_margins), style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

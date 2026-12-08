@@ -500,8 +500,8 @@ final class ReaderViewModel: ObservableObject {
             "scrollNextHint": L10n.string("reader_scroll_next_chapter_hint"),
             "scrollPrevHint": L10n.string("reader_scroll_prev_chapter_hint"),
             "effectiveColumns": effCols,
-            "columnGapDp": settings.columnGapDp,
-            "writingMode": settings.writingMode,
+            "columnGapDp": 32,
+            "writingMode": "horizontal-tb",
             "hingeGapDp": 0,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]),

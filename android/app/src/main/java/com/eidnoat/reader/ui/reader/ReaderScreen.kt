@@ -724,8 +724,7 @@ fun ReaderScreen(
                                 "TXT" -> (state.book?.pageCount?.toInt() ?: state.toc.size).coerceAtLeast(1)
                                 else -> (state.book?.pageCount?.toInt() ?: 1).coerceAtLeast(1)
                             }
-                            val isHorizontalPaginated =
-                                state.settings.writingMode != "vertical-rl"
+                            val isHorizontalPaginated = true
                             ReflowReaderView(
                                 modifier = Modifier.fillMaxSize(),
                                 controller = webController,

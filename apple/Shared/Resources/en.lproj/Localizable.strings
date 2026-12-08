@@ -259,7 +259,7 @@
 "settings_page_turn_anim" = "Page Turn Animation";
 "settings_anim_push" = "Slide";
 "settings_anim_none" = "None";
-"settings_columns_writing" = "Columns & Writing Mode";
+"settings_columns_writing" = "Columns";
 "settings_col_auto" = "Auto (2 on wide screen)";
 "settings_col_single" = "Single";
 "settings_col_double" = "Two Columns";

@@ -259,7 +259,7 @@
 "settings_page_turn_anim" = "翻页动画";
 "settings_anim_push" = "平移";
 "settings_anim_none" = "无";
-"settings_columns_writing" = "分栏与排版方向";
+"settings_columns_writing" = "分栏";
 "settings_col_auto" = "宽屏自动双栏";
 "settings_col_single" = "单栏";
 "settings_col_double" = "双栏";
