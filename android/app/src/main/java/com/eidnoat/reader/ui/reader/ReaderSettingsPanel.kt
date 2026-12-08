@@ -227,11 +227,6 @@ fun ViewSettingsEditor(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                if (hasBookOverride && onResetToDefaults != null) {
-                    TextButton(onClick = onResetToDefaults) {
-                        Text(stringResource(R.string.settings_reset_default_btn))
-                    }
-                }
             }
             if (onDismiss != null) {
                 IconButton(onClick = onDismiss) {

@@ -57,15 +57,6 @@ struct ViewSettingsEditor: View {
                         Text(L10n.string(hasBookOverride ? "settings_scope_book_custom" : "settings_scope_book_following_default"))
                             .font(.headline)
                         Spacer()
-                        if hasBookOverride, let onResetToDefaults {
-                            Button(L10n.string("settings_reset_default_btn"), action: onResetToDefaults)
-                                .font(.subheadline)
-                        }
-                    }
-                    if let onDismiss {
-                        if isGlobalDefaultMode { Spacer() }
-                        Button(L10n.string("action_done"), action: onDismiss)
-                            .font(.subheadline.weight(.semibold))
                     }
                 }
                 .padding(.horizontal, 16)
