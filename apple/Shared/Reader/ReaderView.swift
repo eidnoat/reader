@@ -1096,8 +1096,21 @@ struct ReaderView: View {
         .alert(L10n.string("tts_exit_confirm_title"), isPresented: $showTtsExitConfirm) {
             Button(L10n.string("tts_exit_confirm_action"), role: .destructive) {
                 tts.stop()
+                #if os(macOS)
+                flushMacProgressOnCloseOnce()
+                DispatchQueue.main.async {
+                    onBack()
+                    if let win = macWindowHolder.window, win.isVisible {
+                        win.close()
+                    }
+                }
+                #else
+                vm.showHud = false
                 vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
-                onBack()
+                DispatchQueue.main.async {
+                    onBack()
+                }
+                #endif
             }
             Button(L10n.string("action_cancel"), role: .cancel) {}
         } message: {
@@ -1191,7 +1204,12 @@ struct ReaderView: View {
                     if response == .alertFirstButtonReturn {
                         tts.stop()
                         flushMacProgressOnCloseOnce()
-                        onBack()
+                        DispatchQueue.main.async {
+                            onBack()
+                            if win.isVisible {
+                                win.close()
+                            }
+                        }
                     }
                 }
             } else {
@@ -1317,34 +1335,14 @@ struct ReaderView: View {
             vm.pendingSearchQuery = nil
             if !isPdf { webController.clearSearchHighlight() }
         }
-        switch vm.settings.tapZoneMode {
-        case "fullscreennext":
-            if normX >= 0.15 && normX <= 0.85 && normY >= 0.15 && normY <= 0.85 {
-                clearCenterSearch()
-            } else {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            }
-        case "swapped":
-            if normX < 0.08 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else if normX > 0.92 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else {
-                clearCenterSearch()
-            }
-        default:
-            if normX < 0.08 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else if normX > 0.92 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else {
-                clearCenterSearch()
-            }
+        if normX < 0.08 {
+            pauseAutoFollowIfTtsActive()
+            if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
+        } else if normX > 0.92 {
+            pauseAutoFollowIfTtsActive()
+            if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
+        } else {
+            clearCenterSearch()
         }
         #else
         let step = pdfTwoPage ? 2 : 1
@@ -1356,34 +1354,14 @@ struct ReaderView: View {
             vm.pendingSearchQuery = nil
             if !isPdf { webController.clearSearchHighlight() }
         }
-        switch vm.settings.tapZoneMode {
-        case "fullscreennext":
-            if normX >= 0.15 && normX <= 0.85 && normY >= 0.15 && normY <= 0.85 {
-                toggleHud()
-            } else {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            }
-        case "swapped":
-            if normX < 0.10 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else if normX > 0.90 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else {
-                toggleHud()
-            }
-        default:
-            if normX < 0.10 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
-            } else if normX > 0.90 {
-                pauseAutoFollowIfTtsActive()
-                if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
-            } else {
-                toggleHud()
-            }
+        if normX < 0.10 {
+            pauseAutoFollowIfTtsActive()
+            if isPdf { vm.prevPdfPage(step: step) } else { webController.prevPage() }
+        } else if normX > 0.90 {
+            pauseAutoFollowIfTtsActive()
+            if isPdf { vm.nextPdfPage(step: step) } else { webController.nextPage() }
+        } else {
+            toggleHud()
         }
         #endif
     }

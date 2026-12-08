@@ -43,7 +43,6 @@ struct ViewSettingsEditor: View {
         "settings_tab_typography",
         "settings_tab_theme",
         "settings_tab_layout",
-        "settings_tab_interaction",
     ]
 
     var body: some View {
@@ -95,8 +94,7 @@ struct ViewSettingsEditor: View {
                 switch selectedTab {
                 case 0: typographySections
                 case 1: themeSections
-                case 2: layoutSections
-                default: interactionSections
+                default: layoutSections
                 }
             }
             #if os(macOS)
@@ -540,34 +538,6 @@ struct ViewSettingsEditor: View {
                 onUpdateSettings { $0.headerFooterFontSizeSp = v.rounded() }
             }
         }
-    }
-
-    @ViewBuilder
-    private var interactionSections: some View {
-        Section(L10n.string("settings_tap_zones")) {
-            Picker(
-                L10n.string("settings_tap_zones"),
-                selection: Binding(
-                    get: { settings.tapZoneMode },
-                    set: { k in onUpdateSettings { $0.tapZoneMode = k } }
-                )
-            ) {
-                Text(L10n.string("settings_tap_three")).tag("threezone")
-                Text(L10n.string("settings_tap_full_next")).tag("fullscreennext")
-                Text(L10n.string("settings_tap_swapped")).tag("swapped")
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        }
-
-        #if os(iOS)
-        Section {
-            Toggle(L10n.string("settings_keep_screen_on"), isOn: Binding(
-                get: { settings.keepScreenOn },
-                set: { v in onUpdateSettings { $0.keepScreenOn = v } }
-            ))
-        }
-        #endif
     }
 
     @ViewBuilder

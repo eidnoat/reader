@@ -204,7 +204,7 @@
 "settings_tab_layout" = "版面";
 "settings_tab_interaction" = "交互";
 "settings_pdf_fixed_layout_note" = "PDF 为固定版式文档，字排选项仅适用于 TXT / EPUB。";
-"settings_font_section" = "字体与导入字体";
+"settings_font_section" = "字体";
 "settings_font_wenkai" = "霞鹜文楷";
 "settings_font_serif" = "系统衬线";
 "settings_font_sans" = "无衬线";
