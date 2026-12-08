@@ -325,6 +325,11 @@ private fun TypographyTab(
         return
     }
 
+    Text(
+        stringResource(R.string.settings_font_section),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             "lxgw-wenkai" to R.string.settings_font_wenkai,
