@@ -1415,13 +1415,7 @@
         activeCols,
         Math.round((contentEl.scrollWidth + gapPx) / nominalColStride)
       );
-      const nominalStride = activeCols === 1 ? nominalColStride : (exactClipW + gapPx);
-      const measuredStride = totalCols > activeCols
-        ? ((contentEl.scrollWidth + gapPx) / totalCols) * activeCols
-        : nominalStride;
-      stridePx = (Number.isFinite(measuredStride) && Math.abs(measuredStride - nominalStride) <= nominalStride * 0.08)
-        ? measuredStride
-        : nominalStride;
+      stridePx = activeCols === 1 ? nominalColStride : (exactClipW + gapPx);
 
       if (spineEl) {
         if (activeCols === 2) {
