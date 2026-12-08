@@ -11,8 +11,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,7 +22,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -35,7 +32,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -60,14 +56,6 @@ import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import uniffi.reader_ffi.WebDavConfigDto
 
-private val CONFLICT_POLICY_RES = listOf(
-    "silent" to R.string.conflict_silent,
-    "prompt" to R.string.conflict_prompt,
-    "send" to R.string.conflict_send,
-    "receive" to R.string.conflict_receive,
-)
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WebDavScreen(
     modifier: Modifier = Modifier,
@@ -96,51 +84,6 @@ fun WebDavScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (st.busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-
-        // Sync items & conflict resolution first
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Text(
-                    stringResource(R.string.sync_content_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                SwitchRow(stringResource(R.string.sync_item_progress), cfg.syncProgress) { v ->
-                    vm.updateAndPersistConfig { it.copy(syncProgress = v) }
-                }
-                SwitchRow(stringResource(R.string.sync_item_bookmarks), cfg.syncBookmarks) { v ->
-                    vm.updateAndPersistConfig { it.copy(syncBookmarks = v) }
-                }
-                SwitchRow(stringResource(R.string.sync_item_notes), cfg.syncNotes) { v ->
-                    vm.updateAndPersistConfig { it.copy(syncNotes = v) }
-                }
-                SwitchRow(stringResource(R.string.sync_item_shelf), cfg.syncShelf) { v ->
-                    vm.updateAndPersistConfig { it.copy(syncShelf = v) }
-                }
-                SwitchRow(stringResource(R.string.sync_item_books), cfg.syncBooks) { v ->
-                    vm.updateAndPersistConfig { it.copy(syncBooks = v) }
-                }
-                Text(
-                    stringResource(R.string.sync_conflict_policy_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CONFLICT_POLICY_RES.forEach { (key, labelRes) ->
-                        FilterChip(
-                            selected = cfg.conflictPolicy == key,
-                            onClick = { vm.updateAndPersistConfig { it.copy(conflictPolicy = key) } },
-                            label = {
-                                Text(
-                                    text = stringResource(labelRes),
-                                    fontWeight = if (cfg.conflictPolicy == key) FontWeight.Bold else FontWeight.Normal,
-                                )
-                            },
-                        )
-                    }
-                }
-            }
-        }
 
         // Enable Cloud Sync card with backend selector + disabled fields & buttons when switched off
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -359,33 +302,6 @@ fun WebDavScreen(
             }
         }
     }
-
-    st.conflicts.firstOrNull()?.let { c ->
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text(stringResource(R.string.sync_conflict_dialog_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.sync_conflict_dialog_body_fmt,
-                        c.title,
-                        percent(c.local.fraction),
-                        percent(c.remote.fraction),
-                    ),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { vm.resolveConflict(c, true, onResolved = onLibraryChanged) }) {
-                    Text(stringResource(R.string.sync_use_cloud))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.resolveConflict(c, false) }) {
-                    Text(stringResource(R.string.sync_keep_local))
-                }
-            },
-        )
-    }
 }
 
 @Composable
@@ -399,8 +315,6 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
-
-private fun percent(f: Double): String = "${(f * 100).toInt()}%"
 
 @Suppress("unused")
 private fun WebDavConfigDto.isConfigured() = serverUrl.isNotBlank()

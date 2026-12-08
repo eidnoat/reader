@@ -29,7 +29,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.BookNoteDto
 import uniffi.reader_ffi.BookSummaryDto
-import uniffi.reader_ffi.CustomAssetDto
 import uniffi.reader_ffi.PdfCropInsetsDto
 import uniffi.reader_ffi.ReaderEngine
 import uniffi.reader_ffi.SearchHitDto
@@ -80,8 +79,6 @@ data class ReaderUiState(
     val exactPaginationLayoutKey: String? = null,
     val isExactPaginationReady: Boolean = false,
     val notes: List<BookNoteDto> = emptyList(),
-    val customFonts: List<CustomAssetDto> = emptyList(),
-    val customTextures: List<CustomAssetDto> = emptyList(),
     val txtEncoding: String = "UTF-8",
     val txtCustomRegex: String? = null,
     val isTablet: Boolean = false,
@@ -152,7 +149,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     private var chineseConversionEditSeq: Int = 0
     private var pdfCropEditSeq: Int = 0
     private var notesEditSeq: Int = 0
-    private var customAssetsEditSeq: Int = 0
     private var searchJob: Job? = null
     private var undoExpiryJob: Job? = null
     private var undoAwaitingLanding: Boolean = false
@@ -379,7 +375,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         val engine = ReaderCoreHolder.engine()
                         val parsedSettings = initialSettings
                             ?: ViewSettingsState.fromJson(engine.getViewSettingsJson(isTablet, book.bookId))
-                        val needCriticalFonts = parsedSettings.customFontId != null
 
                         val progressDeferred = async { runCatching { engine.getProgress(book.bookId) }.getOrNull() }
                         val spineDeferred = async {
@@ -395,23 +390,17 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                                 emptyList()
                             }
                         }
-                        val criticalFontsDeferred = async {
-                            if (needCriticalFonts) runCatching { engine.listCustomAssets("font") }.getOrDefault(emptyList())
-                            else emptyList()
-                        }
 
                         val cropPaginated = if (isPdf) loadBookPdfCrop(engine, book.bookId, isScrolled = false) else PdfCropInsets.Zero
                         val cropScrolled = if (isPdf) loadBookPdfCrop(engine, book.bookId, isScrolled = true) else PdfCropInsets.Zero
                         val progress = progressDeferred.await()
                         val spine = spineDeferred.await()
                         val criticalToc = criticalTocDeferred.await()
-                        val criticalFonts = criticalFontsDeferred.await()
 
                         CriticalOpenPayload(
                             settings = parsedSettings,
                             epubSpine = spine,
                             criticalToc = criticalToc,
-                            criticalFonts = criticalFonts,
                             pdfCropPaginated = cropPaginated,
                             pdfCropScrolled = cropScrolled,
                             progressSection = progress?.sectionIndex?.toInt() ?: 0,
@@ -466,8 +455,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             exactPaginationLayoutKey = null,
                             isExactPaginationReady = isPdf || totalSections <= 1,
                             notes = emptyList(),
-                            customFonts = p.criticalFonts,
-                            customTextures = emptyList(),
                             txtEncoding = "UTF-8",
                             txtCustomRegex = null,
                             hasBookOverride = false,
@@ -496,8 +483,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
                     val capturedConv = p.settings.chineseConversion
                     val capturedNotesSeq = notesEditSeq
-                    val capturedAssetsSeq = customAssetsEditSeq
-                    val needCriticalFonts = p.settings.customFontId != null
                     secondaryLoadJob = viewModelScope.launch {
                         val secondary = withContext(Dispatchers.IO) {
                             runCatching {
@@ -516,11 +501,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                                         }.getOrDefault(emptyList())
                                     }
                                     val notesD = async { runCatching { engine.listNotes(book.bookId) }.getOrDefault(emptyList()) }
-                                    val fontsD = async {
-                                        if (needCriticalFonts) null
-                                        else runCatching { engine.listCustomAssets("font") }.getOrDefault(emptyList())
-                                    }
-                                    val texturesD = async { runCatching { engine.listCustomAssets("texture") }.getOrDefault(emptyList()) }
                                     val txtMetaD = async {
                                         if (isTxt) runCatching { engine.getTxtMeta(book.bookId) }.getOrNull()
                                         else null
@@ -532,8 +512,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                                         toc = tocD.await(),
                                         sectionWeights = weightsD.await(),
                                         notes = notesD.await(),
-                                        fonts = fontsD.await(),
-                                        textures = texturesD.await(),
                                         txtEncoding = txtMeta?.encoding,
                                         txtCustomRegex = txtMeta?.customRegex,
                                     )
@@ -557,12 +535,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                                 state.toc
                             }
                             val nextNotes = if (notesEditSeq == capturedNotesSeq) secondary.notes else state.notes
-                            val nextFonts = if (!needCriticalFonts && secondary.fonts != null && customAssetsEditSeq == capturedAssetsSeq) {
-                                secondary.fonts
-                            } else {
-                                state.customFonts
-                            }
-                            val nextTextures = if (customAssetsEditSeq == capturedAssetsSeq) secondary.textures else state.customTextures
                             val nextFraction = if (!isPdf && state.exactSectionPages == null && secondary.sectionWeights.size > 1 && userNavigatedSinceOpen) {
                                 estimateWholeBookPagination(
                                     sectionWeights = secondary.sectionWeights,
@@ -582,8 +554,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                                 toc = nextToc,
                                 sectionWeights = secondary.sectionWeights,
                                 notes = nextNotes,
-                                customFonts = nextFonts,
-                                customTextures = nextTextures,
                                 txtEncoding = secondary.txtEncoding ?: state.txtEncoding,
                                 txtCustomRegex = secondary.txtCustomRegex ?: state.txtCustomRegex,
                                 overallFraction = nextFraction,
@@ -655,7 +625,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val isTxt = state.book?.format.equals("TXT", ignoreCase = true)
         val effCols = resolveEffectiveColumnCount(s, layoutClass, isLandscape, hingeGapDp)
         val totalSections = state.book?.let { sectionCountFor(it, state.epubSpine, state.toc) } ?: 1
-        val customFont = s.customFontId?.let { id -> state.customFonts.firstOrNull { it.assetId == id } }
         return org.json.JSONObject().apply {
             put("isTxt", isTxt)
             put("hasPrevChapter", state.sectionIndex > 0)
@@ -665,8 +634,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             put("accentHex", palette.accentHex)
             put("isDark", palette.isDark)
             put("fontFamily", s.fontFamily)
-            put("customFontId", customFont?.assetId ?: "")
-            put("customFontFamily", customFont?.family ?: "")
+            put("customFontId", "")
+            put("customFontFamily", "")
             put("fontSizeSp", s.fontSizeSp.toDouble())
             put("fontWeight", s.fontWeight)
             put("lineHeight", s.lineHeight.toDouble())
@@ -680,8 +649,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             put("overrideBookColor", s.overrideBookColor)
             put("dimImagesInDark", s.dimImagesInDark)
             put("invertTransparentImagesInDark", s.invertTransparentImagesInDark)
-            put("backgroundTextureId", s.backgroundTextureId)
-            put("backgroundTextureOpacity", s.backgroundTextureOpacity.toDouble())
+            put("backgroundTextureId", "none")
+            put("backgroundTextureOpacity", 0.0)
             put("marginTopDp", s.marginTopDp)
             put("marginBottomDp", s.marginBottomDp)
             put("marginLeftDp", s.marginLeftDp)
@@ -1838,82 +1807,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun importCustomAsset(context: Context, kind: String, uri: Uri) {
-        val appContext = context.applicationContext
-        customAssetsEditSeq += 1
-        viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                runCatching {
-                    val name = sanitizeAssetImportName(kind, resolveFileName(appContext, uri))
-                    val tmpDir = File(appContext.cacheDir, "asset_tmp").apply { mkdirs() }
-                    // The engine derives the stored format from this path's extension, so the
-                    // fixed-length temp name must carry it instead of the long title.
-                    val tmpFile = File(tmpDir, "${UUID.randomUUID()}.${name.substringAfterLast('.')}")
-                    try {
-                        val input = appContext.contentResolver.openInputStream(uri)
-                            ?: error(str(R.string.library_unreadable_file))
-                        input.use { src -> tmpFile.outputStream().use { dst -> src.copyTo(dst) } }
-                        ReaderCoreHolder.engine().importCustomAsset(kind, tmpFile.absolutePath, name)
-                    } finally {
-                        tmpFile.delete()
-                    }
-                }
-            }
-            res.onSuccess { asset ->
-                val list = withContext(Dispatchers.IO) {
-                    runCatching { ReaderCoreHolder.engine().listCustomAssets(kind) }.getOrDefault(emptyList())
-                }
-                _uiState.update {
-                    if (kind == "font") {
-                        it.copy(
-                            customFonts = list,
-                            snackbarMessage = str(R.string.reader_font_imported_fmt, asset.name),
-                        )
-                    } else {
-                        it.copy(
-                            customTextures = list,
-                            snackbarMessage = str(R.string.reader_texture_imported_fmt, asset.name),
-                        )
-                    }
-                }
-                if (kind == "font") {
-                    updateSettings { it.copy(customFontId = asset.assetId) }
-                } else {
-                    updateSettings { it.copy(backgroundTextureId = asset.assetId) }
-                }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(snackbarMessage = str(R.string.library_import_failed_fmt, err.message.orEmpty()))
-                }
-            }
-        }
-    }
-
-    fun deleteCustomAsset(asset: CustomAssetDto) {
-        customAssetsEditSeq += 1
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching { ReaderCoreHolder.engine().deleteCustomAsset(asset.assetId) }
-            }
-            val updated = withContext(Dispatchers.IO) {
-                runCatching { ReaderCoreHolder.engine().listCustomAssets(asset.kind) }.getOrDefault(emptyList())
-            }
-            _uiState.update {
-                if (asset.kind == "font") {
-                    it.copy(customFonts = updated)
-                } else {
-                    it.copy(customTextures = updated)
-                }
-            }
-            if (_uiState.value.settings.customFontId == asset.assetId) {
-                updateSettings { it.copy(customFontId = null) }
-            }
-            if (_uiState.value.settings.backgroundTextureId == asset.assetId) {
-                updateSettings { it.copy(backgroundTextureId = "none") }
-            }
-        }
-    }
-
     fun toggleHud() {
         val snap = _uiState.value.undoSnapshot
         if (snap != null && System.currentTimeMillis() - snap.createdAtMs >= UNDO_JUMP_TIMEOUT_MS) {
@@ -2420,7 +2313,6 @@ private data class CriticalOpenPayload(
     val settings: ViewSettingsState,
     val epubSpine: List<String>,
     val criticalToc: List<TocItemDto>,
-    val criticalFonts: List<CustomAssetDto>,
     val pdfCropPaginated: PdfCropInsets,
     val pdfCropScrolled: PdfCropInsets,
     val progressSection: Int,
@@ -2436,8 +2328,6 @@ private data class SecondaryOpenPayload(
     val toc: List<TocItemDto>?,
     val sectionWeights: List<Long>,
     val notes: List<BookNoteDto>,
-    val fonts: List<CustomAssetDto>?,
-    val textures: List<CustomAssetDto>,
     val txtEncoding: String?,
     val txtCustomRegex: String?,
 )

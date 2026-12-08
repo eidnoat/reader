@@ -49,8 +49,6 @@ final class ReaderViewModel: ObservableObject {
     var exactPaginationLayoutKey: String? = nil
     @Published var isExactPaginationReady: Bool = false
     @Published var notes: [BookNoteDto] = []
-    @Published var customFonts: [CustomAssetDto] = []
-    @Published var customTextures: [CustomAssetDto] = []
     @Published var txtEncoding: String = "UTF-8"
     @Published var txtCustomRegex: String? = nil
     @Published var isTablet: Bool = ReaderEngineHolder.isTabletLike
@@ -159,7 +157,6 @@ final class ReaderViewModel: ObservableObject {
     private var chineseConversionEditSeq: Int = 0
     private var pdfCropEditSeq: Int = 0
     private var notesEditSeq: Int = 0
-    private var customAssetsEditSeq: Int = 0
 
     private struct DeferredBookSyncParams {
         let bookId: String
@@ -314,7 +311,6 @@ final class ReaderViewModel: ObservableObject {
                 let isTxt = initialBook.format.caseInsensitiveCompare("TXT") == .orderedSame
                 let isPdf = initialBook.format.caseInsensitiveCompare("PDF") == .orderedSame
                 let needCriticalToc = isTxt && (initialBook.pageCount == nil || initialBook.pageCount == 0)
-                let needCriticalFonts = parsedSettings.customFontId != nil
 
                 async let progressTask = try? await engine.getProgress(bookId: initialBook.bookId)
                 async let spineTask: [String] = isEpub
@@ -323,14 +319,10 @@ final class ReaderViewModel: ObservableObject {
                 async let criticalTocTask: [TocItemDto] = needCriticalToc
                     ? ((try? await engine.getBookTocWithConv(bookId: initialBook.bookId, chineseMode: parsedSettings.chineseConversion)) ?? [])
                     : []
-                async let criticalFontsTask: [CustomAssetDto] = needCriticalFonts
-                    ? ((try? await engine.listCustomAssets(kind: "font")) ?? [])
-                    : []
 
                 let progress = await progressTask
                 let spine = await spineTask
                 let criticalToc = await criticalTocTask
-                let criticalFonts = await criticalFontsTask
                 guard self.openSessionToken == sessionToken else { return }
 
                 let cropPaginated = isPdf ? self.loadBookPdfCrop(engine: engine, bookId: initialBook.bookId, isScrolled: false) : .zero
@@ -369,8 +361,6 @@ final class ReaderViewModel: ObservableObject {
                 self.exactPaginationLayoutKey = nil
                 self.isExactPaginationReady = isPdf || totalSections <= 1
                 self.notes = []
-                self.customFonts = criticalFonts
-                self.customTextures = []
                 self.txtEncoding = "UTF-8"
                 self.txtCustomRegex = nil
                 self.hasBookOverride = false
@@ -397,7 +387,6 @@ final class ReaderViewModel: ObservableObject {
 
                 let capturedConv = parsedSettings.chineseConversion
                 let capturedNotesSeq = self.notesEditSeq
-                let capturedAssetsSeq = self.customAssetsEditSeq
                 self.secondaryLoadTask = Task { [weak self] in
                     guard let self else { return }
                     async let freshBookTask = try? await engine.getBook(bookId: initialBook.bookId)
@@ -408,10 +397,6 @@ final class ReaderViewModel: ObservableObject {
                         ? ((try? await engine.getBookSectionWeights(bookId: initialBook.bookId)) ?? []).map { max(Int64(1), Int64($0)) }
                         : []
                     async let notesTask = (try? await engine.listNotes(bookId: initialBook.bookId)) ?? []
-                    async let fontsTask: [CustomAssetDto] = needCriticalFonts
-                        ? criticalFonts
-                        : ((try? await engine.listCustomAssets(kind: "font")) ?? [])
-                    async let texturesTask = (try? await engine.listCustomAssets(kind: "texture")) ?? []
                     async let txtMetaTask = isTxt ? (try? await engine.getTxtMeta(bookId: initialBook.bookId)) : nil
 
                     let freshBook = await freshBookTask
@@ -419,8 +404,6 @@ final class ReaderViewModel: ObservableObject {
                     let loadedToc = await tocTask
                     let weights = await weightsTask
                     let notes = await notesTask
-                    let fonts = await fontsTask
-                    let textures = await texturesTask
                     let txtMeta = await txtMetaTask
 
                     guard !Task.isCancelled,
@@ -445,12 +428,6 @@ final class ReaderViewModel: ObservableObject {
                     self.sectionWeights = weights
                     if self.notesEditSeq == capturedNotesSeq {
                         self.notes = notes
-                    }
-                    if self.customAssetsEditSeq == capturedAssetsSeq {
-                        if !needCriticalFonts {
-                            self.customFonts = fonts
-                        }
-                        self.customTextures = textures
                     }
                     if let txtMeta {
                         self.txtEncoding = txtMeta.encoding
@@ -488,7 +465,6 @@ final class ReaderViewModel: ObservableObject {
         let isTxt = book?.format.caseInsensitiveCompare("TXT") == .orderedSame
         let effCols = resolveEffectiveColumnCount(settings, isTabletOrDesktop: isTablet, isWideViewport: isWideViewport)
         let totalSections = book.map { sectionCountFor($0, spine: epubSpine, toc: toc) } ?? 1
-        let customFont = settings.customFontId.flatMap { id in customFonts.first(where: { $0.assetId == id }) }
 
         let dict: [String: Any] = [
             "isTxt": isTxt,
@@ -499,8 +475,8 @@ final class ReaderViewModel: ObservableObject {
             "accentHex": palette.accentHex,
             "isDark": palette.isDark,
             "fontFamily": settings.fontFamily,
-            "customFontId": customFont?.assetId ?? "",
-            "customFontFamily": customFont?.family ?? "",
+            "customFontId": "",
+            "customFontFamily": "",
             "fontSizeSp": settings.fontSizeSp,
             "fontWeight": settings.fontWeight,
             "lineHeight": settings.lineHeight,
@@ -514,8 +490,8 @@ final class ReaderViewModel: ObservableObject {
             "overrideBookColor": settings.overrideBookColor,
             "dimImagesInDark": settings.dimImagesInDark,
             "invertTransparentImagesInDark": settings.invertTransparentImagesInDark,
-            "backgroundTextureId": settings.backgroundTextureId,
-            "backgroundTextureOpacity": settings.backgroundTextureOpacity,
+            "backgroundTextureId": "none",
+            "backgroundTextureOpacity": 0,
             "marginTopDp": settings.marginTopDp,
             "marginBottomDp": settings.marginBottomDp,
             "marginLeftDp": settings.marginLeftDp,
@@ -1463,53 +1439,6 @@ final class ReaderViewModel: ObservableObject {
                 self.snackbarMessage = L10n.format("reader_reindexed_fmt", newToc.count)
             } catch {
                 self.snackbarMessage = L10n.format("reader_regex_invalid_fmt", error.localizedDescription)
-            }
-        }
-    }
-
-    func importCustomAsset(kind: String, url: URL) {
-        customAssetsEditSeq += 1
-        Task {
-            do {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let name = sanitizedAssetImportName(kind: kind, rawName: url.lastPathComponent)
-                // The engine derives the stored format from this path's extension, so the
-                // fixed-length temp name must carry it instead of the long title.
-                let tmpFile = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("\(UUID().uuidString).\((name as NSString).pathExtension)")
-                defer { try? FileManager.default.removeItem(at: tmpFile) }
-                try copyFileStreaming(from: url, to: tmpFile)
-                let engine = try ReaderEngineHolder.shared.engine()
-                let asset = try await engine.importCustomAsset(kind: kind, sourcePath: tmpFile.path, displayName: name)
-                let updated = (try? await engine.listCustomAssets(kind: kind)) ?? []
-                if kind == "font" {
-                    self.customFonts = updated
-                    self.updateSettings { $0.customFontId = asset.assetId }
-                    self.snackbarMessage = L10n.format("reader_font_imported_fmt", asset.name)
-                } else {
-                    self.customTextures = updated
-                    self.updateSettings { $0.backgroundTextureId = asset.assetId }
-                    self.snackbarMessage = L10n.format("reader_texture_imported_fmt", asset.name)
-                }
-            } catch {
-                self.snackbarMessage = L10n.format("library_import_failed_fmt", error.localizedDescription)
-            }
-        }
-    }
-
-    func deleteCustomAsset(_ asset: CustomAssetDto) {
-        customAssetsEditSeq += 1
-        Task {
-            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
-            try? await engine.deleteCustomAsset(assetId: asset.assetId)
-            let updated = (try? await engine.listCustomAssets(kind: asset.kind)) ?? []
-            if asset.kind == "font" {
-                self.customFonts = updated
-                if self.settings.customFontId == asset.assetId { self.updateSettings { $0.customFontId = nil } }
-            } else {
-                self.customTextures = updated
-                if self.settings.backgroundTextureId == asset.assetId { self.updateSettings { $0.backgroundTextureId = "none" } }
             }
         }
     }

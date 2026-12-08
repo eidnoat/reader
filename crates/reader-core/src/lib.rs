@@ -1674,15 +1674,27 @@ impl AppCore {
         cfg.password = String::new();
         cfg.s3_secret_key = String::new();
         cfg.device_id = String::new();
+        cfg.sync_progress = true;
+        cfg.sync_bookmarks = true;
+        cfg.sync_notes = true;
+        cfg.sync_shelf = true;
+        cfg.sync_books = true;
+        cfg.conflict_policy = reader_model::ConflictPolicy::Silent;
         self.storage
             .set_sync_kv(WEBDAV_CONFIG_KEY, &serde_json::to_string(&cfg)?)
     }
 
     pub fn load_webdav_settings(&self) -> ReaderResult<WebDavConfig> {
-        let cfg = match self.storage.get_sync_kv(WEBDAV_CONFIG_KEY)? {
+        let mut cfg: WebDavConfig = match self.storage.get_sync_kv(WEBDAV_CONFIG_KEY)? {
             Some(s) => serde_json::from_str(&s)?,
             None => WebDavConfig::default(),
         };
+        cfg.sync_progress = true;
+        cfg.sync_bookmarks = true;
+        cfg.sync_notes = true;
+        cfg.sync_shelf = true;
+        cfg.sync_books = true;
+        cfg.conflict_policy = reader_model::ConflictPolicy::Silent;
         self.webdav_with_device(cfg)
     }
 

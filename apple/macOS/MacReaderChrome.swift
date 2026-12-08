@@ -239,8 +239,6 @@ struct MacReaderTopBarOverlay: View {
                     .popover(isPresented: $vm.showSettings, arrowEdge: .bottom) {
                         ViewSettingsEditor(
                             settings: vm.settings,
-                            customFonts: vm.customFonts,
-                            customTextures: vm.customTextures,
                             isGlobalDefaultMode: false,
                             isTablet: vm.isTablet,
                             hasBookOverride: vm.hasBookOverride,
@@ -253,8 +251,6 @@ struct MacReaderTopBarOverlay: View {
                             showInlineHeader: true,
                             onUpdateSettings: { vm.updateSettings($0) },
                             onResetToDefaults: { vm.resetToGlobalDefaults() },
-                            onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
-                            onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
                             onTxtEncodingChange: { vm.setTxtEncoding($0) },
                             onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
                             onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },

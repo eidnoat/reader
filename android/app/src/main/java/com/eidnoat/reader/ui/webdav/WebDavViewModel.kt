@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.reader_ffi.ProgressConflictDto
 import uniffi.reader_ffi.WebDavConfigDto
 
 data class WebDavUiState(
@@ -41,7 +40,6 @@ data class WebDavUiState(
     val loaded: Boolean = false,
     val busy: Boolean = false,
     val toastEvent: Pair<Long, String>? = null,
-    val conflicts: List<ProgressConflictDto> = emptyList(),
 )
 
 class WebDavViewModel(app: Application) : AndroidViewModel(app) {
@@ -112,7 +110,6 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
     fun syncNow(onSynced: () -> Unit = {}) = run(R.string.sync_label_sync, onSuccessAfter = onSynced) {
         WebDavActions.saveConfig(getApplication(), _state.value.config)
         val o = WebDavActions.syncNow(getApplication())
-        _state.update { it.copy(conflicts = o.conflicts) }
         str(
             R.string.sync_done_fmt,
             o.totalBooks.toInt(),
@@ -121,15 +118,5 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
             o.statesUploaded.toInt(),
             o.statesDownloaded.toInt(),
         ) + if (o.failures.isNotEmpty()) str(R.string.sync_done_failures_fmt, o.failures.size) else ""
-    }
-
-    fun resolveConflict(
-        c: ProgressConflictDto,
-        useRemote: Boolean,
-        onResolved: () -> Unit = {},
-    ) = run(R.string.sync_label_conflict, onSuccessAfter = onResolved) {
-        ReaderCoreHolder.engine().resolveSyncConflict(_state.value.config, c.bookId, useRemote)
-        _state.update { s -> s.copy(conflicts = s.conflicts.filterNot { it.bookId == c.bookId }) }
-        str(if (useRemote) R.string.sync_applied_cloud else R.string.sync_applied_local)
     }
 }

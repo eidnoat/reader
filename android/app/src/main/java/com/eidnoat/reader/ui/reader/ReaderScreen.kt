@@ -578,7 +578,6 @@ fun ReaderScreen(
 
     val configJson = remember(
         state.settings,
-        state.customFonts,
         state.book?.format,
         state.sectionIndex,
         state.epubSpine.size,
@@ -636,10 +635,6 @@ fun ReaderScreen(
                 .fillMaxSize()
                 .background(bgColor),
         ) {
-            PaperTextureBackground(
-                textureId = state.settings.backgroundTextureId,
-                opacity = state.settings.backgroundTextureOpacity,
-            )
             if (state.isLoading) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             } else if (state.errorMessage != null) {
@@ -1066,8 +1061,6 @@ fun ReaderScreen(
                                 contentColor = fgColor,
                                 onUpdateSettings = viewModel::updateSettings,
                                 onResetToDefaults = viewModel::resetToGlobalDefaults,
-                                onImportCustomAsset = { kind, uri -> viewModel.importCustomAsset(context, kind, uri) },
-                                onDeleteCustomAsset = viewModel::deleteCustomAsset,
                                 onTxtEncodingChange = viewModel::setTxtEncoding,
                                 onTxtReindexRegex = viewModel::reindexTxtWithRegex,
                                 onTogglePdfFitWidth = viewModel::togglePdfFitWidth,
@@ -1150,8 +1143,6 @@ fun ReaderScreen(
                 contentColor = fgColor,
                 onUpdateSettings = viewModel::updateSettings,
                 onResetToDefaults = viewModel::resetToGlobalDefaults,
-                onImportCustomAsset = { kind, uri -> viewModel.importCustomAsset(context, kind, uri) },
-                onDeleteCustomAsset = viewModel::deleteCustomAsset,
                 onTxtEncodingChange = viewModel::setTxtEncoding,
                 onTxtReindexRegex = viewModel::reindexTxtWithRegex,
                 onTogglePdfFitWidth = viewModel::togglePdfFitWidth,
@@ -1663,56 +1654,4 @@ private fun currentSectionTitle(state: ReaderUiState, currentTocIdx: Int): Strin
 private fun copyToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cm.setPrimaryClip(ClipData.newPlainText("Reader", text))
-}
-
-private val customTextureCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
-
-@Composable
-private fun PaperTextureBackground(
-    textureId: String,
-    opacity: Float,
-) {
-    if (textureId == "none") return
-    val context = LocalContext.current
-    val builtinResId = when (textureId) {
-        "paper-warm" -> R.drawable.tex_paper_warm
-        "linen" -> R.drawable.tex_linen
-        "kraft" -> R.drawable.tex_kraft
-        else -> 0
-    }
-    var bitmap by remember(textureId) {
-        mutableStateOf<ImageBitmap?>(
-            if (builtinResId != 0) {
-                BitmapFactory.decodeResource(context.resources, builtinResId)?.asImageBitmap()
-            } else {
-                customTextureCache[textureId]
-            },
-        )
-    }
-    LaunchedEffect(textureId) {
-        if (builtinResId == 0 && bitmap == null) {
-            val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching {
-                    val asset = ReaderCoreHolder.engine().readCustomAssetBytes(textureId)
-                    BitmapFactory.decodeByteArray(asset.bytes, 0, asset.bytes.size)?.asImageBitmap()
-                }.getOrNull()
-            }
-            if (loaded != null) {
-                customTextureCache[textureId] = loaded
-                bitmap = loaded
-            }
-        }
-    }
-    val img = bitmap ?: return
-    val paint = remember(img, opacity) {
-        Paint().apply {
-            shader = ImageShader(img, TileMode.Repeated, TileMode.Repeated)
-            alpha = opacity.coerceIn(0f, 1f)
-        }
-    }
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        drawIntoCanvas { canvas ->
-            canvas.drawRect(0f, 0f, size.width, size.height, paint)
-        }
-    }
 }

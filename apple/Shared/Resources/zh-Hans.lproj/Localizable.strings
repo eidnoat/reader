@@ -119,8 +119,6 @@
 "reader_encoding_failed_fmt" = "切换编码失败: %1$@";
 "reader_reindexed_fmt" = "重分章完成，共 %1$ld 节";
 "reader_regex_invalid_fmt" = "正则无效: %1$@";
-"reader_font_imported_fmt" = "已导入字体「%1$@」";
-"reader_texture_imported_fmt" = "已导入纹理「%1$@」";
 "reader_pdf_rendering_page_fmt" = "第 %1$ld 页渲染中…";
 "reader_pdf_no_pages" = "无可渲染 PDF 页面";
 "reader_pdf_crop_title" = "页面裁剪";
@@ -211,7 +209,6 @@
 "settings_font_serif" = "系统衬线";
 "settings_font_sans" = "无衬线";
 "settings_font_mono" = "等宽";
-"settings_font_import" = "导入字体";
 "settings_font_size" = "字号";
 "settings_font_weight" = "字重";
 "settings_line_height" = "行高";
@@ -249,13 +246,6 @@
 "settings_theme_new" = "新建主题";
 "settings_dim_images" = "夜间柔光降低图片亮度";
 "settings_invert_transparent" = "透明底图夜间反色";
-"settings_paper_texture" = "纸张背景纹理";
-"settings_tex_none" = "无";
-"settings_tex_warm" = "暖纹纸";
-"settings_tex_linen" = "布纹";
-"settings_tex_kraft" = "牛皮纸";
-"settings_tex_custom_btn" = "自定义底图";
-"settings_tex_opacity" = "纹理不透明度";
 "custom_theme_title" = "创建自定义主题";
 "custom_theme_default_name" = "护眼自定义";
 "custom_theme_name_label" = "主题名称";
@@ -311,11 +301,6 @@
 "settings_tts_cache_loading" = "正在读取缓存统计…";
 "settings_tts_cache_clear" = "清理 TTS 缓存";
 "settings_tts_cache_cleared_fmt" = "已清理 %1$ld 个 TTS 缓存文件";
-"settings_custom_assets_title" = "自定义字体与纸张纹理";
-"settings_custom_assets_empty" = "暂无导入字体或背景纹理，可在默认排版或书籍设置面板中导入。";
-"settings_asset_font_tag" = "字体";
-"settings_asset_texture_tag" = "纹理";
-"settings_asset_deleted_fmt" = "已删除资源: %1$@";
 
 "sync_provider_webdav" = "WebDAV";
 "sync_provider_s3" = "对象存储 (S3)";
@@ -333,34 +318,16 @@
 "sync_s3_path_style_label" = "Path-style 路径模式（R2 / MinIO）";
 "sync_s3_advanced_title" = "高级设置";
 "sync_root_path_label" = "同步根目录 (将创建 <根目录>/Reader)";
-"sync_content_title" = "同步内容";
-"sync_item_progress" = "阅读进度";
-"sync_item_bookmarks" = "书签";
-"sync_item_shelf" = "书架信息";
-"sync_item_notes" = "笔记与高亮";
-"sync_item_books" = "书籍文件与封面";
-"sync_conflict_policy_title" = "进度冲突策略";
-"conflict_silent" = "自动(以最新为准)";
-"conflict_prompt" = "冲突时询问";
-"conflict_send" = "始终以本机为准";
-"conflict_receive" = "始终以云端为准";
 "sync_test_btn" = "测试连接";
 "sync_now_btn" = "立即同步";
-"sync_conflict_dialog_title" = "阅读进度冲突";
-"sync_conflict_dialog_body_fmt" = "《%1$@》\n本机: %2$@\n云端: %3$@";
-"sync_use_cloud" = "使用云端";
-"sync_keep_local" = "保留本机";
 "sync_saved" = "已保存";
 "sync_test_ok" = "连接成功";
 "sync_label_save" = "保存";
 "sync_label_test" = "连接测试";
 "sync_label_sync" = "同步";
-"sync_label_conflict" = "冲突处理";
 "sync_failed_fmt" = "%1$@ 失败: %2$@";
 "sync_done_fmt" = "同步完成: 共 %1$ld 本, 新增 %2$ld, 上传文件 %3$ld, 进度/笔记 ↑%4$ld ↓%5$ld";
 "sync_done_failures_fmt" = "，失败 %1$ld";
-"sync_applied_cloud" = "已应用云端进度";
-"sync_applied_local" = "已保留本机进度";
 
 /* 语音朗读 */
 "tts_panel_title" = "语音朗读 (Edge TTS)";

@@ -1,20 +1,9 @@
 import SwiftUI
 
-private let conflictPolicyOptions: [(key: String, l10nKey: String)] = [
-    ("silent", "conflict_silent"),
-    ("prompt", "conflict_prompt"),
-    ("send", "conflict_send"),
-    ("receive", "conflict_receive"),
-]
-
 struct WebDavSyncView: View {
     @StateObject private var vm = WebDavViewModel()
     @State private var showS3Advanced = false
     var onLibraryChanged: () -> Void
-
-    private var activeConflict: ProgressConflictDto? {
-        vm.conflicts.first
-    }
 
     var body: some View {
         Form {
@@ -23,55 +12,6 @@ struct WebDavSyncView: View {
                     HStack(spacing: 12) {
                         SettingsRowIcon(systemName: "icloud.fill", color: .cyan)
                         Text(L10n.string("sync_enable_cloud"))
-                    }
-                }
-            }
-
-            Section(L10n.string("sync_content_title")) {
-                Toggle(isOn: binding(\.syncProgress)) {
-                    HStack(spacing: 12) {
-                        SettingsRowIcon(systemName: "book.fill", color: .blue)
-                        Text(L10n.string("sync_item_progress"))
-                    }
-                }
-                Toggle(isOn: binding(\.syncBookmarks)) {
-                    HStack(spacing: 12) {
-                        SettingsRowIcon(systemName: "bookmark.fill", color: .orange)
-                        Text(L10n.string("sync_item_bookmarks"))
-                    }
-                }
-                Toggle(isOn: binding(\.syncNotes)) {
-                    HStack(spacing: 12) {
-                        SettingsRowIcon(systemName: "highlighter", color: .yellow)
-                        Text(L10n.string("sync_item_notes"))
-                    }
-                }
-                Toggle(isOn: binding(\.syncShelf)) {
-                    HStack(spacing: 12) {
-                        SettingsRowIcon(systemName: "books.vertical.fill", color: .indigo)
-                        Text(L10n.string("sync_item_shelf"))
-                    }
-                }
-                Toggle(isOn: binding(\.syncBooks)) {
-                    HStack(spacing: 12) {
-                        SettingsRowIcon(systemName: "doc.fill", color: .green)
-                        Text(L10n.string("sync_item_books"))
-                    }
-                }
-            }
-
-            Section(L10n.string("sync_conflict_policy_title")) {
-                Picker(
-                    L10n.string("sync_conflict_policy_title"),
-                    selection: Binding(
-                        get: { vm.config.conflictPolicy },
-                        set: { newVal in
-                            vm.updateAndPersistConfig { $0.conflictPolicy = newVal }
-                        }
-                    )
-                ) {
-                    ForEach(conflictPolicyOptions, id: \.key) { item in
-                        Text(L10n.string(item.l10nKey)).tag(item.key)
                     }
                 }
             }
@@ -265,30 +205,6 @@ struct WebDavSyncView: View {
         }
         #endif
         .readerToast(message: $vm.toastMessage, duration: 2.5, bottomPadding: 18)
-        .alert(
-            L10n.string("sync_conflict_dialog_title"),
-            isPresented: Binding(
-                get: { activeConflict != nil },
-                set: { _ in }
-            ),
-            presenting: activeConflict
-        ) { conflict in
-            Button(L10n.string("sync_use_cloud")) {
-                vm.resolveConflict(conflict, useRemote: true, onResolved: onLibraryChanged)
-            }
-            Button(L10n.string("sync_keep_local"), role: .cancel) {
-                vm.resolveConflict(conflict, useRemote: false)
-            }
-        } message: { conflict in
-            Text(
-                L10n.format(
-                    "sync_conflict_dialog_body_fmt",
-                    conflict.title,
-                    "\(Int(conflict.local.fraction * 100))%",
-                    "\(Int(conflict.remote.fraction * 100))%"
-                )
-            )
-        }
     }
 
     private var isMacOS: Bool {

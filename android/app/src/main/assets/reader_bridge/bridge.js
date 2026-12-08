@@ -1410,7 +1410,19 @@
       }
       demoteTallUnfragmentable(exactClipH);
 
-      stridePx = activeCols === 1 ? winW : exactClipW + gapPx;
+      const nominalColStride = colWidthPx + gapPx;
+      const totalCols = Math.max(
+        activeCols,
+        Math.round((contentEl.scrollWidth + gapPx) / nominalColStride)
+      );
+      const nominalStride = activeCols === 1 ? nominalColStride : (exactClipW + gapPx);
+      const measuredStride = totalCols > activeCols
+        ? ((contentEl.scrollWidth + gapPx) / totalCols) * activeCols
+        : nominalStride;
+      stridePx = (Number.isFinite(measuredStride) && Math.abs(measuredStride - nominalStride) <= nominalStride * 0.08)
+        ? measuredStride
+        : nominalStride;
+
       if (spineEl) {
         if (activeCols === 2) {
           const halfW = Math.floor(exactClipW / 2);
@@ -1429,10 +1441,6 @@
           spineEl.style.transform = "";
         }
       }
-      const totalCols = Math.max(
-        activeCols,
-        Math.round((contentEl.scrollWidth + gapPx) / (colWidthPx + gapPx))
-      );
       pageTotal = Math.max(1, Math.ceil(totalCols / activeCols));
       lastRelayoutMetricsKey = winW + "x" + winH + ":" + contentEl.scrollWidth + ":" + fontSizePx;
       lastRelayoutLoadedFontCount = countLoadedFonts();

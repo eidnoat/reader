@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 func themePresetLabel(_ presetId: String) -> String {
     switch presetId {
@@ -13,19 +12,9 @@ func themePresetLabel(_ presetId: String) -> String {
     }
 }
 
-private var fontImportTypes: [UTType] {
-    var types: [UTType] = [.font]
-    for ext in ["ttf", "otf", "woff", "woff2"] {
-        if let ut = UTType(filenameExtension: ext) { types.append(ut) }
-    }
-    return types
-}
-
 struct ViewSettingsEditor: View {
     @Environment(\.colorScheme) private var colorScheme
     let settings: ViewSettingsState
-    let customFonts: [CustomAssetDto]
-    let customTextures: [CustomAssetDto]
     let isGlobalDefaultMode: Bool
     let isTablet: Bool
     var hasBookOverride: Bool = false
@@ -39,8 +28,6 @@ struct ViewSettingsEditor: View {
 
     var onUpdateSettings: (_ transform: (inout ViewSettingsState) -> Void) -> Void
     var onResetToDefaults: (() -> Void)? = nil
-    var onImportCustomAsset: (_ kind: String, _ url: URL) -> Void
-    var onDeleteCustomAsset: (CustomAssetDto) -> Void
     var onTxtEncodingChange: (String) -> Void = { _ in }
     var onTxtReindexRegex: (String?) -> Void = { _ in }
     var onTogglePdfFitWidth: () -> Void = {}
@@ -48,8 +35,6 @@ struct ViewSettingsEditor: View {
     var onDismiss: (() -> Void)? = nil
 
     @State private var selectedTab = 0
-    @State private var showFontPicker = false
-    @State private var showTexturePicker = false
     @State private var showCustomThemeCreator = false
     @State private var customThemeCreatorIsDark = false
     @State private var regexInput: String = ""
@@ -118,12 +103,6 @@ struct ViewSettingsEditor: View {
             .formStyle(.grouped)
             #endif
         }
-        .fileImporter(isPresented: $showFontPicker, allowedContentTypes: fontImportTypes, allowsMultipleSelection: false) { res in
-            if case .success(let urls) = res, let u = urls.first { onImportCustomAsset("font", u) }
-        }
-        .fileImporter(isPresented: $showTexturePicker, allowedContentTypes: [.image], allowsMultipleSelection: false) { res in
-            if case .success(let urls) = res, let u = urls.first { onImportCustomAsset("texture", u) }
-        }
         .sheet(isPresented: $showCustomThemeCreator) {
             CustomThemeCreatorSheet(
                 initialIsDark: customThemeCreatorIsDark,
@@ -164,13 +143,9 @@ struct ViewSettingsEditor: View {
                 Picker(
                     L10n.string("settings_font_section"),
                     selection: Binding<String>(
-                        get: { settings.customFontId ?? settings.fontFamily },
+                        get: { settings.fontFamily },
                         set: { sel in
-                            if ["lxgw-wenkai", "serif", "sans-serif", "monospace"].contains(sel) {
-                                onUpdateSettings { $0.customFontId = nil; $0.fontFamily = sel }
-                            } else {
-                                onUpdateSettings { $0.customFontId = sel }
-                            }
+                            onUpdateSettings { $0.customFontId = nil; $0.fontFamily = sel }
                         }
                     )
                 ) {
@@ -178,31 +153,6 @@ struct ViewSettingsEditor: View {
                     Text(L10n.string("settings_font_serif")).tag("serif")
                     Text(L10n.string("settings_font_sans")).tag("sans-serif")
                     Text(L10n.string("settings_font_mono")).tag("monospace")
-                    ForEach(customFonts, id: \.assetId) { font in
-                        Text(font.name).tag(font.assetId)
-                    }
-                }
-
-                Button {
-                    showFontPicker = true
-                } label: {
-                    Label(L10n.string("settings_font_import"), systemImage: "plus.circle")
-                }
-
-                if !customFonts.isEmpty {
-                    ForEach(customFonts, id: \.assetId) { font in
-                        HStack {
-                            Text(font.name)
-                                .font(.subheadline)
-                            Spacer()
-                            Button(role: .destructive) {
-                                onDeleteCustomAsset(font)
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
                 }
             }
 
@@ -403,36 +353,6 @@ struct ViewSettingsEditor: View {
                 get: { settings.invertTransparentImagesInDark },
                 set: { v in onUpdateSettings { $0.invertTransparentImagesInDark = v } }
             ))
-        }
-
-        Section(L10n.string("settings_paper_texture")) {
-            Picker(
-                L10n.string("settings_paper_texture"),
-                selection: Binding(
-                    get: { settings.backgroundTextureId },
-                    set: { id in onUpdateSettings { $0.backgroundTextureId = id } }
-                )
-            ) {
-                Text(L10n.string("settings_tex_none")).tag("none")
-                Text(L10n.string("settings_tex_warm")).tag("paper-warm")
-                Text(L10n.string("settings_tex_linen")).tag("linen")
-                Text(L10n.string("settings_tex_kraft")).tag("kraft")
-                ForEach(customTextures, id: \.assetId) { tex in
-                    Text(tex.name).tag(tex.assetId)
-                }
-            }
-
-            Button {
-                showTexturePicker = true
-            } label: {
-                Label(L10n.string("settings_tex_custom_btn"), systemImage: "photo.badge.plus")
-            }
-
-            if settings.backgroundTextureId != "none" {
-                labeledSlider(L10n.string("settings_tex_opacity"), "\(Int((settings.backgroundTextureOpacity * 100).rounded()))%", value: settings.backgroundTextureOpacity, range: 0.05...1.0) { v in
-                    onUpdateSettings { $0.backgroundTextureOpacity = v }
-                }
-            }
         }
     }
 

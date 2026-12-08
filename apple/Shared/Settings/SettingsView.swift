@@ -19,16 +19,12 @@ struct SettingsRowIcon: View {
 
 private struct SettingsMainSnapshot {
     var ttsStats: TtsCacheStatsDto? = nil
-    var fonts: [CustomAssetDto] = []
-    var textures: [CustomAssetDto] = []
     var webdav: WebDavConfigDto? = nil
     var defaultSettings: ViewSettingsState? = nil
 }
 
 private struct DefaultLayoutSnapshot {
     var settings: ViewSettingsState
-    var customFonts: [CustomAssetDto] = []
-    var customTextures: [CustomAssetDto] = []
 }
 
 private final class SettingsViewCache: @unchecked Sendable {
@@ -54,8 +50,6 @@ struct SettingsView: View {
     var onLibraryChanged: () -> Void
 
     @State private var ttsStats: TtsCacheStatsDto?
-    @State private var fonts: [CustomAssetDto]
-    @State private var textures: [CustomAssetDto]
     @State private var webdav: WebDavConfigDto?
     @State private var defaultSettings: ViewSettingsState?
     @State private var statusMessage: String? = nil
@@ -64,8 +58,6 @@ struct SettingsView: View {
         self.onLibraryChanged = onLibraryChanged
         let cached = SettingsViewCache.shared.main
         self._ttsStats = State(initialValue: cached?.ttsStats)
-        self._fonts = State(initialValue: cached?.fonts ?? [])
-        self._textures = State(initialValue: cached?.textures ?? [])
         self._webdav = State(initialValue: cached?.webdav)
         self._defaultSettings = State(initialValue: cached?.defaultSettings)
     }
@@ -172,37 +164,6 @@ struct SettingsView: View {
                 }
                 .disabled((ttsStats?.entryCount ?? 0) == 0)
             }
-
-            Section(L10n.string("settings_custom_assets_title")) {
-                if fonts.isEmpty && textures.isEmpty {
-                    Text(L10n.string("settings_custom_assets_empty"))
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                } else {
-                    ForEach(fonts + textures, id: \.assetId) { asset in
-                        HStack(spacing: 12) {
-                            SettingsRowIcon(
-                                systemName: asset.kind == "font" ? "textformat" : "photo",
-                                color: asset.kind == "font" ? .indigo : .teal
-                            )
-                            let tag = L10n.string(asset.kind == "font" ? "settings_asset_font_tag" : "settings_asset_texture_tag")
-                            Text("[\(tag)] \(asset.name)")
-                                .font(.subheadline)
-                            Spacer()
-                            Button(role: .destructive) {
-                                Task {
-                                    try? await ReaderEngineHolder.shared.engine().deleteCustomAsset(assetId: asset.assetId)
-                                    statusMessage = L10n.format("settings_asset_deleted_fmt", asset.name)
-                                    await reload()
-                                }
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
-                }
-            }
         }
         #if os(macOS)
         .formStyle(.grouped)
@@ -237,18 +198,14 @@ struct SettingsView: View {
         let loaded = await Task.detached(priority: .userInitiated) { () -> SettingsMainSnapshot? in
             guard let engine = try? ReaderEngineHolder.shared.engine() else { return nil }
             let stats = try? await engine.getTtsCacheStats()
-            let f = (try? await engine.listCustomAssets(kind: "font")) ?? []
-            let t = (try? await engine.listCustomAssets(kind: "texture")) ?? []
             let wd = try? await WebDavActions.loadConfig()
             let ds: ViewSettingsState? = (try? engine.getViewSettingsJson(isTablet: isTablet, bookId: nil))
                 .map { ViewSettingsState.fromJson($0) }
-            return SettingsMainSnapshot(ttsStats: stats, fonts: f, textures: t, webdav: wd, defaultSettings: ds)
+            return SettingsMainSnapshot(ttsStats: stats, webdav: wd, defaultSettings: ds)
         }.value
         guard let loaded else { return }
         SettingsViewCache.shared.main = loaded
         ttsStats = loaded.ttsStats
-        fonts = loaded.fonts
-        textures = loaded.textures
         webdav = loaded.webdav
         defaultSettings = loaded.defaultSettings
     }
@@ -260,8 +217,6 @@ struct DefaultReadingLayoutView: View {
     private var globalScope: String { isTablet ? "global:tablet" : "global:phone" }
 
     @State private var settings: ViewSettingsState
-    @State private var customFonts: [CustomAssetDto]
-    @State private var customTextures: [CustomAssetDto]
     @State private var toastMessage: String? = nil
 
     init() {
@@ -270,24 +225,18 @@ struct DefaultReadingLayoutView: View {
             ? ViewSettingsState.defaultForTablet()
             : ViewSettingsState()
         self._settings = State(initialValue: cached?.settings ?? fallback)
-        self._customFonts = State(initialValue: cached?.customFonts ?? [])
-        self._customTextures = State(initialValue: cached?.customTextures ?? [])
     }
 
     var body: some View {
         ViewSettingsEditor(
             settings: settings,
-            customFonts: customFonts,
-            customTextures: customTextures,
             isGlobalDefaultMode: true,
             isTablet: isTablet,
             hasBookOverride: false,
             isTxt: false,
             isPdf: false,
             showInlineHeader: false,
-            onUpdateSettings: updateGlobal,
-            onImportCustomAsset: importCustomAsset,
-            onDeleteCustomAsset: deleteCustomAsset
+            onUpdateSettings: updateGlobal
         )
         .navigationTitle(L10n.string("default_reading_settings_title"))
         #if os(iOS)
@@ -308,25 +257,17 @@ struct DefaultReadingLayoutView: View {
                 let parsed: ViewSettingsState = (try? engine.getViewSettingsJson(isTablet: tablet, bookId: nil))
                     .map { ViewSettingsState.fromJson($0) }
                     ?? (tablet ? ViewSettingsState.defaultForTablet() : ViewSettingsState())
-                let f = (try? await engine.listCustomAssets(kind: "font")) ?? []
-                let t = (try? await engine.listCustomAssets(kind: "texture")) ?? []
-                return DefaultLayoutSnapshot(settings: parsed, customFonts: f, customTextures: t)
+                return DefaultLayoutSnapshot(settings: parsed)
             }.value
             guard let loaded else { return }
             SettingsViewCache.shared.defaultLayout = loaded
             settings = loaded.settings
-            customFonts = loaded.customFonts
-            customTextures = loaded.customTextures
         }
     }
 
     private func updateGlobal(_ transform: (inout ViewSettingsState) -> Void) {
         transform(&settings)
-        SettingsViewCache.shared.defaultLayout = DefaultLayoutSnapshot(
-            settings: settings,
-            customFonts: customFonts,
-            customTextures: customTextures
-        )
+        SettingsViewCache.shared.defaultLayout = DefaultLayoutSnapshot(settings: settings)
         if var cachedMain = SettingsViewCache.shared.main {
             cachedMain.defaultSettings = settings
             SettingsViewCache.shared.main = cachedMain
@@ -335,51 +276,6 @@ struct DefaultReadingLayoutView: View {
         let scope = globalScope
         Task.detached(priority: .utility) {
             try? ReaderEngineHolder.shared.engine().saveViewSettingsJson(scope: scope, json: json)
-        }
-    }
-
-    private func importCustomAsset(kind: String, url: URL) {
-        Task {
-            do {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let name = sanitizedAssetImportName(kind: kind, rawName: url.lastPathComponent)
-                // The engine derives the stored format from this path's extension, so the
-                // fixed-length temp name must carry it instead of the long title.
-                let tmpFile = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("\(UUID().uuidString).\((name as NSString).pathExtension)")
-                defer { try? FileManager.default.removeItem(at: tmpFile) }
-                try copyFileStreaming(from: url, to: tmpFile)
-                let engine = try ReaderEngineHolder.shared.engine()
-                let asset = try await engine.importCustomAsset(kind: kind, sourcePath: tmpFile.path, displayName: name)
-                let list = (try? await engine.listCustomAssets(kind: kind)) ?? []
-                if kind == "font" {
-                    customFonts = list
-                    updateGlobal { $0.customFontId = asset.assetId }
-                    toastMessage = L10n.format("reader_font_imported_fmt", asset.name)
-                } else {
-                    customTextures = list
-                    updateGlobal { $0.backgroundTextureId = asset.assetId }
-                    toastMessage = L10n.format("reader_texture_imported_fmt", asset.name)
-                }
-            } catch {
-                toastMessage = L10n.format("library_import_failed_fmt", error.localizedDescription)
-            }
-        }
-    }
-
-    private func deleteCustomAsset(_ asset: CustomAssetDto) {
-        Task {
-            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
-            try? await engine.deleteCustomAsset(assetId: asset.assetId)
-            let updated = (try? await engine.listCustomAssets(kind: asset.kind)) ?? []
-            if asset.kind == "font" {
-                customFonts = updated
-                if settings.customFontId == asset.assetId { updateGlobal { $0.customFontId = nil } }
-            } else {
-                customTextures = updated
-                if settings.backgroundTextureId == asset.assetId { updateGlobal { $0.backgroundTextureId = "none" } }
-            }
         }
     }
 }

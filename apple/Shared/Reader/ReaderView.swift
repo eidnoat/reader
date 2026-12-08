@@ -125,10 +125,6 @@ struct ReaderView: View {
 
             ZStack(alignment: .topLeading) {
                 bgColor.ignoresSafeArea()
-                PaperTextureBackground(
-                    textureId: vm.settings.backgroundTextureId,
-                    opacity: vm.settings.backgroundTextureOpacity
-                )
 
                 if vm.isLoading {
                     if showDelayedSpinner {
@@ -333,14 +329,8 @@ struct ReaderView: View {
                                 )
                                 #if os(macOS)
                                 if !isPdf && !webController.hasPaintedActiveSlot {
-                                    ZStack {
-                                        bgColor
-                                        PaperTextureBackground(
-                                            textureId: vm.settings.backgroundTextureId,
-                                            opacity: vm.settings.backgroundTextureOpacity
-                                        )
-                                    }
-                                    .allowsHitTesting(false)
+                                    bgColor
+                                        .allowsHitTesting(false)
                                 }
                                 #endif
                             }
@@ -611,8 +601,6 @@ struct ReaderView: View {
                                 .onTapGesture { vm.showSettings = false }
                             ViewSettingsEditor(
                                 settings: vm.settings,
-                                customFonts: vm.customFonts,
-                                customTextures: vm.customTextures,
                                 isGlobalDefaultMode: false,
                                 isTablet: vm.isTablet,
                                 hasBookOverride: vm.hasBookOverride,
@@ -624,8 +612,6 @@ struct ReaderView: View {
                                 pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
                                 onUpdateSettings: { vm.updateSettings($0) },
                                 onResetToDefaults: { vm.resetToGlobalDefaults() },
-                                onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
-                                onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
                                 onTxtEncodingChange: { vm.setTxtEncoding($0) },
                                 onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
                                 onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
@@ -954,8 +940,6 @@ struct ReaderView: View {
             NavigationStack {
                 ViewSettingsEditor(
                     settings: vm.settings,
-                    customFonts: vm.customFonts,
-                    customTextures: vm.customTextures,
                     isGlobalDefaultMode: false,
                     isTablet: vm.isTablet,
                     hasBookOverride: vm.hasBookOverride,
@@ -968,8 +952,6 @@ struct ReaderView: View {
                     showInlineHeader: false,
                     onUpdateSettings: { vm.updateSettings($0) },
                     onResetToDefaults: { vm.resetToGlobalDefaults() },
-                    onImportCustomAsset: { kind, url in vm.importCustomAsset(kind: kind, url: url) },
-                    onDeleteCustomAsset: { vm.deleteCustomAsset($0) },
                     onTxtEncodingChange: { vm.setTxtEncoding($0) },
                     onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
                     onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
@@ -1996,119 +1978,3 @@ private struct ReaderModalDismissGuard: UIViewControllerRepresentable {
     }
 }
 #endif
-
-private final class PaperTextureImageCache: @unchecked Sendable {
-    static let shared = PaperTextureImageCache()
-
-    #if canImport(UIKit)
-    private let cache = NSCache<NSString, UIImage>()
-    #elseif canImport(AppKit)
-    private let cache = NSCache<NSString, NSImage>()
-    #endif
-
-    private init() {
-        cache.countLimit = 6
-        cache.totalCostLimit = 12 * 1024 * 1024
-    }
-
-    func cachedImage(for key: String) -> Image? {
-        #if canImport(UIKit)
-        return cache.object(forKey: key as NSString).map { Image(uiImage: $0) }
-        #elseif canImport(AppKit)
-        return cache.object(forKey: key as NSString).map { Image(nsImage: $0) }
-        #else
-        return nil
-        #endif
-    }
-
-    private func downsampleCGImage(data: Data, maxPixelSize: CGFloat = 512) -> CGImage? {
-        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-            return nil
-        }
-        let opts: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
-    }
-
-    func decodeAndCache(data: Data, key: String) -> Image? {
-        if let hit = cachedImage(for: key) {
-            return hit
-        }
-        #if canImport(UIKit)
-        let img: UIImage? = downsampleCGImage(data: data).map { UIImage(cgImage: $0) } ?? UIImage(data: data)
-        guard let img else { return nil }
-        let cost = img.cgImage.map { $0.bytesPerRow * $0.height } ?? data.count
-        cache.setObject(img, forKey: key as NSString, cost: cost)
-        return Image(uiImage: img)
-        #elseif canImport(AppKit)
-        let img: NSImage? = downsampleCGImage(data: data).map {
-            NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height))
-        } ?? NSImage(data: data)
-        guard let img else { return nil }
-        let cost = img
-            .cgImage(forProposedRect: nil, context: nil, hints: nil)
-            .map { $0.bytesPerRow * $0.height } ?? data.count
-        cache.setObject(img, forKey: key as NSString, cost: cost)
-        return Image(nsImage: img)
-        #else
-        return nil
-        #endif
-    }
-}
-
-private struct PaperTextureBackground: View {
-    let textureId: String
-    let opacity: Double
-
-    @State private var customImage: Image?
-
-    private var builtinAssetName: String? {
-        switch textureId {
-        case "paper-warm": return "tex_paper_warm"
-        case "linen": return "tex_linen"
-        case "kraft": return "tex_kraft"
-        default: return nil
-        }
-    }
-
-    var body: some View {
-        Group {
-            if textureId != "none" {
-                if let assetName = builtinAssetName {
-                    Image(assetName)
-                        .resizable(resizingMode: .tile)
-                        .opacity(opacity)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                } else if let customImage {
-                    customImage
-                        .resizable(resizingMode: .tile)
-                        .opacity(opacity)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                }
-            }
-        }
-        .task(id: textureId) {
-            guard textureId != "none", builtinAssetName == nil else {
-                customImage = nil
-                return
-            }
-            if let cached = PaperTextureImageCache.shared.cachedImage(for: textureId) {
-                customImage = cached
-                return
-            }
-            do {
-                let engine = try ReaderEngineHolder.shared.engine()
-                let asset = try await engine.readCustomAssetBytes(assetId: textureId)
-                customImage = PaperTextureImageCache.shared.decodeAndCache(data: asset.bytes, key: textureId)
-            } catch {
-                customImage = nil
-            }
-        }
-    }
-}

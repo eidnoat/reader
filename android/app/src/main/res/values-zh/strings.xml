@@ -123,8 +123,6 @@
     <string name="reader_encoding_failed_fmt">切换编码失败: %1$s</string>
     <string name="reader_reindexed_fmt">重分章完成，共 %1$d 节</string>
     <string name="reader_regex_invalid_fmt">正则无效: %1$s</string>
-    <string name="reader_font_imported_fmt">已导入字体「%1$s」</string>
-    <string name="reader_texture_imported_fmt">已导入纹理「%1$s」</string>
     <string name="reader_pdf_rendering_page_fmt">第 %1$d 页渲染中…</string>
     <string name="reader_pdf_crop_title">页面裁剪</string>
     <string name="reader_pdf_crop_mode_paginated">当前配置仅作用于当前书籍的水平翻页模式</string>
@@ -216,8 +214,6 @@
     <string name="settings_font_serif">系统衬线</string>
     <string name="settings_font_sans">无衬线</string>
     <string name="settings_font_mono">等宽</string>
-    <string name="settings_font_delete_cd">删除字体</string>
-    <string name="settings_font_import">导入字体</string>
     <string name="settings_font_size">字号</string>
     <string name="settings_font_weight">字重</string>
     <string name="settings_line_height">行高</string>
@@ -255,13 +251,6 @@
     <string name="settings_theme_new">新建主题</string>
     <string name="settings_dim_images">夜间柔光降低图片亮度</string>
     <string name="settings_invert_transparent">透明底图夜间反色</string>
-    <string name="settings_paper_texture">纸张背景纹理</string>
-    <string name="settings_tex_none">无</string>
-    <string name="settings_tex_warm">暖纹纸</string>
-    <string name="settings_tex_linen">布纹</string>
-    <string name="settings_tex_kraft">牛皮纸</string>
-    <string name="settings_tex_custom_btn">自定义底图</string>
-    <string name="settings_tex_opacity">纹理不透明度</string>
     <string name="custom_theme_title">创建自定义主题</string>
     <string name="custom_theme_default_name">护眼自定义</string>
     <string name="custom_theme_name_label">主题名称</string>
@@ -322,12 +311,6 @@
     <string name="settings_tts_cache_loading">正在读取缓存统计…</string>
     <string name="settings_tts_cache_clear">清理 TTS 缓存</string>
     <string name="settings_tts_cache_cleared_fmt">已清理 %1$d 个 TTS 缓存文件</string>
-    <string name="settings_custom_assets_title">自定义字体与纸张纹理</string>
-    <string name="settings_custom_assets_empty">暂无导入字体或背景纹理，可在默认排版或书籍设置面板中导入。</string>
-    <string name="settings_asset_font_tag">字体</string>
-    <string name="settings_asset_texture_tag">纹理</string>
-    <string name="settings_asset_delete_cd">删除资源</string>
-    <string name="settings_asset_deleted_fmt">已删除资源: %1$s</string>
 
     <string name="sync_provider_webdav">WebDAV</string>
     <string name="sync_provider_s3">对象存储 (S3)</string>
@@ -345,34 +328,16 @@
     <string name="sync_s3_path_style_label">Path-style 路径模式（R2 / MinIO）</string>
     <string name="sync_s3_advanced_title">高级设置</string>
     <string name="sync_root_path_label">同步根目录 (将创建 &lt;根目录&gt;/Reader)</string>
-    <string name="sync_content_title">同步内容</string>
-    <string name="sync_item_progress">阅读进度</string>
-    <string name="sync_item_bookmarks">书签</string>
-    <string name="sync_item_shelf">书架信息</string>
-    <string name="sync_item_notes">笔记与高亮</string>
-    <string name="sync_item_books">书籍文件与封面</string>
-    <string name="sync_conflict_policy_title">进度冲突策略</string>
-    <string name="conflict_silent">自动(以最新为准)</string>
-    <string name="conflict_prompt">冲突时询问</string>
-    <string name="conflict_send">始终以本机为准</string>
-    <string name="conflict_receive">始终以云端为准</string>
     <string name="sync_test_btn">测试连接</string>
     <string name="sync_now_btn">立即同步</string>
-    <string name="sync_conflict_dialog_title">阅读进度冲突</string>
-    <string name="sync_conflict_dialog_body_fmt">《%1$s》\n本机: %2$s\n云端: %3$s</string>
-    <string name="sync_use_cloud">使用云端</string>
-    <string name="sync_keep_local">保留本机</string>
     <string name="sync_saved">已保存</string>
     <string name="sync_test_ok">连接成功</string>
     <string name="sync_label_save">保存</string>
     <string name="sync_label_test">连接测试</string>
     <string name="sync_label_sync">同步</string>
-    <string name="sync_label_conflict">冲突处理</string>
     <string name="sync_failed_fmt">%1$s 失败: %2$s</string>
     <string name="sync_done_fmt">同步完成: 共 %1$d 本, 新增 %2$d, 上传文件 %3$d, 进度/笔记 ↑%4$d ↓%5$d</string>
     <string name="sync_done_failures_fmt">，失败 %1$d</string>
-    <string name="sync_applied_cloud">已应用云端进度</string>
-    <string name="sync_applied_local">已保留本机进度</string>
 
     <!-- 语音朗读 -->
     <string name="tts_panel_title">语音朗读 (Edge TTS)</string>
