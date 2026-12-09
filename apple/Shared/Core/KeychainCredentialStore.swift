@@ -6,30 +6,55 @@ final class KeychainCredentialStore {
     static let shared = KeychainCredentialStore()
 
     private let service = "com.eidnoat.reader.webdav"
-    private let webdavAccount = "webdav_password"
-    private let s3SecretAccount = "s3_secret_key"
+    /// Single Keychain item holding all cloud sync secrets as one JSON object.
+    private let credentialsAccount = "sync_credentials"
+    // Legacy per-field items, migrated into `credentialsAccount` on first load.
+    private let legacyWebdavAccount = "webdav_password"
+    private let legacyS3SecretAccount = "s3_secret_key"
+
+    private struct Credentials: Codable {
+        var webdavPassword: String = ""
+        var s3SecretKey: String = ""
+    }
 
     private init() {}
 
-    func savePassword(_ password: String) {
-        saveSecret(password, account: webdavAccount)
+    func loadCredentials() -> (password: String, s3SecretKey: String) {
+        let json = loadSecret(account: credentialsAccount)
+        if !json.isEmpty,
+           let data = json.data(using: .utf8),
+           let creds = try? JSONDecoder().decode(Credentials.self, from: data) {
+            return (creds.webdavPassword, creds.s3SecretKey)
+        }
+        // Migrate legacy two-item layout.
+        let legacy = Credentials(
+            webdavPassword: loadSecret(account: legacyWebdavAccount),
+            s3SecretKey: loadSecret(account: legacyS3SecretAccount)
+        )
+        if !legacy.webdavPassword.isEmpty || !legacy.s3SecretKey.isEmpty {
+            saveCredentials(password: legacy.webdavPassword, s3SecretKey: legacy.s3SecretKey)
+        }
+        return (legacy.webdavPassword, legacy.s3SecretKey)
     }
 
-    func loadPassword() -> String {
-        loadSecret(account: webdavAccount)
-    }
-
-    func saveS3SecretKey(_ secretKey: String) {
-        saveSecret(secretKey, account: s3SecretAccount)
-    }
-
-    func loadS3SecretKey() -> String {
-        loadSecret(account: s3SecretAccount)
+    func saveCredentials(password: String, s3SecretKey: String) {
+        clearSecret(account: legacyWebdavAccount)
+        clearSecret(account: legacyS3SecretAccount)
+        let creds = Credentials(webdavPassword: password, s3SecretKey: s3SecretKey)
+        guard !(password.isEmpty && s3SecretKey.isEmpty),
+              let data = try? JSONEncoder().encode(creds),
+              let json = String(data: data, encoding: .utf8)
+        else {
+            clearSecret(account: credentialsAccount)
+            return
+        }
+        saveSecret(json, account: credentialsAccount)
     }
 
     func clear() {
-        clearSecret(account: webdavAccount)
-        clearSecret(account: s3SecretAccount)
+        clearSecret(account: credentialsAccount)
+        clearSecret(account: legacyWebdavAccount)
+        clearSecret(account: legacyS3SecretAccount)
     }
 
     private func saveSecret(_ secret: String, account: String) {

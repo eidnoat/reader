@@ -283,14 +283,14 @@ enum WebDavActions {
 
     static func loadConfig() async throws -> WebDavConfigDto {
         var cfg = try await ReaderEngineHolder.shared.engine().loadWebdavSettings()
-        cfg.password = KeychainCredentialStore.shared.loadPassword()
-        cfg.s3SecretKey = KeychainCredentialStore.shared.loadS3SecretKey()
+        let creds = KeychainCredentialStore.shared.loadCredentials()
+        cfg.password = creds.password
+        cfg.s3SecretKey = creds.s3SecretKey
         return cfg
     }
 
     static func saveConfig(_ cfg: WebDavConfigDto) async throws {
-        KeychainCredentialStore.shared.savePassword(cfg.password)
-        KeychainCredentialStore.shared.saveS3SecretKey(cfg.s3SecretKey)
+        KeychainCredentialStore.shared.saveCredentials(password: cfg.password, s3SecretKey: cfg.s3SecretKey)
         var sanitized = cfg
         sanitized.password = ""
         sanitized.s3SecretKey = ""
