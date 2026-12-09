@@ -71,11 +71,14 @@ class SecureCredentialCoreTest {
     fun storedCombinedEntryIsEncrypted() {
         val backend = FakeBackend()
 
-        core(backend).save(Secrets(password = "pw", s3SecretKey = "sk"))
+        core(backend).save(Secrets(password = "secret-password", s3SecretKey = "secret-s3"))
 
         val stored = backend.items.getValue(KEY_CREDENTIALS)
         assertTrue(stored.startsWith(FakeCipher.PREFIX))
-        assertTrue("Combined payload must be encrypted, not plain JSON", !stored.contains("pw"))
+        assertTrue(
+            "Combined payload must be ciphertext, not plain JSON",
+            !stored.contains("secret-password") && !stored.contains("\"password\""),
+        )
     }
 
     // Upgrade from legacy layout
