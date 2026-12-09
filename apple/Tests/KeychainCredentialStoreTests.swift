@@ -5,7 +5,7 @@ final class KeychainCredentialStoreTests: XCTestCase {
     /// In-memory stand-in for the keychain so the merge/migration logic runs without prompts.
     private final class FakeBackend: AccountDataBackend {
         var items: [String: Data]
-        private(set) var reads: [String] = []
+        var reads: [String] = []
 
         init(_ items: [String: Data] = [:]) {
             self.items = items
