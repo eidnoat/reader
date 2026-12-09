@@ -2,43 +2,106 @@ import Foundation
 import Security
 
 /// Keychain-backed credential store for cloud sync secrets (mirrors Android SecureCredentialStore).
+///
+/// All secrets live in a single keychain item so that reading them requires one
+/// access-control prompt instead of one per secret.
 final class KeychainCredentialStore {
     static let shared = KeychainCredentialStore()
 
-    private let service = "com.eidnoat.reader.webdav"
-    private let webdavAccount = "webdav_password"
-    private let s3SecretAccount = "s3_secret_key"
+    struct Secrets: Codable, Equatable {
+        var password: String
+        var s3SecretKey: String
 
-    private init() {}
-
-    func savePassword(_ password: String) {
-        saveSecret(password, account: webdavAccount)
+        init(password: String = "", s3SecretKey: String = "") {
+            self.password = password
+            self.s3SecretKey = s3SecretKey
+        }
     }
 
-    func loadPassword() -> String {
-        loadSecret(account: webdavAccount)
+    enum Account {
+        static let combined = "credentials"
+        // Legacy single-secret accounts, kept for one-time migration.
+        static let legacyWebdav = "webdav_password"
+        static let legacyS3Secret = "s3_secret_key"
     }
 
-    func saveS3SecretKey(_ secretKey: String) {
-        saveSecret(secretKey, account: s3SecretAccount)
+    private let backend: AccountDataBackend
+
+    convenience init() {
+        self.init(backend: KeychainAccountDataBackend(service: "com.eidnoat.reader.webdav"))
     }
 
-    func loadS3SecretKey() -> String {
-        loadSecret(account: s3SecretAccount)
+    init(backend: AccountDataBackend) {
+        self.backend = backend
+    }
+
+    func load() -> Secrets {
+        if let data = backend.read(account: Account.combined),
+           let decoded = try? JSONDecoder().decode(Secrets.self, from: data) {
+            return decoded
+        }
+        return migrateLegacySecrets()
+    }
+
+    func save(_ secrets: Secrets) {
+        if secrets == Secrets() {
+            clear()
+            return
+        }
+        guard let data = try? JSONEncoder().encode(secrets) else { return }
+        backend.write(data, account: Account.combined)
+        backend.delete(account: Account.legacyWebdav)
+        backend.delete(account: Account.legacyS3Secret)
     }
 
     func clear() {
-        clearSecret(account: webdavAccount)
-        clearSecret(account: s3SecretAccount)
+        backend.delete(account: Account.combined)
+        backend.delete(account: Account.legacyWebdav)
+        backend.delete(account: Account.legacyS3Secret)
     }
 
-    private func saveSecret(_ secret: String, account: String) {
-        if secret.isEmpty {
-            clearSecret(account: account)
-            return
-        }
-        guard let data = secret.data(using: .utf8) else { return }
+    /// Reads the pre-merge items once, folds them into the combined item, then removes them.
+    private func migrateLegacySecrets() -> Secrets {
+        let legacy = Secrets(
+            password: backend.read(account: Account.legacyWebdav).map { String(decoding: $0, as: UTF8.self) } ?? "",
+            s3SecretKey: backend.read(account: Account.legacyS3Secret).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        )
+        guard legacy != Secrets() else { return Secrets() }
+        save(legacy)
+        return legacy
+    }
+}
 
+/// Minimal storage surface the credential store needs, so migration logic can be unit-tested.
+protocol AccountDataBackend {
+    func read(account: String) -> Data?
+    func write(_ data: Data, account: String)
+    func delete(account: String)
+}
+
+/// Production backend backed by the login keychain.
+final class KeychainAccountDataBackend: AccountDataBackend {
+    private let service: String
+
+    init(service: String) {
+        self.service = service
+    }
+
+    func read(account: String) -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess else { return nil }
+        return result as? Data
+    }
+
+    func write(_ data: Data, account: String) {
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -58,26 +121,7 @@ final class KeychainCredentialStore {
         }
     }
 
-    private func loadSecret(account: String) -> String {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess,
-              let data = result as? Data,
-              let decoded = String(data: data, encoding: .utf8)
-        else {
-            return ""
-        }
-        return decoded
-    }
-
-    private func clearSecret(account: String) {
+    func delete(account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

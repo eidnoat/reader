@@ -3,6 +3,7 @@ package com.eidnoat.reader.ui.webdav
 import android.content.Context
 import android.os.SystemClock
 import com.eidnoat.reader.core.ReaderCoreHolder
+import com.eidnoat.reader.core.SecureCredentialCore
 import com.eidnoat.reader.core.SecureCredentialStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -270,16 +271,21 @@ object WebDavActions {
     suspend fun loadConfig(ctx: Context): WebDavConfigDto = withContext(Dispatchers.IO) {
         val store = SecureCredentialStore(ctx)
         val cfg = ReaderCoreHolder.engine().loadWebdavSettings()
+        val secrets = store.load()
         cfg.copy(
-            password = store.loadPassword(),
-            s3SecretKey = store.loadS3SecretKey(),
+            password = secrets.password,
+            s3SecretKey = secrets.s3SecretKey,
         )
     }
 
     suspend fun saveConfig(ctx: Context, cfg: WebDavConfigDto) = withContext(Dispatchers.IO) {
         val store = SecureCredentialStore(ctx)
-        store.savePassword(cfg.password)
-        store.saveS3SecretKey(cfg.s3SecretKey)
+        store.save(
+            SecureCredentialCore.Secrets(
+                password = cfg.password,
+                s3SecretKey = cfg.s3SecretKey,
+            ),
+        )
         ReaderCoreHolder.engine().saveWebdavSettings(cfg.copy(password = "", s3SecretKey = ""))
     }
 
