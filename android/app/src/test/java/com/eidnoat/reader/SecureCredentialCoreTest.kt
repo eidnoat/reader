@@ -67,18 +67,52 @@ class SecureCredentialCoreTest {
         assertEquals(secrets, core(backend).load())
     }
 
-    @Test
-    fun storedCombinedEntryIsEncrypted() {
-        val backend = FakeBackend()
+    /** Cipher that records what it was asked to encrypt/decrypt. */
+    private class RecordingCipher : SecretCipher {
+        val encrypted = mutableListOf<String>()
+        val decrypted = mutableListOf<String>()
 
-        core(backend).save(Secrets(password = "secret-password", s3SecretKey = "secret-s3"))
+        override fun encrypt(plaintext: String): String {
+            encrypted.add(plaintext)
+            return FakeCipher.PREFIX + plaintext
+        }
+
+        override fun decrypt(payload: String): String? {
+            decrypted.add(payload)
+            return FakeCipher().decrypt(payload)
+        }
+    }
+
+    @Test
+    fun saveRoutesEverySecretThroughCipher() {
+        val backend = FakeBackend()
+        val cipher = RecordingCipher()
+        val secrets = Secrets(password = "hunter2", s3SecretKey = "s3-secret")
+
+        SecureCredentialCore(backend, cipher).save(secrets)
 
         val stored = backend.items.getValue(KEY_CREDENTIALS)
-        assertTrue(stored.startsWith(FakeCipher.PREFIX))
-        assertTrue(
-            "Combined payload must be ciphertext, not plain JSON",
-            !stored.contains("secret-password") && !stored.contains("\"password\""),
-        )
+        assertTrue("Stored payload must be the cipher output", stored.startsWith(FakeCipher.PREFIX))
+        // Exactly one encryption call, covering both secrets in a single entry.
+        assertEquals(1, cipher.encrypted.size)
+        assertTrue(cipher.encrypted.single().contains("hunter2"))
+        assertTrue(cipher.encrypted.single().contains("s3-secret"))
+        assertEquals(secrets, SecureCredentialCore(backend, cipher).load())
+    }
+
+    @Test
+    fun loadRoutesStoredPayloadThroughCipherOnce() {
+        val backend = FakeBackend()
+        val saveCipher = RecordingCipher()
+        SecureCredentialCore(backend, saveCipher).save(Secrets(password = "pw", s3SecretKey = "sk"))
+
+        val loadCipher = RecordingCipher()
+        val loaded = SecureCredentialCore(backend, loadCipher).load()
+
+        assertEquals(Secrets(password = "pw", s3SecretKey = "sk"), loaded)
+        // A single ciphertext read for both secrets.
+        assertEquals(1, loadCipher.decrypted.size)
+        assertEquals(backend.items.getValue(KEY_CREDENTIALS), loadCipher.decrypted.single())
     }
 
     // Upgrade from legacy layout
