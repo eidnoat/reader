@@ -270,16 +270,13 @@ object WebDavActions {
     suspend fun loadConfig(ctx: Context): WebDavConfigDto = withContext(Dispatchers.IO) {
         val store = SecureCredentialStore(ctx)
         val cfg = ReaderCoreHolder.engine().loadWebdavSettings()
-        cfg.copy(
-            password = store.loadPassword(),
-            s3SecretKey = store.loadS3SecretKey(),
-        )
+        val creds = store.loadCredentials()
+        cfg.copy(password = creds.password, s3SecretKey = creds.s3SecretKey)
     }
 
     suspend fun saveConfig(ctx: Context, cfg: WebDavConfigDto) = withContext(Dispatchers.IO) {
         val store = SecureCredentialStore(ctx)
-        store.savePassword(cfg.password)
-        store.saveS3SecretKey(cfg.s3SecretKey)
+        store.saveCredentials(cfg.password, cfg.s3SecretKey)
         ReaderCoreHolder.engine().saveWebdavSettings(cfg.copy(password = "", s3SecretKey = ""))
     }
 

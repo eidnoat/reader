@@ -5,12 +5,13 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import org.json.JSONObject
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Stores the WebDAV password encrypted with an Android Keystore AES-GCM key. */
+/** Stores cloud sync secrets (WebDAV password + S3 secret key) as one JSON blob encrypted with an Android Keystore AES-GCM key. */
 class SecureCredentialStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -32,13 +33,36 @@ class SecureCredentialStore(context: Context) {
         return gen.generateKey()
     }
 
-    fun savePassword(password: String) = saveSecret(PREF_PASSWORD, password)
+    data class Credentials(val password: String, val s3SecretKey: String)
 
-    fun loadPassword(): String = loadSecret(PREF_PASSWORD)
+    fun loadCredentials(): Credentials {
+        val json = loadSecret(PREF_CREDENTIALS)
+        if (json.isNotEmpty()) {
+            runCatching {
+                val o = JSONObject(json)
+                return Credentials(o.optString("webdavPassword"), o.optString("s3SecretKey"))
+            }
+        }
+        // Migrate legacy two-entry layout.
+        val legacy = Credentials(loadSecret(PREF_PASSWORD), loadSecret(PREF_S3_SECRET))
+        if (legacy.password.isNotEmpty() || legacy.s3SecretKey.isNotEmpty()) {
+            saveCredentials(legacy.password, legacy.s3SecretKey)
+        }
+        return legacy
+    }
 
-    fun saveS3SecretKey(secretKey: String) = saveSecret(PREF_S3_SECRET, secretKey)
-
-    fun loadS3SecretKey(): String = loadSecret(PREF_S3_SECRET)
+    fun saveCredentials(password: String, s3SecretKey: String) {
+        prefs.edit().remove(PREF_PASSWORD).remove(PREF_S3_SECRET).apply()
+        if (password.isEmpty() && s3SecretKey.isEmpty()) {
+            prefs.edit().remove(PREF_CREDENTIALS).apply()
+            return
+        }
+        val json = JSONObject()
+            .put("webdavPassword", password)
+            .put("s3SecretKey", s3SecretKey)
+            .toString()
+        saveSecret(PREF_CREDENTIALS, json)
+    }
 
     private fun saveSecret(prefKey: String, value: String) {
         if (value.isEmpty()) {
@@ -72,6 +96,7 @@ class SecureCredentialStore(context: Context) {
         const val ALIAS = "reader_webdav_aes_key"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val PREFS = "reader_secure_prefs"
+        const val PREF_CREDENTIALS = "sync_credentials"
         const val PREF_PASSWORD = "webdav_password"
         const val PREF_S3_SECRET = "s3_secret_key"
     }
