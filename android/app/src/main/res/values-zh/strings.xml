@@ -207,12 +207,10 @@
     <string name="settings_tab_layout">版面</string>
     <string name="settings_tab_style">样式</string>
     <string name="settings_readability">正文排版</string>
-    <string name="settings_advanced_label">高级</string>
     <string name="settings_book_ops_desc">仅对本书生效。</string>
     <string name="settings_content_ops">书籍内容</string>
     <string name="settings_preview_heading">预览</string>
     <string name="settings_preview_sample">读书之乐乐何如，绿满窗前草不除；The quick brown fox jumps over the lazy dog.</string>
-    <string name="settings_margin_custom">自定义</string>
     <string name="settings_page_numbering">页码与页眉</string>
     <string name="settings_theme_none_light">浅色模式暂无主题。</string>
     <string name="settings_theme_none_dark">深色模式暂无主题。</string>
@@ -275,9 +273,6 @@
     <string name="settings_col_single">单栏</string>
     <string name="settings_col_double">双栏</string>
     <string name="settings_margins">页边距 (上/下/左/右)</string>
-    <string name="settings_margin_compact">紧凑</string>
-    <string name="settings_margin_standard">标准</string>
-    <string name="settings_margin_wide">宽松</string>
     <string name="settings_margin_top">上边距</string>
     <string name="settings_margin_bottom">下边距</string>
     <string name="settings_margin_left">左边距</string>

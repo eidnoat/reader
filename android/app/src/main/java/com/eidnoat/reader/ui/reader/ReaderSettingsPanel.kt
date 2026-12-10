@@ -9,7 +9,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -30,8 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,7 +52,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -471,7 +467,6 @@ private fun LayoutTab(
     onTogglePdfKeepCover: () -> Unit,
 ) {
     val s = settings
-    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
 
     if (!isGlobalDefaultMode && isPdf) {
         Text(
@@ -499,67 +494,30 @@ private fun LayoutTab(
         }
     }
 
-    val currentPreset = remember(s.marginTopDp, s.marginBottomDp, s.marginLeftDp, s.marginRightDp) {
-        when {
-            s.marginTopDp == 4 && s.marginBottomDp == 8 && s.marginLeftDp == 12 && s.marginRightDp == 12 -> "compact"
-            s.marginTopDp == 12 && s.marginBottomDp == 14 && s.marginLeftDp == 18 && s.marginRightDp == 18 -> "standard"
-            s.marginTopDp == 28 && s.marginBottomDp == 24 && s.marginLeftDp == 32 && s.marginRightDp == 32 -> "wide"
-            else -> "custom"
-        }
+    Text(stringResource(R.string.settings_margins), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    LabeledSlider(stringResource(R.string.settings_margin_top), "${s.marginTopDp} dp", s.marginTopDp.toFloat(), 0f..72f) { v ->
+        onUpdateSettings { it.copy(marginTopDp = v.roundToInt()) }
     }
-    Text(stringResource(R.string.settings_margins), style = MaterialTheme.typography.labelMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "compact" to R.string.settings_margin_compact,
-            "standard" to R.string.settings_margin_standard,
-            "wide" to R.string.settings_margin_wide,
-        ).forEach { (k, labelRes) ->
-            FilterChip(
-                selected = currentPreset == k,
-                onClick = {
-                    when (k) {
-                        "compact" -> onUpdateSettings { it.copy(marginTopDp = 4, marginBottomDp = 8, marginLeftDp = 12, marginRightDp = 12) }
-                        "standard" -> onUpdateSettings { it.copy(marginTopDp = 12, marginBottomDp = 14, marginLeftDp = 18, marginRightDp = 18) }
-                        else -> onUpdateSettings { it.copy(marginTopDp = 28, marginBottomDp = 24, marginLeftDp = 32, marginRightDp = 32) }
-                    }
-                },
-                label = { Text(stringResource(labelRes)) },
-            )
-        }
-        if (currentPreset == "custom") {
-            FilterChip(selected = true, onClick = {}, label = { Text(stringResource(R.string.settings_margin_custom)) })
-        }
+    LabeledSlider(stringResource(R.string.settings_margin_bottom), "${s.marginBottomDp} dp", s.marginBottomDp.toFloat(), 0f..72f) { v ->
+        onUpdateSettings { it.copy(marginBottomDp = v.roundToInt()) }
+    }
+    LabeledSlider(stringResource(R.string.settings_margin_left), "${s.marginLeftDp} dp", s.marginLeftDp.toFloat(), 8f..72f) { v ->
+        onUpdateSettings { it.copy(marginLeftDp = v.roundToInt()) }
+    }
+    LabeledSlider(stringResource(R.string.settings_margin_right), "${s.marginRightDp} dp", s.marginRightDp.toFloat(), 8f..72f) { v ->
+        onUpdateSettings { it.copy(marginRightDp = v.roundToInt()) }
     }
 
-    ExpandableSection(
-        title = stringResource(R.string.settings_advanced_label),
-        expanded = advancedExpanded,
-        onToggle = { advancedExpanded = !advancedExpanded },
-    ) {
-        LabeledSlider(stringResource(R.string.settings_margin_top), "${s.marginTopDp} dp", s.marginTopDp.toFloat(), 0f..72f) { v ->
-            onUpdateSettings { it.copy(marginTopDp = v.roundToInt()) }
-        }
-        LabeledSlider(stringResource(R.string.settings_margin_bottom), "${s.marginBottomDp} dp", s.marginBottomDp.toFloat(), 0f..72f) { v ->
-            onUpdateSettings { it.copy(marginBottomDp = v.roundToInt()) }
-        }
-        LabeledSlider(stringResource(R.string.settings_margin_left), "${s.marginLeftDp} dp", s.marginLeftDp.toFloat(), 8f..72f) { v ->
-            onUpdateSettings { it.copy(marginLeftDp = v.roundToInt()) }
-        }
-        LabeledSlider(stringResource(R.string.settings_margin_right), "${s.marginRightDp} dp", s.marginRightDp.toFloat(), 8f..72f) { v ->
-            onUpdateSettings { it.copy(marginRightDp = v.roundToInt()) }
-        }
-
-        HorizontalDivider()
-        Text(
-            stringResource(R.string.settings_page_numbering),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        SwitchRow(stringResource(R.string.settings_show_header), s.showHeader) { c -> onUpdateSettings { it.copy(showHeader = c) } }
-        SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter) { c -> onUpdateSettings { it.copy(showFooter = c) } }
-        LabeledSlider(stringResource(R.string.settings_hf_font_size), "${s.headerFooterFontSizeSp.roundToInt()} sp", s.headerFooterFontSizeSp, 10f..18f) { v ->
-            onUpdateSettings { it.copy(headerFooterFontSizeSp = v.roundToInt().toFloat()) }
-        }
+    HorizontalDivider()
+    Text(
+        stringResource(R.string.settings_page_numbering),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+    )
+    SwitchRow(stringResource(R.string.settings_show_header), s.showHeader) { c -> onUpdateSettings { it.copy(showHeader = c) } }
+    SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter) { c -> onUpdateSettings { it.copy(showFooter = c) } }
+    LabeledSlider(stringResource(R.string.settings_hf_font_size), "${s.headerFooterFontSizeSp.roundToInt()} sp", s.headerFooterFontSizeSp, 10f..18f) { v ->
+        onUpdateSettings { it.copy(headerFooterFontSizeSp = v.roundToInt().toFloat()) }
     }
 }
 
@@ -729,36 +687,6 @@ private fun ThemeTab(
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun ExpandableSection(
-    title: String,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onToggle)
-                .padding(vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-            Icon(
-                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-            )
-        }
-        if (expanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
-        }
     }
 }
 

@@ -202,12 +202,10 @@
 "settings_tab_layout" = "版面";
 "settings_tab_style" = "样式";
 "settings_readability" = "正文排版";
-"settings_advanced_label" = "高级";
 "settings_book_ops_desc" = "仅对本书生效。";
 "settings_content_ops" = "书籍内容";
 "settings_preview_heading" = "预览";
 "settings_preview_sample" = "读书之乐乐何如，绿满窗前草不除；The quick brown fox jumps over the lazy dog.";
-"settings_margin_custom" = "自定义";
 "settings_page_numbering" = "页码与页眉";
 "settings_theme_none_light" = "浅色模式暂无主题。";
 "settings_theme_none_dark" = "深色模式暂无主题。";
@@ -269,9 +267,6 @@
 "settings_col_single" = "单栏";
 "settings_col_double" = "双栏";
 "settings_margins" = "页边距 (上/下/左/右)";
-"settings_margin_compact" = "紧凑";
-"settings_margin_standard" = "标准";
-"settings_margin_wide" = "宽松";
 "settings_margin_top" = "上边距";
 "settings_margin_bottom" = "下边距";
 "settings_margin_left" = "左边距";

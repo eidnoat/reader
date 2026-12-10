@@ -37,7 +37,6 @@ struct ViewSettingsEditor: View {
     @State private var showCustomThemeCreator = false
     @State private var customThemeCreatorIsDark = false
     @State private var regexInput: String = ""
-    @State private var advancedLayoutExpanded = false
 
     private var tabKeys: [String] {
         if isGlobalDefaultMode {
@@ -494,19 +493,6 @@ struct ViewSettingsEditor: View {
         .buttonStyle(.plain)
     }
 
-    private var currentMarginPreset: String {
-        if settings.marginTopDp == 4 && settings.marginBottomDp == 8 && settings.marginLeftDp == 12 && settings.marginRightDp == 12 {
-            return "compact"
-        }
-        if settings.marginTopDp == 12 && settings.marginBottomDp == 14 && settings.marginLeftDp == 18 && settings.marginRightDp == 18 {
-            return "standard"
-        }
-        if settings.marginTopDp == 28 && settings.marginBottomDp == 24 && settings.marginLeftDp == 32 && settings.marginRightDp == 32 {
-            return "wide"
-        }
-        return "custom"
-    }
-
     @ViewBuilder
     private var layoutSections: some View {
         if !isGlobalDefaultMode && isPdf {
@@ -533,61 +519,26 @@ struct ViewSettingsEditor: View {
             }
 
             Section(L10n.string("settings_margins")) {
-                Picker(
-                    L10n.string("settings_margins"),
-                    selection: Binding(
-                        get: { currentMarginPreset },
-                        set: { preset in
-                            switch preset {
-                            case "compact":
-                                onUpdateSettings { $0.marginTopDp = 4; $0.marginBottomDp = 8; $0.marginLeftDp = 12; $0.marginRightDp = 12 }
-                            case "standard":
-                                onUpdateSettings { $0.marginTopDp = 12; $0.marginBottomDp = 14; $0.marginLeftDp = 18; $0.marginRightDp = 18 }
-                            case "wide":
-                                onUpdateSettings { $0.marginTopDp = 28; $0.marginBottomDp = 24; $0.marginLeftDp = 32; $0.marginRightDp = 32 }
-                            default:
-                                break
-                            }
-                        }
-                    )
-                ) {
-                    Text(L10n.string("settings_margin_compact")).tag("compact")
-                    Text(L10n.string("settings_margin_standard")).tag("standard")
-                    Text(L10n.string("settings_margin_wide")).tag("wide")
-                    if currentMarginPreset == "custom" {
-                        Text(L10n.string("settings_margin_custom")).tag("custom")
-                    }
+                labeledSlider(L10n.string("settings_margin_top"), "\(settings.marginTopDp) pt", value: Double(settings.marginTopDp), range: 0...72) { v in
+                    onUpdateSettings { $0.marginTopDp = Int(v.rounded()) }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                labeledSlider(L10n.string("settings_margin_bottom"), "\(settings.marginBottomDp) pt", value: Double(settings.marginBottomDp), range: 0...72) { v in
+                    onUpdateSettings { $0.marginBottomDp = Int(v.rounded()) }
+                }
+                labeledSlider(L10n.string("settings_margin_left"), "\(settings.marginLeftDp) pt", value: Double(settings.marginLeftDp), range: 8...72) { v in
+                    onUpdateSettings { $0.marginLeftDp = Int(v.rounded()) }
+                }
+                labeledSlider(L10n.string("settings_margin_right"), "\(settings.marginRightDp) pt", value: Double(settings.marginRightDp), range: 8...72) { v in
+                    onUpdateSettings { $0.marginRightDp = Int(v.rounded()) }
+                }
             }
 
-            Section {
-                DisclosureGroup(isExpanded: $advancedLayoutExpanded) {
-                    labeledSlider(L10n.string("settings_margin_top"), "\(settings.marginTopDp) pt", value: Double(settings.marginTopDp), range: 0...72) { v in
-                        onUpdateSettings { $0.marginTopDp = Int(v.rounded()) }
-                    }
-                    labeledSlider(L10n.string("settings_margin_bottom"), "\(settings.marginBottomDp) pt", value: Double(settings.marginBottomDp), range: 0...72) { v in
-                        onUpdateSettings { $0.marginBottomDp = Int(v.rounded()) }
-                    }
-                    labeledSlider(L10n.string("settings_margin_left"), "\(settings.marginLeftDp) pt", value: Double(settings.marginLeftDp), range: 8...72) { v in
-                        onUpdateSettings { $0.marginLeftDp = Int(v.rounded()) }
-                    }
-                    labeledSlider(L10n.string("settings_margin_right"), "\(settings.marginRightDp) pt", value: Double(settings.marginRightDp), range: 8...72) { v in
-                        onUpdateSettings { $0.marginRightDp = Int(v.rounded()) }
-                    }
-
-                    Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
-                    Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
-                    labeledSlider(L10n.string("settings_hf_font_size"), "\(Int(settings.headerFooterFontSizeSp.rounded())) pt", value: settings.headerFooterFontSizeSp, range: 10...18) { v in
-                        onUpdateSettings { $0.headerFooterFontSizeSp = v.rounded() }
-                    }
-                } label: {
-                    Text(L10n.string("settings_advanced_label"))
-                        .font(.subheadline.weight(.medium))
+            Section(L10n.string("settings_page_numbering")) {
+                Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
+                Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
+                labeledSlider(L10n.string("settings_hf_font_size"), "\(Int(settings.headerFooterFontSizeSp.rounded())) pt", value: settings.headerFooterFontSizeSp, range: 10...18) { v in
+                    onUpdateSettings { $0.headerFooterFontSizeSp = v.rounded() }
                 }
-            } header: {
-                Text(L10n.string("settings_page_numbering"))
             }
         }
     }

@@ -207,12 +207,10 @@
     <string name="settings_tab_layout">Layout</string>
     <string name="settings_tab_style">Style</string>
     <string name="settings_readability">Body Text</string>
-    <string name="settings_advanced_label">Advanced</string>
     <string name="settings_book_ops_desc">Applies to this book only.</string>
     <string name="settings_content_ops">Book Content</string>
     <string name="settings_preview_heading">Preview</string>
     <string name="settings_preview_sample">The quick brown fox jumps over the lazy dog, 而阅读的乐趣在于安静。</string>
-    <string name="settings_margin_custom">Custom</string>
     <string name="settings_page_numbering">Page Numbering</string>
     <string name="settings_theme_none_light">None for light mode yet.</string>
     <string name="settings_theme_none_dark">None for dark mode yet.</string>
@@ -275,9 +273,6 @@
     <string name="settings_col_single">Single</string>
     <string name="settings_col_double">Two Columns</string>
     <string name="settings_margins">Page Margins (T/B/L/R)</string>
-    <string name="settings_margin_compact">Compact</string>
-    <string name="settings_margin_standard">Standard</string>
-    <string name="settings_margin_wide">Wide</string>
     <string name="settings_margin_top">Top Margin</string>
     <string name="settings_margin_bottom">Bottom Margin</string>
     <string name="settings_margin_left">Left Margin</string>
