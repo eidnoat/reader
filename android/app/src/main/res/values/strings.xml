@@ -205,7 +205,7 @@
     <string name="settings_tab_reading">Reading</string>
     <string name="settings_tab_appearance">Appearance</string>
     <string name="settings_more_typography">More Typography</string>
-    <string name="settings_more_spacing">Paragraph & Alignment</string>
+    <string name="settings_more_spacing">Paragraph &amp; Alignment</string>
     <string name="settings_image_handling">Image Handling</string>
     <string name="settings_readability">Body Text</string>
     <string name="settings_book_ops_desc">Applies to this book only.</string>
