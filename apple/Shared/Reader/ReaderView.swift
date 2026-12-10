@@ -946,6 +946,7 @@ struct ReaderView: View {
                     txtCustomRegex: vm.txtCustomRegex,
                     pdfFitWidth: vm.pdfFitWidth,
                     pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
+                    // Header is supplied by the sheet navigation title below.
                     showInlineHeader: false,
                     onUpdateSettings: { vm.updateSettings($0) },
                     onResetToDefaults: { vm.resetToGlobalDefaults() },
@@ -972,7 +973,7 @@ struct ReaderView: View {
                     }
                 }
             }
-            .presentationDetents([.fraction(0.65), .large])
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
             .readerSettingsSheetChrome()
         }

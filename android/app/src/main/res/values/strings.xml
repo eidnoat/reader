@@ -206,7 +206,17 @@
     <string name="settings_tab_typography">Type</string>
     <string name="settings_tab_theme">Theme</string>
     <string name="settings_tab_layout">Layout</string>
-    <string name="settings_tab_interaction">Controls</string>
+    <string name="settings_tab_style">Style</string>
+    <string name="settings_readability">Body Text</string>
+    <string name="settings_advanced_label">Advanced</string>
+    <string name="settings_book_ops_desc">Applies to this book only.</string>
+    <string name="settings_content_ops">Book Content</string>
+    <string name="settings_preview_heading">Preview</string>
+    <string name="settings_preview_sample">The quick brown fox jumps over the lazy dog, 而阅读的乐趣在于安静。</string>
+    <string name="settings_margin_custom">Custom</string>
+    <string name="settings_page_numbering">Page Numbering</string>
+    <string name="settings_theme_none_light">None for light mode yet.</string>
+    <string name="settings_theme_none_dark">None for dark mode yet.</string>
     <string name="settings_pdf_fixed_layout_note">PDF is fixed-layout; typography options apply to TXT / EPUB.</string>
     <string name="settings_font_section">Fonts</string>
     <string name="settings_font_wenkai">LXGW WenKai</string>
@@ -219,6 +229,7 @@
     <string name="settings_para_spacing">Paragraph Spacing</string>
     <string name="settings_letter_spacing">Letter Spacing</string>
     <string name="settings_first_indent">First-Line Indent</string>
+    <string name="settings_alignment">Alignment</string>
     <string name="settings_align_justify">Justify</string>
     <string name="settings_align_left">Left Align</string>
     <string name="settings_hyphenation">English Hyphenation</string>
@@ -234,13 +245,11 @@
     <string name="settings_txt_regex_label">Custom chapter regex (empty = built-in)</string>
     <string name="settings_txt_reindex_btn">Apply &amp; Re-split Chapters</string>
     <string name="settings_color_mode">Color Mode</string>
-    <string name="settings_color_mode_themes">Color Mode &amp; Themes</string>
     <string name="settings_light_theme">Light Theme</string>
     <string name="settings_dark_theme">Dark Theme</string>
     <string name="settings_color_system">System</string>
     <string name="settings_color_light">Light</string>
     <string name="settings_color_dark">Dark</string>
-    <string name="settings_theme_presets">Themes &amp; Custom Themes</string>
     <string name="theme_white">White</string>
     <string name="theme_sepia">Sepia</string>
     <string name="theme_grass">Green</string>
@@ -257,21 +266,15 @@
     <string name="custom_theme_fg_label">Text Hex</string>
     <string name="custom_theme_accent_label">Accent Hex</string>
     <string name="custom_theme_dark_switch">Dark theme</string>
+    <string name="custom_theme_pick">Pick a Color</string>
     <string name="settings_reading_flow">Reading Flow &amp; Page Turn</string>
     <string name="settings_flow_paginated">Paginated</string>
     <string name="settings_pdf_fit_width">Fit screen width</string>
     <string name="settings_pdf_cover_solo">Keep cover solo in 2-page spread</string>
-    <string name="settings_page_turn_anim">Page Turn Animation</string>
-    <string name="settings_anim_push">Slide</string>
-    <string name="settings_anim_none">None</string>
     <string name="settings_columns_writing">Columns</string>
     <string name="settings_col_auto">Auto (2 on landscape)</string>
     <string name="settings_col_single">Single</string>
     <string name="settings_col_double">Two Columns</string>
-    <string name="settings_write_auto">Auto Horizontal</string>
-    <string name="settings_write_htb">Force Horizontal</string>
-    <string name="settings_write_vrl">Vertical</string>
-    <string name="settings_col_gap">Column Gap</string>
     <string name="settings_margins">Page Margins (T/B/L/R)</string>
     <string name="settings_margin_compact">Compact</string>
     <string name="settings_margin_standard">Standard</string>
@@ -280,20 +283,9 @@
     <string name="settings_margin_bottom">Bottom Margin</string>
     <string name="settings_margin_left">Left Margin</string>
     <string name="settings_margin_right">Right Margin</string>
-    <string name="settings_header_footer">Header &amp; Footer</string>
     <string name="settings_show_header">Show header (title / chapter)</string>
     <string name="settings_show_footer">Show footer (reading progress)</string>
     <string name="settings_hf_font_size">Header/Footer Font Size</string>
-    <string name="settings_tap_zones">Tap Turn Zones</string>
-    <string name="settings_tap_three">Left Prev / Center Menu / Right Next</string>
-    <string name="settings_tap_full_next">Tap Anywhere Next</string>
-    <string name="settings_tap_swapped">Left Next / Right Prev</string>
-    <string name="settings_volume_flip">Volume keys turn pages</string>
-    <string name="settings_keep_screen_on">Keep screen on while reading</string>
-    <string name="settings_orientation_lock">Screen Orientation</string>
-    <string name="settings_orient_auto">Auto</string>
-    <string name="settings_orient_portrait">Portrait</string>
-    <string name="settings_orient_landscape">Landscape</string>
 
     <!-- App Settings & Cloud Sync -->
     <string name="settings_default_layout_title">Default Reading Layout</string>

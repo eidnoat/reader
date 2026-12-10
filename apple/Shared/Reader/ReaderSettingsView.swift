@@ -38,12 +38,14 @@ struct ViewSettingsEditor: View {
     @State private var showCustomThemeCreator = false
     @State private var customThemeCreatorIsDark = false
     @State private var regexInput: String = ""
+    @State private var advancedLayoutExpanded = false
 
-    private let tabKeys = [
-        "settings_tab_typography",
-        "settings_tab_theme",
-        "settings_tab_layout",
-    ]
+    private var tabKeys: [String] {
+        if isGlobalDefaultMode {
+            return ["settings_tab_typography", "settings_tab_style", "settings_tab_layout"]
+        }
+        return ["settings_tab_typography", "settings_tab_style", "settings_tab_layout", "settings_tab_theme"]
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -65,13 +67,18 @@ struct ViewSettingsEditor: View {
             }
 
             Picker("", selection: $selectedTab) {
-                ForEach(0..<tabKeys.count, id: \.self) { idx in
-                    Text(L10n.string(tabKeys[idx])).tag(idx)
+                ForEach(Array(tabKeys.enumerated()), id: \.offset) { idx, key in
+                    Text(L10n.string(key)).tag(idx)
                 }
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+
+            if !isGlobalDefaultMode && !isPdf && selectedTab <= 1 {
+                stylePreviewStrip
+            }
 
             Form {
                 if isGlobalDefaultMode && !showInlineHeader {
@@ -82,10 +89,11 @@ struct ViewSettingsEditor: View {
                     }
                 }
 
-                switch selectedTab {
+                switch min(selectedTab, tabKeys.count - 1) {
                 case 0: typographySections
-                case 1: themeSections
-                default: layoutSections
+                case 1: styleSections
+                case 2: layoutSections
+                default: themeAndBookSections
                 }
             }
             #if os(macOS)
@@ -119,6 +127,42 @@ struct ViewSettingsEditor: View {
         }
     }
 
+    /// A sample paragraph rendered with the live settings, so sliders are not blind.
+    @ViewBuilder
+    private var stylePreviewStrip: some View {
+        let scaled = min(max(settings.fontSizeSp * 0.62, 11), 20)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(L10n.string("settings_preview_heading"))
+                .font(.caption2)
+                .foregroundColor(.secondary)
+            Text(L10n.string("settings_preview_sample"))
+                .font(.system(size: scaled, weight: previewFontWeight))
+                .lineSpacing(max(settings.lineHeight - 1.0, 0) * scaled * 0.5)
+                .kerning(settings.letterSpacingPx)
+                .multilineTextAlignment(settings.textAlignment == "justify" ? .leading : .leading)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.secondary.opacity(0.08))
+        )
+        .padding(.horizontal, 16)
+        .padding(.bottom, 4)
+    }
+
+    private var previewFontWeight: Font.Weight {
+        switch settings.fontWeight {
+        case ..<400: return .light
+        case 400..<500: return .regular
+        case 500..<600: return .medium
+        case 600..<700: return .semibold
+        default: return .bold
+        }
+    }
+
     @ViewBuilder
     private var typographySections: some View {
         if !isGlobalDefaultMode && isPdf {
@@ -143,9 +187,7 @@ struct ViewSettingsEditor: View {
                     Text(L10n.string("settings_font_sans")).tag("sans-serif")
                     Text(L10n.string("settings_font_mono")).tag("monospace")
                 }
-            }
 
-            Section {
                 labeledSlider(L10n.string("settings_font_size"), "\(Int(settings.fontSizeSp.rounded())) pt", value: settings.fontSizeSp, range: 12...40) { v in
                     onUpdateSettings { $0.fontSizeSp = v.rounded() }
                 }
@@ -162,6 +204,31 @@ struct ViewSettingsEditor: View {
                     }
                 }
 
+                Picker(
+                    L10n.string("settings_zh_conv"),
+                    selection: Binding(
+                        get: { settings.chineseConversion },
+                        set: { k in onUpdateSettings { $0.chineseConversion = k } }
+                    )
+                ) {
+                    Text(L10n.string("settings_zh_none")).tag("none")
+                    Text(L10n.string("settings_zh_t2s")).tag("t2s")
+                    Text(L10n.string("settings_zh_s2t")).tag("s2t")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var styleSections: some View {
+        if isPdf {
+            Section {
+                Text(L10n.string("settings_pdf_fixed_layout_note"))
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        } else {
+            Section(L10n.string("settings_readability")) {
                 labeledSlider(L10n.string("settings_line_height"), String(format: "%.2f", settings.lineHeight), value: settings.lineHeight, range: 1.1...2.4) { v in
                     onUpdateSettings { $0.lineHeight = (v * 20).rounded() / 20 }
                 }
@@ -205,21 +272,24 @@ struct ViewSettingsEditor: View {
                     get: { settings.hyphenation },
                     set: { v in onUpdateSettings { $0.hyphenation = v } }
                 ))
+            }
+        }
+    }
 
-                Picker(
-                    L10n.string("settings_zh_conv"),
-                    selection: Binding(
-                        get: { settings.chineseConversion },
-                        set: { k in onUpdateSettings { $0.chineseConversion = k } }
-                    )
-                ) {
-                    Text(L10n.string("settings_zh_none")).tag("none")
-                    Text(L10n.string("settings_zh_t2s")).tag("t2s")
-                    Text(L10n.string("settings_zh_s2t")).tag("s2t")
-                }
+    /// Theme picks a paint job; TXT encoding / chapter regex / EPUB overrides change what is
+    /// displayed, not how it looks. They live together in their own tab on book-scoped panels.
+    @ViewBuilder
+    private var themeAndBookSections: some View {
+        themeSections
+
+        if !isGlobalDefaultMode {
+            Section(L10n.string("settings_content_ops")) {
+                Text(L10n.string("settings_book_ops_desc"))
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
             }
 
-            if isGlobalDefaultMode || !isTxt {
+            if !isTxt {
                 Section(L10n.string("settings_epub_overrides")) {
                     Toggle(L10n.string("settings_override_font"), isOn: Binding(
                         get: { settings.overrideBookFont },
@@ -236,7 +306,7 @@ struct ViewSettingsEditor: View {
                 }
             }
 
-            if !isGlobalDefaultMode && isTxt {
+            if isTxt {
                 Section(L10n.format("settings_txt_encoding_fmt", txtEncoding)) {
                     Picker(
                         L10n.format("settings_txt_encoding_fmt", txtEncoding),
@@ -428,16 +498,28 @@ struct ViewSettingsEditor: View {
         .buttonStyle(.plain)
     }
 
+    private var currentMarginPreset: String {
+        if settings.marginTopDp == 4 && settings.marginBottomDp == 8 && settings.marginLeftDp == 12 && settings.marginRightDp == 12 {
+            return "compact"
+        }
+        if settings.marginTopDp == 12 && settings.marginBottomDp == 14 && settings.marginLeftDp == 18 && settings.marginRightDp == 18 {
+            return "standard"
+        }
+        if settings.marginTopDp == 28 && settings.marginBottomDp == 24 && settings.marginLeftDp == 32 && settings.marginRightDp == 32 {
+            return "wide"
+        }
+        return "custom"
+    }
+
     @ViewBuilder
     private var layoutSections: some View {
         if !isGlobalDefaultMode && isPdf {
+            // PDF is fixed-layout: no columns/margins/typography, just page-turn behaviour.
             Section(L10n.string("settings_reading_flow")) {
                 Toggle(L10n.string("settings_pdf_fit_width"), isOn: Binding(get: { pdfFitWidth }, set: { _ in onTogglePdfFitWidth() }))
                 Toggle(L10n.string("settings_pdf_cover_solo"), isOn: Binding(get: { pdfKeepCoverSpread }, set: { _ in onTogglePdfKeepCover() }))
             }
-        }
-
-        if isGlobalDefaultMode || !isPdf {
+        } else {
             Section(L10n.string("settings_columns_writing")) {
                 Picker(
                     L10n.string("settings_columns_writing"),
@@ -455,18 +537,6 @@ struct ViewSettingsEditor: View {
             }
 
             Section(L10n.string("settings_margins")) {
-                let currentMarginPreset: String = {
-                    if settings.marginTopDp == 4 && settings.marginBottomDp == 8 && settings.marginLeftDp == 12 && settings.marginRightDp == 12 {
-                        return "compact"
-                    }
-                    if settings.marginTopDp == 12 && settings.marginBottomDp == 14 && settings.marginLeftDp == 18 && settings.marginRightDp == 18 {
-                        return "standard"
-                    }
-                    if settings.marginTopDp == 28 && settings.marginBottomDp == 24 && settings.marginLeftDp == 32 && settings.marginRightDp == 32 {
-                        return "wide"
-                    }
-                    return "custom"
-                }()
                 Picker(
                     L10n.string("settings_margins"),
                     selection: Binding(
@@ -488,30 +558,40 @@ struct ViewSettingsEditor: View {
                     Text(L10n.string("settings_margin_compact")).tag("compact")
                     Text(L10n.string("settings_margin_standard")).tag("standard")
                     Text(L10n.string("settings_margin_wide")).tag("wide")
+                    if currentMarginPreset == "custom" {
+                        Text(L10n.string("settings_margin_custom")).tag("custom")
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-
-                labeledSlider(L10n.string("settings_margin_top"), "\(settings.marginTopDp) pt", value: Double(settings.marginTopDp), range: 0...72) { v in
-                    onUpdateSettings { $0.marginTopDp = Int(v.rounded()) }
-                }
-                labeledSlider(L10n.string("settings_margin_bottom"), "\(settings.marginBottomDp) pt", value: Double(settings.marginBottomDp), range: 0...72) { v in
-                    onUpdateSettings { $0.marginBottomDp = Int(v.rounded()) }
-                }
-                labeledSlider(L10n.string("settings_margin_left"), "\(settings.marginLeftDp) pt", value: Double(settings.marginLeftDp), range: 8...72) { v in
-                    onUpdateSettings { $0.marginLeftDp = Int(v.rounded()) }
-                }
-                labeledSlider(L10n.string("settings_margin_right"), "\(settings.marginRightDp) pt", value: Double(settings.marginRightDp), range: 8...72) { v in
-                    onUpdateSettings { $0.marginRightDp = Int(v.rounded()) }
-                }
             }
-        }
 
-        Section(L10n.string("settings_header_footer")) {
-            Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
-            Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
-            labeledSlider(L10n.string("settings_hf_font_size"), "\(Int(settings.headerFooterFontSizeSp.rounded())) pt", value: settings.headerFooterFontSizeSp, range: 10...18) { v in
-                onUpdateSettings { $0.headerFooterFontSizeSp = v.rounded() }
+            Section {
+                DisclosureGroup(isExpanded: $advancedLayoutExpanded) {
+                    labeledSlider(L10n.string("settings_margin_top"), "\(settings.marginTopDp) pt", value: Double(settings.marginTopDp), range: 0...72) { v in
+                        onUpdateSettings { $0.marginTopDp = Int(v.rounded()) }
+                    }
+                    labeledSlider(L10n.string("settings_margin_bottom"), "\(settings.marginBottomDp) pt", value: Double(settings.marginBottomDp), range: 0...72) { v in
+                        onUpdateSettings { $0.marginBottomDp = Int(v.rounded()) }
+                    }
+                    labeledSlider(L10n.string("settings_margin_left"), "\(settings.marginLeftDp) pt", value: Double(settings.marginLeftDp), range: 8...72) { v in
+                        onUpdateSettings { $0.marginLeftDp = Int(v.rounded()) }
+                    }
+                    labeledSlider(L10n.string("settings_margin_right"), "\(settings.marginRightDp) pt", value: Double(settings.marginRightDp), range: 8...72) { v in
+                        onUpdateSettings { $0.marginRightDp = Int(v.rounded()) }
+                    }
+
+                    Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
+                    Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
+                    labeledSlider(L10n.string("settings_hf_font_size"), "\(Int(settings.headerFooterFontSizeSp.rounded())) pt", value: settings.headerFooterFontSizeSp, range: 10...18) { v in
+                        onUpdateSettings { $0.headerFooterFontSizeSp = v.rounded() }
+                    }
+                } label: {
+                    Text(L10n.string("settings_advanced_label"))
+                        .font(.subheadline.weight(.medium))
+                }
+            } header: {
+                Text(L10n.string("settings_page_numbering"))
             }
         }
     }
@@ -555,13 +635,71 @@ private struct CustomThemeCreatorSheet: View {
         _accentHex = State(initialValue: initialIsDark ? "#EAECEF" : "#1A1A1A")
     }
 
+    /// Picking a swatch beats typing `#RRGGBB` by hand; the field stays for exact values.
+    @ViewBuilder
+    private func themeColorRow(_ title: String, hex: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(hex.wrappedValue.uppercased())
+                    .font(.caption.monospaced())
+                    .foregroundColor(.secondary)
+            }
+            HStack(spacing: 8) {
+                ForEach(Self.swatches, id: \.self) { swatch in
+                    let selected = hex.wrappedValue.caseInsensitiveCompare(swatch) == .orderedSame
+                    Button {
+                        hex.wrappedValue = swatch
+                    } label: {
+                        Circle()
+                            .fill(Color(hex: swatch, fallback: .white))
+                            .frame(width: 26, height: 26)
+                            .overlay(
+                                Circle().stroke(
+                                    selected ? Color.accentColor : Color.gray.opacity(0.35),
+                                    lineWidth: selected ? 2.5 : 1
+                                )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            #if os(macOS)
+            ColorPicker("", selection: Binding(
+                get: { Color(hex: hex.wrappedValue, fallback: .white) },
+                set: { hex.wrappedValue = $0.hexString }
+            ), supportsOpacity: false)
+            .labelsHidden()
+            #else
+            ColorPicker(L10n.string("custom_theme_pick"), selection: Binding(
+                get: { Color(hex: hex.wrappedValue, fallback: .white) },
+                set: { hex.wrappedValue = $0.hexString }
+            ), supportsOpacity: false)
+            #endif
+            TextField("#RRGGBB", text: hex)
+                .font(.system(.caption, design: .monospaced))
+                .textFieldStyle(.roundedBorder)
+                #if os(iOS)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled(true)
+                #endif
+        }
+        .padding(.vertical, 2)
+    }
+
+    private static let swatches = [
+        "#FFFFFF", "#F2EAD8", "#E8F0E4", "#F0F0F0",
+        "#181A1F", "#000000", "#2E261E", "#D6DAE0",
+    ]
+
     var body: some View {
         NavigationStack {
             Form {
                 TextField(L10n.string("custom_theme_name_label"), text: $name)
-                TextField(L10n.string("custom_theme_bg_label"), text: $bgHex)
-                TextField(L10n.string("custom_theme_fg_label"), text: $fgHex)
-                TextField(L10n.string("custom_theme_accent_label"), text: $accentHex)
+                themeColorRow(L10n.string("custom_theme_bg_label"), hex: $bgHex)
+                themeColorRow(L10n.string("custom_theme_fg_label"), hex: $fgHex)
+                themeColorRow(L10n.string("custom_theme_accent_label"), hex: $accentHex)
                 Toggle(L10n.string("custom_theme_dark_switch"), isOn: $isDark)
             }
             .navigationTitle(L10n.string("custom_theme_title"))
@@ -588,3 +726,4 @@ private struct CustomThemeCreatorSheet: View {
         }
     }
 }
+

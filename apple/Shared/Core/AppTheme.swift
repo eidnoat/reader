@@ -69,6 +69,23 @@ enum AppTheme {
 }
 
 extension Color {
+    /// Serializes back to `#RRGGBB` so it round-trips through `init(hex:)` and storage.
+    var hexString: String {
+        #if canImport(UIKit)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
+        #elseif canImport(AppKit)
+        let c = NSColor(self).usingColorSpace(.sRGB) ?? NSColor.white
+        let r = c.redComponent, g = c.greenComponent, b = c.blueComponent
+        #else
+        let r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1
+        #endif
+        return String(format: "#%02X%02X%02X",
+                      Int((max(0, min(1, r)) * 255).rounded()),
+                      Int((max(0, min(1, g)) * 255).rounded()),
+                      Int((max(0, min(1, b)) * 255).rounded()))
+    }
+
     init(hex: String, fallback: Color = Color(red: 0.96, green: 0.94, blue: 0.88)) {
         let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "#"))

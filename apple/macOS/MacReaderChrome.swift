@@ -257,7 +257,7 @@ struct MacReaderTopBarOverlay: View {
                             onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
                             onDismiss: { vm.showSettings = false }
                         )
-                        .frame(width: 380, height: 520)
+                        .frame(width: 440, height: 560)
                         .toggleStyle(.switch)
                         .tint(.accentColor)
                     }
