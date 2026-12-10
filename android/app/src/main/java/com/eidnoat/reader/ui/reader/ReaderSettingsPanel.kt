@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -350,11 +354,7 @@ private fun TypographyTab(
         return
     }
 
-    Text(
-        stringResource(R.string.settings_font_section),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-    )
+    // Core: the three things almost every reader tweaks.
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             "lxgw-wenkai" to R.string.settings_font_wenkai,
@@ -369,7 +369,6 @@ private fun TypographyTab(
             )
         }
     }
-
     LabeledSlider(stringResource(R.string.settings_font_size), "${s.fontSizeSp.roundToInt()} sp", s.fontSizeSp, 12f..40f) { v ->
         onUpdateSettings { it.copy(fontSizeSp = v.roundToInt().toFloat()) }
     }
@@ -384,19 +383,23 @@ private fun TypographyTab(
         }
     }
 
-    // Chinese-only option: hidden for non-Chinese readers to cut noise.
-    Text(stringResource(R.string.settings_zh_conv), style = MaterialTheme.typography.labelMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "none" to R.string.settings_zh_none,
-            "t2s" to R.string.settings_zh_t2s,
-            "s2t" to R.string.settings_zh_s2t,
-        ).forEach { (k, labelRes) ->
-            FilterChip(
-                selected = s.chineseConversion == k,
-                onClick = { onUpdateSettings { it.copy(chineseConversion = k) } },
-                label = { Text(stringResource(labelRes)) },
-            )
+    CollapsibleSection(
+        title = stringResource(R.string.settings_more_typography),
+        initiallyExpanded = s.chineseConversion != "none",
+    ) {
+        Text(stringResource(R.string.settings_zh_conv), style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                "none" to R.string.settings_zh_none,
+                "t2s" to R.string.settings_zh_t2s,
+                "s2t" to R.string.settings_zh_s2t,
+            ).forEach { (k, labelRes) ->
+                FilterChip(
+                    selected = s.chineseConversion == k,
+                    onClick = { onUpdateSettings { it.copy(chineseConversion = k) } },
+                    label = { Text(stringResource(labelRes)) },
+                )
+            }
         }
     }
 }
@@ -414,44 +417,46 @@ private fun StyleTab(
         return
     }
 
-    Text(
-        stringResource(R.string.settings_readability),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-    )
+    // Line height is the one spacing knob people reach for daily.
     LabeledSlider(stringResource(R.string.settings_line_height), String.format(Locale.US, "%.2f", s.lineHeight), s.lineHeight, 1.1f..2.4f) { v ->
         onUpdateSettings { it.copy(lineHeight = (v * 20).roundToInt() / 20f) }
     }
-    LabeledSlider(stringResource(R.string.settings_para_spacing), String.format(Locale.US, "%.1f em", s.paragraphSpacingEm), s.paragraphSpacingEm, 0f..2.0f) { v ->
-        onUpdateSettings { it.copy(paragraphSpacingEm = (v * 10).roundToInt() / 10f) }
-    }
-    LabeledSlider(stringResource(R.string.settings_letter_spacing), String.format(Locale.US, "%.1f px", s.letterSpacingPx), s.letterSpacingPx, -0.5f..4.0f) { v ->
-        onUpdateSettings { it.copy(letterSpacingPx = (v * 10).roundToInt() / 10f) }
-    }
-    Text(stringResource(R.string.settings_first_indent), style = MaterialTheme.typography.labelMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        (0..3).forEach { em ->
+
+    CollapsibleSection(
+        title = stringResource(R.string.settings_more_spacing),
+        initiallyExpanded = s.textAlignment != "justify" || s.textIndentEm != 2,
+    ) {
+        LabeledSlider(stringResource(R.string.settings_para_spacing), String.format(Locale.US, "%.1f em", s.paragraphSpacingEm), s.paragraphSpacingEm, 0f..2.0f) { v ->
+            onUpdateSettings { it.copy(paragraphSpacingEm = (v * 10).roundToInt() / 10f) }
+        }
+        LabeledSlider(stringResource(R.string.settings_letter_spacing), String.format(Locale.US, "%.1f px", s.letterSpacingPx), s.letterSpacingPx, -0.5f..4.0f) { v ->
+            onUpdateSettings { it.copy(letterSpacingPx = (v * 10).roundToInt() / 10f) }
+        }
+        Text(stringResource(R.string.settings_first_indent), style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (0..3).forEach { em ->
+                FilterChip(
+                    selected = s.textIndentEm == em,
+                    onClick = { onUpdateSettings { it.copy(textIndentEm = em) } },
+                    label = { Text("${em}em") },
+                )
+            }
+        }
+        Text(stringResource(R.string.settings_alignment), style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
-                selected = s.textIndentEm == em,
-                onClick = { onUpdateSettings { it.copy(textIndentEm = em) } },
-                label = { Text("${em}em") },
+                selected = s.textAlignment == "justify",
+                onClick = { onUpdateSettings { it.copy(textAlignment = "justify") } },
+                label = { Text(stringResource(R.string.settings_align_justify)) },
+            )
+            FilterChip(
+                selected = s.textAlignment == "left",
+                onClick = { onUpdateSettings { it.copy(textAlignment = "left") } },
+                label = { Text(stringResource(R.string.settings_align_left)) },
             )
         }
+        SwitchRow(stringResource(R.string.settings_hyphenation), s.hyphenation) { c -> onUpdateSettings { it.copy(hyphenation = c) } }
     }
-    Text(stringResource(R.string.settings_alignment), style = MaterialTheme.typography.labelMedium)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
-            selected = s.textAlignment == "justify",
-            onClick = { onUpdateSettings { it.copy(textAlignment = "justify") } },
-            label = { Text(stringResource(R.string.settings_align_justify)) },
-        )
-        FilterChip(
-            selected = s.textAlignment == "left",
-            onClick = { onUpdateSettings { it.copy(textAlignment = "left") } },
-            label = { Text(stringResource(R.string.settings_align_left)) },
-        )
-    }
-    SwitchRow(stringResource(R.string.settings_hyphenation), s.hyphenation) { c -> onUpdateSettings { it.copy(hyphenation = c) } }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -494,30 +499,33 @@ private fun LayoutTab(
         }
     }
 
-    Text(stringResource(R.string.settings_margins), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-    LabeledSlider(stringResource(R.string.settings_margin_top), "${s.marginTopDp} dp", s.marginTopDp.toFloat(), 0f..72f) { v ->
-        onUpdateSettings { it.copy(marginTopDp = v.roundToInt()) }
-    }
-    LabeledSlider(stringResource(R.string.settings_margin_bottom), "${s.marginBottomDp} dp", s.marginBottomDp.toFloat(), 0f..72f) { v ->
-        onUpdateSettings { it.copy(marginBottomDp = v.roundToInt()) }
-    }
-    LabeledSlider(stringResource(R.string.settings_margin_left), "${s.marginLeftDp} dp", s.marginLeftDp.toFloat(), 8f..72f) { v ->
-        onUpdateSettings { it.copy(marginLeftDp = v.roundToInt()) }
-    }
-    LabeledSlider(stringResource(R.string.settings_margin_right), "${s.marginRightDp} dp", s.marginRightDp.toFloat(), 8f..72f) { v ->
-        onUpdateSettings { it.copy(marginRightDp = v.roundToInt()) }
+    CollapsibleSection(
+        title = stringResource(R.string.settings_margins),
+        initiallyExpanded = false,
+    ) {
+        LabeledSlider(stringResource(R.string.settings_margin_top), "${s.marginTopDp} dp", s.marginTopDp.toFloat(), 0f..72f) { v ->
+            onUpdateSettings { it.copy(marginTopDp = v.roundToInt()) }
+        }
+        LabeledSlider(stringResource(R.string.settings_margin_bottom), "${s.marginBottomDp} dp", s.marginBottomDp.toFloat(), 0f..72f) { v ->
+            onUpdateSettings { it.copy(marginBottomDp = v.roundToInt()) }
+        }
+        LabeledSlider(stringResource(R.string.settings_margin_left), "${s.marginLeftDp} dp", s.marginLeftDp.toFloat(), 8f..72f) { v ->
+            onUpdateSettings { it.copy(marginLeftDp = v.roundToInt()) }
+        }
+        LabeledSlider(stringResource(R.string.settings_margin_right), "${s.marginRightDp} dp", s.marginRightDp.toFloat(), 8f..72f) { v ->
+            onUpdateSettings { it.copy(marginRightDp = v.roundToInt()) }
+        }
     }
 
-    HorizontalDivider()
-    Text(
-        stringResource(R.string.settings_page_numbering),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-    )
-    SwitchRow(stringResource(R.string.settings_show_header), s.showHeader) { c -> onUpdateSettings { it.copy(showHeader = c) } }
-    SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter) { c -> onUpdateSettings { it.copy(showFooter = c) } }
-    LabeledSlider(stringResource(R.string.settings_hf_font_size), "${s.headerFooterFontSizeSp.roundToInt()} sp", s.headerFooterFontSizeSp, 10f..18f) { v ->
-        onUpdateSettings { it.copy(headerFooterFontSizeSp = v.roundToInt().toFloat()) }
+    CollapsibleSection(
+        title = stringResource(R.string.settings_page_numbering),
+        initiallyExpanded = false,
+    ) {
+        SwitchRow(stringResource(R.string.settings_show_header), s.showHeader) { c -> onUpdateSettings { it.copy(showHeader = c) } }
+        SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter) { c -> onUpdateSettings { it.copy(showFooter = c) } }
+        LabeledSlider(stringResource(R.string.settings_hf_font_size), "${s.headerFooterFontSizeSp.roundToInt()} sp", s.headerFooterFontSizeSp, 10f..18f) { v ->
+            onUpdateSettings { it.copy(headerFooterFontSizeSp = v.roundToInt().toFloat()) }
+        }
     }
 }
 
@@ -657,11 +665,16 @@ private fun ThemeTab(
         },
     )
 
-    SwitchRow(stringResource(R.string.settings_dim_images), s.dimImagesInDark) { c ->
-        onUpdateSettings { it.copy(dimImagesInDark = c) }
-    }
-    SwitchRow(stringResource(R.string.settings_invert_transparent), s.invertTransparentImagesInDark) { c ->
-        onUpdateSettings { it.copy(invertTransparentImagesInDark = c) }
+    CollapsibleSection(
+        title = stringResource(R.string.settings_image_handling),
+        initiallyExpanded = false,
+    ) {
+        SwitchRow(stringResource(R.string.settings_dim_images), s.dimImagesInDark) { c ->
+            onUpdateSettings { it.copy(dimImagesInDark = c) }
+        }
+        SwitchRow(stringResource(R.string.settings_invert_transparent), s.invertTransparentImagesInDark) { c ->
+            onUpdateSettings { it.copy(invertTransparentImagesInDark = c) }
+        }
     }
 
     if (showCustomThemeDialog) {
@@ -687,6 +700,47 @@ private fun ThemeTab(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun CollapsibleSection(
+    title: String,
+    initiallyExpanded: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var expanded by rememberSaveable(title, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { expanded = !expanded }
+                .padding(vertical = 10.dp, horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+            )
+        }
+        if (expanded) {
+            Column(
+                modifier = Modifier.padding(start = 2.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                content()
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
     }
 }
 

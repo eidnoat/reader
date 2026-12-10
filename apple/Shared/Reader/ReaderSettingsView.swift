@@ -37,6 +37,11 @@ struct ViewSettingsEditor: View {
     @State private var showCustomThemeCreator = false
     @State private var customThemeCreatorIsDark = false
     @State private var regexInput: String = ""
+    @State private var showMoreTypography = false
+    @State private var showMoreSpacing = false
+    @State private var showMargins = false
+    @State private var showPageNumbering = false
+    @State private var showImageHandling = false
 
     private var tabKeys: [String] {
         if isGlobalDefaultMode {
@@ -198,17 +203,24 @@ struct ViewSettingsEditor: View {
                         Text("\(w)").tag(w)
                     }
                 }
+            }
 
-                Picker(
-                    L10n.string("settings_zh_conv"),
-                    selection: Binding(
-                        get: { settings.chineseConversion },
-                        set: { k in onUpdateSettings { $0.chineseConversion = k } }
-                    )
-                ) {
-                    Text(L10n.string("settings_zh_none")).tag("none")
-                    Text(L10n.string("settings_zh_t2s")).tag("t2s")
-                    Text(L10n.string("settings_zh_s2t")).tag("s2t")
+            Section {
+                DisclosureGroup(isExpanded: $showMoreTypography) {
+                    Picker(
+                        L10n.string("settings_zh_conv"),
+                        selection: Binding(
+                            get: { settings.chineseConversion },
+                            set: { k in onUpdateSettings { $0.chineseConversion = k } }
+                        )
+                    ) {
+                        Text(L10n.string("settings_zh_none")).tag("none")
+                        Text(L10n.string("settings_zh_t2s")).tag("t2s")
+                        Text(L10n.string("settings_zh_s2t")).tag("s2t")
+                    }
+                } label: {
+                    Text(L10n.string("settings_more_typography"))
+                        .font(.subheadline.weight(.medium))
                 }
             }
         }
@@ -227,46 +239,51 @@ struct ViewSettingsEditor: View {
                 labeledSlider(L10n.string("settings_line_height"), String(format: "%.2f", settings.lineHeight), value: settings.lineHeight, range: 1.1...2.4) { v in
                     onUpdateSettings { $0.lineHeight = (v * 20).rounded() / 20 }
                 }
-
-                labeledSlider(L10n.string("settings_para_spacing"), String(format: "%.1f em", settings.paragraphSpacingEm), value: settings.paragraphSpacingEm, range: 0.0...2.0) { v in
-                    onUpdateSettings { $0.paragraphSpacingEm = (v * 10).rounded() / 10 }
-                }
-
-                labeledSlider(L10n.string("settings_letter_spacing"), String(format: "%.1f px", settings.letterSpacingPx), value: settings.letterSpacingPx, range: -0.5...4.0) { v in
-                    onUpdateSettings { $0.letterSpacingPx = (v * 10).rounded() / 10 }
-                }
             }
 
             Section {
-                Picker(
-                    L10n.string("settings_first_indent"),
-                    selection: Binding(
-                        get: { settings.textIndentEm },
-                        set: { em in onUpdateSettings { $0.textIndentEm = em } }
-                    )
-                ) {
-                    ForEach(0...3, id: \.self) { em in
-                        Text("\(em)em").tag(em)
+                DisclosureGroup(isExpanded: $showMoreSpacing) {
+                    labeledSlider(L10n.string("settings_para_spacing"), String(format: "%.1f em", settings.paragraphSpacingEm), value: settings.paragraphSpacingEm, range: 0.0...2.0) { v in
+                        onUpdateSettings { $0.paragraphSpacingEm = (v * 10).rounded() / 10 }
                     }
-                }
-                .pickerStyle(.segmented)
 
-                Picker(
-                    L10n.string("settings_alignment"),
-                    selection: Binding(
-                        get: { settings.textAlignment },
-                        set: { align in onUpdateSettings { $0.textAlignment = align } }
-                    )
-                ) {
-                    Text(L10n.string("settings_align_justify")).tag("justify")
-                    Text(L10n.string("settings_align_left")).tag("left")
-                }
-                .pickerStyle(.segmented)
+                    labeledSlider(L10n.string("settings_letter_spacing"), String(format: "%.1f px", settings.letterSpacingPx), value: settings.letterSpacingPx, range: -0.5...4.0) { v in
+                        onUpdateSettings { $0.letterSpacingPx = (v * 10).rounded() / 10 }
+                    }
 
-                Toggle(L10n.string("settings_hyphenation"), isOn: Binding(
-                    get: { settings.hyphenation },
-                    set: { v in onUpdateSettings { $0.hyphenation = v } }
-                ))
+                    Picker(
+                        L10n.string("settings_first_indent"),
+                        selection: Binding(
+                            get: { settings.textIndentEm },
+                            set: { em in onUpdateSettings { $0.textIndentEm = em } }
+                        )
+                    ) {
+                        ForEach(0...3, id: \.self) { em in
+                            Text("\(em)em").tag(em)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Picker(
+                        L10n.string("settings_alignment"),
+                        selection: Binding(
+                            get: { settings.textAlignment },
+                            set: { align in onUpdateSettings { $0.textAlignment = align } }
+                        )
+                    ) {
+                        Text(L10n.string("settings_align_justify")).tag("justify")
+                        Text(L10n.string("settings_align_left")).tag("left")
+                    }
+                    .pickerStyle(.segmented)
+
+                    Toggle(L10n.string("settings_hyphenation"), isOn: Binding(
+                        get: { settings.hyphenation },
+                        set: { v in onUpdateSettings { $0.hyphenation = v } }
+                    ))
+                } label: {
+                    Text(L10n.string("settings_more_spacing"))
+                        .font(.subheadline.weight(.medium))
+                }
             }
         }
     }
@@ -399,14 +416,19 @@ struct ViewSettingsEditor: View {
         }
 
         Section {
-            Toggle(L10n.string("settings_dim_images"), isOn: Binding(
-                get: { settings.dimImagesInDark },
-                set: { v in onUpdateSettings { $0.dimImagesInDark = v } }
-            ))
-            Toggle(L10n.string("settings_invert_transparent"), isOn: Binding(
-                get: { settings.invertTransparentImagesInDark },
-                set: { v in onUpdateSettings { $0.invertTransparentImagesInDark = v } }
-            ))
+            DisclosureGroup(isExpanded: $showImageHandling) {
+                Toggle(L10n.string("settings_dim_images"), isOn: Binding(
+                    get: { settings.dimImagesInDark },
+                    set: { v in onUpdateSettings { $0.dimImagesInDark = v } }
+                ))
+                Toggle(L10n.string("settings_invert_transparent"), isOn: Binding(
+                    get: { settings.invertTransparentImagesInDark },
+                    set: { v in onUpdateSettings { $0.invertTransparentImagesInDark = v } }
+                ))
+            } label: {
+                Text(L10n.string("settings_image_handling"))
+                    .font(.subheadline.weight(.medium))
+            }
         }
     }
 
@@ -518,26 +540,36 @@ struct ViewSettingsEditor: View {
                 .labelsHidden()
             }
 
-            Section(L10n.string("settings_margins")) {
-                labeledSlider(L10n.string("settings_margin_top"), "\(settings.marginTopDp) pt", value: Double(settings.marginTopDp), range: 0...72) { v in
-                    onUpdateSettings { $0.marginTopDp = Int(v.rounded()) }
-                }
-                labeledSlider(L10n.string("settings_margin_bottom"), "\(settings.marginBottomDp) pt", value: Double(settings.marginBottomDp), range: 0...72) { v in
-                    onUpdateSettings { $0.marginBottomDp = Int(v.rounded()) }
-                }
-                labeledSlider(L10n.string("settings_margin_left"), "\(settings.marginLeftDp) pt", value: Double(settings.marginLeftDp), range: 8...72) { v in
-                    onUpdateSettings { $0.marginLeftDp = Int(v.rounded()) }
-                }
-                labeledSlider(L10n.string("settings_margin_right"), "\(settings.marginRightDp) pt", value: Double(settings.marginRightDp), range: 8...72) { v in
-                    onUpdateSettings { $0.marginRightDp = Int(v.rounded()) }
+            Section {
+                DisclosureGroup(isExpanded: $showMargins) {
+                    labeledSlider(L10n.string("settings_margin_top"), "\(settings.marginTopDp) pt", value: Double(settings.marginTopDp), range: 0...72) { v in
+                        onUpdateSettings { $0.marginTopDp = Int(v.rounded()) }
+                    }
+                    labeledSlider(L10n.string("settings_margin_bottom"), "\(settings.marginBottomDp) pt", value: Double(settings.marginBottomDp), range: 0...72) { v in
+                        onUpdateSettings { $0.marginBottomDp = Int(v.rounded()) }
+                    }
+                    labeledSlider(L10n.string("settings_margin_left"), "\(settings.marginLeftDp) pt", value: Double(settings.marginLeftDp), range: 8...72) { v in
+                        onUpdateSettings { $0.marginLeftDp = Int(v.rounded()) }
+                    }
+                    labeledSlider(L10n.string("settings_margin_right"), "\(settings.marginRightDp) pt", value: Double(settings.marginRightDp), range: 8...72) { v in
+                        onUpdateSettings { $0.marginRightDp = Int(v.rounded()) }
+                    }
+                } label: {
+                    Text(L10n.string("settings_margins"))
+                        .font(.subheadline.weight(.medium))
                 }
             }
 
-            Section(L10n.string("settings_page_numbering")) {
-                Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
-                Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
-                labeledSlider(L10n.string("settings_hf_font_size"), "\(Int(settings.headerFooterFontSizeSp.rounded())) pt", value: settings.headerFooterFontSizeSp, range: 10...18) { v in
-                    onUpdateSettings { $0.headerFooterFontSizeSp = v.rounded() }
+            Section {
+                DisclosureGroup(isExpanded: $showPageNumbering) {
+                    Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
+                    Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
+                    labeledSlider(L10n.string("settings_hf_font_size"), "\(Int(settings.headerFooterFontSizeSp.rounded())) pt", value: settings.headerFooterFontSizeSp, range: 10...18) { v in
+                        onUpdateSettings { $0.headerFooterFontSizeSp = v.rounded() }
+                    }
+                } label: {
+                    Text(L10n.string("settings_page_numbering"))
+                        .font(.subheadline.weight(.medium))
                 }
             }
         }
