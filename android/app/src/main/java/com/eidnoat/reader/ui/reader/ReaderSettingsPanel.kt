@@ -318,6 +318,8 @@ private fun StylePreviewStrip(settings: ViewSettingsState, containerColor: Color
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun TypographyTab(
     settings: ViewSettingsState,
     isGlobalDefaultMode: Boolean,
@@ -381,6 +383,8 @@ private fun TypographyTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun StyleTab(
     settings: ViewSettingsState,
     isPdf: Boolean,
@@ -434,6 +438,8 @@ private fun StyleTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun LayoutTab(
     settings: ViewSettingsState,
     isGlobalDefaultMode: Boolean,
@@ -507,6 +513,7 @@ private fun LayoutTab(
     }
 }
 
+@Composable
 private fun ReadingTab(
     settings: ViewSettingsState,
     isGlobalDefaultMode: Boolean,
