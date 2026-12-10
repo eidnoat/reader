@@ -41,6 +41,7 @@ struct ViewSettingsEditor: View {
     @State private var showMoreSpacing = false
     @State private var showMargins = false
     @State private var showPageNumbering = false
+    @State private var showColumns = false
     @State private var showImageHandling = false
 
     private let tabKeys = ["settings_tab_reading", "settings_tab_appearance"]
@@ -275,6 +276,235 @@ struct ViewSettingsEditor: View {
                     ))
                 } label: {
                     Text(L10n.string("settings_more_spacing"))
+                        .font(.subheadline.weight(.medium))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var themeSections: some View {
+        Section {
+            Picker(
+                L10n.string("settings_color_mode"),
+                selection: Binding(
+                    get: { settings.colorMode },
+                    set: { k in onUpdateSettings { $0.colorMode = k } }
+                )
+            ) {
+                Text(L10n.string("settings_color_system")).tag("system")
+                Text(L10n.string("settings_color_light")).tag("light")
+                Text(L10n.string("settings_color_dark")).tag("dark")
+            }
+            .pickerStyle(.segmented)
+
+            themeModeRow(
+                title: L10n.string("settings_light_theme"),
+                isDarkMode: false,
+                selectedPresetId: settings.lightThemePreset,
+                selectedCustomId: settings.lightCustomThemeId,
+                onSelectBuiltin: { presetId in
+                    onUpdateSettings {
+                        $0.lightThemePreset = presetId
+                        $0.lightCustomThemeId = nil
+                    }
+                },
+                onSelectCustom: { customId in
+                    onUpdateSettings {
+                        $0.lightThemePreset = "custom"
+                        $0.lightCustomThemeId = customId
+                    }
+                },
+                onNewTheme: {
+                    customThemeCreatorIsDark = false
+                    showCustomThemeCreator = true
+                }
+            )
+
+            themeModeRow(
+                title: L10n.string("settings_dark_theme"),
+                isDarkMode: true,
+                selectedPresetId: settings.darkThemePreset,
+                selectedCustomId: settings.darkCustomThemeId,
+                onSelectBuiltin: { presetId in
+                    onUpdateSettings {
+                        $0.darkThemePreset = presetId
+                        $0.darkCustomThemeId = nil
+                    }
+                },
+                onSelectCustom: { customId in
+                    onUpdateSettings {
+                        $0.darkThemePreset = "custom"
+                        $0.darkCustomThemeId = customId
+                    }
+                },
+                onNewTheme: {
+                    customThemeCreatorIsDark = true
+                    showCustomThemeCreator = true
+                }
+            )
+        }
+
+        Section {
+            DisclosureGroup(isExpanded: $showImageHandling) {
+                Toggle(L10n.string("settings_dim_images"), isOn: Binding(
+                    get: { settings.dimImagesInDark },
+                    set: { v in onUpdateSettings { $0.dimImagesInDark = v } }
+                ))
+                Toggle(L10n.string("settings_invert_transparent"), isOn: Binding(
+                    get: { settings.invertTransparentImagesInDark },
+                    set: { v in onUpdateSettings { $0.invertTransparentImagesInDark = v } }
+                ))
+            } label: {
+                Text(L10n.string("settings_image_handling"))
+                    .font(.subheadline.weight(.medium))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func themeModeRow(
+        title: String,
+        isDarkMode: Bool,
+        selectedPresetId: String,
+        selectedCustomId: String?,
+        onSelectBuiltin: @escaping (String) -> Void,
+        onSelectCustom: @escaping (String) -> Void,
+        onNewTheme: @escaping () -> Void
+    ) -> some View {
+        let builtins = BUILTIN_THEME_PRESETS.filter { $0.isDark == isDarkMode }
+        let customs = settings.customThemes.filter { $0.isDark == isDarkMode }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Button(action: onNewTheme) {
+                    Label(L10n.string("settings_theme_new"), systemImage: "plus.circle")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(builtins, id: \.id) { preset in
+                        let selected = selectedPresetId == preset.id
+                        themeCircleButton(
+                            label: themePresetLabel(preset.id),
+                            bgHex: preset.bgHex,
+                            fgHex: preset.fgHex,
+                            selected: selected,
+                            action: { onSelectBuiltin(preset.id) }
+                        )
+                    }
+                    ForEach(customs) { ct in
+                        let selected = selectedPresetId == "custom" && selectedCustomId == ct.id
+                        themeCircleButton(
+                            label: ct.name,
+                            bgHex: ct.backgroundHex,
+                            fgHex: ct.textHex,
+                            selected: selected,
+                            action: { onSelectCustom(ct.id) }
+                        )
+                    }
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 6)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func themeCircleButton(
+        label: String,
+        bgHex: String,
+        fgHex: String,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Text("Aa")
+                    .font(.caption.weight(selected ? .bold : .regular))
+                    .foregroundColor(Color(hex: fgHex))
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(Color(hex: bgHex)))
+                    .overlay(
+                        Circle().stroke(
+                            selected ? Color.accentColor : Color.gray.opacity(0.35),
+                            lineWidth: selected ? 2.5 : 1
+                        )
+                    )
+                Text(label)
+                    .font(.caption2.weight(selected ? .semibold : .regular))
+                    .foregroundColor(selected ? .primary : .secondary)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var layoutSections: some View {
+        if !isGlobalDefaultMode && isPdf {
+            // PDF is fixed-layout: no columns/margins/typography, just page-turn behaviour.
+            Section(L10n.string("settings_reading_flow")) {
+                Toggle(L10n.string("settings_pdf_fit_width"), isOn: Binding(get: { pdfFitWidth }, set: { _ in onTogglePdfFitWidth() }))
+                Toggle(L10n.string("settings_pdf_cover_solo"), isOn: Binding(get: { pdfKeepCoverSpread }, set: { _ in onTogglePdfKeepCover() }))
+            }
+        } else {
+            Section {
+                DisclosureGroup(isExpanded: $showMargins) {
+                    labeledSlider(L10n.string("settings_margin_top"), "\(settings.marginTopDp) pt", value: Double(settings.marginTopDp), range: 0...72) { v in
+                        onUpdateSettings { $0.marginTopDp = Int(v.rounded()) }
+                    }
+                    labeledSlider(L10n.string("settings_margin_bottom"), "\(settings.marginBottomDp) pt", value: Double(settings.marginBottomDp), range: 0...72) { v in
+                        onUpdateSettings { $0.marginBottomDp = Int(v.rounded()) }
+                    }
+                    labeledSlider(L10n.string("settings_margin_left"), "\(settings.marginLeftDp) pt", value: Double(settings.marginLeftDp), range: 8...72) { v in
+                        onUpdateSettings { $0.marginLeftDp = Int(v.rounded()) }
+                    }
+                    labeledSlider(L10n.string("settings_margin_right"), "\(settings.marginRightDp) pt", value: Double(settings.marginRightDp), range: 8...72) { v in
+                        onUpdateSettings { $0.marginRightDp = Int(v.rounded()) }
+                    }
+                } label: {
+                    Text(L10n.string("settings_margins"))
+                        .font(.subheadline.weight(.medium))
+                }
+            }
+
+            Section {
+                DisclosureGroup(isExpanded: $showPageNumbering) {
+                    Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
+                    Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
+                    labeledSlider(L10n.string("settings_hf_font_size"), "\(Int(settings.headerFooterFontSizeSp.rounded())) pt", value: settings.headerFooterFontSizeSp, range: 10...18) { v in
+                        onUpdateSettings { $0.headerFooterFontSizeSp = v.rounded() }
+                    }
+                } label: {
+                    Text(L10n.string("settings_page_numbering"))
+                        .font(.subheadline.weight(.medium))
+                }
+            }
+
+            // Column mode comes last: far less common than margins.
+            Section {
+                DisclosureGroup(isExpanded: $showColumns) {
+                    Picker(
+                        L10n.string("settings_columns_writing"),
+                        selection: Binding(
+                            get: { settings.columnMode },
+                            set: { k in onUpdateSettings { $0.columnMode = k } }
+                        )
+                    ) {
+                        Text(L10n.string("settings_col_auto")).tag("auto")
+                        Text(L10n.string("settings_col_single")).tag("single")
+                        Text(L10n.string("settings_col_double")).tag("double")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                } label: {
+                    Text(L10n.string("settings_columns_writing"))
                         .font(.subheadline.weight(.medium))
                 }
             }

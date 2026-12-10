@@ -457,21 +457,7 @@ private fun LayoutTab(
         return
     }
 
-    Text(stringResource(R.string.settings_columns_writing), style = MaterialTheme.typography.labelMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "auto" to R.string.settings_col_auto,
-            "single" to R.string.settings_col_single,
-            "double" to R.string.settings_col_double,
-        ).forEach { (k, labelRes) ->
-            FilterChip(
-                selected = s.columnMode == k,
-                onClick = { onUpdateSettings { it.copy(columnMode = k) } },
-                label = { Text(stringResource(labelRes)) },
-            )
-        }
-    }
-
+    // Margins are adjusted far more often than column mode, so they lead.
     CollapsibleSection(
         title = stringResource(R.string.settings_margins),
         initiallyExpanded = false,
@@ -498,6 +484,25 @@ private fun LayoutTab(
         SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter) { c -> onUpdateSettings { it.copy(showFooter = c) } }
         LabeledSlider(stringResource(R.string.settings_hf_font_size), "${s.headerFooterFontSizeSp.roundToInt()} sp", s.headerFooterFontSizeSp, 10f..18f) { v ->
             onUpdateSettings { it.copy(headerFooterFontSizeSp = v.roundToInt().toFloat()) }
+        }
+    }
+
+    CollapsibleSection(
+        title = stringResource(R.string.settings_columns_writing),
+        initiallyExpanded = s.columnMode == "double",
+    ) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                "auto" to R.string.settings_col_auto,
+                "single" to R.string.settings_col_single,
+                "double" to R.string.settings_col_double,
+            ).forEach { (k, labelRes) ->
+                FilterChip(
+                    selected = s.columnMode == k,
+                    onClick = { onUpdateSettings { it.copy(columnMode = k) } },
+                    label = { Text(stringResource(labelRes)) },
+                )
+            }
         }
     }
 }
