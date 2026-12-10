@@ -202,13 +202,11 @@
     <string name="settings_global_banner_tablet">Default layout for newly opened books on tablets</string>
     <string name="settings_global_banner_phone">Default layout for newly opened books on phones</string>
     <string name="settings_sheet_title">Reading Settings</string>
+    <string name="settings_tab_reading">Reading</string>
+    <string name="settings_tab_appearance">Appearance</string>
     <string name="settings_more_typography">More Typography</string>
     <string name="settings_more_spacing">Paragraph & Alignment</string>
     <string name="settings_image_handling">Image Handling</string>
-    <string name="settings_tab_typography">Type</string>
-    <string name="settings_tab_theme">Theme</string>
-    <string name="settings_tab_layout">Layout</string>
-    <string name="settings_tab_style">Style</string>
     <string name="settings_readability">Body Text</string>
     <string name="settings_book_ops_desc">Applies to this book only.</string>
     <string name="settings_content_ops">Book Content</string>

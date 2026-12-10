@@ -191,20 +191,10 @@ fun ViewSettingsEditor(
     onTogglePdfKeepCover: () -> Unit = {},
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = if (isGlobalDefaultMode) {
-        listOf(
-            R.string.settings_tab_typography,
-            R.string.settings_tab_style,
-            R.string.settings_tab_layout,
-        )
-    } else {
-        listOf(
-            R.string.settings_tab_typography,
-            R.string.settings_tab_style,
-            R.string.settings_tab_layout,
-            R.string.settings_tab_theme,
-        )
-    }
+    val tabs = listOf(
+        R.string.settings_tab_reading,
+        R.string.settings_tab_appearance,
+    )
 
     Column(modifier = modifier) {
         if (isGlobalDefaultMode) {
@@ -246,7 +236,7 @@ fun ViewSettingsEditor(
         }
 
         // Live preview: tuning sliders without feedback is guesswork.
-        if (!isGlobalDefaultMode && !isPdf && selectedTab <= 1) {
+        if (!isGlobalDefaultMode && !isPdf && selectedTab == 0) {
             StylePreviewStrip(settings = settings, containerColor = containerColor)
         }
 
@@ -261,18 +251,7 @@ fun ViewSettingsEditor(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when (tabs[safeTab]) {
-                R.string.settings_tab_typography -> TypographyTab(
-                    settings = settings,
-                    isGlobalDefaultMode = isGlobalDefaultMode,
-                    isPdf = isPdf,
-                    onUpdateSettings = onUpdateSettings,
-                )
-                R.string.settings_tab_style -> StyleTab(
-                    settings = settings,
-                    isPdf = isPdf,
-                    onUpdateSettings = onUpdateSettings,
-                )
-                R.string.settings_tab_layout -> LayoutTab(
+                R.string.settings_tab_reading -> ReadingTab(
                     settings = settings,
                     isGlobalDefaultMode = isGlobalDefaultMode,
                     isPdf = isPdf,
@@ -282,7 +261,7 @@ fun ViewSettingsEditor(
                     onTogglePdfFitWidth = onTogglePdfFitWidth,
                     onTogglePdfKeepCover = onTogglePdfKeepCover,
                 )
-                else -> ThemeAndBookTab(
+                else -> AppearanceTab(
                     settings = settings,
                     isGlobalDefaultMode = isGlobalDefaultMode,
                     isTxt = isTxt,
@@ -339,8 +318,6 @@ private fun StylePreviewStrip(settings: ViewSettingsState, containerColor: Color
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
 private fun TypographyTab(
     settings: ViewSettingsState,
     isGlobalDefaultMode: Boolean,
@@ -404,8 +381,6 @@ private fun TypographyTab(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
 private fun StyleTab(
     settings: ViewSettingsState,
     isPdf: Boolean,
@@ -459,8 +434,6 @@ private fun StyleTab(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
 private fun LayoutTab(
     settings: ViewSettingsState,
     isGlobalDefaultMode: Boolean,
@@ -529,14 +502,47 @@ private fun LayoutTab(
     }
 }
 
+private fun ReadingTab(
+    settings: ViewSettingsState,
+    isGlobalDefaultMode: Boolean,
+    isPdf: Boolean,
+    pdfFitWidth: Boolean,
+    pdfKeepCoverSpread: Boolean,
+    onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
+    onTogglePdfFitWidth: () -> Unit,
+    onTogglePdfKeepCover: () -> Unit,
+) {
+    TypographyTab(
+        settings = settings,
+        isGlobalDefaultMode = isGlobalDefaultMode,
+        isPdf = isPdf,
+        onUpdateSettings = onUpdateSettings,
+    )
+    if (!isGlobalDefaultMode && isPdf) return
+
+    HorizontalDivider()
+    StyleTab(settings = settings, isPdf = isPdf, onUpdateSettings = onUpdateSettings)
+
+    HorizontalDivider()
+    LayoutTab(
+        settings = settings,
+        isGlobalDefaultMode = isGlobalDefaultMode,
+        isPdf = isPdf,
+        pdfFitWidth = pdfFitWidth,
+        pdfKeepCoverSpread = pdfKeepCoverSpread,
+        onUpdateSettings = onUpdateSettings,
+        onTogglePdfFitWidth = onTogglePdfFitWidth,
+        onTogglePdfKeepCover = onTogglePdfKeepCover,
+    )
+}
+
 /**
  * Theme picks a paint job; TXT encoding / chapter regex / EPUB overrides change what is
- * displayed, not how it looks. They were crowding the typography screen, so they live
- * together in their own tab on book-scoped panels.
+ * displayed. Both answer "what does this book look like", so they share a tab.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ThemeAndBookTab(
+private fun AppearanceTab(
     settings: ViewSettingsState,
     isGlobalDefaultMode: Boolean,
     isTxt: Boolean,
@@ -603,6 +609,7 @@ private fun ThemeAndBookTab(
         }
     }
 }
+
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

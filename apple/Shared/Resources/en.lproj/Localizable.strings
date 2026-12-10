@@ -197,13 +197,11 @@
 "settings_global_banner_tablet" = "Default layout for newly opened books";
 "settings_global_banner_phone" = "Default layout for newly opened books on iPhone";
 "settings_sheet_title" = "Reading Settings";
+"settings_tab_reading" = "Reading";
+"settings_tab_appearance" = "Appearance";
 "settings_more_typography" = "More Typography";
 "settings_more_spacing" = "Paragraph & Alignment";
 "settings_image_handling" = "Image Handling";
-"settings_tab_typography" = "Type";
-"settings_tab_theme" = "Theme";
-"settings_tab_layout" = "Layout";
-"settings_tab_style" = "Style";
 "settings_readability" = "Body Text";
 "settings_book_ops_desc" = "Applies to this book only.";
 "settings_content_ops" = "Book Content";
