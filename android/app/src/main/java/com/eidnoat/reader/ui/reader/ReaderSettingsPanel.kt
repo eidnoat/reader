@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
@@ -39,7 +38,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -122,7 +120,6 @@ fun ReaderSettingsPanel(
                 settings = state.settings,
                 isGlobalDefaultMode = false,
                 isTablet = state.isTablet,
-                hasBookOverride = state.hasBookOverride,
                 isTxt = isTxt,
                 isPdf = isPdf,
                 txtEncoding = state.txtEncoding,
@@ -137,7 +134,6 @@ fun ReaderSettingsPanel(
                 onTxtReindexRegex = onTxtReindexRegex,
                 onTogglePdfFitWidth = onTogglePdfFitWidth,
                 onTogglePdfKeepCover = onTogglePdfKeepCover,
-                onDismiss = onDismiss,
             )
         }
     } else {
@@ -152,7 +148,6 @@ fun ReaderSettingsPanel(
                 settings = state.settings,
                 isGlobalDefaultMode = false,
                 isTablet = state.isTablet,
-                hasBookOverride = state.hasBookOverride,
                 isTxt = isTxt,
                 isPdf = isPdf,
                 txtEncoding = state.txtEncoding,
@@ -170,7 +165,6 @@ fun ReaderSettingsPanel(
                 onTxtReindexRegex = onTxtReindexRegex,
                 onTogglePdfFitWidth = onTogglePdfFitWidth,
                 onTogglePdfKeepCover = onTogglePdfKeepCover,
-                onDismiss = null,
             )
         }
     }
@@ -181,7 +175,6 @@ fun ViewSettingsEditor(
     settings: ViewSettingsState,
     isGlobalDefaultMode: Boolean,
     isTablet: Boolean,
-    hasBookOverride: Boolean = false,
     isTxt: Boolean = false,
     isPdf: Boolean = false,
     txtEncoding: String = "UTF-8",
@@ -196,7 +189,6 @@ fun ViewSettingsEditor(
     onTxtReindexRegex: (String?) -> Unit = {},
     onTogglePdfFitWidth: () -> Unit = {},
     onTogglePdfKeepCover: () -> Unit = {},
-    onDismiss: (() -> Unit)? = null,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = if (isGlobalDefaultMode) {
@@ -215,41 +207,17 @@ fun ViewSettingsEditor(
     }
 
     Column(modifier = modifier) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (isGlobalDefaultMode) {
-                Text(
-                    text = stringResource(
-                        if (isTablet) R.string.settings_global_banner_tablet else R.string.settings_global_banner_phone,
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Text(
-                    text = stringResource(
-                        if (hasBookOverride) {
-                            R.string.settings_scope_book_custom
-                        } else {
-                            R.string.settings_scope_book_following_default
-                        },
-                    ),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            if (onDismiss != null) {
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_close))
-                }
-            }
+        if (isGlobalDefaultMode) {
+            Text(
+                text = stringResource(
+                    if (isTablet) R.string.settings_global_banner_tablet else R.string.settings_global_banner_phone,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
         }
 
         TabRow(

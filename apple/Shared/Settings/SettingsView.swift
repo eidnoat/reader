@@ -232,7 +232,6 @@ struct DefaultReadingLayoutView: View {
             settings: settings,
             isGlobalDefaultMode: true,
             isTablet: isTablet,
-            hasBookOverride: false,
             isTxt: false,
             isPdf: false,
             showInlineHeader: false,

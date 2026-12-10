@@ -241,7 +241,6 @@ struct MacReaderTopBarOverlay: View {
                             settings: vm.settings,
                             isGlobalDefaultMode: false,
                             isTablet: vm.isTablet,
-                            hasBookOverride: vm.hasBookOverride,
                             isTxt: book.format.caseInsensitiveCompare("TXT") == .orderedSame,
                             isPdf: isPdf,
                             txtEncoding: vm.txtEncoding,

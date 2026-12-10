@@ -600,7 +600,6 @@ struct ReaderView: View {
                                 settings: vm.settings,
                                 isGlobalDefaultMode: false,
                                 isTablet: vm.isTablet,
-                                hasBookOverride: vm.hasBookOverride,
                                 isTxt: book.format.caseInsensitiveCompare("TXT") == .orderedSame,
                                 isPdf: isPdf,
                                 txtEncoding: vm.txtEncoding,
@@ -939,14 +938,12 @@ struct ReaderView: View {
                     settings: vm.settings,
                     isGlobalDefaultMode: false,
                     isTablet: vm.isTablet,
-                    hasBookOverride: vm.hasBookOverride,
                     isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
                     isPdf: isPdf,
                     txtEncoding: vm.txtEncoding,
                     txtCustomRegex: vm.txtCustomRegex,
                     pdfFitWidth: vm.pdfFitWidth,
                     pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
-                    // Header is supplied by the sheet navigation title below.
                     showInlineHeader: false,
                     onUpdateSettings: { vm.updateSettings($0) },
                     onResetToDefaults: { vm.resetToGlobalDefaults() },
@@ -956,7 +953,9 @@ struct ReaderView: View {
                     onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
                     onDismiss: { vm.showSettings = false }
                 )
-                .navigationTitle(L10n.string(vm.hasBookOverride ? "settings_scope_book_custom" : "settings_scope_book_following_default"))
+                // Stable title: the old one swapped between "Using Default Layout" and
+                // "Book Custom Layout" as soon as any slider moved.
+                .navigationTitle(L10n.string("settings_sheet_title"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     if vm.hasBookOverride {

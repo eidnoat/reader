@@ -17,7 +17,6 @@ struct ViewSettingsEditor: View {
     let settings: ViewSettingsState
     let isGlobalDefaultMode: Bool
     let isTablet: Bool
-    var hasBookOverride: Bool = false
     var isTxt: Bool = false
     var isPdf: Bool = false
     var txtEncoding: String = "UTF-8"
@@ -49,17 +48,14 @@ struct ViewSettingsEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if showInlineHeader {
+            // The book-scope title lived here and flipped between "Using Default Layout"
+            // and "Book Custom Layout" as soon as a slider moved. It carried no decision
+            // information, so only the global-defaults banner remains.
+            if showInlineHeader && isGlobalDefaultMode {
                 HStack(spacing: 10) {
-                    if isGlobalDefaultMode {
-                        Text(L10n.string(isTablet ? "settings_global_banner_tablet" : "settings_global_banner_phone"))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    } else {
-                        Text(L10n.string(hasBookOverride ? "settings_scope_book_custom" : "settings_scope_book_following_default"))
-                            .font(.headline)
-                        Spacer()
-                    }
+                    Text(L10n.string(isTablet ? "settings_global_banner_tablet" : "settings_global_banner_phone"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)

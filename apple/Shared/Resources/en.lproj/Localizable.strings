@@ -193,11 +193,10 @@
 "image_lightbox_close" = "Close preview";
 
 /* Reading Layout Settings */
-"settings_scope_book_custom" = "Book Custom Layout";
-"settings_scope_book_following_default" = "Using Default Layout";
 "settings_reset_default_btn" = "Reset to Default";
 "settings_global_banner_tablet" = "Default layout for newly opened books";
 "settings_global_banner_phone" = "Default layout for newly opened books on iPhone";
+"settings_sheet_title" = "Reading Settings";
 "settings_tab_typography" = "Type";
 "settings_tab_theme" = "Theme";
 "settings_tab_layout" = "Layout";
