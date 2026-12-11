@@ -33,7 +33,9 @@ struct TtsPanelView: View {
 
     /// Shown on the collapsed voices row, so the current choice stays visible.
     private var currentVoiceName: String {
-        voices.first { $0.id == settings.voiceId }?.name ?? settings.voiceId
+        // Never fall back to the raw id: "zh-CN-YunJianNeural" is not a name a reader
+        // recognises, and it showed whenever the list had not loaded yet.
+        voices.first { $0.id == settings.voiceId }?.name ?? ""
     }
 
     private var statusBadgeTitle: String {
@@ -64,17 +66,14 @@ struct TtsPanelView: View {
         // than the popover's own width made this panel lay out wider than the
         // reading-settings sheet, so their content gutters did not line up.
         formContent
+            .task { await loadVoicesAndRate() }
         #else
         NavigationStack {
             iosFormContent
                 .navigationTitle(L10n.string("tts_panel_title"))
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(L10n.string("action_done"), action: onDismiss)
-                    }
-                }
         }
+        .task { await loadVoicesAndRate() }
         #endif
     }
 
@@ -457,20 +456,25 @@ struct TtsPanelView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .task {
-                let bookSettings = AppleTtsPlayer.loadBookSettings(bookId: bookId)
-                if tts.state.active && tts.state.bookId == bookId {
-                    settings.rate = tts.state.rate
-                } else {
-                    settings.rate = bookSettings.rate
-                }
-                voices = (try? await ReaderEngineHolder.shared.engine().ttsListVoices()) ?? []
-                // Open on the current voice's language, since there is no "All" group.
-                if selectedGroup.isEmpty,
-                   let current = voices.first(where: { $0.id == settings.voiceId }) {
-                    selectedGroup = voiceLocaleGroup(current.lang)
-                }
-            }
+    }
+
+    /// Loads the voice list and restores the saved rate.
+    ///
+    /// This used to be attached to the macOS content view only. When iOS moved to its
+    /// own Form, the task stopped running there, so `voices` stayed empty and the voice
+    /// list expanded to nothing.
+    private func loadVoicesAndRate() async {
+        let bookSettings = AppleTtsPlayer.loadBookSettings(bookId: bookId)
+        if tts.state.active && tts.state.bookId == bookId {
+            settings.rate = tts.state.rate
+        } else {
+            settings.rate = bookSettings.rate
+        }
+        voices = (try? await ReaderEngineHolder.shared.engine().ttsListVoices()) ?? []
+        // Open on the current voice's language, since there is no "All" group.
+        if selectedGroup.isEmpty, let current = voices.first(where: { $0.id == settings.voiceId }) {
+            selectedGroup = voiceLocaleGroup(current.lang)
+        }
     }
 }
 

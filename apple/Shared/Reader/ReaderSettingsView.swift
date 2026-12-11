@@ -645,9 +645,7 @@ struct ViewSettingsEditor: View {
                         onUpdateSettings { $0.marginRightDp = v }
                     }
                 } label: {
-                    LabeledContent(L10n.string("settings_page_margins_short")) {
-                        Text(marginSummary).foregroundColor(.secondary)
-                    }
+                    Text(L10n.string("settings_page_margins_short"))
                 }
 
                 DisclosureGroup(isExpanded: $showMoreSpacing) {
@@ -676,10 +674,7 @@ struct ViewSettingsEditor: View {
                         set: { v in onUpdateSettings { $0.hyphenation = v } }
                     ))
                 } label: {
-                    LabeledContent(L10n.string("settings_more_spacing")) {
-                        Text(String(format: L10n.string("settings_line_height_summary_fmt"), settings.lineHeight))
-                            .foregroundColor(.secondary)
-                    }
+                    Text(L10n.string("settings_more_spacing"))
                 }
 
                 DisclosureGroup(isExpanded: $showMoreTypography) {
@@ -693,10 +688,7 @@ struct ViewSettingsEditor: View {
                     }
                     .pickerStyle(.inline)
                 } label: {
-                    LabeledContent(L10n.string("settings_zh_conv")) {
-                        Text(L10n.string("settings_zh_\(settings.chineseConversion)"))
-                            .foregroundColor(.secondary)
-                    }
+                    Text(L10n.string("settings_zh_conv"))
                 }
 
                 DisclosureGroup(isExpanded: $showPageNumbering) {
@@ -706,9 +698,7 @@ struct ViewSettingsEditor: View {
                         onUpdateSettings { $0.headerFooterFontSizeSp = Double(v) }
                     }
                 } label: {
-                    LabeledContent(L10n.string("settings_page_numbering")) {
-                        Text(headerFooterSummary).foregroundColor(.secondary)
-                    }
+                    Text(L10n.string("settings_page_numbering"))
                 }
 
                 DisclosureGroup(isExpanded: $showColumns) {
@@ -722,10 +712,7 @@ struct ViewSettingsEditor: View {
                     }
                     .pickerStyle(.inline)
                 } label: {
-                    LabeledContent(L10n.string("settings_columns_writing")) {
-                        Text(L10n.string("settings_col_\(settings.columnMode)"))
-                            .foregroundColor(.secondary)
-                    }
+                    Text(L10n.string("settings_columns_writing"))
                 }
 
                 if isTxt {
