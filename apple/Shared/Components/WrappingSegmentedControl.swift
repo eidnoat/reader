@@ -70,16 +70,17 @@ private struct WrappingRow: Layout {
     ) {
         var y = bounds.minY
         for line in layoutLines(subviews: subviews, maxWidth: bounds.width) {
+            let lineHeight = line.height ?? 0
             var x = bounds.minX
             for index in line.indices {
                 let size = subviews[index].sizeThatFits(.unspecified)
                 subviews[index].place(
-                    at: CGPoint(x: x, y: y + (line.height - size.height) / 2),
+                    at: CGPoint(x: x, y: y + (lineHeight - size.height) / 2),
                     proposal: ProposedViewSize(size)
                 )
                 x += size.width + spacing
             }
-            y += (line.height ?? 0) + spacing
+            y += lineHeight + spacing
         }
     }
 
