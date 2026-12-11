@@ -74,6 +74,25 @@ struct TtsPanelView: View {
         #endif
     }
 
+    private func setRate(_ value: Double) {
+        settings.rate = clampTtsRate((value * 20).rounded() / 20)
+        tts.setPlaybackSpeed(settings.rate)
+        AppleTtsPlayer.saveBookRate(bookId: bookId, rate: settings.rate)
+    }
+
+    private func ttsStepperButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .bold))
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(Color.secondary.opacity(0.14)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.32)
+    }
+
     private var formContent: some View {
         Form {
                 Section {
@@ -215,29 +234,27 @@ struct TtsPanelView: View {
                     .padding(.vertical, 4)
                 }
 
-                Section {
-                    Stepper(
-                        value: Binding(
-                            get: { settings.rate },
-                            set: { v in
-                                settings.rate = clampTtsRate((v * 20).rounded() / 20)
-                                tts.setPlaybackSpeed(settings.rate)
-                                AppleTtsPlayer.saveBookRate(bookId: bookId, rate: settings.rate)
+                Section(L10n.string("tts_playback_section")) {
+                    // Same control as the settings sheet: macOS's Stepper draws two tiny
+                    // chevrons that are hard to hit and look nothing like the rest.
+                    HStack {
+                        Text(L10n.string("tts_rate"))
+                            .font(.body)
+                        Spacer()
+                        HStack(spacing: 10) {
+                            ttsStepperButton("minus", enabled: settings.rate > MIN_TTS_RATE) {
+                                setRate(settings.rate - 0.05)
                             }
-                        ),
-                        in: MIN_TTS_RATE...MAX_TTS_RATE,
-                        step: 0.05
-                    ) {
-                        HStack {
-                            Text(L10n.string("tts_rate"))
-                                .font(.subheadline)
-                            Spacer()
                             Text(String(format: "%.2fx", settings.rate))
-                                .font(.subheadline.weight(.medium))
-                                .foregroundColor(.secondary)
+                                .font(.body)
                                 .monospacedDigit()
+                                .frame(minWidth: 62, alignment: .trailing)
+                            ttsStepperButton("plus", enabled: settings.rate < MAX_TTS_RATE) {
+                                setRate(settings.rate + 0.05)
+                            }
                         }
                     }
+                    .padding(.vertical, 3)
 
                     Picker(
                         L10n.string("tts_sleep_timer"),
@@ -257,63 +274,62 @@ struct TtsPanelView: View {
                             Text(label).tag(item.key)
                         }
                     }
+                    .pickerStyle(.segmented)
                 }
 
                 Section {
-                    DisclosureGroup(isExpanded: $showVoices) {
+                    FoldSection(
+                        L10n.string("tts_voices"),
+                        isExpanded: $showVoices,
+                        summary: currentVoiceName
+                    ) {
                         HStack {
                             Button(L10n.string(tts.state.previewing ? "tts_previewing_btn" : "tts_preview_btn")) {
                                 tts.previewVoice(voiceId: settings.voiceId, lang: settings.lang)
                             }
                             .buttonStyle(.borderless)
                             .disabled(tts.state.active || tts.state.previewing)
+                            Spacer()
                         }
 
                         Picker("", selection: $selectedGroup) {
-                        ForEach(voiceGroupOptions, id: \.key) { grp in
-                            Text(L10n.string(grp.l10nKey)).tag(grp.key)
+                            ForEach(voiceGroupOptions, id: \.key) { grp in
+                                Text(L10n.string(grp.l10nKey)).tag(grp.key)
+                            }
                         }
-                    }
-                    .pickerStyle(.segmented)
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
 
-                    ForEach(filteredVoices, id: \.id) { voice in
-                        let selected = settings.voiceId == voice.id
-                        Button {
-                            settings.voiceId = voice.id
-                            settings.lang = voice.lang
-                            settings.save()
-                            tts.changeVoice(voiceId: voice.id, lang: voice.lang)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(voice.name)
-                                        .font(.body)
-                                        .foregroundColor(.primary)
-                                    Text("\(voice.localeDisplay) · \(voice.gender)")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
+                        ForEach(filteredVoices, id: \.id) { voice in
+                            let selected = settings.voiceId == voice.id
+                            Button {
+                                settings.voiceId = voice.id
+                                settings.lang = voice.lang
+                                settings.save()
+                                tts.changeVoice(voiceId: voice.id, lang: voice.lang)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(voice.name)
+                                            .font(.body)
+                                            .foregroundColor(.primary)
+                                        Text("\(voice.localeDisplay) · \(voice.gender)")
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Spacer()
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.body.weight(.semibold))
+                                            .foregroundColor(.accentColor)
+                                    }
                                 }
-                                Spacer()
-                                if selected {
-                                    Image(systemName: "checkmark")
-                                        .font(.body.weight(.semibold))
-                                        .foregroundColor(.accentColor)
-                                }
+                                .contentShape(Rectangle())
                             }
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .padding(.vertical, 3)
                         }
-                        .buttonStyle(.plain)
                     }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L10n.string("tts_voices"))
-                                    .font(.subheadline.weight(.medium))
-                                Text(currentVoiceName)
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
                 }
             }
             .task {
