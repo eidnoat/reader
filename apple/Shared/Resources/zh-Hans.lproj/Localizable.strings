@@ -197,8 +197,7 @@
 "settings_global_banner_tablet" = "新打开的书籍将默认采用此布局与排版";
 "settings_global_banner_phone" = "手机新打开的书籍将默认采用此布局与排版";
 "settings_sheet_title" = "阅读设置";
-"settings_tab_reading" = "排版";
-"settings_tab_appearance" = "外观";
+"settings_themes" = "主题";
 "settings_more_typography" = "更多排版";
 "settings_more_spacing" = "段落与对齐";
 "settings_txt_regex_label" = "自定义分章正则（留空使用内置规则）";

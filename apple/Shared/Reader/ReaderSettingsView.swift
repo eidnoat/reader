@@ -33,7 +33,6 @@ struct ViewSettingsEditor: View {
     var onTogglePdfKeepCover: () -> Void = {}
     var onDismiss: (() -> Void)? = nil
 
-    @State private var selectedTab = 0
     @State private var showCustomThemeCreator = false
     @State private var customThemeCreatorIsDark = false
     @State private var showMoreTypography = false
@@ -42,9 +41,8 @@ struct ViewSettingsEditor: View {
     @State private var showPageNumbering = false
     @State private var showColumns = false
     @State private var showChapterSplit = false
+    @State private var showThemes = false
     @State private var regexInput: String = ""
-
-    private let tabKeys = ["settings_tab_reading", "settings_tab_appearance"]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -62,17 +60,7 @@ struct ViewSettingsEditor: View {
                 .padding(.bottom, 8)
             }
 
-            Picker("", selection: $selectedTab) {
-                ForEach(Array(tabKeys.enumerated()), id: \.offset) { idx, key in
-                    Text(L10n.string(key)).tag(idx)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-
-            if !isGlobalDefaultMode && !isPdf && selectedTab == 0 {
+            if !isGlobalDefaultMode && !isPdf {
                 stylePreviewStrip
             }
 
@@ -85,10 +73,8 @@ struct ViewSettingsEditor: View {
                     }
                 }
 
-                switch min(selectedTab, tabKeys.count - 1) {
-                case 0: readingSections
-                default: appearanceSections
-                }
+                readingSections
+                themeSections
             }
             #if os(macOS)
             .formStyle(.grouped)
@@ -158,8 +144,6 @@ struct ViewSettingsEditor: View {
     }
 
     @ViewBuilder
-    @ViewBuilder
-    @ViewBuilder
     private var themeSections: some View {
         Section {
             Picker(
@@ -174,52 +158,59 @@ struct ViewSettingsEditor: View {
                 Text(L10n.string("settings_color_dark")).tag("dark")
             }
             .pickerStyle(.segmented)
+        }
 
-            themeModeRow(
-                title: L10n.string("settings_light_theme"),
-                isDarkMode: false,
-                selectedPresetId: settings.lightThemePreset,
-                selectedCustomId: settings.lightCustomThemeId,
-                onSelectBuiltin: { presetId in
-                    onUpdateSettings {
-                        $0.lightThemePreset = presetId
-                        $0.lightCustomThemeId = nil
+        // Colour mode stays visible; the preset grids fold away.
+        Section {
+            DisclosureGroup(isExpanded: $showThemes) {
+                themeModeRow(
+                    title: L10n.string("settings_light_theme"),
+                    isDarkMode: false,
+                    selectedPresetId: settings.lightThemePreset,
+                    selectedCustomId: settings.lightCustomThemeId,
+                    onSelectBuiltin: { presetId in
+                        onUpdateSettings {
+                            $0.lightThemePreset = presetId
+                            $0.lightCustomThemeId = nil
+                        }
+                    },
+                    onSelectCustom: { customId in
+                        onUpdateSettings {
+                            $0.lightThemePreset = "custom"
+                            $0.lightCustomThemeId = customId
+                        }
+                    },
+                    onNewTheme: {
+                        customThemeCreatorIsDark = false
+                        showCustomThemeCreator = true
                     }
-                },
-                onSelectCustom: { customId in
-                    onUpdateSettings {
-                        $0.lightThemePreset = "custom"
-                        $0.lightCustomThemeId = customId
-                    }
-                },
-                onNewTheme: {
-                    customThemeCreatorIsDark = false
-                    showCustomThemeCreator = true
-                }
-            )
+                )
 
-            themeModeRow(
-                title: L10n.string("settings_dark_theme"),
-                isDarkMode: true,
-                selectedPresetId: settings.darkThemePreset,
-                selectedCustomId: settings.darkCustomThemeId,
-                onSelectBuiltin: { presetId in
-                    onUpdateSettings {
-                        $0.darkThemePreset = presetId
-                        $0.darkCustomThemeId = nil
+                themeModeRow(
+                    title: L10n.string("settings_dark_theme"),
+                    isDarkMode: true,
+                    selectedPresetId: settings.darkThemePreset,
+                    selectedCustomId: settings.darkCustomThemeId,
+                    onSelectBuiltin: { presetId in
+                        onUpdateSettings {
+                            $0.darkThemePreset = presetId
+                            $0.darkCustomThemeId = nil
+                        }
+                    },
+                    onSelectCustom: { customId in
+                        onUpdateSettings {
+                            $0.darkThemePreset = "custom"
+                            $0.darkCustomThemeId = customId
+                        }
+                    },
+                    onNewTheme: {
+                        customThemeCreatorIsDark = true
+                        showCustomThemeCreator = true
                     }
-                },
-                onSelectCustom: { customId in
-                    onUpdateSettings {
-                        $0.darkThemePreset = "custom"
-                        $0.darkCustomThemeId = customId
-                    }
-                },
-                onNewTheme: {
-                    customThemeCreatorIsDark = true
-                    showCustomThemeCreator = true
-                }
-            )
+                )
+            } label: {
+                Text(L10n.string("settings_themes"))
+            }
         }
     }
 
@@ -497,11 +488,6 @@ struct ViewSettingsEditor: View {
     }
 
     /// Appearance: what the page is painted with, plus per-book content handling.
-    @ViewBuilder
-    private var appearanceSections: some View {
-        themeSections
-    }
-
     @ViewBuilder
     private func labeledSlider(_ title: String, _ valueText: String, value: Double, range: ClosedRange<Double>, onChange: @escaping (Double) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 4) {

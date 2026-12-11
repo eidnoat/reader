@@ -202,8 +202,7 @@
     <string name="settings_global_banner_tablet">平板新打开的书籍将默认采用此布局与排版</string>
     <string name="settings_global_banner_phone">手机新打开的书籍将默认采用此布局与排版</string>
     <string name="settings_sheet_title">阅读设置</string>
-    <string name="settings_tab_reading">排版</string>
-    <string name="settings_tab_appearance">外观</string>
+    <string name="settings_themes">主题</string>
     <string name="settings_more_typography">更多排版</string>
     <string name="settings_more_spacing">段落与对齐</string>
     <string name="settings_txt_regex_label">自定义分章正则（留空使用内置规则）</string>

@@ -44,14 +44,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -189,12 +186,6 @@ fun ViewSettingsEditor(
     onTogglePdfFitWidth: () -> Unit = {},
     onTogglePdfKeepCover: () -> Unit = {},
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf(
-        R.string.settings_tab_reading,
-        R.string.settings_tab_appearance,
-    )
-
     Column(modifier = modifier) {
         if (isGlobalDefaultMode) {
             Text(
@@ -209,37 +200,11 @@ fun ViewSettingsEditor(
             )
         }
 
-        TabRow(
-            selectedTabIndex = selectedTab.coerceAtMost(tabs.lastIndex),
-            containerColor = containerColor,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ) {
-            tabs.forEachIndexed { idx, titleRes ->
-                val isSelected = selectedTab == idx
-                Tab(
-                    selected = isSelected,
-                    onClick = { selectedTab = idx },
-                    text = {
-                        Text(
-                            text = stringResource(titleRes),
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-                            },
-                        )
-                    },
-                )
-            }
-        }
-
         // Live preview: tuning sliders without feedback is guesswork.
-        if (!isGlobalDefaultMode && !isPdf && selectedTab == 0) {
+        if (!isGlobalDefaultMode && !isPdf) {
             StylePreviewStrip(settings = settings, containerColor = containerColor)
         }
 
-        val safeTab = selectedTab.coerceAtMost(tabs.lastIndex)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -249,25 +214,20 @@ fun ViewSettingsEditor(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            when (tabs[safeTab]) {
-                R.string.settings_tab_reading -> ReadingTab(
-                    settings = settings,
-                    isGlobalDefaultMode = isGlobalDefaultMode,
-                    isTxt = isTxt,
-                    isPdf = isPdf,
-                    txtCustomRegex = txtCustomRegex,
-                    pdfFitWidth = pdfFitWidth,
-                    pdfKeepCoverSpread = pdfKeepCoverSpread,
-                    onUpdateSettings = onUpdateSettings,
-                    onTxtReindexRegex = onTxtReindexRegex,
-                    onTogglePdfFitWidth = onTogglePdfFitWidth,
-                    onTogglePdfKeepCover = onTogglePdfKeepCover,
-                )
-                else -> AppearanceTab(
-                    settings = settings,
-                    onUpdateSettings = onUpdateSettings,
-                )
-            }
+            ReadingTab(
+                settings = settings,
+                isGlobalDefaultMode = isGlobalDefaultMode,
+                isTxt = isTxt,
+                isPdf = isPdf,
+                txtEncoding = txtEncoding,
+                txtCustomRegex = txtCustomRegex,
+                pdfFitWidth = pdfFitWidth,
+                pdfKeepCoverSpread = pdfKeepCoverSpread,
+                onUpdateSettings = onUpdateSettings,
+                onTxtReindexRegex = onTxtReindexRegex,
+                onTogglePdfFitWidth = onTogglePdfFitWidth,
+                onTogglePdfKeepCover = onTogglePdfKeepCover,
+            )
         }
     }
 }
@@ -516,21 +476,10 @@ private fun ReadingTab(
             }
         }
     }
-}
 
-/**
- * Theme picks a paint job; TXT encoding / chapter regex / EPUB overrides change what is
- * displayed. Both answer "what does this book look like", so they share a tab.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AppearanceTab(
-    settings: ViewSettingsState,
-    onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-) {
     ThemeTab(settings = settings, onUpdateSettings = onUpdateSettings)
-}
 
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -542,7 +491,13 @@ private fun ThemeTab(
     var showCustomThemeDialog by remember { mutableStateOf(false) }
     var customThemeCreatorIsDark by remember { mutableStateOf(false) }
 
-    Text(stringResource(R.string.settings_color_mode), style = MaterialTheme.typography.labelMedium)
+    // Colour mode is the one theme decision most readers change; keep it visible
+    // and fold the preset grids away.
+    Text(
+        stringResource(R.string.settings_color_mode),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             "system" to R.string.settings_color_system,
@@ -557,41 +512,46 @@ private fun ThemeTab(
         }
     }
 
-    ThemeModeRow(
-        title = stringResource(R.string.settings_light_theme),
-        isDarkMode = false,
-        selectedPresetId = s.lightThemePreset,
-        selectedCustomId = s.lightCustomThemeId,
-        customThemes = s.customThemes,
-        onSelectBuiltin = { presetId ->
-            onUpdateSettings { it.copy(lightThemePreset = presetId, lightCustomThemeId = null) }
-        },
-        onSelectCustom = { customId ->
-            onUpdateSettings { it.copy(lightThemePreset = "custom", lightCustomThemeId = customId) }
-        },
-        onNewTheme = {
-            customThemeCreatorIsDark = false
-            showCustomThemeDialog = true
-        },
-    )
+    CollapsibleSection(
+        title = stringResource(R.string.settings_themes),
+        initiallyExpanded = s.lightThemePreset != "plain" || s.darkThemePreset != "night",
+    ) {
+        ThemeModeRow(
+            title = stringResource(R.string.settings_light_theme),
+            isDarkMode = false,
+            selectedPresetId = s.lightThemePreset,
+            selectedCustomId = s.lightCustomThemeId,
+            customThemes = s.customThemes,
+            onSelectBuiltin = { presetId ->
+                onUpdateSettings { it.copy(lightThemePreset = presetId, lightCustomThemeId = null) }
+            },
+            onSelectCustom = { customId ->
+                onUpdateSettings { it.copy(lightThemePreset = "custom", lightCustomThemeId = customId) }
+            },
+            onNewTheme = {
+                customThemeCreatorIsDark = false
+                showCustomThemeDialog = true
+            },
+        )
 
-    ThemeModeRow(
-        title = stringResource(R.string.settings_dark_theme),
-        isDarkMode = true,
-        selectedPresetId = s.darkThemePreset,
-        selectedCustomId = s.darkCustomThemeId,
-        customThemes = s.customThemes,
-        onSelectBuiltin = { presetId ->
-            onUpdateSettings { it.copy(darkThemePreset = presetId, darkCustomThemeId = null) }
-        },
-        onSelectCustom = { customId ->
-            onUpdateSettings { it.copy(darkThemePreset = "custom", darkCustomThemeId = customId) }
-        },
-        onNewTheme = {
-            customThemeCreatorIsDark = true
-            showCustomThemeDialog = true
-        },
-    )
+        ThemeModeRow(
+            title = stringResource(R.string.settings_dark_theme),
+            isDarkMode = true,
+            selectedPresetId = s.darkThemePreset,
+            selectedCustomId = s.darkCustomThemeId,
+            customThemes = s.customThemes,
+            onSelectBuiltin = { presetId ->
+                onUpdateSettings { it.copy(darkThemePreset = presetId, darkCustomThemeId = null) }
+            },
+            onSelectCustom = { customId ->
+                onUpdateSettings { it.copy(darkThemePreset = "custom", darkCustomThemeId = customId) }
+            },
+            onNewTheme = {
+                customThemeCreatorIsDark = true
+                showCustomThemeDialog = true
+            },
+        )
+    }
 
     if (showCustomThemeDialog) {
         CustomThemeCreatorDialog(
@@ -618,6 +578,7 @@ private fun ThemeTab(
         )
     }
 }
+
 
 @Composable
 private fun CollapsibleSection(

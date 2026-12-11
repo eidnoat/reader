@@ -197,8 +197,7 @@
 "settings_global_banner_tablet" = "Default layout for newly opened books";
 "settings_global_banner_phone" = "Default layout for newly opened books on iPhone";
 "settings_sheet_title" = "Reading Settings";
-"settings_tab_reading" = "Reading";
-"settings_tab_appearance" = "Appearance";
+"settings_themes" = "Themes";
 "settings_more_typography" = "More Typography";
 "settings_more_spacing" = "Paragraph & Alignment";
 "settings_txt_regex_label" = "Custom chapter regex (empty = built-in)";
