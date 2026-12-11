@@ -198,7 +198,6 @@
     <string name="image_lightbox_close">关闭大图</string>
 
     <!-- 阅读排版设置 -->
-    <string name="settings_reset_default_btn">恢复默认</string>
     <string name="settings_global_banner_tablet">平板新打开的书籍将默认采用此布局与排版</string>
     <string name="settings_global_banner_phone">手机新打开的书籍将默认采用此布局与排版</string>
     <string name="settings_sheet_title">阅读设置</string>

@@ -26,7 +26,6 @@ struct ViewSettingsEditor: View {
     var showInlineHeader: Bool = true
 
     var onUpdateSettings: (_ transform: (inout ViewSettingsState) -> Void) -> Void
-    var onResetToDefaults: (() -> Void)? = nil
     var onTxtEncodingChange: (String) -> Void = { _ in }
     var onTxtReindexRegex: (String?) -> Void = { _ in }
     var onTogglePdfFitWidth: () -> Void = {}
@@ -69,6 +68,23 @@ struct ViewSettingsEditor: View {
             // draws every Section as its own card, so second-level headings could not
             // group the rows beneath them the way the Android sheet does: heading-then-
             // rows was impossible without each part landing in a separate box.
+            #if os(iOS)
+            // iOS is not the macOS sheet in a smaller window: a phone wants the system
+            // settings idiom, so the content is a native inset-grouped Form with real
+            // Sections and DisclosureGroups. The macOS branch below keeps the custom
+            // cards, where a grouped Form would box every heading separately.
+            Form {
+                if isGlobalDefaultMode && !showInlineHeader {
+                    Section {
+                        Text(L10n.string(isTablet ? "settings_global_banner_tablet" : "settings_global_banner_phone"))
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                iosReadingSections
+            }
+            .listStyle(.insetGrouped)
+            #else
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if isGlobalDefaultMode && !showInlineHeader {
@@ -83,6 +99,7 @@ struct ViewSettingsEditor: View {
                 .padding(.top, 8)
                 .padding(.bottom, 20)
             }
+            #endif
         }
         .sheet(isPresented: $showCustomThemeCreator) {
             CustomThemeCreatorSheet(
@@ -141,8 +158,7 @@ struct ViewSettingsEditor: View {
             isExpanded: $showThemes,
             // The summary follows the active colour mode: under Dark it is misleading to
             // report the light theme, which the reader is not seeing.
-            summary: L10n.string(resolvesDark ? "settings_dark_theme" : "settings_light_theme")
-                + ": " + themePresetLabel(resolvesDark ? settings.darkThemePreset : settings.lightThemePreset)
+            summary: themeSummary
         ) {
                 themeModeRow(
                     title: L10n.string("settings_light_theme"),
@@ -516,6 +532,224 @@ struct ViewSettingsEditor: View {
                 }
             }
         }
+    }
+
+    /// iOS layout: native grouped Form with Sections and DisclosureGroups.
+    ///
+    /// Kept separate from `readingSections` rather than sharing one tree with `#if`
+    /// sprinkled through it: the two platforms want genuinely different grouping
+    /// primitives (Form Sections vs custom cards), and interleaving them made both
+    /// harder to read.
+    @ViewBuilder
+    private var iosReadingSections: some View {
+        if !isGlobalDefaultMode && isPdf {
+            Section {
+                Text(L10n.string("settings_pdf_fixed_layout_note"))
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+            Section(L10n.string("settings_reading_flow")) {
+                Toggle(L10n.string("settings_pdf_fit_width"), isOn: Binding(get: { pdfFitWidth }, set: { _ in onTogglePdfFitWidth() }))
+                Toggle(L10n.string("settings_pdf_cover_solo"), isOn: Binding(get: { pdfKeepCoverSpread }, set: { _ in onTogglePdfKeepCover() }))
+            }
+        } else {
+            Section(L10n.string("settings_color_mode")) {
+                Picker(
+                    L10n.string("settings_color_mode"),
+                    selection: Binding(
+                        get: { settings.colorMode },
+                        set: { k in onUpdateSettings { $0.colorMode = k } }
+                    )
+                ) {
+                    Text(L10n.string("settings_color_system")).tag("system")
+                    Text(L10n.string("settings_color_light")).tag("light")
+                    Text(L10n.string("settings_color_dark")).tag("dark")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                DisclosureGroup(isExpanded: $showThemes) {
+                    themeModeRow(
+                        title: L10n.string("settings_light_theme"),
+                        isDarkMode: false,
+                        selectedPresetId: settings.lightThemePreset,
+                        selectedCustomId: settings.lightCustomThemeId,
+                        onSelectBuiltin: { presetId in
+                            onUpdateSettings { $0.lightThemePreset = presetId; $0.lightCustomThemeId = nil }
+                        },
+                        onSelectCustom: { customId in
+                            onUpdateSettings { $0.lightThemePreset = "custom"; $0.lightCustomThemeId = customId }
+                        },
+                        onNewTheme: {
+                            customThemeCreatorIsDark = false
+                            showCustomThemeCreator = true
+                        }
+                    )
+
+                    themeModeRow(
+                        title: L10n.string("settings_dark_theme"),
+                        isDarkMode: true,
+                        selectedPresetId: settings.darkThemePreset,
+                        selectedCustomId: settings.darkCustomThemeId,
+                        onSelectBuiltin: { presetId in
+                            onUpdateSettings { $0.darkThemePreset = presetId; $0.darkCustomThemeId = nil }
+                        },
+                        onSelectCustom: { customId in
+                            onUpdateSettings { $0.darkThemePreset = "custom"; $0.darkCustomThemeId = customId }
+                        },
+                        onNewTheme: {
+                            customThemeCreatorIsDark = true
+                            showCustomThemeCreator = true
+                        }
+                    )
+                } label: {
+                    LabeledContent(L10n.string("settings_themes")) {
+                        Text(themeSummary)
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+
+            Section(L10n.string("settings_font_section")) {
+                Picker(L10n.string("settings_font_section"), selection: Binding<String>(
+                    get: { settings.fontFamily },
+                    set: { sel in onUpdateSettings { $0.customFontId = nil; $0.fontFamily = sel } }
+                )) {
+                    Text(L10n.string("settings_font_wenkai")).tag("lxgw-wenkai")
+                    Text(L10n.string("settings_font_serif")).tag("serif")
+                    Text(L10n.string("settings_font_sans")).tag("sans-serif")
+                    Text(L10n.string("settings_font_mono")).tag("monospace")
+                }
+
+                labeledStepper(L10n.string("settings_font_size"), value: Int(settings.fontSizeSp.rounded()), range: 12...40, step: 1, suffix: "pt", carded: false) { v in
+                    onUpdateSettings { $0.fontSizeSp = Double(v) }
+                }
+
+                labeledStepper(L10n.string("settings_font_weight"), value: settings.fontWeight, range: 300...700, step: 100, suffix: "", carded: false) { v in
+                    onUpdateSettings { $0.fontWeight = v }
+                }
+            }
+
+            Section(L10n.string("settings_more_options")) {
+                DisclosureGroup(isExpanded: $showMargins) {
+                    labeledStepper(L10n.string("settings_margin_top"), value: settings.marginTopDp, range: 0...72, carded: false) { v in
+                        onUpdateSettings { $0.marginTopDp = v }
+                    }
+                    labeledStepper(L10n.string("settings_margin_bottom"), value: settings.marginBottomDp, range: 0...72, carded: false) { v in
+                        onUpdateSettings { $0.marginBottomDp = v }
+                    }
+                    labeledStepper(L10n.string("settings_margin_left"), value: settings.marginLeftDp, range: 8...72, carded: false) { v in
+                        onUpdateSettings { $0.marginLeftDp = v }
+                    }
+                    labeledStepper(L10n.string("settings_margin_right"), value: settings.marginRightDp, range: 8...72, carded: false) { v in
+                        onUpdateSettings { $0.marginRightDp = v }
+                    }
+                } label: {
+                    LabeledContent(L10n.string("settings_page_margins_short")) {
+                        Text(marginSummary).foregroundColor(.secondary)
+                    }
+                }
+
+                DisclosureGroup(isExpanded: $showMoreSpacing) {
+                    labeledStepper(L10n.string("settings_line_height"), value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2, carded: false) { v in
+                        onUpdateSettings { $0.lineHeight = v }
+                    }
+                    labeledStepper(L10n.string("settings_para_spacing"), value: settings.paragraphSpacingEm, range: 0.0...2.0, step: 0.1, decimals: 1, suffix: " em", carded: false) { v in
+                        onUpdateSettings { $0.paragraphSpacingEm = v }
+                    }
+                    labeledStepper(L10n.string("settings_letter_spacing"), value: settings.letterSpacingPx, range: -0.5...4.0, step: 0.1, decimals: 1, suffix: " px", carded: false) { v in
+                        onUpdateSettings { $0.letterSpacingPx = v }
+                    }
+                    labeledStepper(L10n.string("settings_first_indent"), value: settings.textIndentEm, range: 0...3, step: 1, suffix: "em", carded: false) { v in
+                        onUpdateSettings { $0.textIndentEm = v }
+                    }
+                    Picker(L10n.string("settings_alignment"), selection: Binding(
+                        get: { settings.textAlignment },
+                        set: { align in onUpdateSettings { $0.textAlignment = align } }
+                    )) {
+                        Text(L10n.string("settings_align_justify")).tag("justify")
+                        Text(L10n.string("settings_align_left")).tag("left")
+                    }
+                    .pickerStyle(.menu)
+                    Toggle(L10n.string("settings_hyphenation"), isOn: Binding(
+                        get: { settings.hyphenation },
+                        set: { v in onUpdateSettings { $0.hyphenation = v } }
+                    ))
+                } label: {
+                    LabeledContent(L10n.string("settings_more_spacing")) {
+                        Text(String(format: L10n.string("settings_line_height_summary_fmt"), settings.lineHeight))
+                            .foregroundColor(.secondary)
+                    }
+                }
+
+                DisclosureGroup(isExpanded: $showMoreTypography) {
+                    Picker(L10n.string("settings_zh_conv"), selection: Binding(
+                        get: { settings.chineseConversion },
+                        set: { k in onUpdateSettings { $0.chineseConversion = k } }
+                    )) {
+                        Text(L10n.string("settings_zh_none")).tag("none")
+                        Text(L10n.string("settings_zh_t2s")).tag("t2s")
+                        Text(L10n.string("settings_zh_s2t")).tag("s2t")
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    LabeledContent(L10n.string("settings_zh_conv")) {
+                        Text(L10n.string("settings_zh_\(settings.chineseConversion)"))
+                            .foregroundColor(.secondary)
+                    }
+                }
+
+                DisclosureGroup(isExpanded: $showPageNumbering) {
+                    Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
+                    Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
+                    labeledStepper(L10n.string("settings_hf_font_size"), value: Int(settings.headerFooterFontSizeSp.rounded()), range: 10...18, step: 1, suffix: "pt", carded: false) { v in
+                        onUpdateSettings { $0.headerFooterFontSizeSp = Double(v) }
+                    }
+                } label: {
+                    LabeledContent(L10n.string("settings_page_numbering")) {
+                        Text(headerFooterSummary).foregroundColor(.secondary)
+                    }
+                }
+
+                DisclosureGroup(isExpanded: $showColumns) {
+                    Picker(L10n.string("settings_columns_writing"), selection: Binding(
+                        get: { settings.columnMode },
+                        set: { k in onUpdateSettings { $0.columnMode = k } }
+                    )) {
+                        Text(L10n.string("settings_col_auto")).tag("auto")
+                        Text(L10n.string("settings_col_single")).tag("single")
+                        Text(L10n.string("settings_col_double")).tag("double")
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    LabeledContent(L10n.string("settings_columns_writing")) {
+                        Text(L10n.string("settings_col_\(settings.columnMode)"))
+                            .foregroundColor(.secondary)
+                    }
+                }
+
+                if isTxt {
+                    DisclosureGroup(isExpanded: $showChapterSplit) {
+                        TextField(
+                            L10n.string("settings_txt_regex_label"),
+                            text: $regexInput,
+                            prompt: Text(L10n.string("settings_txt_regex_label"))
+                        )
+                        Button(L10n.string("settings_txt_reindex_btn")) {
+                            onTxtReindexRegex(regexInput)
+                        }
+                    } label: {
+                        Text(L10n.string("settings_txt_chapter_split"))
+                    }
+                }
+            }
+        }
+    }
+
+    /// The theme summary, shared by both layouts.
+    private var themeSummary: String {
+        L10n.string(resolvesDark ? "settings_dark_theme" : "settings_light_theme")
+            + ": " + themePresetLabel(resolvesDark ? settings.darkThemePreset : settings.lightThemePreset)
     }
 
     /// Integer stepper: discrete values such as margins and font size.

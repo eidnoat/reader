@@ -193,7 +193,6 @@
 "image_lightbox_close" = "Close preview";
 
 /* Reading Layout Settings */
-"settings_reset_default_btn" = "Reset to Default";
 "settings_global_banner_tablet" = "Default layout for newly opened books";
 "settings_global_banner_phone" = "Default layout for newly opened books on iPhone";
 "settings_sheet_title" = "Reading Settings";

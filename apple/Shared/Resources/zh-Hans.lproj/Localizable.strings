@@ -193,7 +193,6 @@
 "image_lightbox_close" = "关闭大图";
 
 /* 阅读排版设置 */
-"settings_reset_default_btn" = "恢复默认";
 "settings_global_banner_tablet" = "新打开的书籍将默认采用此布局与排版";
 "settings_global_banner_phone" = "手机新打开的书籍将默认采用此布局与排版";
 "settings_sheet_title" = "阅读设置";

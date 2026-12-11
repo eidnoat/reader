@@ -623,7 +623,6 @@ struct ReaderView: View {
                                 pdfFitWidth: vm.pdfFitWidth,
                                 pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
                                 onUpdateSettings: { vm.updateSettings($0) },
-                                onResetToDefaults: { vm.resetToGlobalDefaults() },
                                 onTxtEncodingChange: { vm.setTxtEncoding($0) },
                                 onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
                                 onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
@@ -971,7 +970,6 @@ struct ReaderView: View {
                     // match macOS exactly, which is what alignment means here.
                     showInlineHeader: false,
                     onUpdateSettings: { vm.updateSettings($0) },
-                    onResetToDefaults: { vm.resetToGlobalDefaults() },
                     onTxtEncodingChange: { vm.setTxtEncoding($0) },
                     onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
                     onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
@@ -981,13 +979,10 @@ struct ReaderView: View {
                 .navigationTitle(L10n.string("settings_sheet_title"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    if vm.hasBookOverride {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button(L10n.string("settings_reset_default_btn")) {
-                                vm.resetToGlobalDefaults()
-                            }
-                        }
-                    }
+                    // No reset action: it crowded the navigation bar, which forced the
+                    // sheet title to truncate ("Reading Se...") between two buttons. A
+                    // book's settings can still be changed one at a time, and the action
+                    // was easy to hit by accident next to Done.
                     ToolbarItem(placement: .confirmationAction) {
                         Button(L10n.string("action_done")) {
                             vm.showSettings = false

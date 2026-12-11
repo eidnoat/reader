@@ -249,7 +249,6 @@ struct MacReaderTopBarOverlay: View {
                             pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
                             showInlineHeader: true,
                             onUpdateSettings: { vm.updateSettings($0) },
-                            onResetToDefaults: { vm.resetToGlobalDefaults() },
                             onTxtEncodingChange: { vm.setTxtEncoding($0) },
                             onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
                             onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },

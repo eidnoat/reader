@@ -198,7 +198,6 @@
     <string name="image_lightbox_close">Close preview</string>
 
     <!-- Reading Layout Settings -->
-    <string name="settings_reset_default_btn">Reset to Default</string>
     <string name="settings_global_banner_tablet">Default layout for newly opened books on tablets</string>
     <string name="settings_global_banner_phone">Default layout for newly opened books on phones</string>
     <string name="settings_sheet_title">Reading Settings</string>
