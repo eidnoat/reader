@@ -356,6 +356,14 @@ private fun ReadingTab(
         suffix = "",
     ) { v -> onUpdateSettings { it.copy(fontWeight = v) } }
 
+    // Separates the two always-visible type controls above from the folds below.
+    Text(
+        stringResource(R.string.settings_more_options),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+        modifier = Modifier.padding(top = 4.dp),
+    )
+
     CollapsibleSection(
         title = stringResource(R.string.settings_page_margins_short),
         initiallyExpanded = false,

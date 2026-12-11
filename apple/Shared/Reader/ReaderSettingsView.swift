@@ -355,7 +355,11 @@ struct ViewSettingsEditor: View {
                 }
             }
 
+            // Separates the always-visible type controls above from the folds below.
             Section {
+                Text(L10n.string("settings_more_options"))
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
                 DisclosureGroup(isExpanded: $showMargins) {
                     labeledStepper(L10n.string("settings_margin_top"), value: settings.marginTopDp, range: 0...72) { v in
                         onUpdateSettings { $0.marginTopDp = v }

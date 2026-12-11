@@ -259,6 +259,7 @@
 "settings_col_double" = "Two Columns";
 "settings_margins" = "Page Margins (T/B/L/R)";
 "settings_page_margins_short" = "Page Margins";
+"settings_more_options" = "Layout Details";
 "settings_margin_top" = "Top Margin";
 "settings_margin_bottom" = "Bottom Margin";
 "settings_margin_left" = "Left Margin";
