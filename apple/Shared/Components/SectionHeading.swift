@@ -1,9 +1,32 @@
 import SwiftUI
 
+/// Icon-free panel title used at the top of the reading-settings and read-aloud panels.
+///
+/// Both panels drew this inline and drifted apart: one was inset 20pt outside the
+/// scrolling column, the other 16pt inside it, so the same title sat at two different
+/// x positions depending on which panel you opened.
+struct PanelTitle: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.headline)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, PanelLayout.inset)
+            .padding(.top, 14)
+            .padding(.bottom, 2)
+    }
+}
+
 /// Second-level heading inside a settings panel: "Fonts", "Layout Details", "Playback".
 ///
-/// Mirrors the Android `SectionHeading`: label size, semibold, primary tint, and a little
-/// space above so it groups the rows beneath it instead of reading as just another row.
+/// Mirrors the Android `SectionHeading`: semibold and accent-tinted, sized a step above
+/// body text so it clearly outranks the rows it groups. `.headline` rather than
+/// `.subheadline`: at the old size a heading sat too close to the body rows it labelled.
 struct SectionHeading: View {
     let text: String
 
@@ -13,12 +36,19 @@ struct SectionHeading: View {
 
     var body: some View {
         Text(text)
-            .font(.subheadline.weight(.semibold))
+            .font(.headline.weight(.semibold))
             .foregroundColor(.accentColor)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 10)
+            .padding(.top, 12)
             .padding(.bottom, 2)
     }
+}
+
+/// Shared page metrics for both panels.
+enum PanelLayout {
+    /// Horizontal inset for titles and the scrolling column, so a title lines up with the
+    /// rows beneath it.
+    static let inset = 16.0
 }
 
 /// A row with a label on the left and its value or control on the right.

@@ -966,7 +966,9 @@ struct ReaderView: View {
                     txtCustomRegex: vm.txtCustomRegex,
                     pdfFitWidth: vm.pdfFitWidth,
                     pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
-                    showInlineHeader: false,
+                    // Inline title, so the iOS sheet matches the macOS popover instead of
+                    // naming itself in the navigation bar with different insets.
+                    showInlineHeader: true,
                     onUpdateSettings: { vm.updateSettings($0) },
                     onResetToDefaults: { vm.resetToGlobalDefaults() },
                     onTxtEncodingChange: { vm.setTxtEncoding($0) },
@@ -975,10 +977,8 @@ struct ReaderView: View {
                     onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
                     onDismiss: { vm.showSettings = false }
                 )
-                // Stable title: the old one swapped between "Using Default Layout" and
-                // "Book Custom Layout" as soon as any slider moved.
-                .navigationTitle(L10n.string("settings_sheet_title"))
-                .navigationBarTitleDisplayMode(.inline)
+                // The title is drawn by the panel itself (showInlineHeader), so the
+                // navigation bar only carries the actions here.
                 .toolbar {
                     if vm.hasBookOverride {
                         ToolbarItem(placement: .cancellationAction) {

@@ -65,8 +65,9 @@ struct TtsPanelView: View {
         #else
         NavigationStack {
             formContent
-                .navigationTitle(L10n.string("tts_panel_title"))
-                .navigationBarTitleDisplayMode(.inline)
+                // No navigation title: the panel draws its own PanelTitle, matching the
+                // macOS sheet. One title in the bar and another in the content would
+                // both be redundant and land on different insets.
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button(L10n.string("action_done"), action: onDismiss)
@@ -99,20 +100,13 @@ struct TtsPanelView: View {
         // A plain scrolling column, matching the reading-settings sheet: a grouped Form
         // on macOS boxes every Section separately, so "Playback" could not own the rows
         // that follow it the way a second-level heading does on Android.
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                // A title, matching the reading-settings panel. Without it the sheet
-                // opened straight onto "Playback" with nothing naming the panel. iOS
-                // already shows this as the navigation title, so only macOS needs it.
-                #if os(macOS)
-                HStack {
-                    Text(L10n.string("tts_panel_title"))
-                        .font(.headline)
-                    Spacer()
-                }
-                .padding(.bottom, 2)
-                #endif
+        VStack(spacing: 0) {
+            // Outside the scrolling column, like the reading-settings panel, so the title
+            // stays put and sits on the same inset as the rows beneath it.
+            PanelTitle(L10n.string("tts_panel_title"))
 
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
                 // The status card is part of playback, not a header above it: on Android
                 // it sits under the same "Playback" label, after the heading.
                 SectionHeading(L10n.string("tts_playback_section"))
@@ -274,12 +268,10 @@ struct TtsPanelView: View {
                     }
                 }
 
-                // The sleep-timer options are short and mutually exclusive, so they sit
-                // under their own label instead of sharing a stepper row.
-                Text(L10n.string("tts_sleep_timer"))
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .padding(.top, 2)
+                // Its own second-level heading, like Playback and Voices. As a small
+                // grey label it read as a field name inside the Playback group rather
+                // than a section of its own.
+                SectionHeading(L10n.string("tts_sleep_timer"))
 
                 Picker(
                     L10n.string("tts_sleep_timer"),
@@ -370,9 +362,10 @@ struct TtsPanelView: View {
                         }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 20)
+                .padding(.horizontal, PanelLayout.inset)
+                .padding(.top, 8)
+                .padding(.bottom, 20)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .task {

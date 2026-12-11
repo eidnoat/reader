@@ -51,14 +51,7 @@ struct ViewSettingsEditor: View {
             // and "Book Custom Layout" as soon as a slider moved. It carried no decision
             // information, so only the global-defaults banner remains.
             if showInlineHeader {
-                HStack {
-                    Text(L10n.string("settings_sheet_title"))
-                        .font(.headline)
-                    Spacer()
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 14)
-                .padding(.bottom, 2)
+                PanelTitle(L10n.string("settings_sheet_title"))
             }
 
             if showInlineHeader && isGlobalDefaultMode {
@@ -86,7 +79,7 @@ struct ViewSettingsEditor: View {
 
                     readingSections
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, PanelLayout.inset)
                 .padding(.top, 8)
                 .padding(.bottom, 20)
             }
