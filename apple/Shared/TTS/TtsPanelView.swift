@@ -348,7 +348,11 @@ struct TtsPanelView: View {
                 }
             }
         }
+        // Both Form layouts are iOS-only, but Swift still type-checks the whole body for
+        // every platform, and .insetGrouped does not exist on macOS.
+        #if os(iOS)
         .listStyle(.insetGrouped)
+        #endif
     }
 
     /// Speech rate as a plain row, for the Form layout.
