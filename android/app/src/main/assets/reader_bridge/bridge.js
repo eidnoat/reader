@@ -1692,6 +1692,25 @@
     if (pendingNotes.length > 0) renderHighlightsInternal(pendingNotes);
   }
 
+  // Maps a horizontal offset inside the paginated content to a page index.
+  //
+  // A restored anchor was captured as the first character of a page, so it should land
+  // exactly on a page boundary. After a relayout (different window width, font metrics,
+  // or column count) that same character can measure a fraction of a pixel short of the
+  // boundary, and floor() then rounds down: the book reopened one page early, which is
+  // the "closing after paging lands on the previous page" bug.
+  //
+  // Rather than a fixed nudge, snap to the nearest boundary when the offset is within a
+  // hair of it, and otherwise floor as before. Anything genuinely mid-page still floors.
+  function pageIndexForOffset(absX) {
+    if (!(stridePx > 0)) return 0;
+    const nearest = Math.round(absX / stridePx);
+    const distance = Math.abs(absX - nearest * stridePx);
+    const snapTolerance = Math.min(6, stridePx * 0.05);
+    const raw = distance <= snapTolerance ? nearest : Math.floor(absX / stridePx);
+    return Math.max(0, Math.min(pageTotal - 1, raw));
+  }
+
   function jumpToRangeInternal(range, silent) {
     if (!clipEl || !contentEl) return;
     cancelOngoingAnimation();
@@ -1702,7 +1721,7 @@
       const clipRect = clipEl.getBoundingClientRect();
       const originX = clipRect.left + contentLeftPx;
       const absX = rect.left - originX - currentContentTx;
-      pageIndex = Math.max(0, Math.min(pageTotal - 1, Math.floor((absX + 2) / stridePx)));
+      pageIndex = pageIndexForOffset(absX);
       applyPageTransform(silent);
     } else {
       markProgrammaticScroll(350);
@@ -1735,7 +1754,7 @@
       const clipRect = clipEl.getBoundingClientRect();
       const originX = clipRect.left + contentLeftPx;
       const absX = rect.left - originX - currentContentTx;
-      pageIndex = Math.max(0, Math.min(pageTotal - 1, Math.floor((absX + 2) / stridePx)));
+      pageIndex = pageIndexForOffset(absX);
       applyPageTransform(silent);
     } else {
       markProgrammaticScroll(350);
