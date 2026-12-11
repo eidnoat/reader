@@ -535,7 +535,7 @@ struct ViewSettingsEditor: View {
     /// Discrete dp values deserve a stepper, not a full-width slider: four margins as
     /// sliders were four identical tracks competing for attention.
     private func labeledStepper(_ title: String, value: Int, range: ClosedRange<Int>, step: Int = 4, onChange: @escaping (Int) -> Void) -> some View {
-        Stepper(value: Binding(get: { value }, set: { onChange(Self.snapToStep($0, range: range, step: step)) }), in: range, step: step) {
+        Stepper(value: Binding(get: { value }, set: { onChange($0) }), in: range, step: step) {
             HStack {
                 Text(title)
                     .font(.subheadline)
@@ -546,12 +546,6 @@ struct ViewSettingsEditor: View {
                     .monospacedDigit()
             }
         }
-    }
-
-    /// Defaults such as 12pt are not multiples of the step, so a plain +/- would walk
-    /// 12, 16, 20 or 12, 8, 4 depending on history. Snap to the step grid instead.
-    private static func snapToStep(_ next: Int, range: ClosedRange<Int>, step: Int) -> Int {
-        min(max(next / step * step, range.lowerBound), range.upperBound)
     }
 }
 
