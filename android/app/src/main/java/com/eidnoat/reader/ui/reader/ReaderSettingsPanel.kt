@@ -321,39 +321,40 @@ private fun ReadingTab(
     ThemeTab(settings = settings, onUpdateSettings = onUpdateSettings)
 
     // Type: only the three most-reached settings stay out here.
-    SectionHeading(stringResource(R.string.settings_font_section))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "lxgw-wenkai" to R.string.settings_font_wenkai,
-            "serif" to R.string.settings_font_serif,
-            "sans-serif" to R.string.settings_font_sans,
-            "monospace" to R.string.settings_font_mono,
-        ).forEach { (id, lblRes) ->
-            FilterChip(
-                selected = s.fontFamily == id,
-                onClick = { onUpdateSettings { it.copy(customFontId = null, fontFamily = id) } },
-                label = { Text(stringResource(lblRes)) },
-            )
+    SectionHeading(stringResource(R.string.settings_font_section)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                "lxgw-wenkai" to R.string.settings_font_wenkai,
+                "serif" to R.string.settings_font_serif,
+                "sans-serif" to R.string.settings_font_sans,
+                "monospace" to R.string.settings_font_mono,
+            ).forEach { (id, lblRes) ->
+                FilterChip(
+                    selected = s.fontFamily == id,
+                    onClick = { onUpdateSettings { it.copy(customFontId = null, fontFamily = id) } },
+                    label = { Text(stringResource(lblRes)) },
+                )
+            }
         }
-    }
-    LabeledStepper(
-        label = stringResource(R.string.settings_font_size),
-        value = s.fontSizeSp.roundToInt(),
-        range = 12..40,
-        step = 1,
-        suffix = "sp",
-    ) { v -> onUpdateSettings { it.copy(fontSizeSp = v.toFloat()) } }
+        LabeledStepper(
+            label = stringResource(R.string.settings_font_size),
+            value = s.fontSizeSp.roundToInt(),
+            range = 12..40,
+            step = 1,
+            suffix = "sp",
+        ) { v -> onUpdateSettings { it.copy(fontSizeSp = v.toFloat()) } }
 
-    LabeledStepper(
-        label = stringResource(R.string.settings_font_weight),
-        value = s.fontWeight,
-        range = 300..700,
-        step = 100,
-        suffix = "",
-    ) { v -> onUpdateSettings { it.copy(fontWeight = v) } }
+        LabeledStepper(
+            label = stringResource(R.string.settings_font_weight),
+            value = s.fontWeight,
+            range = 300..700,
+            step = 100,
+            suffix = "",
+        ) { v -> onUpdateSettings { it.copy(fontWeight = v) } }
+    }
 
     // Separates the two always-visible type controls above from the folds below.
-    SectionHeading(stringResource(R.string.settings_more_options))
+    SectionHeading(stringResource(R.string.settings_more_options)) { }
 
     CollapsibleSection(
         title = stringResource(R.string.settings_page_margins_short),
@@ -510,18 +511,19 @@ private fun ColorModeRow(
     settings: ViewSettingsState,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
 ) {
-    SectionHeading(stringResource(R.string.settings_color_mode))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "system" to R.string.settings_color_system,
-            "light" to R.string.settings_color_light,
-            "dark" to R.string.settings_color_dark,
-        ).forEach { (k, labelRes) ->
-            FilterChip(
-                selected = settings.colorMode == k,
-                onClick = { onUpdateSettings { it.copy(colorMode = k) } },
-                label = { Text(stringResource(labelRes)) },
-            )
+    SectionHeading(stringResource(R.string.settings_color_mode)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                "system" to R.string.settings_color_system,
+                "light" to R.string.settings_color_light,
+                "dark" to R.string.settings_color_dark,
+            ).forEach { (k, labelRes) ->
+                FilterChip(
+                    selected = settings.colorMode == k,
+                    onClick = { onUpdateSettings { it.copy(colorMode = k) } },
+                    label = { Text(stringResource(labelRes)) },
+                )
+            }
         }
     }
 }
@@ -536,7 +538,9 @@ private fun ThemeTab(
     var showCustomThemeDialog by remember { mutableStateOf(false) }
     var customThemeCreatorIsDark by remember { mutableStateOf(false) }
 
-    // Colour mode is rendered at the top of the list; the preset grids stay here.
+    // Colour mode is rendered at the top of the list; the preset grids stay here,
+    // indented so they read as belonging to it.
+    Box(modifier = Modifier.padding(start = 12.dp)) {
     CollapsibleSection(
         title = stringResource(R.string.settings_themes),
         initiallyExpanded = s.lightThemePreset != "white" || s.darkThemePreset != "darkgray",
@@ -576,6 +580,7 @@ private fun ThemeTab(
                 showCustomThemeDialog = true
             },
         )
+    }
     }
 
     if (showCustomThemeDialog) {
@@ -650,17 +655,30 @@ private fun CollapsibleSection(
 /**
  * Second-level heading inside the sheet: colour mode, fonts, layout details.
  * Body colour and size made these indistinguishable from the controls they
- * label, so they carry weight, the primary tint and a little top space.
+ * label, so they carry weight and the primary tint.
+ *
+ * The content is indented under the heading so the grouping survives a glance;
+ * folding it into this composable means a new section cannot forget the indent.
  */
 @Composable
-private fun SectionHeading(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
-        modifier = Modifier.padding(top = 6.dp),
-    )
+private fun SectionHeading(
+    text: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        Column(
+            modifier = Modifier.padding(start = 12.dp, top = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content,
+        )
+    }
 }
 
 /**
