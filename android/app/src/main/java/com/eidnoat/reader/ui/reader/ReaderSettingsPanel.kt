@@ -690,6 +690,13 @@ private fun LabeledStepper(
 }
 
 /**
+ * Defaults such as 12dp are not multiples of the step, so a plain +/- would walk
+ * 12, 16, 20 or 12, 8, 4 depending on history. Snap to the step grid instead.
+ */
+private fun snapToStep(next: Int, range: IntRange, step: Int): Int =
+    (next / step * step).coerceIn(range.first, range.last)
+
+/**
  * Stepper for values with decimals. [decimals] drives both rounding and how the
  * number is printed, so 1.55 and 0.2 never render as 1.6 or 0.20000001.
  */

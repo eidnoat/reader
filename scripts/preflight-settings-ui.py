@@ -258,11 +258,66 @@ def check_named_args():
                     )
 
 
+def check_undefined_helpers():
+    """Calls to local functions must have a definition.
+
+    Deleting LabeledSlider took its neighbouring helper with it while leaving
+    two call sites, which only compileKotlin caught. Every bare identifier
+    invoked as foo( must resolve to a fun in the file, an import, or a known
+    Compose/stdlib name.
+    """
+    if not os.path.exists(KT):
+        return
+    src = strip_kotlin(open(KT, encoding="utf-8").read())
+
+    defined = set(re.findall(r"\bfun\s+(?:<[^>]*>\s*)?(\w+)\s*\(", src))
+    defined |= set(re.findall(r"\bval\s+(\w+)\s*:\s*[^=]+=\s*\{", src))
+    defined |= set(re.findall(r"\bval\s+(\w+)\s*=\s*\{", src))
+
+    imported = set(re.findall(r"^import\s+[\w.]*?\.(\w+)$", src, flags=re.M))
+
+    # Parameters typed as function references: name: (T) -> U, or a val holding one.
+    params = set(
+        re.findall(r"\b(\w+)\s*:\s*\([^)]*\)\s*->", src)
+    )
+    params |= set(re.findall(r"\b(\w+)\s*:\s*@Composable\s", src))
+    params |= set(re.findall(r"\b(\w+)\s*:\s*\([^)]*\)\s*->\s*Unit", src))
+    # Lambdas declared with val
+    params |= set(re.findall(r"\bval\s+(\w+)\s*=\s*\{", src))
+    # Named lambda params such as content: @Composable ColumnScope.() -> Unit
+    params |= set(re.findall(r"\b(\w+)\s*:\s*@Composable[^,)]*", src))
+
+    # Keywords and constructors that are never defined locally.
+    builtin = {
+        "if", "for", "when", "while", "return", "catch", "switch", "synchronized",
+        "require", "check", "error", "println", "print", "listOf", "setOf", "mapOf",
+        "arrayOf", "mutableListOf", "mutableStateOf", "remember", "rememberSaveable",
+        "rememberCoroutineScope", "rememberUpdatedState", "rememberScrollState",
+        "rememberLazyListState", "rememberModalBottomSheetState", "rememberLauncherForActivityResult",
+        "stringResource", "pluralStringResource", "fontResource", "dimensionResource",
+        "roundToInt", "toFloat", "toString", "toDouble", "toInt", "coerceIn", "coerceAtLeast",
+        "coerceAtMost", "format", "let", "also", "apply", "run", "with", "takeIf", "takeUnless",
+        "it", "launch", "async", "withContext", "surface", "SemanticsPropertyKey", "HashSet",
+        "String", "Int", "Float", "Double", "Boolean", "List", "Map", "Set", "Pair", "Triple",
+        "Exception", "IllegalStateException", "IllegalArgumentException", "requireNotNull",
+        "checkNotNull", "buildString", "append", "mutableIntStateOf", "mutableStateListOf",
+        "rememberSaveable", "derivedStateOf", "collectAsState", "collectAsStateWithLifecycle",
+    }
+
+    for m in re.finditer(r"(?<![.\w])([a-z]\w*)\s*\(", src):
+        name = m.group(1)
+        if name in defined or name in imported or name in builtin or name in params:
+            continue
+        line = src[:m.start()].count("\n") + 1
+        fail(f"{KT}:{line}: call to undefined '{name}()'")
+
+
 if __name__ == "__main__":
     check_xml()
     check_kotlin()
     check_keys()
     check_named_args()
+    check_undefined_helpers()
     if failures:
         print("PRE-FLIGHT FAILED")
         for f in failures:
