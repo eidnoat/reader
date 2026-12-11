@@ -250,6 +250,7 @@ fun TtsPanel(
                             onDismiss()
                         }
 
+                        TtsSectionLabel(stringResource(R.string.tts_playback_section))
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f),
@@ -380,7 +381,6 @@ fun TtsPanel(
                                 }
                             }
                         }
-                        TtsSectionLabel(stringResource(R.string.tts_playback_section))
                         LabeledTtsStepper(
                             label = stringResource(R.string.tts_rate),
                             valueText = String.format(Locale.US, "%.2fx", settings.rate),
