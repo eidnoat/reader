@@ -362,4 +362,12 @@
     <string name="settings_language_system">Follow System</string>
     <string name="settings_language_zh">简体中文</string>
     <string name="settings_language_en">English</string>
+    <string name="settings_line_height_summary_fmt">Line height %.2f</string>
+    <string name="settings_summary_top_bottom">Top/Bottom</string>
+    <string name="settings_summary_sides">Sides</string>
+    <string name="settings_summary_default">Default</string>
+    <string name="settings_summary_header_footer">Header &amp; footer</string>
+    <string name="settings_summary_header_only">Header only</string>
+    <string name="settings_summary_footer_only">Footer only</string>
+    <string name="settings_summary_off">Hidden</string>
 </resources>

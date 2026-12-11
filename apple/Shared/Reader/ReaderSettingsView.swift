@@ -131,12 +131,25 @@ struct ViewSettingsEditor: View {
         }
     }
 
+    /// Whether the dark theme is the one currently in effect, so summaries can report
+    /// the theme the reader is actually looking at.
+    private var resolvesDark: Bool {
+        switch settings.colorMode {
+        case "dark": return true
+        case "light": return false
+        default: return colorScheme == .dark
+        }
+    }
+
     @ViewBuilder
     private var themeGroup: some View {
         FoldSection(
             L10n.string("settings_themes"),
             isExpanded: $showThemes,
-            summary: L10n.string("settings_light_theme") + ": " + themePresetLabel(settings.lightThemePreset)
+            // The summary follows the active colour mode: under Dark it is misleading to
+            // report the light theme, which the reader is not seeing.
+            summary: L10n.string(resolvesDark ? "settings_dark_theme" : "settings_light_theme")
+                + ": " + themePresetLabel(resolvesDark ? settings.darkThemePreset : settings.lightThemePreset)
         ) {
                 themeModeRow(
                     title: L10n.string("settings_light_theme"),
@@ -269,6 +282,31 @@ struct ViewSettingsEditor: View {
         .buttonStyle(.plain)
     }
 
+    /// Which margins differ from the defaults, e.g. "Top/Bottom 16/16 · Sides 28/28".
+    /// Four bare numbers said nothing about which edge each one belonged to.
+    private var marginSummary: String {
+        let d = ViewSettingsState()
+        var parts: [String] = []
+        if settings.marginTopDp != d.marginTopDp || settings.marginBottomDp != d.marginBottomDp {
+            parts.append("\(L10n.string("settings_summary_top_bottom")) \(settings.marginTopDp)/\(settings.marginBottomDp)")
+        }
+        if settings.marginLeftDp != d.marginLeftDp || settings.marginRightDp != d.marginRightDp {
+            parts.append("\(L10n.string("settings_summary_sides")) \(settings.marginLeftDp)/\(settings.marginRightDp)")
+        }
+        return parts.isEmpty ? L10n.string("settings_summary_default") : parts.joined(separator: " · ")
+    }
+
+    /// Reports which parts of the page furniture are on, since the size alone says
+    /// nothing about whether anything is shown.
+    private var headerFooterSummary: String {
+        switch (settings.showHeader, settings.showFooter) {
+        case (true, true): return L10n.string("settings_summary_header_footer")
+        case (true, false): return L10n.string("settings_summary_header_only")
+        case (false, true): return L10n.string("settings_summary_footer_only")
+        case (false, false): return L10n.string("settings_summary_off")
+        }
+    }
+
     /// Reading: everything about how the text flows.
     ///
     /// Laid out like the Android sheet: a second-level heading owns the rows directly
@@ -340,7 +378,7 @@ struct ViewSettingsEditor: View {
             FoldSection(
                 L10n.string("settings_page_margins_short"),
                 isExpanded: $showMargins,
-                summary: "\(settings.marginTopDp)/\(settings.marginBottomDp)/\(settings.marginLeftDp)/\(settings.marginRightDp) pt"
+                summary: marginSummary
             ) {
                 labeledStepper(L10n.string("settings_margin_top"), value: settings.marginTopDp, range: 0...72, carded: false) { v in
                     onUpdateSettings { $0.marginTopDp = v }
@@ -359,7 +397,7 @@ struct ViewSettingsEditor: View {
             FoldSection(
                 L10n.string("settings_more_spacing"),
                 isExpanded: $showMoreSpacing,
-                summary: String(format: "%.2f", settings.lineHeight)
+                summary: String(format: L10n.string("settings_line_height_summary_fmt"), settings.lineHeight)
             ) {
                 // Line height lives here: rarer than alignment for most readers.
                 labeledStepper(L10n.string("settings_line_height"), value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2, carded: false) { v in
@@ -419,7 +457,7 @@ struct ViewSettingsEditor: View {
             FoldSection(
                 L10n.string("settings_page_numbering"),
                 isExpanded: $showPageNumbering,
-                summary: String(format: "%dpt", Int(settings.headerFooterFontSizeSp.rounded()))
+                summary: headerFooterSummary
             ) {
                 Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
                 Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
@@ -524,12 +562,15 @@ struct ViewSettingsEditor: View {
         onInc: @escaping () -> Void
     ) -> some View {
         SettingsRow(title, carded: carded) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 stepperButton("minus", enabled: canDec, action: onDec)
+                // Centred, not trailing: a fixed trailing-aligned box left the minus
+                // button stranded far from its value, which read as misaligned.
                 Text(valueText)
                     .font(.body)
                     .monospacedDigit()
-                    .frame(minWidth: 62, alignment: .trailing)
+                    .frame(minWidth: 58)
+                    .multilineTextAlignment(.center)
                 stepperButton("plus", enabled: canInc, action: onInc)
             }
         }

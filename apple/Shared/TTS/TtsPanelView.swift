@@ -98,6 +98,10 @@ struct TtsPanelView: View {
         // that follow it the way a second-level heading does on Android.
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                // The status card is part of playback, not a header above it: on Android
+                // it sits under the same "Playback" label, after the heading.
+                SectionHeading(L10n.string("tts_playback_section"))
+
                 SectionCard {
                     VStack(alignment: .leading, spacing: 12) {
                         if tts.state.active {
@@ -237,19 +241,18 @@ struct TtsPanelView: View {
                     .padding(12)
                 }
 
-                SectionHeading(L10n.string("tts_playback_section"))
-
                 // Same control as the settings sheet: macOS's Stepper draws two tiny
                 // chevrons that are hard to hit and look nothing like the rest.
                 SettingsRow(L10n.string("tts_rate")) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         ttsStepperButton("minus", enabled: settings.rate > MIN_TTS_RATE) {
                             setRate(settings.rate - 0.05)
                         }
                         Text(String(format: "%.2fx", settings.rate))
                             .font(.body)
                             .monospacedDigit()
-                            .frame(minWidth: 62, alignment: .trailing)
+                            .frame(minWidth: 58)
+                            .multilineTextAlignment(.center)
                         ttsStepperButton("plus", enabled: settings.rate < MAX_TTS_RATE) {
                             setRate(settings.rate + 0.05)
                         }
@@ -291,15 +294,10 @@ struct TtsPanelView: View {
                     isExpanded: $showVoices,
                     summary: currentVoiceName
                 ) {
-                        HStack {
-                            Button(L10n.string(tts.state.previewing ? "tts_previewing_btn" : "tts_preview_btn")) {
-                                tts.previewVoice(voiceId: settings.voiceId, lang: settings.lang)
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(tts.state.active || tts.state.previewing)
-                            Spacer()
-                        }
-
+                        // No standalone Preview button: it could only ever hear the
+                        // voice already selected, and it floated above the list with
+                        // nothing to attach to. Each row now carries its own play
+                        // control, so you can compare voices before choosing one.
                         Picker("", selection: $selectedGroup) {
                             ForEach(voiceGroupOptions, id: \.key) { grp in
                                 Text(L10n.string(grp.l10nKey)).tag(grp.key)
@@ -316,7 +314,7 @@ struct TtsPanelView: View {
                                 settings.save()
                                 tts.changeVoice(voiceId: voice.id, lang: voice.lang)
                             } label: {
-                                HStack {
+                                HStack(spacing: 10) {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(voice.name)
                                             .font(.body)
@@ -326,6 +324,20 @@ struct TtsPanelView: View {
                                             .foregroundColor(.secondary)
                                     }
                                     Spacer()
+                                    // Preview this specific voice, not whichever is
+                                    // currently selected.
+                                    Button {
+                                        tts.previewVoice(voiceId: voice.id, lang: voice.lang)
+                                    } label: {
+                                        Image(systemName: "play.circle")
+                                            .font(.system(size: 16))
+                                            .foregroundColor(.accentColor)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(tts.state.active || tts.state.previewing)
+                                    .opacity(tts.state.active || tts.state.previewing ? 0.35 : 1)
+                                    .help(L10n.string("tts_preview_btn"))
+
                                     if selected {
                                         Image(systemName: "checkmark")
                                             .font(.body.weight(.semibold))

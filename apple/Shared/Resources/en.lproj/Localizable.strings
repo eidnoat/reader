@@ -373,3 +373,11 @@
 "mac_show_library" = "Show Library";
 "reader_pdf_zoom_in" = "Zoom In";
 "reader_pdf_zoom_out" = "Zoom Out";
+"settings_line_height_summary_fmt" = "Line height %.2f";
+"settings_summary_top_bottom" = "Top/Bottom";
+"settings_summary_sides" = "Sides";
+"settings_summary_default" = "Default";
+"settings_summary_header_footer" = "Header & footer";
+"settings_summary_header_only" = "Header only";
+"settings_summary_footer_only" = "Footer only";
+"settings_summary_off" = "Hidden";

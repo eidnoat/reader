@@ -362,4 +362,12 @@
     <string name="settings_language_system">跟随系统</string>
     <string name="settings_language_zh">简体中文</string>
     <string name="settings_language_en">English</string>
+    <string name="settings_line_height_summary_fmt">行高 %.2f</string>
+    <string name="settings_summary_top_bottom">上下</string>
+    <string name="settings_summary_sides">左右</string>
+    <string name="settings_summary_default">默认</string>
+    <string name="settings_summary_header_footer">页眉与页脚</string>
+    <string name="settings_summary_header_only">仅页眉</string>
+    <string name="settings_summary_footer_only">仅页脚</string>
+    <string name="settings_summary_off">已隐藏</string>
 </resources>

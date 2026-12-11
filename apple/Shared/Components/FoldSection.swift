@@ -47,23 +47,22 @@ struct FoldSection<Content: View>: View {
                     // Faded with the row instead of swapped in one frame, which made
                     // the text jump as the fold toggled.
                     Text(summary ?? "")
-                        .font(.body)
+                        .font(.subheadline)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .opacity(isExpanded ? 0 : 1)
+                        .opacity(isExpanded || (summary?.isEmpty ?? true) ? 0 : 1)
                 }
                 // The whole row is the hit target, not just the chevron.
                 .contentShape(Rectangle())
+                // Trailing inset keeps the summary off the rounded edge it was
+                // previously running into.
+                .padding(.leading, 12)
+                .padding(.trailing, 14)
                 .padding(.vertical, 9)
             }
             .buttonStyle(.plain)
-            // A fold header sits on its own tinted surface, as on Android, so a folded
-            // row is visibly a control rather than a label between other labels.
-            .background(
-                RoundedRectangle(cornerRadius: SettingsSurface.corner, style: .continuous)
-                    .fill(Color.secondary.opacity(isExpanded ? 0.06 : 0.10))
-            )
+
             // The content stays laid out at its natural size and only the height it may
             // occupy animates. Inserting it conditionally made the height change and the
             // insertion separate animations, so for a frame it drew over the header.
@@ -72,17 +71,18 @@ struct FoldSection<Content: View>: View {
                     content()
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.top, 2)
+                .padding(.bottom, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // One surface behind the whole fold, so nested rows stay uncarded and
-                // the group reads as a single expanded box instead of stacked cards.
-                .background(
-                    RoundedRectangle(cornerRadius: SettingsSurface.corner, style: .continuous)
-                        .fill(Color.secondary.opacity(0.06))
-                )
-                .padding(.top, 4)
             }
         }
+        // One surface for the whole fold, drawn behind both halves. Painting header and
+        // content separately left a lighter seam between them, because the two fills
+        // were composited at different opacities over the panel background.
+        .background(
+            RoundedRectangle(cornerRadius: SettingsSurface.corner, style: .continuous)
+                .fill(Color.secondary.opacity(isExpanded ? 0.06 : 0.10))
+        )
     }
 }
 
