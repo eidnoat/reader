@@ -46,9 +46,21 @@ struct ViewSettingsEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // The book-scope title lived here and flipped between "Using Default Layout"
+            // A stable title, matching the TOC and Notes panels. The old book-scope
+            // title flipped between "Using Default Layout"
             // and "Book Custom Layout" as soon as a slider moved. It carried no decision
             // information, so only the global-defaults banner remains.
+            if showInlineHeader {
+                HStack {
+                    Text(L10n.string("settings_sheet_title"))
+                        .font(.headline)
+                    Spacer()
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
+                .padding(.bottom, 2)
+            }
+
             if showInlineHeader && isGlobalDefaultMode {
                 HStack(spacing: 10) {
                     Text(L10n.string(isTablet ? "settings_global_banner_tablet" : "settings_global_banner_phone"))
@@ -147,22 +159,6 @@ struct ViewSettingsEditor: View {
 
     @ViewBuilder
     private var themeSections: some View {
-        Section {
-            Picker(
-                L10n.string("settings_color_mode"),
-                selection: Binding(
-                    get: { settings.colorMode },
-                    set: { k in onUpdateSettings { $0.colorMode = k } }
-                )
-            ) {
-                Text(L10n.string("settings_color_system")).tag("system")
-                Text(L10n.string("settings_color_light")).tag("light")
-                Text(L10n.string("settings_color_dark")).tag("dark")
-            }
-            .pickerStyle(.segmented)
-        }
-
-        // Colour mode stays visible; the preset grids fold away.
         Section {
             DisclosureGroup(isExpanded: $showThemes) {
                 themeModeRow(
@@ -315,6 +311,22 @@ struct ViewSettingsEditor: View {
             }
             EmptyView()
         } else {
+            // Colour mode leads: it colours the preview above.
+            Section {
+                Picker(
+                    L10n.string("settings_color_mode"),
+                    selection: Binding(
+                        get: { settings.colorMode },
+                        set: { k in onUpdateSettings { $0.colorMode = k } }
+                    )
+                ) {
+                    Text(L10n.string("settings_color_system")).tag("system")
+                    Text(L10n.string("settings_color_light")).tag("light")
+                    Text(L10n.string("settings_color_dark")).tag("dark")
+                }
+                .pickerStyle(.segmented)
+            }
+
             Section {
                 Picker(
                     L10n.string("settings_font_section"),

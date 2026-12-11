@@ -187,6 +187,17 @@ fun ViewSettingsEditor(
     onTogglePdfKeepCover: () -> Unit = {},
 ) {
     Column(modifier = modifier) {
+        // Titles the sheet the way the TOC and Notes panels do, so it reads as a
+        // destination rather than a panel that starts mid-list.
+        Text(
+            text = stringResource(R.string.settings_sheet_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp),
+        )
+
         if (isGlobalDefaultMode) {
             Text(
                 text = stringResource(
@@ -301,6 +312,10 @@ private fun ReadingTab(
         SwitchRow(stringResource(R.string.settings_pdf_cover_solo), pdfKeepCoverSpread) { onTogglePdfKeepCover() }
         return
     }
+
+    // Colour mode leads: it colours the preview above, so it is the most
+    // immediate control in the sheet.
+    ColorModeRow(settings = s, onUpdateSettings = onUpdateSettings)
 
     // Type: only the three most-reached settings stay out here.
     Text(
@@ -482,16 +497,10 @@ private fun ReadingTab(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ThemeTab(
+private fun ColorModeRow(
     settings: ViewSettingsState,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
 ) {
-    val s = settings
-    var showCustomThemeDialog by remember { mutableStateOf(false) }
-    var customThemeCreatorIsDark by remember { mutableStateOf(false) }
-
-    // Colour mode is the one theme decision most readers change; keep it visible
-    // and fold the preset grids away.
     Text(
         stringResource(R.string.settings_color_mode),
         style = MaterialTheme.typography.bodyMedium,
@@ -504,13 +513,25 @@ private fun ThemeTab(
             "dark" to R.string.settings_color_dark,
         ).forEach { (k, labelRes) ->
             FilterChip(
-                selected = s.colorMode == k,
+                selected = settings.colorMode == k,
                 onClick = { onUpdateSettings { it.copy(colorMode = k) } },
                 label = { Text(stringResource(labelRes)) },
             )
         }
     }
+}
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThemeTab(
+    settings: ViewSettingsState,
+    onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
+) {
+    val s = settings
+    var showCustomThemeDialog by remember { mutableStateOf(false) }
+    var customThemeCreatorIsDark by remember { mutableStateOf(false) }
+
+    // Colour mode is rendered at the top of the list; the preset grids stay here.
     CollapsibleSection(
         title = stringResource(R.string.settings_themes),
         initiallyExpanded = s.lightThemePreset != "white" || s.darkThemePreset != "darkgray",
