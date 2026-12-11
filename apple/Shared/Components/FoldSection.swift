@@ -30,7 +30,9 @@ struct FoldSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                isExpanded.toggle()
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    isExpanded.toggle()
+                }
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "chevron.right")
@@ -42,13 +44,14 @@ struct FoldSection<Content: View>: View {
                         .font(.body)
                         .foregroundColor(.primary)
                     Spacer(minLength: 8)
-                    if !isExpanded, let summary, !summary.isEmpty {
-                        Text(summary)
-                            .font(.body)
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
+                    // Faded with the row instead of swapped in one frame, which made
+                    // the text jump as the fold toggled.
+                    Text(summary ?? "")
+                        .font(.body)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .opacity(isExpanded ? 0 : 1)
                 }
                 // The whole row is the hit target, not just the chevron.
                 .contentShape(Rectangle())
@@ -56,21 +59,58 @@ struct FoldSection<Content: View>: View {
             }
             .buttonStyle(.plain)
 
-            if isExpanded {
+            // The content stays laid out at its natural size and only the height it may
+            // occupy animates. Inserting it conditionally made the height change and the
+            // insertion separate animations, so for a frame it drew over the header.
+            CollapsibleBox(isExpanded: isExpanded) {
                 VStack(alignment: .leading, spacing: 9) {
                     content()
                 }
                 .padding(.leading, 22)
                 .padding(.top, 4)
                 .padding(.bottom, 10)
-                // No .move transition: sliding from .top pushed the content up over
-                // the header while collapsing. Fading in place cannot escape the row.
-                .transition(.opacity)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        // clipped() belongs on the container: on the content it would clip itself,
-        // while here it bounds any interpolation to the fold's own box.
-        .clipped()
-        .animation(.easeInOut(duration: 0.18), value: isExpanded)
+    }
+}
+
+/// Animates its height between zero and the content's natural height.
+///
+/// The content is measured at its natural height via .fixedSize, then clipped down to
+/// the animated extent, so nothing can draw outside the fold mid-transition. The
+/// measurement lives in a background that sits outside the clipping frame; measuring
+/// the clipped view instead would report 0 when collapsed and break the next expand.
+private struct CollapsibleBox<Content: View>: View {
+    let isExpanded: Bool
+    let content: Content
+
+    @State private var fullHeight: CGFloat?
+
+    init(isExpanded: Bool, @ViewBuilder content: () -> Content) {
+        self.isExpanded = isExpanded
+        self.content = content()
+    }
+
+    private var measured: CGFloat { fullHeight ?? 0 }
+
+    var body: some View {
+        content
+            .fixedSize(horizontal: false, vertical: true)
+            .background(
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { fullHeight = proxy.size.height }
+                        .onChange(of: proxy.size.height) { newHeight in
+                            // Ignore the zero the clip reports while collapsed.
+                            if newHeight > 0 { fullHeight = newHeight }
+                        }
+                }
+                // No frame here: this background sees the natural, unclipped height.
+            )
+            .frame(height: isExpanded ? measured : 0, alignment: .top)
+            .clipped()
+            .opacity(isExpanded && measured > 0 ? 1 : 0)
+            .allowsHitTesting(isExpanded)
     }
 }
