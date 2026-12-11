@@ -58,7 +58,6 @@ struct TtsPanelView: View {
     var body: some View {
         #if os(macOS)
         formContent
-            .formStyle(.grouped)
             .frame(minWidth: 460, minHeight: 540)
         #else
         NavigationStack {
@@ -94,8 +93,12 @@ struct TtsPanelView: View {
     }
 
     private var formContent: some View {
-        Form {
-                Section {
+        // A plain scrolling column, matching the reading-settings sheet: a grouped Form
+        // on macOS boxes every Section separately, so "Playback" could not own the rows
+        // that follow it the way a second-level heading does on Android.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionCard {
                     VStack(alignment: .leading, spacing: 12) {
                         if tts.state.active {
                             // Status + Locate row
@@ -231,58 +234,63 @@ struct TtsPanelView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(12)
                 }
 
-                Section(L10n.string("tts_playback_section")) {
-                    // Same control as the settings sheet: macOS's Stepper draws two tiny
-                    // chevrons that are hard to hit and look nothing like the rest.
-                    HStack {
-                        Text(L10n.string("tts_rate"))
+                SectionHeading(L10n.string("tts_playback_section"))
+
+                // Same control as the settings sheet: macOS's Stepper draws two tiny
+                // chevrons that are hard to hit and look nothing like the rest.
+                SettingsRow(L10n.string("tts_rate")) {
+                    HStack(spacing: 10) {
+                        ttsStepperButton("minus", enabled: settings.rate > MIN_TTS_RATE) {
+                            setRate(settings.rate - 0.05)
+                        }
+                        Text(String(format: "%.2fx", settings.rate))
                             .font(.body)
-                        Spacer()
-                        HStack(spacing: 10) {
-                            ttsStepperButton("minus", enabled: settings.rate > MIN_TTS_RATE) {
-                                setRate(settings.rate - 0.05)
-                            }
-                            Text(String(format: "%.2fx", settings.rate))
-                                .font(.body)
-                                .monospacedDigit()
-                                .frame(minWidth: 62, alignment: .trailing)
-                            ttsStepperButton("plus", enabled: settings.rate < MAX_TTS_RATE) {
-                                setRate(settings.rate + 0.05)
-                            }
+                            .monospacedDigit()
+                            .frame(minWidth: 62, alignment: .trailing)
+                        ttsStepperButton("plus", enabled: settings.rate < MAX_TTS_RATE) {
+                            setRate(settings.rate + 0.05)
                         }
                     }
-                    .padding(.vertical, 3)
-
-                    Picker(
-                        L10n.string("tts_sleep_timer"),
-                        selection: Binding(
-                            get: { tts.state.sleepMode },
-                            set: { tts.setSleepTimer($0) }
-                        )
-                    ) {
-                        ForEach(SLEEP_TIMER_OPTIONS, id: \.key) { item in
-                            let base = L10n.string(item.l10nKey)
-                            let label: String = {
-                                if tts.state.sleepMode == item.key, let rem = tts.state.sleepRemainingSec {
-                                    return "\(base) (\(formatRemainingTimer(seconds: rem)))"
-                                }
-                                return base
-                            }()
-                            Text(label).tag(item.key)
-                        }
-                    }
-                    .pickerStyle(.segmented)
                 }
 
-                Section {
-                    FoldSection(
-                        L10n.string("tts_voices"),
-                        isExpanded: $showVoices,
-                        summary: currentVoiceName
-                    ) {
+                // The sleep-timer options are short and mutually exclusive, so they sit
+                // under their own label instead of sharing a stepper row.
+                Text(L10n.string("tts_sleep_timer"))
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .padding(.top, 2)
+
+                Picker(
+                    L10n.string("tts_sleep_timer"),
+                    selection: Binding(
+                        get: { tts.state.sleepMode },
+                        set: { tts.setSleepTimer($0) }
+                    )
+                ) {
+                    ForEach(SLEEP_TIMER_OPTIONS, id: \.key) { item in
+                        let base = L10n.string(item.l10nKey)
+                        let label: String = {
+                            if tts.state.sleepMode == item.key, let rem = tts.state.sleepRemainingSec {
+                                return "\(base) (\(formatRemainingTimer(seconds: rem)))"
+                            }
+                            return base
+                        }()
+                        Text(label).tag(item.key)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                SectionHeading(L10n.string("tts_voice_section"))
+
+                FoldSection(
+                    L10n.string("tts_voices"),
+                    isExpanded: $showVoices,
+                    summary: currentVoiceName
+                ) {
                         HStack {
                             Button(L10n.string(tts.state.previewing ? "tts_previewing_btn" : "tts_preview_btn")) {
                                 tts.previewVoice(voiceId: settings.voiceId, lang: settings.lang)
@@ -329,9 +337,13 @@ struct TtsPanelView: View {
                             .buttonStyle(.plain)
                             .padding(.vertical, 3)
                         }
-                    }
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .task {
                 let bookSettings = AppleTtsPlayer.loadBookSettings(bookId: bookId)
                 if tts.state.active && tts.state.bookId == bookId {

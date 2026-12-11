@@ -58,7 +58,12 @@ struct FoldSection<Content: View>: View {
                 .padding(.vertical, 9)
             }
             .buttonStyle(.plain)
-
+            // A fold header sits on its own tinted surface, as on Android, so a folded
+            // row is visibly a control rather than a label between other labels.
+            .background(
+                RoundedRectangle(cornerRadius: SettingsSurface.corner, style: .continuous)
+                    .fill(Color.secondary.opacity(isExpanded ? 0.06 : 0.10))
+            )
             // The content stays laid out at its natural size and only the height it may
             // occupy animates. Inserting it conditionally made the height change and the
             // insertion separate animations, so for a frame it drew over the header.
@@ -66,10 +71,16 @@ struct FoldSection<Content: View>: View {
                 VStack(alignment: .leading, spacing: 9) {
                     content()
                 }
-                .padding(.leading, 22)
-                .padding(.top, 4)
-                .padding(.bottom, 10)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // One surface behind the whole fold, so nested rows stay uncarded and
+                // the group reads as a single expanded box instead of stacked cards.
+                .background(
+                    RoundedRectangle(cornerRadius: SettingsSurface.corner, style: .continuous)
+                        .fill(Color.secondary.opacity(0.06))
+                )
+                .padding(.top, 4)
             }
         }
     }

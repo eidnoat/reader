@@ -72,22 +72,24 @@ struct ViewSettingsEditor: View {
                 .padding(.bottom, 8)
             }
 
-            Form {
-                if isGlobalDefaultMode && !showInlineHeader {
-                    Section {
+            // A plain scrolling column rather than a Form. On macOS a grouped Form
+            // draws every Section as its own card, so second-level headings could not
+            // group the rows beneath them the way the Android sheet does: heading-then-
+            // rows was impossible without each part landing in a separate box.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if isGlobalDefaultMode && !showInlineHeader {
                         Text(L10n.string(isTablet ? "settings_global_banner_tablet" : "settings_global_banner_phone"))
                             .font(.footnote)
                             .foregroundColor(.secondary)
                     }
-                }
 
-                // The theme fold leads the folds: it is the one a reader is most
-                // likely to revisit, and it sits under the colour mode it refines.
-                readingSections
+                    readingSections
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 20)
             }
-            #if os(macOS)
-            .formStyle(.grouped)
-            #endif
         }
         .sheet(isPresented: $showCustomThemeCreator) {
             CustomThemeCreatorSheet(
@@ -268,41 +270,46 @@ struct ViewSettingsEditor: View {
     }
 
     /// Reading: everything about how the text flows.
+    ///
+    /// Laid out like the Android sheet: a second-level heading owns the rows directly
+    /// beneath it, and the rarer controls fold away inside that group.
     @ViewBuilder
     private var readingSections: some View {
         if !isGlobalDefaultMode && isPdf {
-            Section {
-                Text(L10n.string("settings_pdf_fixed_layout_note"))
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            }
-            Section(L10n.string("settings_reading_flow")) {
-                Toggle(L10n.string("settings_pdf_fit_width"), isOn: Binding(get: { pdfFitWidth }, set: { _ in onTogglePdfFitWidth() }))
-                Toggle(L10n.string("settings_pdf_cover_solo"), isOn: Binding(get: { pdfKeepCoverSpread }, set: { _ in onTogglePdfKeepCover() }))
-            }
-            EmptyView()
+            Text(L10n.string("settings_pdf_fixed_layout_note"))
+                .font(.footnote)
+                .foregroundColor(.secondary)
+
+            SectionHeading(L10n.string("settings_reading_flow"))
+            Toggle(L10n.string("settings_pdf_fit_width"), isOn: Binding(get: { pdfFitWidth }, set: { _ in onTogglePdfFitWidth() }))
+            Toggle(L10n.string("settings_pdf_cover_solo"), isOn: Binding(get: { pdfKeepCoverSpread }, set: { _ in onTogglePdfKeepCover() }))
         } else {
-            // Colour mode and its themes answer one question, so they share a block.
-            Section {
-                Picker(
-                    L10n.string("settings_color_mode"),
-                    selection: Binding(
-                        get: { settings.colorMode },
-                        set: { k in onUpdateSettings { $0.colorMode = k } }
-                    )
-                ) {
-                    Text(L10n.string("settings_color_system")).tag("system")
-                    Text(L10n.string("settings_color_light")).tag("light")
-                    Text(L10n.string("settings_color_dark")).tag("dark")
-                }
-                .pickerStyle(.segmented)
-
-                themeGroup
+            // Colour mode leads: it sits directly under the panel title and colours
+            // everything below it.
+            SectionHeading(L10n.string("settings_color_mode"))
+            Picker(
+                L10n.string("settings_color_mode"),
+                selection: Binding(
+                    get: { settings.colorMode },
+                    set: { k in onUpdateSettings { $0.colorMode = k } }
+                )
+            ) {
+                Text(L10n.string("settings_color_system")).tag("system")
+                Text(L10n.string("settings_color_light")).tag("light")
+                Text(L10n.string("settings_color_dark")).tag("dark")
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
 
-            Section {
+            // The theme fold leads the folds: it is the one a reader is most likely to
+            // revisit, and it sits under the colour mode it refines.
+            themeGroup
+
+            // Type: only the three most-reached settings stay out here.
+            SectionHeading(L10n.string("settings_font_section"))
+            SettingsRow(L10n.string("settings_font_section")) {
                 Picker(
-                    L10n.string("settings_font_section"),
+                    "",
                     selection: Binding<String>(
                         get: { settings.fontFamily },
                         set: { sel in
@@ -315,126 +322,131 @@ struct ViewSettingsEditor: View {
                     Text(L10n.string("settings_font_sans")).tag("sans-serif")
                     Text(L10n.string("settings_font_mono")).tag("monospace")
                 }
+                .pickerStyle(.menu)
+                .labelsHidden()
+            }
 
-                labeledStepper(L10n.string("settings_font_size"), value: Int(settings.fontSizeSp.rounded()), range: 12...40, step: 1, suffix: "pt") { v in
-                    onUpdateSettings { $0.fontSizeSp = Double(v) }
+            labeledStepper(L10n.string("settings_font_size"), value: Int(settings.fontSizeSp.rounded()), range: 12...40, step: 1, suffix: "pt") { v in
+                onUpdateSettings { $0.fontSizeSp = Double(v) }
+            }
+
+            labeledStepper(L10n.string("settings_font_weight"), value: settings.fontWeight, range: 300...700, step: 100, suffix: "") { v in
+                onUpdateSettings { $0.fontWeight = v }
+            }
+
+            // One heading carries every fold beneath it.
+            SectionHeading(L10n.string("settings_more_options"))
+
+            FoldSection(
+                L10n.string("settings_page_margins_short"),
+                isExpanded: $showMargins,
+                summary: "\(settings.marginTopDp)/\(settings.marginBottomDp)/\(settings.marginLeftDp)/\(settings.marginRightDp) pt"
+            ) {
+                labeledStepper(L10n.string("settings_margin_top"), value: settings.marginTopDp, range: 0...72, carded: false) { v in
+                    onUpdateSettings { $0.marginTopDp = v }
                 }
-
-                labeledStepper(L10n.string("settings_font_weight"), value: settings.fontWeight, range: 300...700, step: 100, suffix: "") { v in
-                    onUpdateSettings { $0.fontWeight = v }
+                labeledStepper(L10n.string("settings_margin_bottom"), value: settings.marginBottomDp, range: 0...72, carded: false) { v in
+                    onUpdateSettings { $0.marginBottomDp = v }
+                }
+                labeledStepper(L10n.string("settings_margin_left"), value: settings.marginLeftDp, range: 8...72, carded: false) { v in
+                    onUpdateSettings { $0.marginLeftDp = v }
+                }
+                labeledStepper(L10n.string("settings_margin_right"), value: settings.marginRightDp, range: 8...72, carded: false) { v in
+                    onUpdateSettings { $0.marginRightDp = v }
                 }
             }
 
-            // One block carries the heading and every fold beneath it.
-            Section(L10n.string("settings_more_options")) {
-                FoldSection(
-                    L10n.string("settings_page_margins_short"),
-                    isExpanded: $showMargins,
-                    summary: "\(settings.marginTopDp)/\(settings.marginBottomDp)/\(settings.marginLeftDp)/\(settings.marginRightDp) pt"
-                ) {
-                    labeledStepper(L10n.string("settings_margin_top"), value: settings.marginTopDp, range: 0...72) { v in
-                        onUpdateSettings { $0.marginTopDp = v }
-                    }
-                    labeledStepper(L10n.string("settings_margin_bottom"), value: settings.marginBottomDp, range: 0...72) { v in
-                        onUpdateSettings { $0.marginBottomDp = v }
-                    }
-                    labeledStepper(L10n.string("settings_margin_left"), value: settings.marginLeftDp, range: 8...72) { v in
-                        onUpdateSettings { $0.marginLeftDp = v }
-                    }
-                    labeledStepper(L10n.string("settings_margin_right"), value: settings.marginRightDp, range: 8...72) { v in
-                        onUpdateSettings { $0.marginRightDp = v }
-                    }
+            FoldSection(
+                L10n.string("settings_more_spacing"),
+                isExpanded: $showMoreSpacing,
+                summary: String(format: "%.2f", settings.lineHeight)
+            ) {
+                // Line height lives here: rarer than alignment for most readers.
+                labeledStepper(L10n.string("settings_line_height"), value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2, carded: false) { v in
+                    onUpdateSettings { $0.lineHeight = v }
                 }
 
-                FoldSection(
-                    L10n.string("settings_more_spacing"),
-                    isExpanded: $showMoreSpacing,
-                    summary: String(format: "%.2f", settings.lineHeight)
-                ) {
-                    // Line height lives here: rarer than alignment for most readers.
-                    labeledStepper(L10n.string("settings_line_height"), value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2) { v in
-                        onUpdateSettings { $0.lineHeight = v }
-                    }
-
-                    labeledStepper(L10n.string("settings_para_spacing"), value: settings.paragraphSpacingEm, range: 0.0...2.0, step: 0.1, decimals: 1, suffix: " em") { v in
-                        onUpdateSettings { $0.paragraphSpacingEm = v }
-                    }
-
-                    labeledStepper(L10n.string("settings_letter_spacing"), value: settings.letterSpacingPx, range: -0.5...4.0, step: 0.1, decimals: 1, suffix: " px") { v in
-                        onUpdateSettings { $0.letterSpacingPx = v }
-                    }
-
-                    labeledStepper(L10n.string("settings_first_indent"), value: settings.textIndentEm, range: 0...3, step: 1, suffix: "em") { v in
-                        onUpdateSettings { $0.textIndentEm = v }
-                    }
-
-                    Picker(
-                        L10n.string("settings_alignment"),
-                        selection: Binding(
-                            get: { settings.textAlignment },
-                            set: { align in onUpdateSettings { $0.textAlignment = align } }
-                        )
-                    ) {
-                        Text(L10n.string("settings_align_justify")).tag("justify")
-                        Text(L10n.string("settings_align_left")).tag("left")
-                    }
-                    .pickerStyle(.segmented)
-
-                    Toggle(L10n.string("settings_hyphenation"), isOn: Binding(
-                        get: { settings.hyphenation },
-                        set: { v in onUpdateSettings { $0.hyphenation = v } }
-                    ))
+                labeledStepper(L10n.string("settings_para_spacing"), value: settings.paragraphSpacingEm, range: 0.0...2.0, step: 0.1, decimals: 1, suffix: " em", carded: false) { v in
+                    onUpdateSettings { $0.paragraphSpacingEm = v }
                 }
 
-                FoldSection(
+                labeledStepper(L10n.string("settings_letter_spacing"), value: settings.letterSpacingPx, range: -0.5...4.0, step: 0.1, decimals: 1, suffix: " px", carded: false) { v in
+                    onUpdateSettings { $0.letterSpacingPx = v }
+                }
+
+                labeledStepper(L10n.string("settings_first_indent"), value: settings.textIndentEm, range: 0...3, step: 1, suffix: "em", carded: false) { v in
+                    onUpdateSettings { $0.textIndentEm = v }
+                }
+
+                Picker(
+                    L10n.string("settings_alignment"),
+                    selection: Binding(
+                        get: { settings.textAlignment },
+                        set: { align in onUpdateSettings { $0.textAlignment = align } }
+                    )
+                ) {
+                    Text(L10n.string("settings_align_justify")).tag("justify")
+                    Text(L10n.string("settings_align_left")).tag("left")
+                }
+                .pickerStyle(.segmented)
+
+                Toggle(L10n.string("settings_hyphenation"), isOn: Binding(
+                    get: { settings.hyphenation },
+                    set: { v in onUpdateSettings { $0.hyphenation = v } }
+                ))
+            }
+
+            FoldSection(
+                L10n.string("settings_zh_conv"),
+                isExpanded: $showMoreTypography,
+                summary: settings.chineseConversion == "none" ? nil : L10n.string("settings_zh_\(settings.chineseConversion)")
+            ) {
+                Picker(
                     L10n.string("settings_zh_conv"),
-                    isExpanded: $showMoreTypography,
-                    summary: settings.chineseConversion == "none" ? nil : L10n.string("settings_zh_\(settings.chineseConversion)")
+                    selection: Binding(
+                        get: { settings.chineseConversion },
+                        set: { k in onUpdateSettings { $0.chineseConversion = k } }
+                    )
                 ) {
-                    Picker(
-                        L10n.string("settings_zh_conv"),
-                        selection: Binding(
-                            get: { settings.chineseConversion },
-                            set: { k in onUpdateSettings { $0.chineseConversion = k } }
-                        )
-                    ) {
-                        Text(L10n.string("settings_zh_none")).tag("none")
-                        Text(L10n.string("settings_zh_t2s")).tag("t2s")
-                        Text(L10n.string("settings_zh_s2t")).tag("s2t")
-                    }
+                    Text(L10n.string("settings_zh_none")).tag("none")
+                    Text(L10n.string("settings_zh_t2s")).tag("t2s")
+                    Text(L10n.string("settings_zh_s2t")).tag("s2t")
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
 
-                FoldSection(
-                    L10n.string("settings_page_numbering"),
-                    isExpanded: $showPageNumbering,
-                    summary: String(format: "%dpt", Int(settings.headerFooterFontSizeSp.rounded()))
-                ) {
-                    Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
-                    Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
-                    labeledStepper(L10n.string("settings_hf_font_size"), value: Int(settings.headerFooterFontSizeSp.rounded()), range: 10...18, step: 1, suffix: "pt") { v in
-                        onUpdateSettings { $0.headerFooterFontSizeSp = Double(v) }
-                    }
+            FoldSection(
+                L10n.string("settings_page_numbering"),
+                isExpanded: $showPageNumbering,
+                summary: String(format: "%dpt", Int(settings.headerFooterFontSizeSp.rounded()))
+            ) {
+                Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
+                Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
+                labeledStepper(L10n.string("settings_hf_font_size"), value: Int(settings.headerFooterFontSizeSp.rounded()), range: 10...18, step: 1, suffix: "pt", carded: false) { v in
+                    onUpdateSettings { $0.headerFooterFontSizeSp = Double(v) }
                 }
+            }
 
-                FoldSection(
+            FoldSection(
+                L10n.string("settings_columns_writing"),
+                isExpanded: $showColumns,
+                summary: L10n.string("settings_col_\(settings.columnMode)")
+            ) {
+                Picker(
                     L10n.string("settings_columns_writing"),
-                    isExpanded: $showColumns,
-                    summary: L10n.string("settings_col_\(settings.columnMode)")
+                    selection: Binding(
+                        get: { settings.columnMode },
+                        set: { k in onUpdateSettings { $0.columnMode = k } }
+                    )
                 ) {
-                    Picker(
-                        L10n.string("settings_columns_writing"),
-                        selection: Binding(
-                            get: { settings.columnMode },
-                            set: { k in onUpdateSettings { $0.columnMode = k } }
-                        )
-                    ) {
-                        Text(L10n.string("settings_col_auto")).tag("auto")
-                        Text(L10n.string("settings_col_single")).tag("single")
-                        Text(L10n.string("settings_col_double")).tag("double")
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    Text(L10n.string("settings_col_auto")).tag("auto")
+                    Text(L10n.string("settings_col_single")).tag("single")
+                    Text(L10n.string("settings_col_double")).tag("double")
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
 
             // Chapter splitting is a TXT-only concern; the encoding picker is gone
             // because the format crate detects encoding per file.
@@ -452,7 +464,6 @@ struct ViewSettingsEditor: View {
                     }
                 }
             }
-            }
         }
     }
 
@@ -463,6 +474,7 @@ struct ViewSettingsEditor: View {
         range: ClosedRange<Int>,
         step: Int = 4,
         suffix: String = "pt",
+        carded: Bool = true,
         onChange: @escaping (Int) -> Void
     ) -> some View {
         stepperRow(
@@ -470,6 +482,7 @@ struct ViewSettingsEditor: View {
             "\(value) \(suffix)",
             canDec: value > range.lowerBound,
             canInc: value < range.upperBound,
+            carded: carded,
             onDec: { onChange(max(value - step, range.lowerBound)) },
             onInc: { onChange(min(value + step, range.upperBound)) }
         )
@@ -483,6 +496,7 @@ struct ViewSettingsEditor: View {
         step: Double,
         decimals: Int,
         suffix: String = "",
+        carded: Bool = true,
         onChange: @escaping (Double) -> Void
     ) -> some View {
         let clamped = min(max(value, range.lowerBound), range.upperBound)
@@ -491,6 +505,7 @@ struct ViewSettingsEditor: View {
             String(format: "%.\(decimals)f", clamped) + suffix,
             canDec: clamped > range.lowerBound,
             canInc: clamped < range.upperBound,
+            carded: carded,
             onDec: { onChange(max(clamped - step, range.lowerBound)) },
             onInc: { onChange(min(clamped + step, range.upperBound)) }
         )
@@ -504,15 +519,11 @@ struct ViewSettingsEditor: View {
         _ valueText: String,
         canDec: Bool,
         canInc: Bool,
+        carded: Bool = true,
         onDec: @escaping () -> Void,
         onInc: @escaping () -> Void
     ) -> some View {
-        HStack {
-            // .body, not .subheadline: Form renders its other rows at body size, so a
-            // smaller face made these four rows look like a different control.
-            Text(title)
-                .font(.body)
-            Spacer()
+        SettingsRow(title, carded: carded) {
             HStack(spacing: 10) {
                 stepperButton("minus", enabled: canDec, action: onDec)
                 Text(valueText)
@@ -522,7 +533,6 @@ struct ViewSettingsEditor: View {
                 stepperButton("plus", enabled: canInc, action: onInc)
             }
         }
-        .padding(.vertical, 3)
     }
 
     private func stepperButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
