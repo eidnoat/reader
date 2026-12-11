@@ -348,20 +348,13 @@ private fun ReadingTab(
         suffix = "sp",
     ) { v -> onUpdateSettings { it.copy(fontSizeSp = v.toFloat()) } }
 
-    Text(
-        stringResource(R.string.settings_font_weight),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(300, 400, 500, 600, 700).forEach { w ->
-            FilterChip(
-                selected = s.fontWeight == w,
-                onClick = { onUpdateSettings { it.copy(fontWeight = w) } },
-                label = { Text("$w") },
-            )
-        }
-    }
+    LabeledStepper(
+        label = stringResource(R.string.settings_font_weight),
+        value = s.fontWeight,
+        range = 300..700,
+        step = 100,
+        suffix = "",
+    ) { v -> onUpdateSettings { it.copy(fontWeight = v) } }
 
     CollapsibleSection(
         title = stringResource(R.string.settings_page_margins_short),
@@ -409,20 +402,13 @@ private fun ReadingTab(
             decimals = 1,
             suffix = " px",
         ) { v -> onUpdateSettings { it.copy(letterSpacingPx = v) } }
-        Text(
-            stringResource(R.string.settings_first_indent),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (0..3).forEach { em ->
-                FilterChip(
-                    selected = s.textIndentEm == em,
-                    onClick = { onUpdateSettings { it.copy(textIndentEm = em) } },
-                    label = { Text("${em}em") },
-                )
-            }
-        }
+        LabeledStepper(
+            label = stringResource(R.string.settings_first_indent),
+            value = s.textIndentEm,
+            range = 0..3,
+            step = 1,
+            suffix = "em",
+        ) { v -> onUpdateSettings { it.copy(textIndentEm = v) } }
         Text(
             stringResource(R.string.settings_alignment),
             style = MaterialTheme.typography.bodyMedium,

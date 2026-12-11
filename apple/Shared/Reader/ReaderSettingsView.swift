@@ -350,16 +350,8 @@ struct ViewSettingsEditor: View {
                     onUpdateSettings { $0.fontSizeSp = Double(v) }
                 }
 
-                Picker(
-                    L10n.string("settings_font_weight"),
-                    selection: Binding(
-                        get: { settings.fontWeight },
-                        set: { w in onUpdateSettings { $0.fontWeight = w } }
-                    )
-                ) {
-                    ForEach([300, 400, 500, 600, 700], id: \.self) { w in
-                        Text("\(w)").tag(w)
-                    }
+                labeledStepper(L10n.string("settings_font_weight"), value: settings.fontWeight, range: 300...700, step: 100, suffix: "") { v in
+                    onUpdateSettings { $0.fontWeight = v }
                 }
             }
 
@@ -397,18 +389,9 @@ struct ViewSettingsEditor: View {
                         onUpdateSettings { $0.letterSpacingPx = v }
                     }
 
-                    Picker(
-                        L10n.string("settings_first_indent"),
-                        selection: Binding(
-                            get: { settings.textIndentEm },
-                            set: { em in onUpdateSettings { $0.textIndentEm = em } }
-                        )
-                    ) {
-                        ForEach(0...3, id: \.self) { em in
-                            Text("\(em)em").tag(em)
-                        }
+                    labeledStepper(L10n.string("settings_first_indent"), value: settings.textIndentEm, range: 0...3, step: 1, suffix: "em") { v in
+                        onUpdateSettings { $0.textIndentEm = v }
                     }
-                    .pickerStyle(.segmented)
 
                     Picker(
                         L10n.string("settings_alignment"),
