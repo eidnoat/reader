@@ -365,6 +365,7 @@ struct TtsPanelView: View {
                             .padding(.vertical, 3)
                         }
                 }
+                }
                 // Insets belong on the content column, not on the ScrollView, exactly as
                 // in the reading-settings panel: on the ScrollView the scrollable area
                 // itself shrinks, which left the two panels with different gutters.

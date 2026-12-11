@@ -387,6 +387,62 @@ SWIFT_FILES = [
 UNIQUE_ATTRS = ("@ViewBuilder", "@Composable", "@MainActor", "@escaping")
 
 
+def check_swift_balance():
+    """Every Swift file in scope must have balanced braces and parentheses.
+
+    A scripted edit dropped the closing brace of a ScrollView, which still parsed
+    as valid-looking text and only the compiler would have caught. Strings,
+    line comments and block comments are skipped so punctuation inside them does
+    not skew the count.
+    """
+    for path in SWIFT_FILES:
+        if not os.path.exists(path):
+            continue
+        src = open(path, encoding="utf-8").read()
+        kept = []
+        i, n = 0, len(src)
+        in_str = in_line = in_block = False
+        while i < n:
+            if in_block:
+                if src.startswith("*/", i):
+                    in_block = False
+                    i += 2
+                    continue
+                i += 1
+                continue
+            if in_line:
+                if src[i] == "\n":
+                    in_line = False
+                i += 1
+                continue
+            if in_str:
+                if src[i] == "\\":
+                    i += 2
+                    continue
+                if src[i] == '"':
+                    in_str = False
+                i += 1
+                continue
+            if src.startswith("//", i):
+                in_line = True
+                i += 2
+                continue
+            if src.startswith("/*", i):
+                in_block = True
+                i += 2
+                continue
+            if src[i] == '"':
+                in_str = True
+                i += 1
+                continue
+            kept.append(src[i])
+            i += 1
+        body = "".join(kept)
+        for open_ch, close_ch, label in (("{", "}", "braces"), ("(", ")", "parentheses")):
+            delta = body.count(open_ch) - body.count(close_ch)
+            if delta != 0:
+                fail(f"{path}: unbalanced {label} ({delta:+d})")
+
 def check_swift_attributes():
     """A declaration may carry only one of a unique attribute.
 
@@ -430,6 +486,7 @@ if __name__ == "__main__":
     check_named_args()
     check_undefined_helpers()
     check_missing_imports()
+    check_swift_balance()
     check_swift_attributes()
     if failures:
         print("PRE-FLIGHT FAILED")
