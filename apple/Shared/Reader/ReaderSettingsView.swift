@@ -362,17 +362,17 @@ struct ViewSettingsEditor: View {
 
             Section {
                 DisclosureGroup(isExpanded: $showMargins) {
-                    labeledSlider(L10n.string("settings_margin_top"), "\(settings.marginTopDp) pt", value: Double(settings.marginTopDp), range: 0...72) { v in
-                        onUpdateSettings { $0.marginTopDp = Int(v.rounded()) }
+                    labeledStepper(L10n.string("settings_margin_top"), value: settings.marginTopDp, range: 0...72) { v in
+                        onUpdateSettings { $0.marginTopDp = v }
                     }
-                    labeledSlider(L10n.string("settings_margin_bottom"), "\(settings.marginBottomDp) pt", value: Double(settings.marginBottomDp), range: 0...72) { v in
-                        onUpdateSettings { $0.marginBottomDp = Int(v.rounded()) }
+                    labeledStepper(L10n.string("settings_margin_bottom"), value: settings.marginBottomDp, range: 0...72) { v in
+                        onUpdateSettings { $0.marginBottomDp = v }
                     }
-                    labeledSlider(L10n.string("settings_margin_left"), "\(settings.marginLeftDp) pt", value: Double(settings.marginLeftDp), range: 8...72) { v in
-                        onUpdateSettings { $0.marginLeftDp = Int(v.rounded()) }
+                    labeledStepper(L10n.string("settings_margin_left"), value: settings.marginLeftDp, range: 8...72) { v in
+                        onUpdateSettings { $0.marginLeftDp = v }
                     }
-                    labeledSlider(L10n.string("settings_margin_right"), "\(settings.marginRightDp) pt", value: Double(settings.marginRightDp), range: 8...72) { v in
-                        onUpdateSettings { $0.marginRightDp = Int(v.rounded()) }
+                    labeledStepper(L10n.string("settings_margin_right"), value: settings.marginRightDp, range: 8...72) { v in
+                        onUpdateSettings { $0.marginRightDp = v }
                     }
                 } label: {
                     Text(L10n.string("settings_page_margins_short"))
@@ -504,7 +504,7 @@ struct ViewSettingsEditor: View {
     /// Appearance: what the page is painted with, plus per-book content handling.
     @ViewBuilder
     private func labeledSlider(_ title: String, _ valueText: String, value: Double, range: ClosedRange<Double>, onChange: @escaping (Double) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(title)
                     .font(.subheadline)
@@ -515,8 +515,43 @@ struct ViewSettingsEditor: View {
                     .monospacedDigit()
             }
             Slider(value: Binding(get: { min(max(value, range.lowerBound), range.upperBound) }, set: onChange), in: range)
+            // Without the ends, a full-width track gives no sense of the extremes.
+            HStack {
+                Text(Self.formatBound(range.lowerBound))
+                Spacer()
+                Text(Self.formatBound(range.upperBound))
+            }
+            .font(.caption2)
+            .foregroundColor(.secondary.opacity(0.7))
         }
         .padding(.vertical, 2)
+    }
+
+    /// Compact end label: 12.0 -> "12", 1.1 -> "1.1".
+    private static func formatBound(_ v: Double) -> String {
+        v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v)
+    }
+
+    /// Discrete dp values deserve a stepper, not a full-width slider: four margins as
+    /// sliders were four identical tracks competing for attention.
+    private func labeledStepper(_ title: String, value: Int, range: ClosedRange<Int>, step: Int = 4, onChange: @escaping (Int) -> Void) -> some View {
+        Stepper(value: Binding(get: { value }, set: { onChange(Self.snapToStep($0, range: range, step: step)) }), in: range, step: step) {
+            HStack {
+                Text(title)
+                    .font(.subheadline)
+                Spacer()
+                Text("\(value) pt")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(.secondary)
+                    .monospacedDigit()
+            }
+        }
+    }
+
+    /// Defaults such as 12pt are not multiples of the step, so a plain +/- would walk
+    /// 12, 16, 20 or 12, 8, 4 depending on history. Snap to the step grid instead.
+    private static func snapToStep(_ next: Int, range: ClosedRange<Int>, step: Int) -> Int {
+        min(max(next / step * step, range.lowerBound), range.upperBound)
     }
 }
 

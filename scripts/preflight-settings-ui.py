@@ -44,15 +44,19 @@ def strip_kotlin(src):
 
 
 def check_kotlin():
-    lines = open(KT, encoding="utf-8").read().split("\n")
+    src = open(KT, encoding="utf-8").read()
+    lines = src.split("\n")
+
     for i, line in enumerate(lines):
         m = re.match(r"^(private )?fun (\w+)\(", line)
         if not m:
             continue
+        name = m.group(2)
+
+        # Annotations attach to a fun only if they sit immediately above it,
+        # separated by nothing but blank lines and other annotations.
         annotated = False
         k = i - 1
-        # Walk up over annotations; blank lines between the annotation block and
-        # `fun` are legal, and stopping at the first blank line hid real misses.
         while k >= 0:
             stripped = lines[k].strip()
             if stripped == "":
@@ -64,23 +68,53 @@ def check_kotlin():
                 k -= 1
                 continue
             break
-        depth, j, started = 0, i, False
-        body = []
-        while j < len(lines):
-            body.append(lines[j])
-            depth += lines[j].count("{") - lines[j].count("}")
-            if not started and "{" in lines[j]:
-                started = True
-            if started and depth == 0:
-                break
-            j += 1
-        text = "\n".join(body)
-        uses = (re.search(r"\b(Text|Column|Row|FlowRow|TextButton|Button|Icon|IconButton|"
-                          r"Switch|Slider|FilterChip|HorizontalDivider|OutlinedTextField|"
-                          r"AlertDialog|TabRow|Tab|Surface|Spacer|Box)\s*\(", text)
-                or "stringResource(" in text or "MaterialTheme." in text)
+
+        # Extract the body by brace depth, so an expression-bodied fun (no braces)
+        # cannot bleed into whatever follows it.
+        # Find the end of the signature: a multi-line parameter list opens on the
+        # fun line and closes on a later one, so decide by where "{" or "=" lands,
+        # not by whether the first line contains a brace.
+        sig_end = i
+        while (
+            sig_end < len(lines) - 1
+            and "{" not in lines[sig_end]
+            and not lines[sig_end].rstrip().endswith("=")
+        ):
+            sig_end += 1
+
+        j = sig_end
+        if "{" in lines[sig_end]:
+            depth, started, body_lines = 0, False, []
+            while j < len(lines):
+                body_lines.append(lines[j])
+                depth += lines[j].count("{") - lines[j].count("}")
+                if "{" in lines[j]:
+                    started = True
+                if started and depth == 0:
+                    break
+                j += 1
+        else:
+            # Expression body: indented continuation lines only.
+            body_lines = list(lines[i:sig_end + 1])
+            j = sig_end + 1
+            while j < len(lines) and lines[j].strip() and lines[j].startswith((" ", "\t")):
+                body_lines.append(lines[j])
+                j += 1
+        text = "\n".join(body_lines)
+
+        uses = (
+            re.search(
+                r"\b(Text|Column|Row|FlowRow|TextButton|Button|Icon|IconButton|"
+                r"Switch|Slider|FilterChip|HorizontalDivider|OutlinedTextField|"
+                r"AlertDialog|TabRow|Tab|Surface|Spacer|Box)\s*\(",
+                text,
+            )
+            or "stringResource(" in text
+            or "MaterialTheme." in text
+        )
         if uses and not annotated:
-            fail(f"{KT}:{i+1}: @Composable missing on {m.group(2)}()")
+            fail(f"{KT}:{i+1}: @Composable missing on {name}()")
+
     stripped = strip_kotlin("\n".join(lines))
     if stripped.count("{") != stripped.count("}"):
         fail(f"{KT}: unbalanced braces ({stripped.count('{')} vs {stripped.count('}')})")

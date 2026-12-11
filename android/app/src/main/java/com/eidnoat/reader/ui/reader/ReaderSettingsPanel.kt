@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -360,17 +361,17 @@ private fun ReadingTab(
         title = stringResource(R.string.settings_page_margins_short),
         initiallyExpanded = false,
     ) {
-        LabeledSlider(stringResource(R.string.settings_margin_top), "${s.marginTopDp} dp", s.marginTopDp.toFloat(), 0f..72f) { v ->
-            onUpdateSettings { it.copy(marginTopDp = v.roundToInt()) }
+        LabeledStepper(stringResource(R.string.settings_margin_top), s.marginTopDp, 0..72) { v ->
+            onUpdateSettings { it.copy(marginTopDp = v) }
         }
-        LabeledSlider(stringResource(R.string.settings_margin_bottom), "${s.marginBottomDp} dp", s.marginBottomDp.toFloat(), 0f..72f) { v ->
-            onUpdateSettings { it.copy(marginBottomDp = v.roundToInt()) }
+        LabeledStepper(stringResource(R.string.settings_margin_bottom), s.marginBottomDp, 0..72) { v ->
+            onUpdateSettings { it.copy(marginBottomDp = v) }
         }
-        LabeledSlider(stringResource(R.string.settings_margin_left), "${s.marginLeftDp} dp", s.marginLeftDp.toFloat(), 8f..72f) { v ->
-            onUpdateSettings { it.copy(marginLeftDp = v.roundToInt()) }
+        LabeledStepper(stringResource(R.string.settings_margin_left), s.marginLeftDp, 8..72) { v ->
+            onUpdateSettings { it.copy(marginLeftDp = v) }
         }
-        LabeledSlider(stringResource(R.string.settings_margin_right), "${s.marginRightDp} dp", s.marginRightDp.toFloat(), 8f..72f) { v ->
-            onUpdateSettings { it.copy(marginRightDp = v.roundToInt()) }
+        LabeledStepper(stringResource(R.string.settings_margin_right), s.marginRightDp, 8..72) { v ->
+            onUpdateSettings { it.copy(marginRightDp = v) }
         }
     }
 
@@ -675,6 +676,98 @@ private fun LabeledSlider(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 32.dp),
+        )
+        // Without the ends, a full-width track gives no sense of what the extremes are.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                formatBound(range.start),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            )
+            Text(
+                formatBound(range.endInclusive),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            )
+        }
+    }
+}
+
+/** Compact end label: 12.0 -> "12", 1.1 -> "1.1". */
+private fun formatBound(v: Float): String =
+    if (v == v.roundToInt().toFloat()) v.roundToInt().toString()
+    else String.format(Locale.US, "%.1f", v)
+
+/**
+ * Discrete dp values deserve a stepper, not a full-width slider: four margins as sliders
+ * were four identical 16dp tracks competing for attention.
+ */
+@Composable
+private fun LabeledStepper(
+    label: String,
+    value: Int,
+    range: IntRange,
+    step: Int = 4,
+    onChange: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StepperButton(
+                symbol = "\u2212",
+                enabled = value > range.first,
+                onClick = { onChange(snapToStep(value - step, range, step)) },
+            )
+            Text(
+                "${value} dp",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(min = 56.dp),
+            )
+            StepperButton(
+                symbol = "+",
+                enabled = value < range.last,
+                onClick = { onChange(snapToStep(value + step, range, step)) },
+            )
+        }
+    }
+}
+
+/**
+ * Defaults such as 12dp are not multiples of the step, so a plain +/- would walk
+ * 12, 16, 20 or 12, 8, 4 depending on history. Snap to the step grid instead,
+ * keeping the current value when it already sits off-grid.
+ */
+private fun snapToStep(next: Int, range: IntRange, step: Int): Int =
+    (next / step * step).coerceIn(range.first, range.last)
+
+@Composable
+private fun StepperButton(symbol: String, enabled: Boolean, onClick: () -> Unit) {
+    val alpha = if (enabled) 1f else 0.3f
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = symbol,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
         )
     }
 }
