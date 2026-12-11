@@ -327,12 +327,64 @@ def check_undefined_helpers():
         fail(f"{KT}:{line}: call to undefined '{name}()'")
 
 
+COMPOSE_NAMES = {
+    # layout / widgets
+    "Box", "Column", "Row", "Spacer", "FlowRow", "LazyColumn", "LazyRow", "Surface",
+    "Text", "Icon", "Button", "TextButton", "IconButton", "FilledTonalButton",
+    "OutlinedButton", "Switch", "Slider", "RadioButton", "FilterChip", "Checkbox",
+    "OutlinedTextField", "AlertDialog", "ModalBottomSheet", "HorizontalDivider",
+    # shapes / drawing
+    "CircleShape", "RoundedCornerShape",
+    # text
+    "TextAlign", "TextOverflow", "FontWeight", "Locale",
+    # icons used with Expand
+    "ExpandLess", "ExpandMore",
+    # runtime
+    "rememberSaveable", "mutableStateOf", "mutableIntStateOf", "remember",
+    # layout modifiers
+    "widthIn", "heightIn", "fillMaxWidth", "size", "padding",
+    # misc
+    "background", "clip", "clickable",
+}
+
+
+def check_missing_imports():
+    """Identifiers used in the file must be imported.
+
+    The TTS refactor used Box, Locale, ExpandLess and ExpandMore without adding
+    their imports; pre-flight passed and compileKotlin failed on four errors.
+    """
+    for path in KT_FILES:
+        if not os.path.exists(path):
+            continue
+        src = open(path, encoding="utf-8").read()
+        body = strip_kotlin(src)
+        imported = set(re.findall(r"^import\s+[\w.]*?\.(\w+)$", src, flags=re.M))
+        # Local declarations never need importing.
+        local = set(re.findall(r"\b(?:fun|val|var|class|object)\s+(\w+)", body))
+        local |= set(re.findall(r"\bfun\s+`?(\w+)`?\s*\(", body))
+        # A package-import of the parent gives access too (e.g. layout.*).
+        wildcard = set(re.findall(r"^import\s+([\w.]+)\.\*$", src, flags=re.M))
+
+        for name in COMPOSE_NAMES:
+            if not re.search(r"(?<![.\w])%s\b" % re.escape(name), body):
+                continue
+            if name in imported or name in local:
+                continue
+            # Layout modifiers arrive via androidx.compose.foundation.layout.*? No
+            # wildcards are used here, but keep them meaningful if added.
+            if any(name in w for w in wildcard):
+                continue
+            fail(f"{path}: uses '{name}' but never imports it")
+
+
 if __name__ == "__main__":
     check_xml()
     check_kotlin()
     check_keys()
     check_named_args()
     check_undefined_helpers()
+    check_missing_imports()
     if failures:
         print("PRE-FLIGHT FAILED")
         for f in failures:
