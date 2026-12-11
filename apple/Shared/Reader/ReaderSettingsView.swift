@@ -296,7 +296,6 @@ struct ViewSettingsEditor: View {
         .buttonStyle(.plain)
     }
 
-    @ViewBuilder
     /// Reading: everything about how the text flows.
     @ViewBuilder
     private var readingSections: some View {

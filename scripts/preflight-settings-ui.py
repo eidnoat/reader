@@ -378,6 +378,51 @@ def check_missing_imports():
             fail(f"{path}: uses '{name}' but never imports it")
 
 
+SWIFT_FILES = [
+    "apple/Shared/Reader/ReaderSettingsView.swift",
+    "apple/Shared/TTS/TtsPanelView.swift",
+]
+
+# Attributes that cannot appear twice on one declaration.
+UNIQUE_ATTRS = ("@ViewBuilder", "@Composable", "@MainActor", "@escaping")
+
+
+def check_swift_attributes():
+    """A declaration may carry only one of a unique attribute.
+
+    Scripted edits left "@ViewBuilder" twice on readingSections, which only the
+    macOS compiler caught: "only one result builder attribute can be attached
+    to a declaration".
+    """
+    for path in SWIFT_FILES:
+        if not os.path.exists(path):
+            continue
+        lines = open(path, encoding="utf-8").read().split("\n")
+        for i, line in enumerate(lines):
+            if line.strip() not in UNIQUE_ATTRS:
+                continue
+            # Collect the contiguous run of attributes/comments this line sits in,
+            # using absolute 1-based line numbers.
+            lo = hi = i
+            while lo - 1 >= 0:
+                t = lines[lo - 1].strip()
+                if t in UNIQUE_ATTRS or t == "" or t.startswith("//"):
+                    lo -= 1
+                else:
+                    break
+            while hi + 1 < len(lines):
+                t = lines[hi + 1].strip()
+                if t in UNIQUE_ATTRS or t == "" or t.startswith("//"):
+                    hi += 1
+                else:
+                    break
+            hits = [j + 1 for j in range(lo, hi + 1) if lines[j].strip() == line.strip()]
+            if len(hits) > 1 and hits[0] == i + 1:
+                fail(
+                    f"{path}:{i+1}: '{line.strip()}' also appears at line {hits[1]}"
+                )
+
+
 if __name__ == "__main__":
     check_xml()
     check_kotlin()
@@ -385,6 +430,7 @@ if __name__ == "__main__":
     check_named_args()
     check_undefined_helpers()
     check_missing_imports()
+    check_swift_attributes()
     if failures:
         print("PRE-FLIGHT FAILED")
         for f in failures:
