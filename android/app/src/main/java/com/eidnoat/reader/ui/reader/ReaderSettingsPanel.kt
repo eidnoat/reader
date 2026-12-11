@@ -253,10 +253,13 @@ fun ViewSettingsEditor(
                 R.string.settings_tab_reading -> ReadingTab(
                     settings = settings,
                     isGlobalDefaultMode = isGlobalDefaultMode,
+                    isTxt = isTxt,
                     isPdf = isPdf,
+                    txtCustomRegex = txtCustomRegex,
                     pdfFitWidth = pdfFitWidth,
                     pdfKeepCoverSpread = pdfKeepCoverSpread,
                     onUpdateSettings = onUpdateSettings,
+                    onTxtReindexRegex = onTxtReindexRegex,
                     onTogglePdfFitWidth = onTogglePdfFitWidth,
                     onTogglePdfKeepCover = onTogglePdfKeepCover,
                 )
@@ -316,10 +319,13 @@ private fun StylePreviewStrip(settings: ViewSettingsState, containerColor: Color
 private fun ReadingTab(
     settings: ViewSettingsState,
     isGlobalDefaultMode: Boolean,
+    isTxt: Boolean,
     isPdf: Boolean,
+    txtCustomRegex: String?,
     pdfFitWidth: Boolean,
     pdfKeepCoverSpread: Boolean,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
+    onTxtReindexRegex: (String?) -> Unit,
     onTogglePdfFitWidth: () -> Unit,
     onTogglePdfKeepCover: () -> Unit,
 ) {
@@ -486,6 +492,27 @@ private fun ReadingTab(
                     onClick = { onUpdateSettings { it.copy(columnMode = k) } },
                     label = { Text(stringResource(labelRes)) },
                 )
+            }
+        }
+    }
+
+    // Chapter splitting is a TXT-only concern; the encoding picker is gone because
+    // the format crate detects encoding per file.
+    if (isTxt) {
+        CollapsibleSection(
+            title = stringResource(R.string.settings_txt_chapter_split),
+            initiallyExpanded = !txtCustomRegex.isNullOrBlank(),
+        ) {
+            var regexInput by remember(txtCustomRegex) { mutableStateOf(txtCustomRegex.orEmpty()) }
+            OutlinedTextField(
+                value = regexInput,
+                onValueChange = { regexInput = it },
+                label = { Text(stringResource(R.string.settings_txt_regex_label)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(onClick = { onTxtReindexRegex(regexInput) }) {
+                Text(stringResource(R.string.settings_txt_reindex_btn))
             }
         }
     }

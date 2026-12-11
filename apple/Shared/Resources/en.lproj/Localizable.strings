@@ -201,6 +201,9 @@
 "settings_tab_appearance" = "Appearance";
 "settings_more_typography" = "More Typography";
 "settings_more_spacing" = "Paragraph & Alignment";
+"settings_txt_regex_label" = "Custom chapter regex (empty = built-in)";
+"settings_txt_chapter_split" = "Chapter Splitting";
+"settings_txt_reindex_btn" = "Apply & Re-split Chapters";
 "settings_readability" = "Body Text";
 "settings_preview_heading" = "Preview";
 "settings_preview_sample" = "The quick brown fox jumps over the lazy dog, 而阅读的乐趣在于安静。";

@@ -41,6 +41,8 @@ struct ViewSettingsEditor: View {
     @State private var showMargins = false
     @State private var showPageNumbering = false
     @State private var showColumns = false
+    @State private var showChapterSplit = false
+    @State private var regexInput: String = ""
 
     private let tabKeys = ["settings_tab_reading", "settings_tab_appearance"]
 
@@ -110,6 +112,12 @@ struct ViewSettingsEditor: View {
                 },
                 onDismiss: { showCustomThemeCreator = false }
             )
+        }
+        .onAppear {
+            regexInput = txtCustomRegex ?? ""
+        }
+        .onChange(of: txtCustomRegex) { newVal in
+            regexInput = newVal ?? ""
         }
     }
 
@@ -462,6 +470,27 @@ struct ViewSettingsEditor: View {
                     .labelsHidden()
                 } label: {
                     Text(L10n.string("settings_columns_writing"))
+                }
+            }
+
+            // Chapter splitting is a TXT-only concern; the encoding picker is gone
+            // because the format crate detects encoding per file.
+            if isTxt {
+                Section {
+                    DisclosureGroup(isExpanded: $showChapterSplit) {
+                        TextField(
+                            L10n.string("settings_txt_regex_label"),
+                            text: $regexInput,
+                            prompt: Text(L10n.string("settings_txt_regex_label"))
+                        )
+                        .textFieldStyle(.roundedBorder)
+
+                        Button(L10n.string("settings_txt_reindex_btn")) {
+                            onTxtReindexRegex(regexInput)
+                        }
+                    } label: {
+                        Text(L10n.string("settings_txt_chapter_split"))
+                    }
                 }
             }
         }
