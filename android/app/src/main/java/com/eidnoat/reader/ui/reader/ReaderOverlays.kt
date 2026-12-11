@@ -140,7 +140,7 @@ fun ReaderTocSheet(
         ) {
             Text(
                 text = stringResource(R.string.toc_title_count_fmt, toc.size),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.height(10.dp))
@@ -255,7 +255,7 @@ fun ReaderSearchSheet(
         ) {
             Text(
                 text = stringResource(R.string.search_in_book_title),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
             OutlinedTextField(
@@ -400,7 +400,7 @@ fun ReaderNotesSheet(
             ) {
                 Text(
                     text = stringResource(R.string.notes_title_count_fmt, notes.size),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
                 TextButton(onClick = onExportMarkdown, enabled = notes.isNotEmpty()) {
@@ -783,7 +783,7 @@ fun NoteEditorDialog(
                     ) {
                         Text(
                             text = stringResource(if (existingNote == null) R.string.note_editor_new else R.string.note_editor_edit),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
                         if (isTablet) {

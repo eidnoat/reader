@@ -85,8 +85,9 @@ struct ViewSettingsEditor: View {
                     }
                 }
 
+                // The theme fold leads the folds: it is the one a reader is most
+                // likely to revisit, and it sits under the colour mode it refines.
                 readingSections
-                themeSections
             }
             #if os(macOS)
             .formStyle(.grouped)
@@ -327,6 +328,8 @@ struct ViewSettingsEditor: View {
                 .pickerStyle(.segmented)
             }
 
+            themeSections
+
             Section {
                 Picker(
                     L10n.string("settings_font_section"),
@@ -343,8 +346,8 @@ struct ViewSettingsEditor: View {
                     Text(L10n.string("settings_font_mono")).tag("monospace")
                 }
 
-                labeledSlider(L10n.string("settings_font_size"), "\(Int(settings.fontSizeSp.rounded())) pt", value: settings.fontSizeSp, range: 12...40) { v in
-                    onUpdateSettings { $0.fontSizeSp = v.rounded() }
+                labeledStepper(L10n.string("settings_font_size"), value: Int(settings.fontSizeSp.rounded()), range: 12...40, step: 1, suffix: "pt") { v in
+                    onUpdateSettings { $0.fontSizeSp = Double(v) }
                 }
 
                 Picker(
@@ -382,16 +385,16 @@ struct ViewSettingsEditor: View {
             Section {
                 DisclosureGroup(isExpanded: $showMoreSpacing) {
                     // Line height lives here: rarer than alignment for most readers.
-                    labeledSlider(L10n.string("settings_line_height"), String(format: "%.2f", settings.lineHeight), value: settings.lineHeight, range: 1.1...2.4) { v in
-                        onUpdateSettings { $0.lineHeight = (v * 20).rounded() / 20 }
+                    labeledStepper(L10n.string("settings_line_height"), value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2) { v in
+                        onUpdateSettings { $0.lineHeight = v }
                     }
 
-                    labeledSlider(L10n.string("settings_para_spacing"), String(format: "%.1f em", settings.paragraphSpacingEm), value: settings.paragraphSpacingEm, range: 0.0...2.0) { v in
-                        onUpdateSettings { $0.paragraphSpacingEm = (v * 10).rounded() / 10 }
+                    labeledStepper(L10n.string("settings_para_spacing"), value: settings.paragraphSpacingEm, range: 0.0...2.0, step: 0.1, decimals: 1, suffix: " em") { v in
+                        onUpdateSettings { $0.paragraphSpacingEm = v }
                     }
 
-                    labeledSlider(L10n.string("settings_letter_spacing"), String(format: "%.1f px", settings.letterSpacingPx), value: settings.letterSpacingPx, range: -0.5...4.0) { v in
-                        onUpdateSettings { $0.letterSpacingPx = (v * 10).rounded() / 10 }
+                    labeledStepper(L10n.string("settings_letter_spacing"), value: settings.letterSpacingPx, range: -0.5...4.0, step: 0.1, decimals: 1, suffix: " px") { v in
+                        onUpdateSettings { $0.letterSpacingPx = v }
                     }
 
                     Picker(
@@ -450,8 +453,8 @@ struct ViewSettingsEditor: View {
                 DisclosureGroup(isExpanded: $showPageNumbering) {
                     Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
                     Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
-                    labeledSlider(L10n.string("settings_hf_font_size"), "\(Int(settings.headerFooterFontSizeSp.rounded())) pt", value: settings.headerFooterFontSizeSp, range: 10...18) { v in
-                        onUpdateSettings { $0.headerFooterFontSizeSp = v.rounded() }
+                    labeledStepper(L10n.string("settings_hf_font_size"), value: Int(settings.headerFooterFontSizeSp.rounded()), range: 10...18, step: 1, suffix: "pt") { v in
+                        onUpdateSettings { $0.headerFooterFontSizeSp = Double(v) }
                     }
                 } label: {
                     Text(L10n.string("settings_page_numbering"))
@@ -501,50 +504,50 @@ struct ViewSettingsEditor: View {
         }
     }
 
-    /// Appearance: what the page is painted with, plus per-book content handling.
-    @ViewBuilder
-    private func labeledSlider(_ title: String, _ valueText: String, value: Double, range: ClosedRange<Double>, onChange: @escaping (Double) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(title)
-                    .font(.subheadline)
-                Spacer()
-                Text(valueText)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundColor(.secondary)
-                    .monospacedDigit()
-            }
-            Slider(value: Binding(get: { min(max(value, range.lowerBound), range.upperBound) }, set: onChange), in: range)
-            // Without the ends, a full-width track gives no sense of the extremes.
-            HStack {
-                Text(Self.formatBound(range.lowerBound))
-                Spacer()
-                Text(Self.formatBound(range.upperBound))
-            }
-            .font(.caption2)
-            .foregroundColor(.secondary.opacity(0.7))
-        }
-        .padding(.vertical, 2)
-    }
-
-    /// Compact end label: 12.0 -> "12", 1.1 -> "1.1".
-    private static func formatBound(_ v: Double) -> String {
-        v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v)
-    }
-
-    /// Discrete dp values deserve a stepper, not a full-width slider: four margins as
-    /// sliders were four identical tracks competing for attention.
-    private func labeledStepper(_ title: String, value: Int, range: ClosedRange<Int>, step: Int = 4, onChange: @escaping (Int) -> Void) -> some View {
+    /// Integer stepper: discrete values such as margins and font size.
+    private func labeledStepper(
+        _ title: String,
+        value: Int,
+        range: ClosedRange<Int>,
+        step: Int = 4,
+        suffix: String = "pt",
+        onChange: @escaping (Int) -> Void
+    ) -> some View {
         Stepper(value: Binding(get: { value }, set: { onChange($0) }), in: range, step: step) {
-            HStack {
-                Text(title)
-                    .font(.subheadline)
-                Spacer()
-                Text("\(value) pt")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundColor(.secondary)
-                    .monospacedDigit()
-            }
+            stepperLabel(title, "\(value) \(suffix)")
+        }
+    }
+
+    /// Stepper for values with decimals. A Slider suits a continuous range, but this
+    /// sheet is a list of exact numbers, so every control now steps in whole increments.
+    private func labeledStepper(
+        _ title: String,
+        value: Double,
+        range: ClosedRange<Double>,
+        step: Double,
+        decimals: Int,
+        suffix: String = "",
+        onChange: @escaping (Double) -> Void
+    ) -> some View {
+        let clamped = min(max(value, range.lowerBound), range.upperBound)
+        return Stepper(
+            value: Binding(get: { clamped }, set: { onChange($0) }),
+            in: range,
+            step: step
+        ) {
+            stepperLabel(title, String(format: "%.\(decimals)f", clamped) + suffix)
+        }
+    }
+
+    private func stepperLabel(_ title: String, _ valueText: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.subheadline)
+            Spacer()
+            Text(valueText)
+                .font(.subheadline.weight(.medium))
+                .foregroundColor(.secondary)
+                .monospacedDigit()
         }
     }
 }

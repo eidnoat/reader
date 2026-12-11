@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -42,7 +41,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -192,7 +190,7 @@ fun ViewSettingsEditor(
         // destination rather than a panel that starts mid-list.
         Text(
             text = stringResource(R.string.settings_sheet_title),
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
                 .fillMaxWidth()
@@ -318,6 +316,10 @@ private fun ReadingTab(
     // immediate control in the sheet.
     ColorModeRow(settings = s, onUpdateSettings = onUpdateSettings)
 
+    // The theme fold leads the folds: it is the one a reader is most likely to
+    // revisit, and it sits directly under the colour mode it refines.
+    ThemeTab(settings = settings, onUpdateSettings = onUpdateSettings)
+
     // Type: only the three most-reached settings stay out here.
     Text(
         stringResource(R.string.settings_font_section),
@@ -338,9 +340,13 @@ private fun ReadingTab(
             )
         }
     }
-    LabeledSlider(stringResource(R.string.settings_font_size), "${s.fontSizeSp.roundToInt()} sp", s.fontSizeSp, 12f..40f) { v ->
-        onUpdateSettings { it.copy(fontSizeSp = v.roundToInt().toFloat()) }
-    }
+    LabeledStepper(
+        label = stringResource(R.string.settings_font_size),
+        value = s.fontSizeSp.roundToInt(),
+        range = 12..40,
+        step = 1,
+        suffix = "sp",
+    ) { v -> onUpdateSettings { it.copy(fontSizeSp = v.toFloat()) } }
 
     Text(
         stringResource(R.string.settings_font_weight),
@@ -379,15 +385,30 @@ private fun ReadingTab(
         title = stringResource(R.string.settings_more_spacing),
         initiallyExpanded = s.textAlignment != "justify" || s.textIndentEm != 2,
     ) {
-        LabeledSlider(stringResource(R.string.settings_line_height), String.format(Locale.US, "%.2f", s.lineHeight), s.lineHeight, 1.1f..2.4f) { v ->
-            onUpdateSettings { it.copy(lineHeight = (v * 20).roundToInt() / 20f) }
-        }
-        LabeledSlider(stringResource(R.string.settings_para_spacing), String.format(Locale.US, "%.1f em", s.paragraphSpacingEm), s.paragraphSpacingEm, 0f..2.0f) { v ->
-            onUpdateSettings { it.copy(paragraphSpacingEm = (v * 10).roundToInt() / 10f) }
-        }
-        LabeledSlider(stringResource(R.string.settings_letter_spacing), String.format(Locale.US, "%.1f px", s.letterSpacingPx), s.letterSpacingPx, -0.5f..4.0f) { v ->
-            onUpdateSettings { it.copy(letterSpacingPx = (v * 10).roundToInt() / 10f) }
-        }
+        LabeledDecimalStepper(
+            label = stringResource(R.string.settings_line_height),
+            value = s.lineHeight,
+            range = 1.1f..2.4f,
+            step = 0.05f,
+            decimals = 2,
+            suffix = "",
+        ) { v -> onUpdateSettings { it.copy(lineHeight = v) } }
+        LabeledDecimalStepper(
+            label = stringResource(R.string.settings_para_spacing),
+            value = s.paragraphSpacingEm,
+            range = 0f..2.0f,
+            step = 0.1f,
+            decimals = 1,
+            suffix = " em",
+        ) { v -> onUpdateSettings { it.copy(paragraphSpacingEm = v) } }
+        LabeledDecimalStepper(
+            label = stringResource(R.string.settings_letter_spacing),
+            value = s.letterSpacingPx,
+            range = -0.5f..4.0f,
+            step = 0.1f,
+            decimals = 1,
+            suffix = " px",
+        ) { v -> onUpdateSettings { it.copy(letterSpacingPx = v) } }
         Text(
             stringResource(R.string.settings_first_indent),
             style = MaterialTheme.typography.bodyMedium,
@@ -447,9 +468,13 @@ private fun ReadingTab(
     ) {
         SwitchRow(stringResource(R.string.settings_show_header), s.showHeader) { c -> onUpdateSettings { it.copy(showHeader = c) } }
         SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter) { c -> onUpdateSettings { it.copy(showFooter = c) } }
-        LabeledSlider(stringResource(R.string.settings_hf_font_size), "${s.headerFooterFontSizeSp.roundToInt()} sp", s.headerFooterFontSizeSp, 10f..18f) { v ->
-            onUpdateSettings { it.copy(headerFooterFontSizeSp = v.roundToInt().toFloat()) }
-        }
+        LabeledStepper(
+            label = stringResource(R.string.settings_hf_font_size),
+            value = s.headerFooterFontSizeSp.roundToInt(),
+            range = 10..18,
+            step = 1,
+            suffix = "sp",
+        ) { v -> onUpdateSettings { it.copy(headerFooterFontSizeSp = v.toFloat()) } }
     }
 
     CollapsibleSection(
@@ -491,8 +516,6 @@ private fun ReadingTab(
             }
         }
     }
-
-    ThemeTab(settings = settings, onUpdateSettings = onUpdateSettings)
 
 }
 
@@ -643,64 +666,6 @@ private fun CollapsibleSection(
     }
 }
 
-@Composable
-private fun LabeledSlider(
-    label: String,
-    valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onChange: (Float) -> Unit,
-) {
-    Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-            )
-            Text(
-                valueText,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 32.dp),
-        )
-        // Without the ends, a full-width track gives no sense of what the extremes are.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                formatBound(range.start),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-            )
-            Text(
-                formatBound(range.endInclusive),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-            )
-        }
-    }
-}
-
-/** Compact end label: 12.0 -> "12", 1.1 -> "1.1". */
-private fun formatBound(v: Float): String =
-    if (v == v.roundToInt().toFloat()) v.roundToInt().toString()
-    else String.format(Locale.US, "%.1f", v)
-
 /**
  * Discrete dp values deserve a stepper, not a full-width slider: four margins as sliders
  * were four identical 16dp tracks competing for attention.
@@ -711,7 +676,60 @@ private fun LabeledStepper(
     value: Int,
     range: IntRange,
     step: Int = 4,
+    suffix: String = "dp",
     onChange: (Int) -> Unit,
+) {
+    FloatingStepper(
+        label = label,
+        valueText = "$value $suffix",
+        canDec = value > range.first,
+        canInc = value < range.last,
+        onDec = { onChange(snapToStep(value - step, range, step)) },
+        onInc = { onChange(snapToStep(value + step, range, step)) },
+    )
+}
+
+/**
+ * Stepper for values with decimals. [decimals] drives both rounding and how the
+ * number is printed, so 1.55 and 0.2 never render as 1.6 or 0.20000001.
+ */
+@Composable
+private fun LabeledDecimalStepper(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    step: Float,
+    decimals: Int,
+    suffix: String,
+    onChange: (Float) -> Unit,
+) {
+    val factor = if (decimals == 1) 10f else 100f
+    val snapped = (value * factor).roundToInt() / factor
+    val fmt = "%.${decimals}f"
+    FloatingStepper(
+        label = label,
+        valueText = String.format(Locale.US, fmt, snapped) + suffix,
+        canDec = snapped > range.start,
+        canInc = snapped < range.endInclusive,
+        onDec = {
+            val next = ((snapped - step) * factor).roundToInt() / factor
+            onChange(next.coerceIn(range.start, range.endInclusive))
+        },
+        onInc = {
+            val next = ((snapped + step) * factor).roundToInt() / factor
+            onChange(next.coerceIn(range.start, range.endInclusive))
+        },
+    )
+}
+
+@Composable
+private fun FloatingStepper(
+    label: String,
+    valueText: String,
+    canDec: Boolean,
+    canInc: Boolean,
+    onDec: () -> Unit,
+    onInc: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -724,34 +742,18 @@ private fun LabeledStepper(
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            StepperButton(
-                symbol = "\u2212",
-                enabled = value > range.first,
-                onClick = { onChange(snapToStep(value - step, range, step)) },
-            )
+            StepperButton(symbol = "\u2212", enabled = canDec, onClick = onDec)
             Text(
-                "${value} dp",
+                valueText,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.widthIn(min = 56.dp),
+                modifier = Modifier.widthIn(min = 64.dp),
             )
-            StepperButton(
-                symbol = "+",
-                enabled = value < range.last,
-                onClick = { onChange(snapToStep(value + step, range, step)) },
-            )
+            StepperButton(symbol = "+", enabled = canInc, onClick = onInc)
         }
     }
 }
-
-/**
- * Defaults such as 12dp are not multiples of the step, so a plain +/- would walk
- * 12, 16, 20 or 12, 8, 4 depending on history. Snap to the step grid instead,
- * keeping the current value when it already sits off-grid.
- */
-private fun snapToStep(next: Int, range: IntRange, step: Int): Int =
-    (next / step * step).coerceIn(range.first, range.last)
 
 @Composable
 private fun StepperButton(symbol: String, enabled: Boolean, onClick: () -> Unit) {
