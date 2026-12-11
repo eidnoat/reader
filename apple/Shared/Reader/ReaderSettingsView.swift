@@ -129,9 +129,70 @@ struct ViewSettingsEditor: View {
         }
     }
 
+    /// A disclosure row whose whole header is tappable.
+    ///
+    /// macOS's DisclosureGroup only toggles from the chevron, so clicking the title
+    /// did nothing, and .formStyle(.grouped) draws every DisclosureGroup as its own
+    /// card, splitting one Section into a stack of boxes. Drawing the header here and
+    /// animating the content keeps both platforms consistent.
+    ///
+    /// [summary] shows the current value while collapsed, so a folded row still tells
+    /// you what it is set to instead of being an opaque label.
+    private func foldSection<Content: View>(
+        _ title: String,
+        isExpanded: Binding<Bool>,
+        summary: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    isExpanded.wrappedValue.toggle()
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .rotationEffect(.degrees(isExpanded.wrappedValue ? 90 : 0))
+                        .frame(width: 12)
+                    Text(title)
+                        .font(.body)
+                        .foregroundColor(.primary)
+                    Spacer(minLength: 8)
+                    if !isExpanded.wrappedValue, let summary, !summary.isEmpty {
+                        Text(summary)
+                            .font(.body)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                // The whole row is the hit target, not just the chevron.
+                .contentShape(Rectangle())
+                .padding(.vertical, 9)
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded.wrappedValue {
+                VStack(alignment: .leading, spacing: 9) {
+                    content()
+                }
+                .padding(.leading, 22)
+                .padding(.top, 4)
+                .padding(.bottom, 10)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+
     @ViewBuilder
     private var themeGroup: some View {
-        DisclosureGroup(isExpanded: $showThemes) {
+        foldSection(
+            L10n.string("settings_themes"),
+            isExpanded: $showThemes,
+            summary: L10n.string("settings_light_theme") + ": " + themePresetLabel(settings.lightThemePreset)
+        ) {
                 themeModeRow(
                     title: L10n.string("settings_light_theme"),
                     isDarkMode: false,
@@ -177,8 +238,6 @@ struct ViewSettingsEditor: View {
                         showCustomThemeCreator = true
                     }
                 )
-        } label: {
-            Text(L10n.string("settings_themes"))
         }
     }
 
@@ -325,7 +384,11 @@ struct ViewSettingsEditor: View {
 
             // One block carries the heading and every fold beneath it.
             Section(L10n.string("settings_more_options")) {
-                DisclosureGroup(isExpanded: $showMargins) {
+                foldSection(
+                    L10n.string("settings_page_margins_short"),
+                    isExpanded: $showMargins,
+                    summary: "\(settings.marginTopDp)/\(settings.marginBottomDp)/\(settings.marginLeftDp)/\(settings.marginRightDp) pt"
+                ) {
                     labeledStepper(L10n.string("settings_margin_top"), value: settings.marginTopDp, range: 0...72) { v in
                         onUpdateSettings { $0.marginTopDp = v }
                     }
@@ -338,12 +401,13 @@ struct ViewSettingsEditor: View {
                     labeledStepper(L10n.string("settings_margin_right"), value: settings.marginRightDp, range: 8...72) { v in
                         onUpdateSettings { $0.marginRightDp = v }
                     }
-                } label: {
-                    Text(L10n.string("settings_page_margins_short"))
                 }
-            }
 
-                DisclosureGroup(isExpanded: $showMoreSpacing) {
+                foldSection(
+                    L10n.string("settings_more_spacing"),
+                    isExpanded: $showMoreSpacing,
+                    summary: String(format: "%.2f", settings.lineHeight)
+                ) {
                     // Line height lives here: rarer than alignment for most readers.
                     labeledStepper(L10n.string("settings_line_height"), value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2) { v in
                         onUpdateSettings { $0.lineHeight = v }
@@ -377,11 +441,13 @@ struct ViewSettingsEditor: View {
                         get: { settings.hyphenation },
                         set: { v in onUpdateSettings { $0.hyphenation = v } }
                     ))
-                } label: {
-                    Text(L10n.string("settings_more_spacing"))
                 }
 
-                DisclosureGroup(isExpanded: $showMoreTypography) {
+                foldSection(
+                    L10n.string("settings_zh_conv"),
+                    isExpanded: $showMoreTypography,
+                    summary: settings.chineseConversion == "none" ? nil : L10n.string("settings_zh_\(settings.chineseConversion)")
+                ) {
                     Picker(
                         L10n.string("settings_zh_conv"),
                         selection: Binding(
@@ -393,21 +459,25 @@ struct ViewSettingsEditor: View {
                         Text(L10n.string("settings_zh_t2s")).tag("t2s")
                         Text(L10n.string("settings_zh_s2t")).tag("s2t")
                     }
-                } label: {
-                    Text(L10n.string("settings_zh_conv"))
                 }
 
-                DisclosureGroup(isExpanded: $showPageNumbering) {
+                foldSection(
+                    L10n.string("settings_page_numbering"),
+                    isExpanded: $showPageNumbering,
+                    summary: String(format: "%dpt", Int(settings.headerFooterFontSizeSp.rounded()))
+                ) {
                     Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
                     Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
                     labeledStepper(L10n.string("settings_hf_font_size"), value: Int(settings.headerFooterFontSizeSp.rounded()), range: 10...18, step: 1, suffix: "pt") { v in
                         onUpdateSettings { $0.headerFooterFontSizeSp = Double(v) }
                     }
-                } label: {
-                    Text(L10n.string("settings_page_numbering"))
                 }
 
-                DisclosureGroup(isExpanded: $showColumns) {
+                foldSection(
+                    L10n.string("settings_columns_writing"),
+                    isExpanded: $showColumns,
+                    summary: L10n.string("settings_col_\(settings.columnMode)")
+                ) {
                     Picker(
                         L10n.string("settings_columns_writing"),
                         selection: Binding(
@@ -421,27 +491,24 @@ struct ViewSettingsEditor: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                } label: {
-                    Text(L10n.string("settings_columns_writing"))
                 }
 
             // Chapter splitting is a TXT-only concern; the encoding picker is gone
             // because the format crate detects encoding per file.
             if isTxt {
-                DisclosureGroup(isExpanded: $showChapterSplit) {
-                        TextField(
-                            L10n.string("settings_txt_regex_label"),
-                            text: $regexInput,
-                            prompt: Text(L10n.string("settings_txt_regex_label"))
-                        )
-                        .textFieldStyle(.roundedBorder)
+                foldSection(L10n.string("settings_txt_chapter_split"), isExpanded: $showChapterSplit) {
+                    TextField(
+                        L10n.string("settings_txt_regex_label"),
+                        text: $regexInput,
+                        prompt: Text(L10n.string("settings_txt_regex_label"))
+                    )
+                    .textFieldStyle(.roundedBorder)
 
-                        Button(L10n.string("settings_txt_reindex_btn")) {
-                            onTxtReindexRegex(regexInput)
-                        }
-                } label: {
-                    Text(L10n.string("settings_txt_chapter_split"))
+                    Button(L10n.string("settings_txt_reindex_btn")) {
+                        onTxtReindexRegex(regexInput)
+                    }
                 }
+            }
             }
         }
     }
@@ -498,30 +565,34 @@ struct ViewSettingsEditor: View {
         onInc: @escaping () -> Void
     ) -> some View {
         HStack {
+            // .body, not .subheadline: Form renders its other rows at body size, so a
+            // smaller face made these four rows look like a different control.
             Text(title)
-                .font(.subheadline)
+                .font(.body)
             Spacer()
-            HStack(spacing: 6) {
+            HStack(spacing: 10) {
                 stepperButton("minus", enabled: canDec, action: onDec)
                 Text(valueText)
-                    .font(.subheadline.weight(.medium))
+                    .font(.body)
                     .monospacedDigit()
-                    .frame(minWidth: 56)
+                    .frame(minWidth: 62, alignment: .trailing)
                 stepperButton("plus", enabled: canInc, action: onInc)
             }
         }
+        .padding(.vertical, 3)
     }
 
     private func stepperButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 10, weight: .bold))
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(Color.secondary.opacity(0.16)))
+                .font(.system(size: 11, weight: .bold))
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(Color.secondary.opacity(0.14)))
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.35)
+        .opacity(enabled ? 1 : 0.32)
     }
 }
 
