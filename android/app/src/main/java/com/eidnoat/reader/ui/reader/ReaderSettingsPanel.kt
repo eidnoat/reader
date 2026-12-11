@@ -58,12 +58,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.eidnoat.reader.R
 import java.util.Locale
 import java.util.UUID
@@ -210,11 +207,6 @@ fun ViewSettingsEditor(
             )
         }
 
-        // Live preview: tuning sliders without feedback is guesswork.
-        if (!isGlobalDefaultMode && !isPdf) {
-            StylePreviewStrip(settings = settings, containerColor = containerColor)
-        }
-
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -242,46 +234,6 @@ fun ViewSettingsEditor(
 }
 
 /** Small sample paragraph rendered with the live settings, so sliders are not blind. */
-@Composable
-private fun StylePreviewStrip(settings: ViewSettingsState, containerColor: Color) {
-    val family = when {
-        settings.customFontId != null -> FontFamily.Default
-        settings.fontFamily == "serif" -> FontFamily.Serif
-        settings.fontFamily == "sans-serif" -> FontFamily.SansSerif
-        settings.fontFamily == "monospace" -> FontFamily.Monospace
-        else -> FontFamily.Default
-    }
-    val scaled = (settings.fontSizeSp * 0.62f).coerceIn(11f, 20f)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = 12.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.settings_preview_heading),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-        )
-        Text(
-            text = stringResource(R.string.settings_preview_sample),
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontFamily = family,
-                fontSize = scaled.sp,
-                lineHeight = (scaled * settings.lineHeight).coerceAtLeast(scaled).sp,
-                letterSpacing = settings.letterSpacingPx.sp,
-                fontWeight = FontWeight(settings.fontWeight.coerceIn(100, 900)),
-                textAlign = if (settings.textAlignment == "justify") TextAlign.Justify else TextAlign.Start,
-            ),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 2.dp),
-        )
-    }
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

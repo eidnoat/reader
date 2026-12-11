@@ -72,10 +72,6 @@ struct ViewSettingsEditor: View {
                 .padding(.bottom, 8)
             }
 
-            if !isGlobalDefaultMode && !isPdf {
-                stylePreviewStrip
-            }
-
             Form {
                 if isGlobalDefaultMode && !showInlineHeader {
                     Section {
@@ -123,31 +119,6 @@ struct ViewSettingsEditor: View {
     }
 
     /// A sample paragraph rendered with the live settings, so sliders are not blind.
-    @ViewBuilder
-    private var stylePreviewStrip: some View {
-        let scaled = min(max(settings.fontSizeSp * 0.62, 11), 20)
-        VStack(alignment: .leading, spacing: 2) {
-            Text(L10n.string("settings_preview_heading"))
-                .font(.caption2)
-                .foregroundColor(.secondary)
-            Text(L10n.string("settings_preview_sample"))
-                .font(.system(size: scaled, weight: previewFontWeight))
-                .lineSpacing(max(settings.lineHeight - 1.0, 0) * scaled * 0.5)
-                .kerning(settings.letterSpacingPx)
-                .multilineTextAlignment(settings.textAlignment == "justify" ? .leading : .leading)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.secondary.opacity(0.08))
-        )
-        .padding(.horizontal, 16)
-        .padding(.bottom, 4)
-    }
-
     private var previewFontWeight: Font.Weight {
         switch settings.fontWeight {
         case ..<400: return .light
@@ -159,9 +130,8 @@ struct ViewSettingsEditor: View {
     }
 
     @ViewBuilder
-    private var themeSections: some View {
-        Section {
-            DisclosureGroup(isExpanded: $showThemes) {
+    private var themeGroup: some View {
+        DisclosureGroup(isExpanded: $showThemes) {
                 themeModeRow(
                     title: L10n.string("settings_light_theme"),
                     isDarkMode: false,
@@ -207,9 +177,8 @@ struct ViewSettingsEditor: View {
                         showCustomThemeCreator = true
                     }
                 )
-            } label: {
-                Text(L10n.string("settings_themes"))
-            }
+        } label: {
+            Text(L10n.string("settings_themes"))
         }
     }
 
@@ -311,7 +280,7 @@ struct ViewSettingsEditor: View {
             }
             EmptyView()
         } else {
-            // Colour mode leads: it colours the preview above.
+            // Colour mode and its themes answer one question, so they share a block.
             Section {
                 Picker(
                     L10n.string("settings_color_mode"),
@@ -325,9 +294,9 @@ struct ViewSettingsEditor: View {
                     Text(L10n.string("settings_color_dark")).tag("dark")
                 }
                 .pickerStyle(.segmented)
-            }
 
-            themeSections
+                themeGroup
+            }
 
             Section {
                 Picker(
@@ -354,11 +323,8 @@ struct ViewSettingsEditor: View {
                 }
             }
 
-            // Separates the always-visible type controls above from the folds below.
-            Section {
-                Text(L10n.string("settings_more_options"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.accentColor)
+            // One block carries the heading and every fold beneath it.
+            Section(L10n.string("settings_more_options")) {
                 DisclosureGroup(isExpanded: $showMargins) {
                     labeledStepper(L10n.string("settings_margin_top"), value: settings.marginTopDp, range: 0...72) { v in
                         onUpdateSettings { $0.marginTopDp = v }
@@ -377,7 +343,6 @@ struct ViewSettingsEditor: View {
                 }
             }
 
-            Section {
                 DisclosureGroup(isExpanded: $showMoreSpacing) {
                     // Line height lives here: rarer than alignment for most readers.
                     labeledStepper(L10n.string("settings_line_height"), value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2) { v in
@@ -415,9 +380,7 @@ struct ViewSettingsEditor: View {
                 } label: {
                     Text(L10n.string("settings_more_spacing"))
                 }
-            }
 
-            Section {
                 DisclosureGroup(isExpanded: $showMoreTypography) {
                     Picker(
                         L10n.string("settings_zh_conv"),
@@ -433,9 +396,7 @@ struct ViewSettingsEditor: View {
                 } label: {
                     Text(L10n.string("settings_zh_conv"))
                 }
-            }
 
-            Section {
                 DisclosureGroup(isExpanded: $showPageNumbering) {
                     Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
                     Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
@@ -445,9 +406,7 @@ struct ViewSettingsEditor: View {
                 } label: {
                     Text(L10n.string("settings_page_numbering"))
                 }
-            }
 
-            Section {
                 DisclosureGroup(isExpanded: $showColumns) {
                     Picker(
                         L10n.string("settings_columns_writing"),
@@ -465,13 +424,11 @@ struct ViewSettingsEditor: View {
                 } label: {
                     Text(L10n.string("settings_columns_writing"))
                 }
-            }
 
             // Chapter splitting is a TXT-only concern; the encoding picker is gone
             // because the format crate detects encoding per file.
             if isTxt {
-                Section {
-                    DisclosureGroup(isExpanded: $showChapterSplit) {
+                DisclosureGroup(isExpanded: $showChapterSplit) {
                         TextField(
                             L10n.string("settings_txt_regex_label"),
                             text: $regexInput,
@@ -482,9 +439,8 @@ struct ViewSettingsEditor: View {
                         Button(L10n.string("settings_txt_reindex_btn")) {
                             onTxtReindexRegex(regexInput)
                         }
-                    } label: {
-                        Text(L10n.string("settings_txt_chapter_split"))
-                    }
+                } label: {
+                    Text(L10n.string("settings_txt_chapter_split"))
                 }
             }
         }
@@ -499,13 +455,17 @@ struct ViewSettingsEditor: View {
         suffix: String = "pt",
         onChange: @escaping (Int) -> Void
     ) -> some View {
-        Stepper(value: Binding(get: { value }, set: { onChange($0) }), in: range, step: step) {
-            stepperLabel(title, "\(value) \(suffix)")
-        }
+        stepperRow(
+            title,
+            "\(value) \(suffix)",
+            canDec: value > range.lowerBound,
+            canInc: value < range.upperBound,
+            onDec: { onChange(max(value - step, range.lowerBound)) },
+            onInc: { onChange(min(value + step, range.upperBound)) }
+        )
     }
 
-    /// Stepper for values with decimals. A Slider suits a continuous range, but this
-    /// sheet is a list of exact numbers, so every control now steps in whole increments.
+    /// Stepper for values with decimals.
     private func labeledStepper(
         _ title: String,
         value: Double,
@@ -516,25 +476,52 @@ struct ViewSettingsEditor: View {
         onChange: @escaping (Double) -> Void
     ) -> some View {
         let clamped = min(max(value, range.lowerBound), range.upperBound)
-        return Stepper(
-            value: Binding(get: { clamped }, set: { onChange($0) }),
-            in: range,
-            step: step
-        ) {
-            stepperLabel(title, String(format: "%.\(decimals)f", clamped) + suffix)
-        }
+        return stepperRow(
+            title,
+            String(format: "%.\(decimals)f", clamped) + suffix,
+            canDec: clamped > range.lowerBound,
+            canInc: clamped < range.upperBound,
+            onDec: { onChange(max(clamped - step, range.lowerBound)) },
+            onInc: { onChange(min(clamped + step, range.upperBound)) }
+        )
     }
 
-    private func stepperLabel(_ title: String, _ valueText: String) -> some View {
+    /// The macOS Stepper draws two small chevrons stacked in a column, which is fiddly
+    /// to hit and reads as clutter beside a column of values. Buttons either side of the
+    /// number match the Android sheet and are large enough to click.
+    private func stepperRow(
+        _ title: String,
+        _ valueText: String,
+        canDec: Bool,
+        canInc: Bool,
+        onDec: @escaping () -> Void,
+        onInc: @escaping () -> Void
+    ) -> some View {
         HStack {
             Text(title)
                 .font(.subheadline)
             Spacer()
-            Text(valueText)
-                .font(.subheadline.weight(.medium))
-                .foregroundColor(.secondary)
-                .monospacedDigit()
+            HStack(spacing: 6) {
+                stepperButton("minus", enabled: canDec, action: onDec)
+                Text(valueText)
+                    .font(.subheadline.weight(.medium))
+                    .monospacedDigit()
+                    .frame(minWidth: 56)
+                stepperButton("plus", enabled: canInc, action: onInc)
+            }
         }
+    }
+
+    private func stepperButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .bold))
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Color.secondary.opacity(0.16)))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
     }
 }
 

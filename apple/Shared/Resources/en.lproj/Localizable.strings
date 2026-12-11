@@ -204,8 +204,6 @@
 "settings_txt_chapter_split" = "Chapter Splitting";
 "settings_txt_reindex_btn" = "Apply & Re-split Chapters";
 "settings_readability" = "Body Text";
-"settings_preview_heading" = "Preview";
-"settings_preview_sample" = "The quick brown fox jumps over the lazy dog, 而阅读的乐趣在于安静。";
 "settings_page_numbering" = "Page Numbering";
 "settings_theme_none_light" = "None for light mode yet.";
 "settings_theme_none_dark" = "None for dark mode yet.";
