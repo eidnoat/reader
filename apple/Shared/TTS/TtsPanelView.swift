@@ -60,8 +60,10 @@ struct TtsPanelView: View {
 
     var body: some View {
         #if os(macOS)
+        // No intrinsic size here: the hosting popover sets the frame. A minWidth larger
+        // than the popover's own width made this panel lay out wider than the
+        // reading-settings sheet, so their content gutters did not line up.
         formContent
-            .frame(minWidth: 460, minHeight: 540)
         #else
         NavigationStack {
             formContent
@@ -363,7 +365,9 @@ struct TtsPanelView: View {
                             .padding(.vertical, 3)
                         }
                 }
-            }
+                // Insets belong on the content column, not on the ScrollView, exactly as
+                // in the reading-settings panel: on the ScrollView the scrollable area
+                // itself shrinks, which left the two panels with different gutters.
                 .padding(.horizontal, PanelLayout.inset)
                 .padding(.top, 8)
                 .padding(.bottom, 20)
