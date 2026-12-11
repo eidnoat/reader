@@ -331,6 +331,7 @@
     <string name="tts_prev_sentence">上一句</string>
     <string name="tts_next_sentence">下一句</string>
     <string name="tts_rate_fmt">语速 %1$sx（本地实时变速）</string>
+    <string name="tts_rate">语速</string>
     <string name="tts_sleep_timer">睡眠定时</string>
     <string name="tts_sleep_off">关闭</string>
     <string name="tts_sleep_15m">15分钟</string>

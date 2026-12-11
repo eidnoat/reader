@@ -21,10 +21,16 @@ struct TtsPanelView: View {
     @State private var settings = TtsUserSettings.load()
     @State private var voices: [TtsVoiceDto] = []
     @State private var selectedGroup: String = "all"
+    @State private var showVoices = false
 
     private var filteredVoices: [TtsVoiceDto] {
         if selectedGroup == "all" { return voices }
         return voices.filter { voiceLocaleGroup($0.lang) == selectedGroup }
+    }
+
+    /// Shown on the collapsed voices row, so the current choice stays visible.
+    private var currentVoiceName: String {
+        voices.first { $0.id == settings.voiceId }?.name ?? settings.voiceId
     }
 
     private var statusBadgeTitle: String {
@@ -210,28 +216,28 @@ struct TtsPanelView: View {
                 }
 
                 Section {
-                    let rateDisplay = String(format: "%.2g", (settings.rate * 100).rounded() / 100)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(L10n.format("tts_rate_fmt", rateDisplay))
-                            .font(.subheadline)
-                        Slider(
-                            value: Binding(
-                                get: { settings.rate },
-                                set: { v in
-                                    let stepped = (v * 20).rounded() / 20
-                                    settings.rate = clampTtsRate(stepped)
-                                    tts.setPlaybackSpeed(settings.rate)
-                                }
-                            ),
-                            in: MIN_TTS_RATE...MAX_TTS_RATE,
-                            onEditingChanged: { editing in
-                                if !editing {
-                                    AppleTtsPlayer.saveBookRate(bookId: bookId, rate: settings.rate)
-                                }
+                    Stepper(
+                        value: Binding(
+                            get: { settings.rate },
+                            set: { v in
+                                settings.rate = clampTtsRate((v * 20).rounded() / 20)
+                                tts.setPlaybackSpeed(settings.rate)
+                                AppleTtsPlayer.saveBookRate(bookId: bookId, rate: settings.rate)
                             }
-                        )
+                        ),
+                        in: MIN_TTS_RATE...MAX_TTS_RATE,
+                        step: 0.05
+                    ) {
+                        HStack {
+                            Text(L10n.string("tts_rate"))
+                                .font(.subheadline)
+                            Spacer()
+                            Text(String(format: "%.2fx", settings.rate))
+                                .font(.subheadline.weight(.medium))
+                                .foregroundColor(.secondary)
+                                .monospacedDigit()
+                        }
                     }
-                    .padding(.vertical, 2)
 
                     Picker(
                         L10n.string("tts_sleep_timer"),
@@ -254,18 +260,16 @@ struct TtsPanelView: View {
                 }
 
                 Section {
-                    HStack {
-                        Text(L10n.string("tts_voices"))
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Button(L10n.string(tts.state.previewing ? "tts_previewing_btn" : "tts_preview_btn")) {
-                            tts.previewVoice(voiceId: settings.voiceId, lang: settings.lang)
+                    DisclosureGroup(isExpanded: $showVoices) {
+                        HStack {
+                            Button(L10n.string(tts.state.previewing ? "tts_previewing_btn" : "tts_preview_btn")) {
+                                tts.previewVoice(voiceId: settings.voiceId, lang: settings.lang)
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(tts.state.active || tts.state.previewing)
                         }
-                        .buttonStyle(.borderless)
-                        .disabled(tts.state.active || tts.state.previewing)
-                    }
 
-                    Picker("", selection: $selectedGroup) {
+                        Picker("", selection: $selectedGroup) {
                         ForEach(voiceGroupOptions, id: \.key) { grp in
                             Text(L10n.string(grp.l10nKey)).tag(grp.key)
                         }
@@ -300,6 +304,16 @@ struct TtsPanelView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.string("tts_voices"))
+                                    .font(.subheadline.weight(.medium))
+                                Text(currentVoiceName)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
                 }
             }
             .task {

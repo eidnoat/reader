@@ -16,7 +16,12 @@ import re
 import sys
 import xml.dom.minidom as minidom
 
-KT = "android/app/src/main/java/com/eidnoat/reader/ui/reader/ReaderSettingsPanel.kt"
+# Both panels follow the same conventions, so both get the same checks.
+KT_FILES = [
+    "android/app/src/main/java/com/eidnoat/reader/ui/reader/ReaderSettingsPanel.kt",
+    "android/app/src/main/java/com/eidnoat/reader/tts/TtsPanel.kt",
+]
+KT = KT_FILES[0]
 AND_XML = ["android/app/src/main/res/values/strings.xml",
            "android/app/src/main/res/values-zh/strings.xml"]
 APPLE_STRINGS = ["apple/Shared/Resources/en.lproj/Localizable.strings",
@@ -44,6 +49,11 @@ def strip_kotlin(src):
 
 
 def check_kotlin():
+    for path in KT_FILES:
+        _check_kotlin_file(path)
+
+
+def _check_kotlin_file(KT):
     src = open(KT, encoding="utf-8").read()
     lines = src.split("\n")
 
@@ -238,8 +248,13 @@ def check_named_args():
     The tab merge passed txtEncoding= to a ReadingTab that no longer declared
     it; braces balanced and every key resolved, so only the compiler caught it.
     """
-    if not os.path.exists(KT):
-        return
+    for path in KT_FILES:
+        if not os.path.exists(path):
+            continue
+        _check_named_args_file(path)
+
+
+def _check_named_args_file(KT):
     src = strip_kotlin(open(KT, encoding="utf-8").read())
     sigs = _signatures(src)
 
