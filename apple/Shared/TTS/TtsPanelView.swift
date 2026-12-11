@@ -66,7 +66,7 @@ struct TtsPanelView: View {
         formContent
         #else
         NavigationStack {
-            formContent
+            iosFormContent
                 .navigationTitle(L10n.string("tts_panel_title"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -76,6 +76,208 @@ struct TtsPanelView: View {
                 }
         }
         #endif
+    }
+
+    /// The playback status card, shared by both layouts so the two cannot drift.
+    private var statusCard: some View {
+        SectionCard {
+            VStack(alignment: .leading, spacing: 12) {
+                if tts.state.active {
+                    // Status + Locate row
+                    HStack(spacing: 8) {
+                        Image(systemName: tts.state.playing ? "waveform" : "pause.circle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+
+                        Text(statusBadgeTitle)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+
+                        Spacer()
+
+                        if tts.state.bookId == bookId {
+                            Button {
+                                onLocateReadingPosition()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "scope")
+                                        .font(.system(size: 12, weight: .semibold))
+                                    Text(L10n.string("tts_locate_reading"))
+                                        .font(.caption.weight(.medium))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(Color.accentColor.opacity(0.12))
+                                )
+                            }
+                            .buttonStyle(TtsControlPressStyle())
+                        }
+                    }
+
+                    // Balanced Pause/Resume + Stop actions
+                    HStack(spacing: 10) {
+                        Button {
+                            tts.togglePause()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: tts.state.playing ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 12, weight: .bold))
+                                Text(L10n.string(tts.state.playing ? "tts_pause" : "tts_resume"))
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 34)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.accentColor)
+                            )
+                        }
+                        .buttonStyle(TtsControlPressStyle())
+
+                        Button {
+                            tts.stop()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "stop.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(L10n.string("tts_stop"))
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 34)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.red.opacity(0.12))
+                            )
+                        }
+                        .buttonStyle(TtsControlPressStyle())
+                    }
+                } else {
+                    // Idle compact row: status on left, Start Reading pill on right
+                    HStack(spacing: 12) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "speaker.wave.2")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Text(statusBadgeTitle)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+
+                        Spacer()
+
+                        Button {
+                            settings.save()
+                            onStartFromCurrentPage(settings)
+                            onDismiss()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 12, weight: .bold))
+                                Text(L10n.string("tts_start"))
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .frame(height: 34)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.accentColor)
+                            )
+                        }
+                        .buttonStyle(TtsControlPressStyle())
+                    }
+
+                    if let err = errorText {
+                        Text(err)
+                            .font(.footnote)
+                            .foregroundStyle(Color.red)
+                            .lineSpacing(2)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color.red.opacity(0.08))
+                            )
+                    }
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    /// The language filter above the voice list, shared by both layouts.
+    private var voiceGroupPicker: some View {
+        Picker("", selection: $selectedGroup) {
+            ForEach(voiceGroupOptions, id: \.key) { grp in
+                Text(L10n.string(grp.l10nKey)).tag(grp.key)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+
+    /// One selectable voice, with its own preview control.
+    @ViewBuilder
+    private func voiceRow(_ voice: TtsVoiceDto) -> some View {
+        let selected = settings.voiceId == voice.id
+        Button {
+            settings.voiceId = voice.id
+            settings.lang = voice.lang
+            settings.save()
+            tts.changeVoice(voiceId: voice.id, lang: voice.lang)
+        } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(voice.name)
+                        .font(.body)
+                        .foregroundColor(.primary)
+                    Text("\(voice.localeDisplay) · \(voice.gender)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                // The checkmark sits before the play button, in a fixed-width slot, so
+                // every play button lines up in one column whether or not its row is
+                // selected.
+                Image(systemName: "checkmark")
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(.accentColor)
+                    .frame(width: 16)
+                    .opacity(selected ? 1 : 0)
+
+                // Preview this specific voice, not whichever is currently selected.
+                Button {
+                    tts.previewVoice(voiceId: voice.id, lang: voice.lang)
+                } label: {
+                    Image(systemName: "play.circle")
+                        .font(.system(size: 16))
+                        .foregroundColor(.accentColor)
+                        .frame(width: 20)
+                }
+                .buttonStyle(.plain)
+                .disabled(tts.state.active || tts.state.previewing)
+                .opacity(tts.state.active || tts.state.previewing ? 0.35 : 1)
+                .help(L10n.string("tts_preview_btn"))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 3)
     }
 
     private func setRate(_ value: Double) {
@@ -97,6 +299,76 @@ struct TtsPanelView: View {
         .opacity(enabled ? 1 : 0.32)
     }
 
+    /// iOS layout: native grouped Form, matching the reading-settings sheet.
+    private var iosFormContent: some View {
+        Form {
+            Section(L10n.string("tts_playback_section")) {
+                // The status card keeps its own surface: it is the one block that is a
+                // single object rather than a group of rows.
+                statusCard
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+
+                labeledRateRow
+            }
+
+            Section(L10n.string("tts_sleep_timer")) {
+                WrappingSegmentedControl(
+                    options: SLEEP_TIMER_OPTIONS.map(\.key),
+                    label: { key in
+                        let item = SLEEP_TIMER_OPTIONS.first { $0.key == key }
+                        let base = L10n.string(item?.l10nKey ?? "tts_sleep_off")
+                        if tts.state.sleepMode == key, let rem = tts.state.sleepRemainingSec {
+                            return "\(base) (\(formatRemainingTimer(seconds: rem)))"
+                        }
+                        return base
+                    },
+                    selection: Binding(
+                        get: { tts.state.sleepMode },
+                        set: { tts.setSleepTimer($0) }
+                    )
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .padding(.vertical, 4)
+            }
+
+            Section(L10n.string("tts_voice_section")) {
+                DisclosureGroup(isExpanded: $showVoices) {
+                    voiceGroupPicker
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
+
+                    ForEach(filteredVoices, id: \.id) { voice in
+                        voiceRow(voice)
+                    }
+                } label: {
+                    LabeledContent(L10n.string("tts_voices")) {
+                        Text(currentVoiceName).foregroundColor(.secondary)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+
+    /// Speech rate as a plain row, for the Form layout.
+    private var labeledRateRow: some View {
+        HStack {
+            Text(L10n.string("tts_rate"))
+            Spacer()
+            ttsStepperButton("minus", enabled: settings.rate > MIN_TTS_RATE) {
+                setRate(settings.rate - 0.05)
+            }
+            Text(String(format: "%.2fx", settings.rate))
+                .monospacedDigit()
+                .frame(minWidth: 58)
+                .multilineTextAlignment(.center)
+            ttsStepperButton("plus", enabled: settings.rate < MAX_TTS_RATE) {
+                setRate(settings.rate + 0.05)
+            }
+        }
+    }
+
     private var formContent: some View {
         // A plain scrolling column, matching the reading-settings sheet: a grouped Form
         // on macOS boxes every Section separately, so "Playback" could not own the rows
@@ -115,144 +387,7 @@ struct TtsPanelView: View {
                 // it sits under the same "Playback" label, after the heading.
                 SectionHeading(L10n.string("tts_playback_section"))
 
-                SectionCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if tts.state.active {
-                            // Status + Locate row
-                            HStack(spacing: 8) {
-                                Image(systemName: tts.state.playing ? "waveform" : "pause.circle.fill")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Color.accentColor)
-
-                                Text(statusBadgeTitle)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-
-                                Spacer()
-
-                                if tts.state.bookId == bookId {
-                                    Button {
-                                        onLocateReadingPosition()
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Image(systemName: "scope")
-                                                .font(.system(size: 12, weight: .semibold))
-                                            Text(L10n.string("tts_locate_reading"))
-                                                .font(.caption.weight(.medium))
-                                                .lineLimit(1)
-                                        }
-                                        .foregroundStyle(Color.accentColor)
-                                        .padding(.horizontal, 10)
-                                        .frame(height: 28)
-                                        .background(
-                                            Capsule(style: .continuous)
-                                                .fill(Color.accentColor.opacity(0.12))
-                                        )
-                                    }
-                                    .buttonStyle(TtsControlPressStyle())
-                                }
-                            }
-
-                            // Balanced Pause/Resume + Stop actions
-                            HStack(spacing: 10) {
-                                Button {
-                                    tts.togglePause()
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: tts.state.playing ? "pause.fill" : "play.fill")
-                                            .font(.system(size: 12, weight: .bold))
-                                        Text(L10n.string(tts.state.playing ? "tts_pause" : "tts_resume"))
-                                            .font(.subheadline.weight(.semibold))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundStyle(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 34)
-                                    .background(
-                                        Capsule(style: .continuous)
-                                            .fill(Color.accentColor)
-                                    )
-                                }
-                                .buttonStyle(TtsControlPressStyle())
-
-                                Button {
-                                    tts.stop()
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "stop.fill")
-                                            .font(.system(size: 11, weight: .semibold))
-                                        Text(L10n.string("tts_stop"))
-                                            .font(.subheadline.weight(.medium))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundStyle(.red)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 34)
-                                    .background(
-                                        Capsule(style: .continuous)
-                                            .fill(Color.red.opacity(0.12))
-                                    )
-                                }
-                                .buttonStyle(TtsControlPressStyle())
-                            }
-                        } else {
-                            // Idle compact row: status on left, Start Reading pill on right
-                            HStack(spacing: 12) {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "speaker.wave.2")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                    Text(statusBadgeTitle)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-
-                                Spacer()
-
-                                Button {
-                                    settings.save()
-                                    onStartFromCurrentPage(settings)
-                                    onDismiss()
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "play.fill")
-                                            .font(.system(size: 12, weight: .bold))
-                                        Text(L10n.string("tts_start"))
-                                            .font(.subheadline.weight(.semibold))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 16)
-                                    .frame(height: 34)
-                                    .background(
-                                        Capsule(style: .continuous)
-                                            .fill(Color.accentColor)
-                                    )
-                                }
-                                .buttonStyle(TtsControlPressStyle())
-                            }
-
-                            if let err = errorText {
-                                Text(err)
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.red)
-                                    .lineSpacing(2)
-                                    .lineLimit(2)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(Color.red.opacity(0.08))
-                                    )
-                            }
-                        }
-                    }
-                    .padding(12)
-                }
+                statusCard
 
                 // Same control as the settings sheet: macOS's Stepper draws two tiny
                 // chevrons that are hard to hit and look nothing like the rest.
@@ -302,64 +437,10 @@ struct TtsPanelView: View {
                     isExpanded: $showVoices,
                     summary: currentVoiceName
                 ) {
-                        // No standalone Preview button: it could only ever hear the
-                        // voice already selected, and it floated above the list with
-                        // nothing to attach to. Each row now carries its own play
-                        // control, so you can compare voices before choosing one.
-                        Picker("", selection: $selectedGroup) {
-                            ForEach(voiceGroupOptions, id: \.key) { grp in
-                                Text(L10n.string(grp.l10nKey)).tag(grp.key)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+                        voiceGroupPicker
 
                         ForEach(filteredVoices, id: \.id) { voice in
-                            let selected = settings.voiceId == voice.id
-                            Button {
-                                settings.voiceId = voice.id
-                                settings.lang = voice.lang
-                                settings.save()
-                                tts.changeVoice(voiceId: voice.id, lang: voice.lang)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(voice.name)
-                                            .font(.body)
-                                            .foregroundColor(.primary)
-                                        Text("\(voice.localeDisplay) · \(voice.gender)")
-                                            .font(.caption)
-                                            .foregroundColor(.secondary)
-                                    }
-                                    Spacer()
-                                    // The checkmark sits before the play button, in a
-                                    // fixed-width slot, so every play button lines up in
-                                    // one column whether or not its row is selected.
-                                    Image(systemName: "checkmark")
-                                        .font(.body.weight(.semibold))
-                                        .foregroundColor(.accentColor)
-                                        .frame(width: 16)
-                                        .opacity(selected ? 1 : 0)
-
-                                    // Preview this specific voice, not whichever is
-                                    // currently selected.
-                                    Button {
-                                        tts.previewVoice(voiceId: voice.id, lang: voice.lang)
-                                    } label: {
-                                        Image(systemName: "play.circle")
-                                            .font(.system(size: 16))
-                                            .foregroundColor(.accentColor)
-                                            .frame(width: 20)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(tts.state.active || tts.state.previewing)
-                                    .opacity(tts.state.active || tts.state.previewing ? 0.35 : 1)
-                                    .help(L10n.string("tts_preview_btn"))
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.vertical, 3)
+                            voiceRow(voice)
                         }
                 }
                 }
