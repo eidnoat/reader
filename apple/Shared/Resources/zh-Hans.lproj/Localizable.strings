@@ -326,6 +326,8 @@
 "tts_next_sentence" = "下一句";
 "tts_rate_fmt" = "语速 %1$@x（本地实时变速）";
 "tts_rate" = "语速";
+"tts_playback_section" = "朗读控制";
+"tts_voice_section" = "音色";
 "tts_sleep_timer" = "睡眠定时";
 "tts_sleep_off" = "关闭";
 "tts_sleep_15m" = "15分钟";

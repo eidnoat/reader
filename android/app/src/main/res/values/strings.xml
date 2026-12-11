@@ -332,6 +332,8 @@
     <string name="tts_next_sentence">Next Sentence</string>
     <string name="tts_rate_fmt">Speed %1$sx (real-time local)</string>
     <string name="tts_rate">Speech rate</string>
+    <string name="tts_playback_section">Playback</string>
+    <string name="tts_voice_section">Voices</string>
     <string name="tts_sleep_timer">Sleep Timer</string>
     <string name="tts_sleep_off">Off</string>
     <string name="tts_sleep_15m">15m</string>

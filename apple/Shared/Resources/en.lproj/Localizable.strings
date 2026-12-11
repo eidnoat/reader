@@ -326,6 +326,8 @@
 "tts_next_sentence" = "Next Sentence";
 "tts_rate_fmt" = "Speed %1$@x (real-time local)";
 "tts_rate" = "Speech rate";
+"tts_playback_section" = "Playback";
+"tts_voice_section" = "Voices";
 "tts_sleep_timer" = "Sleep Timer";
 "tts_sleep_off" = "Off";
 "tts_sleep_15m" = "15m";

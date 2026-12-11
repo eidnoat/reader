@@ -216,18 +216,14 @@ fun TtsPanel(
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
+            // No close button: the sheet is dismissed by swiping down, and the only
+            // explicit exit is starting playback, which closes it for you.
+            Text(
+                stringResource(R.string.tts_panel_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.tts_panel_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
-            }
+            )
 
             LazyColumn(
                 modifier = Modifier
@@ -384,6 +380,7 @@ fun TtsPanel(
                                 }
                             }
                         }
+                        TtsSectionLabel(stringResource(R.string.tts_playback_section))
                         LabeledTtsStepper(
                             label = stringResource(R.string.tts_rate),
                             valueText = String.format(Locale.US, "%.2fx", settings.rate),
@@ -418,6 +415,7 @@ fun TtsPanel(
                             }
                         }
 
+                        TtsSectionLabel(stringResource(R.string.tts_voice_section))
                         val currentVoiceName =
                             voices.firstOrNull { it.id == settings.voiceId }?.name ?: settings.voiceId
                         Row(
