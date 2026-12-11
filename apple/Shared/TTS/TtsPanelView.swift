@@ -65,9 +65,8 @@ struct TtsPanelView: View {
         #else
         NavigationStack {
             formContent
-                // No navigation title: the panel draws its own PanelTitle, matching the
-                // macOS sheet. One title in the bar and another in the content would
-                // both be redundant and land on different insets.
+                .navigationTitle(L10n.string("tts_panel_title"))
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button(L10n.string("action_done"), action: onDismiss)
@@ -102,8 +101,11 @@ struct TtsPanelView: View {
         // that follow it the way a second-level heading does on Android.
         VStack(spacing: 0) {
             // Outside the scrolling column, like the reading-settings panel, so the title
-            // stays put and sits on the same inset as the rows beneath it.
+            // stays put and sits on the same inset as the rows beneath it. iOS names the
+            // modal in its navigation bar instead, as is conventional there.
+            #if os(macOS)
             PanelTitle(L10n.string("tts_panel_title"))
+            #endif
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {

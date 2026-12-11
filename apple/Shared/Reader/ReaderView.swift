@@ -966,9 +966,10 @@ struct ReaderView: View {
                     txtCustomRegex: vm.txtCustomRegex,
                     pdfFitWidth: vm.pdfFitWidth,
                     pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
-                    // Inline title, so the iOS sheet matches the macOS popover instead of
-                    // naming itself in the navigation bar with different insets.
-                    showInlineHeader: true,
+                    // No inline title on iOS: the sheet uses the navigation bar, which is
+                    // the platform's own convention for a modal. The rows beneath still
+                    // match macOS exactly, which is what alignment means here.
+                    showInlineHeader: false,
                     onUpdateSettings: { vm.updateSettings($0) },
                     onResetToDefaults: { vm.resetToGlobalDefaults() },
                     onTxtEncodingChange: { vm.setTxtEncoding($0) },
@@ -977,8 +978,8 @@ struct ReaderView: View {
                     onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
                     onDismiss: { vm.showSettings = false }
                 )
-                // The title is drawn by the panel itself (showInlineHeader), so the
-                // navigation bar only carries the actions here.
+                .navigationTitle(L10n.string("settings_sheet_title"))
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     if vm.hasBookOverride {
                         ToolbarItem(placement: .cancellationAction) {
