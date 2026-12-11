@@ -43,17 +43,4 @@ enum SystemAppearance {
         return UITraitCollection.current.userInterfaceStyle == .dark
         #endif
     }
-
-    /// Resolves the reader's darkness, preferring the real system appearance when the
-    /// reader follows the system.
-    static func resolveIsDark(colorMode: String, fallbackScheme: ColorScheme) -> Bool {
-        switch colorMode {
-        case "dark", "oled":
-            return true
-        case "light":
-            return false
-        default:
-            return isDark
-        }
-    }
 }

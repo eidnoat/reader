@@ -85,8 +85,13 @@ struct ReaderView: View {
     }
 
     /// Whether the OS itself is in dark mode, ignoring the scheme forced on this view.
+    /// Reads [systemAppearanceTick] so a change to it invalidates the palette.
     private var usesDarkSystemAppearance: Bool {
-        _ = systemAppearanceTick
+        resolvesSystemDark(tick: systemAppearanceTick)
+    }
+
+    private func resolvesSystemDark(tick: Int) -> Bool {
+        _ = tick
         return SystemAppearance.isDark
     }
 
