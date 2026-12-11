@@ -321,11 +321,7 @@ private fun ReadingTab(
     ThemeTab(settings = settings, onUpdateSettings = onUpdateSettings)
 
     // Type: only the three most-reached settings stay out here.
-    Text(
-        stringResource(R.string.settings_font_section),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-    )
+    SectionHeading(stringResource(R.string.settings_font_section))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             "lxgw-wenkai" to R.string.settings_font_wenkai,
@@ -357,12 +353,7 @@ private fun ReadingTab(
     ) { v -> onUpdateSettings { it.copy(fontWeight = v) } }
 
     // Separates the two always-visible type controls above from the folds below.
-    Text(
-        stringResource(R.string.settings_more_options),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-        modifier = Modifier.padding(top = 4.dp),
-    )
+    SectionHeading(stringResource(R.string.settings_more_options))
 
     CollapsibleSection(
         title = stringResource(R.string.settings_page_margins_short),
@@ -519,11 +510,7 @@ private fun ColorModeRow(
     settings: ViewSettingsState,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
 ) {
-    Text(
-        stringResource(R.string.settings_color_mode),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-    )
+    SectionHeading(stringResource(R.string.settings_color_mode))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             "system" to R.string.settings_color_system,
@@ -658,6 +645,22 @@ private fun CollapsibleSection(
             }
         }
     }
+}
+
+/**
+ * Second-level heading inside the sheet: colour mode, fonts, layout details.
+ * Body colour and size made these indistinguishable from the controls they
+ * label, so they carry weight, the primary tint and a little top space.
+ */
+@Composable
+private fun SectionHeading(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+        modifier = Modifier.padding(top = 6.dp),
+    )
 }
 
 /**

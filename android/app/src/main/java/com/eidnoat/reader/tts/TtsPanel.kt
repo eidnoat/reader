@@ -81,13 +81,15 @@ private val VOICE_GROUP_KEYS = listOf(
     "其他" to R.string.tts_voice_group_other,
 )
 
-/** Section heading, matching the settings sheet's group labels. */
+/** Section heading, matching the settings sheet's SectionHeading. */
 @Composable
 private fun TtsSectionLabel(text: String) {
     Text(
-        text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+        modifier = Modifier.padding(top = 6.dp),
     )
 }
 
