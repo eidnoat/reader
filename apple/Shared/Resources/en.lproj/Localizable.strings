@@ -201,10 +201,7 @@
 "settings_tab_appearance" = "Appearance";
 "settings_more_typography" = "More Typography";
 "settings_more_spacing" = "Paragraph & Alignment";
-"settings_image_handling" = "Image Handling";
 "settings_readability" = "Body Text";
-"settings_book_ops_desc" = "Applies to this book only.";
-"settings_content_ops" = "Book Content";
 "settings_preview_heading" = "Preview";
 "settings_preview_sample" = "The quick brown fox jumps over the lazy dog, 而阅读的乐趣在于安静。";
 "settings_page_numbering" = "Page Numbering";
@@ -229,13 +226,6 @@
 "settings_zh_none" = "Original";
 "settings_zh_t2s" = "Trad → Simp";
 "settings_zh_s2t" = "Simp → Trad";
-"settings_epub_overrides" = "EPUB Style Overrides";
-"settings_override_font" = "Override book fonts";
-"settings_override_layout" = "Override line/paragraph layout";
-"settings_override_color" = "Override book colors";
-"settings_txt_encoding_fmt" = "TXT Encoding (%1$@)";
-"settings_txt_regex_label" = "Custom chapter regex (empty = built-in)";
-"settings_txt_reindex_btn" = "Apply & Re-split Chapters";
 "settings_color_mode" = "Color Mode";
 "settings_light_theme" = "Light Theme";
 "settings_dark_theme" = "Dark Theme";
@@ -249,8 +239,6 @@
 "theme_darkgray" = "Night Gray";
 "theme_oledblack" = "OLED";
 "settings_theme_new" = "New Theme";
-"settings_dim_images" = "Dim images in dark mode";
-"settings_invert_transparent" = "Invert transparent images in dark";
 "custom_theme_title" = "Create Custom Theme";
 "custom_theme_default_name" = "Custom Eye Care";
 "custom_theme_name_label" = "Theme Name";

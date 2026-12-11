@@ -36,7 +36,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -263,14 +262,7 @@ fun ViewSettingsEditor(
                 )
                 else -> AppearanceTab(
                     settings = settings,
-                    isGlobalDefaultMode = isGlobalDefaultMode,
-                    isTxt = isTxt,
-                    isPdf = isPdf,
-                    txtEncoding = txtEncoding,
-                    txtCustomRegex = txtCustomRegex,
                     onUpdateSettings = onUpdateSettings,
-                    onTxtEncodingChange = onTxtEncodingChange,
-                    onTxtReindexRegex = onTxtReindexRegex,
                 )
             }
         }
@@ -507,70 +499,9 @@ private fun ReadingTab(
 @Composable
 private fun AppearanceTab(
     settings: ViewSettingsState,
-    isGlobalDefaultMode: Boolean,
-    isTxt: Boolean,
-    isPdf: Boolean,
-    txtEncoding: String,
-    txtCustomRegex: String?,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-    onTxtEncodingChange: (String) -> Unit,
-    onTxtReindexRegex: (String?) -> Unit,
 ) {
     ThemeTab(settings = settings, onUpdateSettings = onUpdateSettings)
-
-    if (isGlobalDefaultMode) return
-
-    HorizontalDivider()
-    Text(
-        stringResource(R.string.settings_content_ops),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-    )
-    Text(
-        stringResource(R.string.settings_book_ops_desc),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    if (!isTxt) {
-        Text(stringResource(R.string.settings_epub_overrides), style = MaterialTheme.typography.labelMedium)
-        SwitchRow(stringResource(R.string.settings_override_font), settings.overrideBookFont) { c ->
-            onUpdateSettings { it.copy(overrideBookFont = c) }
-        }
-        SwitchRow(stringResource(R.string.settings_override_layout), settings.overrideBookLayout) { c ->
-            onUpdateSettings { it.copy(overrideBookLayout = c) }
-        }
-        SwitchRow(stringResource(R.string.settings_override_color), settings.overrideBookColor) { c ->
-            onUpdateSettings { it.copy(overrideBookColor = c) }
-        }
-    }
-
-    if (isTxt) {
-        Text(
-            stringResource(R.string.settings_txt_encoding_fmt, txtEncoding),
-            style = MaterialTheme.typography.labelMedium,
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("UTF-8", "GB18030", "Big5", "Shift_JIS", "UTF-16LE").forEach { enc ->
-                FilterChip(
-                    selected = txtEncoding.equals(enc, ignoreCase = true),
-                    onClick = { onTxtEncodingChange(enc) },
-                    label = { Text(enc) },
-                )
-            }
-        }
-        var regexInput by remember(txtCustomRegex) { mutableStateOf(txtCustomRegex.orEmpty()) }
-        OutlinedTextField(
-            value = regexInput,
-            onValueChange = { regexInput = it },
-            label = { Text(stringResource(R.string.settings_txt_regex_label)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Button(onClick = { onTxtReindexRegex(regexInput) }) {
-            Text(stringResource(R.string.settings_txt_reindex_btn))
-        }
-    }
 }
 
 
@@ -634,18 +565,6 @@ private fun ThemeTab(
             showCustomThemeDialog = true
         },
     )
-
-    CollapsibleSection(
-        title = stringResource(R.string.settings_image_handling),
-        initiallyExpanded = false,
-    ) {
-        SwitchRow(stringResource(R.string.settings_dim_images), s.dimImagesInDark) { c ->
-            onUpdateSettings { it.copy(dimImagesInDark = c) }
-        }
-        SwitchRow(stringResource(R.string.settings_invert_transparent), s.invertTransparentImagesInDark) { c ->
-            onUpdateSettings { it.copy(invertTransparentImagesInDark = c) }
-        }
-    }
 
     if (showCustomThemeDialog) {
         CustomThemeCreatorDialog(

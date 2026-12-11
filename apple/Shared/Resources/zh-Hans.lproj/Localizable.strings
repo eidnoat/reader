@@ -201,10 +201,7 @@
 "settings_tab_appearance" = "外观";
 "settings_more_typography" = "更多排版";
 "settings_more_spacing" = "段落与对齐";
-"settings_image_handling" = "图片处理";
 "settings_readability" = "正文排版";
-"settings_book_ops_desc" = "仅对本书生效。";
-"settings_content_ops" = "书籍内容";
 "settings_preview_heading" = "预览";
 "settings_preview_sample" = "读书之乐乐何如，绿满窗前草不除；The quick brown fox jumps over the lazy dog.";
 "settings_page_numbering" = "页码与页眉";
@@ -229,13 +226,6 @@
 "settings_zh_none" = "原样";
 "settings_zh_t2s" = "繁转简";
 "settings_zh_s2t" = "简转繁";
-"settings_epub_overrides" = "EPUB 原书样式覆盖";
-"settings_override_font" = "覆盖原书字体";
-"settings_override_layout" = "覆盖原书行距/段落排版";
-"settings_override_color" = "覆盖原书颜色";
-"settings_txt_encoding_fmt" = "TXT 编码 (%1$@)";
-"settings_txt_regex_label" = "自定义分章正则（留空使用内置规则）";
-"settings_txt_reindex_btn" = "应用并重新分章";
 "settings_color_mode" = "色彩模式";
 "settings_light_theme" = "浅色主题";
 "settings_dark_theme" = "深色主题";
@@ -249,8 +239,6 @@
 "theme_darkgray" = "深灰夜间";
 "theme_oledblack" = "OLED 纯黑";
 "settings_theme_new" = "新建主题";
-"settings_dim_images" = "夜间柔光降低图片亮度";
-"settings_invert_transparent" = "透明底图夜间反色";
 "custom_theme_title" = "创建自定义主题";
 "custom_theme_default_name" = "护眼自定义";
 "custom_theme_name_label" = "主题名称";

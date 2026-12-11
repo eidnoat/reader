@@ -36,13 +36,11 @@ struct ViewSettingsEditor: View {
     @State private var selectedTab = 0
     @State private var showCustomThemeCreator = false
     @State private var customThemeCreatorIsDark = false
-    @State private var regexInput: String = ""
     @State private var showMoreTypography = false
     @State private var showMoreSpacing = false
     @State private var showMargins = false
     @State private var showPageNumbering = false
     @State private var showColumns = false
-    @State private var showImageHandling = false
 
     private let tabKeys = ["settings_tab_reading", "settings_tab_appearance"]
 
@@ -112,12 +110,6 @@ struct ViewSettingsEditor: View {
                 },
                 onDismiss: { showCustomThemeCreator = false }
             )
-        }
-        .onAppear {
-            regexInput = txtCustomRegex ?? ""
-        }
-        .onChange(of: txtCustomRegex) { newVal in
-            regexInput = newVal ?? ""
         }
     }
 
@@ -220,22 +212,6 @@ struct ViewSettingsEditor: View {
                     showCustomThemeCreator = true
                 }
             )
-        }
-
-        Section {
-            DisclosureGroup(isExpanded: $showImageHandling) {
-                Toggle(L10n.string("settings_dim_images"), isOn: Binding(
-                    get: { settings.dimImagesInDark },
-                    set: { v in onUpdateSettings { $0.dimImagesInDark = v } }
-                ))
-                Toggle(L10n.string("settings_invert_transparent"), isOn: Binding(
-                    get: { settings.invertTransparentImagesInDark },
-                    set: { v in onUpdateSettings { $0.invertTransparentImagesInDark = v } }
-                ))
-            } label: {
-                Text(L10n.string("settings_image_handling"))
-                    .font(.subheadline.weight(.medium))
-            }
         }
     }
 
@@ -495,62 +471,6 @@ struct ViewSettingsEditor: View {
     @ViewBuilder
     private var appearanceSections: some View {
         themeSections
-        if !isGlobalDefaultMode {
-            Section(L10n.string("settings_content_ops")) {
-                Text(L10n.string("settings_book_ops_desc"))
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            }
-
-            if !isTxt {
-                Section(L10n.string("settings_epub_overrides")) {
-                    Toggle(L10n.string("settings_override_font"), isOn: Binding(
-                        get: { settings.overrideBookFont },
-                        set: { v in onUpdateSettings { $0.overrideBookFont = v } }
-                    ))
-                    Toggle(L10n.string("settings_override_layout"), isOn: Binding(
-                        get: { settings.overrideBookLayout },
-                        set: { v in onUpdateSettings { $0.overrideBookLayout = v } }
-                    ))
-                    Toggle(L10n.string("settings_override_color"), isOn: Binding(
-                        get: { settings.overrideBookColor },
-                        set: { v in onUpdateSettings { $0.overrideBookColor = v } }
-                    ))
-                }
-            }
-
-            if isTxt {
-                Section(L10n.format("settings_txt_encoding_fmt", txtEncoding)) {
-                    Picker(
-                        L10n.format("settings_txt_encoding_fmt", txtEncoding),
-                        selection: Binding(
-                            get: { txtEncoding },
-                            set: { onTxtEncodingChange($0) }
-                        )
-                    ) {
-                        ForEach(["UTF-8", "GB18030", "Big5", "Shift_JIS", "UTF-16LE"], id: \.self) { enc in
-                            Text(enc).tag(enc)
-                        }
-                    }
-
-                    #if os(macOS)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(L10n.string("settings_txt_regex_label"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("", text: $regexInput, prompt: Text(L10n.string("settings_txt_regex_label")))
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                    }
-                    #else
-                    TextField(L10n.string("settings_txt_regex_label"), text: $regexInput)
-                    #endif
-                    Button(L10n.string("settings_txt_reindex_btn")) {
-                        onTxtReindexRegex(regexInput)
-                    }
-                }
-            }
-        }
     }
 
     @ViewBuilder

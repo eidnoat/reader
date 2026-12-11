@@ -206,10 +206,7 @@
     <string name="settings_tab_appearance">Appearance</string>
     <string name="settings_more_typography">More Typography</string>
     <string name="settings_more_spacing">Paragraph &amp; Alignment</string>
-    <string name="settings_image_handling">Image Handling</string>
     <string name="settings_readability">Body Text</string>
-    <string name="settings_book_ops_desc">Applies to this book only.</string>
-    <string name="settings_content_ops">Book Content</string>
     <string name="settings_preview_heading">Preview</string>
     <string name="settings_preview_sample">The quick brown fox jumps over the lazy dog, 而阅读的乐趣在于安静。</string>
     <string name="settings_page_numbering">Page Numbering</string>
@@ -235,13 +232,6 @@
     <string name="settings_zh_none">Original</string>
     <string name="settings_zh_t2s">Trad → Simp</string>
     <string name="settings_zh_s2t">Simp → Trad</string>
-    <string name="settings_epub_overrides">EPUB Style Overrides</string>
-    <string name="settings_override_font">Override book fonts</string>
-    <string name="settings_override_layout">Override line/paragraph layout</string>
-    <string name="settings_override_color">Override book colors</string>
-    <string name="settings_txt_encoding_fmt">TXT Encoding (%1$s)</string>
-    <string name="settings_txt_regex_label">Custom chapter regex (empty = built-in)</string>
-    <string name="settings_txt_reindex_btn">Apply &amp; Re-split Chapters</string>
     <string name="settings_color_mode">Color Mode</string>
     <string name="settings_light_theme">Light Theme</string>
     <string name="settings_dark_theme">Dark Theme</string>
@@ -255,8 +245,6 @@
     <string name="theme_darkgray">Night Gray</string>
     <string name="theme_oledblack">OLED</string>
     <string name="settings_theme_new">New Theme</string>
-    <string name="settings_dim_images">Dim images in dark mode</string>
-    <string name="settings_invert_transparent">Invert transparent images in dark</string>
     <string name="custom_theme_title">Create Custom Theme</string>
     <string name="custom_theme_default_name">Custom Eye Care</string>
     <string name="custom_theme_name_label">Theme Name</string>

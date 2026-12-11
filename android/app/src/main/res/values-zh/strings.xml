@@ -206,10 +206,7 @@
     <string name="settings_tab_appearance">外观</string>
     <string name="settings_more_typography">更多排版</string>
     <string name="settings_more_spacing">段落与对齐</string>
-    <string name="settings_image_handling">图片处理</string>
     <string name="settings_readability">正文排版</string>
-    <string name="settings_book_ops_desc">仅对本书生效。</string>
-    <string name="settings_content_ops">书籍内容</string>
     <string name="settings_preview_heading">预览</string>
     <string name="settings_preview_sample">读书之乐乐何如，绿满窗前草不除；The quick brown fox jumps over the lazy dog.</string>
     <string name="settings_page_numbering">页码与页眉</string>
@@ -235,13 +232,6 @@
     <string name="settings_zh_none">原样</string>
     <string name="settings_zh_t2s">繁转简</string>
     <string name="settings_zh_s2t">简转繁</string>
-    <string name="settings_epub_overrides">EPUB 原书样式覆盖</string>
-    <string name="settings_override_font">覆盖原书字体</string>
-    <string name="settings_override_layout">覆盖原书行距/段落排版</string>
-    <string name="settings_override_color">覆盖原书颜色</string>
-    <string name="settings_txt_encoding_fmt">TXT 编码 (%1$s)</string>
-    <string name="settings_txt_regex_label">自定义分章正则（留空使用内置规则）</string>
-    <string name="settings_txt_reindex_btn">应用并重新分章</string>
     <string name="settings_color_mode">色彩模式</string>
     <string name="settings_light_theme">浅色主题</string>
     <string name="settings_dark_theme">深色主题</string>
@@ -255,8 +245,6 @@
     <string name="theme_darkgray">深灰夜间</string>
     <string name="theme_oledblack">OLED 纯黑</string>
     <string name="settings_theme_new">新建主题</string>
-    <string name="settings_dim_images">夜间柔光降低图片亮度</string>
-    <string name="settings_invert_transparent">透明底图夜间反色</string>
     <string name="custom_theme_title">创建自定义主题</string>
     <string name="custom_theme_default_name">护眼自定义</string>
     <string name="custom_theme_name_label">主题名称</string>
