@@ -268,6 +268,7 @@
 "settings_col_single" = "单栏";
 "settings_col_double" = "双栏";
 "settings_margins" = "页边距 (上/下/左/右)";
+"settings_page_margins_short" = "页边距";
 "settings_margin_top" = "上边距";
 "settings_margin_bottom" = "下边距";
 "settings_margin_left" = "左边距";

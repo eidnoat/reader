@@ -291,7 +291,8 @@ private fun StylePreviewStrip(settings: ViewSettingsState, containerColor: Color
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = 12.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -320,20 +321,31 @@ private fun StylePreviewStrip(settings: ViewSettingsState, containerColor: Color
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TypographyTab(
+private fun ReadingTab(
     settings: ViewSettingsState,
     isGlobalDefaultMode: Boolean,
     isPdf: Boolean,
+    pdfFitWidth: Boolean,
+    pdfKeepCoverSpread: Boolean,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
+    onTogglePdfFitWidth: () -> Unit,
+    onTogglePdfKeepCover: () -> Unit,
 ) {
     val s = settings
 
     if (!isGlobalDefaultMode && isPdf) {
         Text(stringResource(R.string.settings_pdf_fixed_layout_note), style = MaterialTheme.typography.bodySmall)
+        Text(
+            stringResource(R.string.settings_reading_flow),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
+        SwitchRow(stringResource(R.string.settings_pdf_fit_width), pdfFitWidth) { onTogglePdfFitWidth() }
+        SwitchRow(stringResource(R.string.settings_pdf_cover_solo), pdfKeepCoverSpread) { onTogglePdfKeepCover() }
         return
     }
 
-    // Core: the three things almost every reader tweaks.
+    // Type
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             "lxgw-wenkai" to R.string.settings_font_wenkai,
@@ -351,6 +363,12 @@ private fun TypographyTab(
     LabeledSlider(stringResource(R.string.settings_font_size), "${s.fontSizeSp.roundToInt()} sp", s.fontSizeSp, 12f..40f) { v ->
         onUpdateSettings { it.copy(fontSizeSp = v.roundToInt().toFloat()) }
     }
+
+    // Line height sits with size: both answer "how dense is the text".
+    LabeledSlider(stringResource(R.string.settings_line_height), String.format(Locale.US, "%.2f", s.lineHeight), s.lineHeight, 1.1f..2.4f) { v ->
+        onUpdateSettings { it.copy(lineHeight = (v * 20).roundToInt() / 20f) }
+    }
+
     Text(stringResource(R.string.settings_font_weight), style = MaterialTheme.typography.labelMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(300, 400, 500, 600, 700).forEach { w ->
@@ -363,42 +381,21 @@ private fun TypographyTab(
     }
 
     CollapsibleSection(
-        title = stringResource(R.string.settings_more_typography),
-        initiallyExpanded = s.chineseConversion != "none",
+        title = stringResource(R.string.settings_page_margins_short),
+        initiallyExpanded = false,
     ) {
-        Text(stringResource(R.string.settings_zh_conv), style = MaterialTheme.typography.labelMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                "none" to R.string.settings_zh_none,
-                "t2s" to R.string.settings_zh_t2s,
-                "s2t" to R.string.settings_zh_s2t,
-            ).forEach { (k, labelRes) ->
-                FilterChip(
-                    selected = s.chineseConversion == k,
-                    onClick = { onUpdateSettings { it.copy(chineseConversion = k) } },
-                    label = { Text(stringResource(labelRes)) },
-                )
-            }
+        LabeledSlider(stringResource(R.string.settings_margin_top), "${s.marginTopDp} dp", s.marginTopDp.toFloat(), 0f..72f) { v ->
+            onUpdateSettings { it.copy(marginTopDp = v.roundToInt()) }
         }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun StyleTab(
-    settings: ViewSettingsState,
-    isPdf: Boolean,
-    onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-) {
-    val s = settings
-    if (isPdf) {
-        Text(stringResource(R.string.settings_pdf_fixed_layout_note), style = MaterialTheme.typography.bodySmall)
-        return
-    }
-
-    // Line height is the one spacing knob people reach for daily.
-    LabeledSlider(stringResource(R.string.settings_line_height), String.format(Locale.US, "%.2f", s.lineHeight), s.lineHeight, 1.1f..2.4f) { v ->
-        onUpdateSettings { it.copy(lineHeight = (v * 20).roundToInt() / 20f) }
+        LabeledSlider(stringResource(R.string.settings_margin_bottom), "${s.marginBottomDp} dp", s.marginBottomDp.toFloat(), 0f..72f) { v ->
+            onUpdateSettings { it.copy(marginBottomDp = v.roundToInt()) }
+        }
+        LabeledSlider(stringResource(R.string.settings_margin_left), "${s.marginLeftDp} dp", s.marginLeftDp.toFloat(), 8f..72f) { v ->
+            onUpdateSettings { it.copy(marginLeftDp = v.roundToInt()) }
+        }
+        LabeledSlider(stringResource(R.string.settings_margin_right), "${s.marginRightDp} dp", s.marginRightDp.toFloat(), 8f..72f) { v ->
+            onUpdateSettings { it.copy(marginRightDp = v.roundToInt()) }
+        }
     }
 
     CollapsibleSection(
@@ -436,49 +433,23 @@ private fun StyleTab(
         }
         SwitchRow(stringResource(R.string.settings_hyphenation), s.hyphenation) { c -> onUpdateSettings { it.copy(hyphenation = c) } }
     }
-}
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LayoutTab(
-    settings: ViewSettingsState,
-    isGlobalDefaultMode: Boolean,
-    isPdf: Boolean,
-    pdfFitWidth: Boolean,
-    pdfKeepCoverSpread: Boolean,
-    onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-    onTogglePdfFitWidth: () -> Unit,
-    onTogglePdfKeepCover: () -> Unit,
-) {
-    val s = settings
-
-    if (!isGlobalDefaultMode && isPdf) {
-        Text(
-            stringResource(R.string.settings_reading_flow),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        SwitchRow(stringResource(R.string.settings_pdf_fit_width), pdfFitWidth) { onTogglePdfFitWidth() }
-        SwitchRow(stringResource(R.string.settings_pdf_cover_solo), pdfKeepCoverSpread) { onTogglePdfKeepCover() }
-        return
-    }
-
-    // Margins are adjusted far more often than column mode, so they lead.
     CollapsibleSection(
-        title = stringResource(R.string.settings_margins),
-        initiallyExpanded = false,
+        title = stringResource(R.string.settings_zh_conv),
+        initiallyExpanded = s.chineseConversion != "none",
     ) {
-        LabeledSlider(stringResource(R.string.settings_margin_top), "${s.marginTopDp} dp", s.marginTopDp.toFloat(), 0f..72f) { v ->
-            onUpdateSettings { it.copy(marginTopDp = v.roundToInt()) }
-        }
-        LabeledSlider(stringResource(R.string.settings_margin_bottom), "${s.marginBottomDp} dp", s.marginBottomDp.toFloat(), 0f..72f) { v ->
-            onUpdateSettings { it.copy(marginBottomDp = v.roundToInt()) }
-        }
-        LabeledSlider(stringResource(R.string.settings_margin_left), "${s.marginLeftDp} dp", s.marginLeftDp.toFloat(), 8f..72f) { v ->
-            onUpdateSettings { it.copy(marginLeftDp = v.roundToInt()) }
-        }
-        LabeledSlider(stringResource(R.string.settings_margin_right), "${s.marginRightDp} dp", s.marginRightDp.toFloat(), 8f..72f) { v ->
-            onUpdateSettings { it.copy(marginRightDp = v.roundToInt()) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                "none" to R.string.settings_zh_none,
+                "t2s" to R.string.settings_zh_t2s,
+                "s2t" to R.string.settings_zh_s2t,
+            ).forEach { (k, labelRes) ->
+                FilterChip(
+                    selected = s.chineseConversion == k,
+                    onClick = { onUpdateSettings { it.copy(chineseConversion = k) } },
+                    label = { Text(stringResource(labelRes)) },
+                )
+            }
         }
     }
 
@@ -511,41 +482,6 @@ private fun LayoutTab(
             }
         }
     }
-}
-
-@Composable
-private fun ReadingTab(
-    settings: ViewSettingsState,
-    isGlobalDefaultMode: Boolean,
-    isPdf: Boolean,
-    pdfFitWidth: Boolean,
-    pdfKeepCoverSpread: Boolean,
-    onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-    onTogglePdfFitWidth: () -> Unit,
-    onTogglePdfKeepCover: () -> Unit,
-) {
-    TypographyTab(
-        settings = settings,
-        isGlobalDefaultMode = isGlobalDefaultMode,
-        isPdf = isPdf,
-        onUpdateSettings = onUpdateSettings,
-    )
-    if (!isGlobalDefaultMode && isPdf) return
-
-    HorizontalDivider()
-    StyleTab(settings = settings, isPdf = isPdf, onUpdateSettings = onUpdateSettings)
-
-    HorizontalDivider()
-    LayoutTab(
-        settings = settings,
-        isGlobalDefaultMode = isGlobalDefaultMode,
-        isPdf = isPdf,
-        pdfFitWidth = pdfFitWidth,
-        pdfKeepCoverSpread = pdfKeepCoverSpread,
-        onUpdateSettings = onUpdateSettings,
-        onTogglePdfFitWidth = onTogglePdfFitWidth,
-        onTogglePdfKeepCover = onTogglePdfKeepCover,
-    )
 }
 
 /**
@@ -733,33 +669,34 @@ private fun CollapsibleSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f))
                 .clickable { expanded = !expanded }
-                .padding(vertical = 10.dp, horizontal = 2.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 title,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
             )
             Icon(
                 imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
             )
         }
         if (expanded) {
             Column(
-                modifier = Modifier.padding(start = 2.dp, bottom = 4.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 content()
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
     }
 }
 
@@ -775,16 +712,28 @@ private fun LabeledSlider(
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, style = MaterialTheme.typography.labelMedium)
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+            )
             Text(
                 valueText,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
-        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range)
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 32.dp),
+        )
     }
 }
 

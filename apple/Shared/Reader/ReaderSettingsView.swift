@@ -158,130 +158,7 @@ struct ViewSettingsEditor: View {
     }
 
     @ViewBuilder
-    private var typographySections: some View {
-        if !isGlobalDefaultMode && isPdf {
-            Section {
-                Text(L10n.string("settings_pdf_fixed_layout_note"))
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            }
-        } else {
-            Section(L10n.string("settings_font_section")) {
-                Picker(
-                    L10n.string("settings_font_section"),
-                    selection: Binding<String>(
-                        get: { settings.fontFamily },
-                        set: { sel in
-                            onUpdateSettings { $0.customFontId = nil; $0.fontFamily = sel }
-                        }
-                    )
-                ) {
-                    Text(L10n.string("settings_font_wenkai")).tag("lxgw-wenkai")
-                    Text(L10n.string("settings_font_serif")).tag("serif")
-                    Text(L10n.string("settings_font_sans")).tag("sans-serif")
-                    Text(L10n.string("settings_font_mono")).tag("monospace")
-                }
-
-                labeledSlider(L10n.string("settings_font_size"), "\(Int(settings.fontSizeSp.rounded())) pt", value: settings.fontSizeSp, range: 12...40) { v in
-                    onUpdateSettings { $0.fontSizeSp = v.rounded() }
-                }
-
-                Picker(
-                    L10n.string("settings_font_weight"),
-                    selection: Binding(
-                        get: { settings.fontWeight },
-                        set: { w in onUpdateSettings { $0.fontWeight = w } }
-                    )
-                ) {
-                    ForEach([300, 400, 500, 600, 700], id: \.self) { w in
-                        Text("\(w)").tag(w)
-                    }
-                }
-            }
-
-            Section {
-                DisclosureGroup(isExpanded: $showMoreTypography) {
-                    Picker(
-                        L10n.string("settings_zh_conv"),
-                        selection: Binding(
-                            get: { settings.chineseConversion },
-                            set: { k in onUpdateSettings { $0.chineseConversion = k } }
-                        )
-                    ) {
-                        Text(L10n.string("settings_zh_none")).tag("none")
-                        Text(L10n.string("settings_zh_t2s")).tag("t2s")
-                        Text(L10n.string("settings_zh_s2t")).tag("s2t")
-                    }
-                } label: {
-                    Text(L10n.string("settings_more_typography"))
-                        .font(.subheadline.weight(.medium))
-                }
-            }
-        }
-    }
-
     @ViewBuilder
-    private var styleSections: some View {
-        if isPdf {
-            Section {
-                Text(L10n.string("settings_pdf_fixed_layout_note"))
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            }
-        } else {
-            Section(L10n.string("settings_readability")) {
-                labeledSlider(L10n.string("settings_line_height"), String(format: "%.2f", settings.lineHeight), value: settings.lineHeight, range: 1.1...2.4) { v in
-                    onUpdateSettings { $0.lineHeight = (v * 20).rounded() / 20 }
-                }
-            }
-
-            Section {
-                DisclosureGroup(isExpanded: $showMoreSpacing) {
-                    labeledSlider(L10n.string("settings_para_spacing"), String(format: "%.1f em", settings.paragraphSpacingEm), value: settings.paragraphSpacingEm, range: 0.0...2.0) { v in
-                        onUpdateSettings { $0.paragraphSpacingEm = (v * 10).rounded() / 10 }
-                    }
-
-                    labeledSlider(L10n.string("settings_letter_spacing"), String(format: "%.1f px", settings.letterSpacingPx), value: settings.letterSpacingPx, range: -0.5...4.0) { v in
-                        onUpdateSettings { $0.letterSpacingPx = (v * 10).rounded() / 10 }
-                    }
-
-                    Picker(
-                        L10n.string("settings_first_indent"),
-                        selection: Binding(
-                            get: { settings.textIndentEm },
-                            set: { em in onUpdateSettings { $0.textIndentEm = em } }
-                        )
-                    ) {
-                        ForEach(0...3, id: \.self) { em in
-                            Text("\(em)em").tag(em)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    Picker(
-                        L10n.string("settings_alignment"),
-                        selection: Binding(
-                            get: { settings.textAlignment },
-                            set: { align in onUpdateSettings { $0.textAlignment = align } }
-                        )
-                    ) {
-                        Text(L10n.string("settings_align_justify")).tag("justify")
-                        Text(L10n.string("settings_align_left")).tag("left")
-                    }
-                    .pickerStyle(.segmented)
-
-                    Toggle(L10n.string("settings_hyphenation"), isOn: Binding(
-                        get: { settings.hyphenation },
-                        set: { v in onUpdateSettings { $0.hyphenation = v } }
-                    ))
-                } label: {
-                    Text(L10n.string("settings_more_spacing"))
-                        .font(.subheadline.weight(.medium))
-                }
-            }
-        }
-    }
-
     @ViewBuilder
     private var themeSections: some View {
         Section {
@@ -446,14 +323,59 @@ struct ViewSettingsEditor: View {
     }
 
     @ViewBuilder
-    private var layoutSections: some View {
+    /// Reading: everything about how the text flows.
+    @ViewBuilder
+    private var readingSections: some View {
         if !isGlobalDefaultMode && isPdf {
-            // PDF is fixed-layout: no columns/margins/typography, just page-turn behaviour.
+            Section {
+                Text(L10n.string("settings_pdf_fixed_layout_note"))
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
             Section(L10n.string("settings_reading_flow")) {
                 Toggle(L10n.string("settings_pdf_fit_width"), isOn: Binding(get: { pdfFitWidth }, set: { _ in onTogglePdfFitWidth() }))
                 Toggle(L10n.string("settings_pdf_cover_solo"), isOn: Binding(get: { pdfKeepCoverSpread }, set: { _ in onTogglePdfKeepCover() }))
             }
+            EmptyView()
         } else {
+            Section {
+                Picker(
+                    L10n.string("settings_font_section"),
+                    selection: Binding<String>(
+                        get: { settings.fontFamily },
+                        set: { sel in
+                            onUpdateSettings { $0.customFontId = nil; $0.fontFamily = sel }
+                        }
+                    )
+                ) {
+                    Text(L10n.string("settings_font_wenkai")).tag("lxgw-wenkai")
+                    Text(L10n.string("settings_font_serif")).tag("serif")
+                    Text(L10n.string("settings_font_sans")).tag("sans-serif")
+                    Text(L10n.string("settings_font_mono")).tag("monospace")
+                }
+
+                labeledSlider(L10n.string("settings_font_size"), "\(Int(settings.fontSizeSp.rounded())) pt", value: settings.fontSizeSp, range: 12...40) { v in
+                    onUpdateSettings { $0.fontSizeSp = v.rounded() }
+                }
+
+                // Line height sits with size: both answer "how dense is the text".
+                labeledSlider(L10n.string("settings_line_height"), String(format: "%.2f", settings.lineHeight), value: settings.lineHeight, range: 1.1...2.4) { v in
+                    onUpdateSettings { $0.lineHeight = (v * 20).rounded() / 20 }
+                }
+
+                Picker(
+                    L10n.string("settings_font_weight"),
+                    selection: Binding(
+                        get: { settings.fontWeight },
+                        set: { w in onUpdateSettings { $0.fontWeight = w } }
+                    )
+                ) {
+                    ForEach([300, 400, 500, 600, 700], id: \.self) { w in
+                        Text("\(w)").tag(w)
+                    }
+                }
+            }
+
             Section {
                 DisclosureGroup(isExpanded: $showMargins) {
                     labeledSlider(L10n.string("settings_margin_top"), "\(settings.marginTopDp) pt", value: Double(settings.marginTopDp), range: 0...72) { v in
@@ -469,8 +391,69 @@ struct ViewSettingsEditor: View {
                         onUpdateSettings { $0.marginRightDp = Int(v.rounded()) }
                     }
                 } label: {
-                    Text(L10n.string("settings_margins"))
-                        .font(.subheadline.weight(.medium))
+                    Text(L10n.string("settings_page_margins_short"))
+                }
+            }
+
+            Section {
+                DisclosureGroup(isExpanded: $showMoreSpacing) {
+                    labeledSlider(L10n.string("settings_para_spacing"), String(format: "%.1f em", settings.paragraphSpacingEm), value: settings.paragraphSpacingEm, range: 0.0...2.0) { v in
+                        onUpdateSettings { $0.paragraphSpacingEm = (v * 10).rounded() / 10 }
+                    }
+
+                    labeledSlider(L10n.string("settings_letter_spacing"), String(format: "%.1f px", settings.letterSpacingPx), value: settings.letterSpacingPx, range: -0.5...4.0) { v in
+                        onUpdateSettings { $0.letterSpacingPx = (v * 10).rounded() / 10 }
+                    }
+
+                    Picker(
+                        L10n.string("settings_first_indent"),
+                        selection: Binding(
+                            get: { settings.textIndentEm },
+                            set: { em in onUpdateSettings { $0.textIndentEm = em } }
+                        )
+                    ) {
+                        ForEach(0...3, id: \.self) { em in
+                            Text("\(em)em").tag(em)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Picker(
+                        L10n.string("settings_alignment"),
+                        selection: Binding(
+                            get: { settings.textAlignment },
+                            set: { align in onUpdateSettings { $0.textAlignment = align } }
+                        )
+                    ) {
+                        Text(L10n.string("settings_align_justify")).tag("justify")
+                        Text(L10n.string("settings_align_left")).tag("left")
+                    }
+                    .pickerStyle(.segmented)
+
+                    Toggle(L10n.string("settings_hyphenation"), isOn: Binding(
+                        get: { settings.hyphenation },
+                        set: { v in onUpdateSettings { $0.hyphenation = v } }
+                    ))
+                } label: {
+                    Text(L10n.string("settings_more_spacing"))
+                }
+            }
+
+            Section {
+                DisclosureGroup(isExpanded: $showMoreTypography) {
+                    Picker(
+                        L10n.string("settings_zh_conv"),
+                        selection: Binding(
+                            get: { settings.chineseConversion },
+                            set: { k in onUpdateSettings { $0.chineseConversion = k } }
+                        )
+                    ) {
+                        Text(L10n.string("settings_zh_none")).tag("none")
+                        Text(L10n.string("settings_zh_t2s")).tag("t2s")
+                        Text(L10n.string("settings_zh_s2t")).tag("s2t")
+                    }
+                } label: {
+                    Text(L10n.string("settings_zh_conv"))
                 }
             }
 
@@ -483,11 +466,9 @@ struct ViewSettingsEditor: View {
                     }
                 } label: {
                     Text(L10n.string("settings_page_numbering"))
-                        .font(.subheadline.weight(.medium))
                 }
             }
 
-            // Column mode comes last: far less common than margins.
             Section {
                 DisclosureGroup(isExpanded: $showColumns) {
                     Picker(
@@ -505,19 +486,8 @@ struct ViewSettingsEditor: View {
                     .labelsHidden()
                 } label: {
                     Text(L10n.string("settings_columns_writing"))
-                        .font(.subheadline.weight(.medium))
                 }
             }
-        }
-    }
-
-    /// Reading: everything about how the text flows.
-    @ViewBuilder
-    private var readingSections: some View {
-        typographySections
-        if isGlobalDefaultMode || !isPdf {
-            styleSections
-            layoutSections
         }
     }
 

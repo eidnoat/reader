@@ -274,6 +274,7 @@
     <string name="settings_col_single">Single</string>
     <string name="settings_col_double">Two Columns</string>
     <string name="settings_margins">Page Margins (T/B/L/R)</string>
+    <string name="settings_page_margins_short">Page Margins</string>
     <string name="settings_margin_top">Top Margin</string>
     <string name="settings_margin_bottom">Bottom Margin</string>
     <string name="settings_margin_left">Left Margin</string>
