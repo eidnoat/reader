@@ -101,6 +101,8 @@ struct ViewSettingsEditor: View {
         }
         .onAppear {
             regexInput = txtCustomRegex ?? ""
+            // Match the fold-open rule: do not hide a customised theme behind a closed row.
+            showThemes = settings.lightThemePreset != "white" || settings.darkThemePreset != "darkgray"
         }
         .onChange(of: txtCustomRegex) { newVal in
             regexInput = newVal ?? ""

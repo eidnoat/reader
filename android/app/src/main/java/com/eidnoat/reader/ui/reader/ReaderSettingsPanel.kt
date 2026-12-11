@@ -219,7 +219,6 @@ fun ViewSettingsEditor(
                 isGlobalDefaultMode = isGlobalDefaultMode,
                 isTxt = isTxt,
                 isPdf = isPdf,
-                txtEncoding = txtEncoding,
                 txtCustomRegex = txtCustomRegex,
                 pdfFitWidth = pdfFitWidth,
                 pdfKeepCoverSpread = pdfKeepCoverSpread,
@@ -514,7 +513,7 @@ private fun ThemeTab(
 
     CollapsibleSection(
         title = stringResource(R.string.settings_themes),
-        initiallyExpanded = s.lightThemePreset != "plain" || s.darkThemePreset != "night",
+        initiallyExpanded = s.lightThemePreset != "white" || s.darkThemePreset != "darkgray",
     ) {
         ThemeModeRow(
             title = stringResource(R.string.settings_light_theme),

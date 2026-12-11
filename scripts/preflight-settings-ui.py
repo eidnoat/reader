@@ -6,10 +6,12 @@ discovered 8 minutes later in a remote build:
   * strings.xml not well-formed (raw &, unescaped <)
   * Kotlin @Composable functions missing @Composable (the restored-tab bug)
   * unbalanced braces/parens after scripted edits
+  * named arguments the callee does not declare (the txtEncoding bug)
   * R.string / L10n keys that no locale defines
   * en/zh locale drift
 Not a compiler; it is the cheap gate before pushing.
 """
+import os
 import re
 import sys
 import xml.dom.minidom as minidom
@@ -140,10 +142,93 @@ def check_keys():
                 fail(f"{key} missing from {name}")
 
 
+
+def _signatures(src):
+    """Map fun name -> set of declared parameter names.
+
+    Parens are matched by counting, because types like ((S) -> S) -> Unit
+    cannot be captured by a regex.
+    """
+    sigs = {}
+    for m in re.finditer(r"private fun (\w+)\(", src):
+        name = m.group(1)
+        i = m.end()
+        depth, start = 1, i
+        while i < len(src) and depth:
+            if src[i] == "(":
+                depth += 1
+            elif src[i] == ")":
+                depth -= 1
+            i += 1
+        params = src[start:i - 1]
+        sigs[name] = set(re.findall(r"(\w+)\s*:", params))
+    return sigs
+
+
+def _call_args(src, start):
+    """Return the text of a call's argument list starting just after '('."""
+    depth, i = 1, start
+    while i < len(src) and depth:
+        if src[i] == "(":
+            depth += 1
+        elif src[i] == ")":
+            depth -= 1
+        i += 1
+    return src[start:i - 1]
+
+
+def _top_level_named_args(args):
+    """Named args assigned at nesting depth 0 of an argument list."""
+    out, depth, buf = [], 0, ""
+    for ch in args:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            m = re.match(r"\s*(\w+)\s*=", buf)
+            if m:
+                out.append(m.group(1))
+            buf = ""
+        else:
+            buf += ch
+    m = re.match(r"\s*(\w+)\s*=", buf)
+    if m:
+        out.append(m.group(1))
+    return out
+
+
+def check_named_args():
+    """Named arguments must exist on the callee's signature.
+
+    The tab merge passed txtEncoding= to a ReadingTab that no longer declared
+    it; braces balanced and every key resolved, so only the compiler caught it.
+    """
+    if not os.path.exists(KT):
+        return
+    src = strip_kotlin(open(KT, encoding="utf-8").read())
+    sigs = _signatures(src)
+
+    for name, known in sigs.items():
+        if not known:
+            continue
+        for m in re.finditer(r"\b%s\(" % re.escape(name), src):
+            args = _call_args(src, m.end())
+            if "=" not in args:
+                continue
+            for arg in _top_level_named_args(args):
+                if arg not in known:
+                    fail(
+                        "%s(): named argument '%s' is not in the signature (%s)"
+                        % (name, arg, ", ".join(sorted(known)))
+                    )
+
+
 if __name__ == "__main__":
     check_xml()
     check_kotlin()
     check_keys()
+    check_named_args()
     if failures:
         print("PRE-FLIGHT FAILED")
         for f in failures:
