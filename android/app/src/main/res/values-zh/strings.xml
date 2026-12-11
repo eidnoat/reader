@@ -340,7 +340,6 @@
     <string name="tts_sleep_chapter">读完本章</string>
     <string name="tts_voices">音色列表</string>
     <string name="tts_preview_btn">试听</string>
-    <string name="tts_previewing_btn">试听中…</string>
     <string name="tts_voice_group_zh">中文</string>
     <string name="tts_voice_group_en">English</string>
     <string name="tts_voice_group_jk">日韩</string>

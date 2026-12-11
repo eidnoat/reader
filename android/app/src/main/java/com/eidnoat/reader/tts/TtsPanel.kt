@@ -40,12 +40,12 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -467,18 +467,10 @@ fun TtsPanel(
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                            ) {
-                                TextButton(
-                                    enabled = !st.active && !st.previewing,
-                                    onClick = { TtsPlayer.previewVoice(ctx, settings.voiceId, settings.lang) },
-                                ) {
-                                    Text(stringResource(if (st.previewing) R.string.tts_previewing_btn else R.string.tts_preview_btn))
-                                }
-                            }
-
+                            // No standalone Preview button: it could only ever hear the
+                            // voice already selected, and it floated above the list with
+                            // nothing to attach to. Each row carries its own play control
+                            // instead, matching the Apple panel.
                             filteredVoices.forEach { v ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -505,9 +497,31 @@ fun TtsPanel(
                                     RadioButton(selected = settings.voiceId == v.id, onClick = null)
                                     Text(
                                         "${v.name} · ${v.localeDisplay} · ${v.gender}",
-                                        modifier = Modifier.padding(start = 8.dp),
+                                        modifier = Modifier
+                                            .padding(start = 8.dp)
+                                            .weight(1f),
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
+                                    // Preview this specific voice. Always present at the
+                                    // row's end so the play buttons form one column.
+                                    // No size override: IconButton already provides a
+                                    // 48dp touch target, and shrinking it would drop
+                                    // below the platform's minimum.
+                                    IconButton(
+                                        enabled = !st.active && !st.previewing,
+                                        onClick = { TtsPlayer.previewVoice(ctx, v.id, v.lang) },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = stringResource(R.string.tts_preview_btn),
+                                            modifier = Modifier.size(20.dp),
+                                            tint = if (st.active || st.previewing) {
+                                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
