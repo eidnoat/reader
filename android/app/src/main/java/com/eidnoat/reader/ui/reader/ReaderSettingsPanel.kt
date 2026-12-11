@@ -345,7 +345,12 @@ private fun ReadingTab(
         return
     }
 
-    // Type
+    // Type: only the three most-reached settings stay out here.
+    Text(
+        stringResource(R.string.settings_font_section),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             "lxgw-wenkai" to R.string.settings_font_wenkai,
@@ -364,12 +369,11 @@ private fun ReadingTab(
         onUpdateSettings { it.copy(fontSizeSp = v.roundToInt().toFloat()) }
     }
 
-    // Line height sits with size: both answer "how dense is the text".
-    LabeledSlider(stringResource(R.string.settings_line_height), String.format(Locale.US, "%.2f", s.lineHeight), s.lineHeight, 1.1f..2.4f) { v ->
-        onUpdateSettings { it.copy(lineHeight = (v * 20).roundToInt() / 20f) }
-    }
-
-    Text(stringResource(R.string.settings_font_weight), style = MaterialTheme.typography.labelMedium)
+    Text(
+        stringResource(R.string.settings_font_weight),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(300, 400, 500, 600, 700).forEach { w ->
             FilterChip(
@@ -402,13 +406,20 @@ private fun ReadingTab(
         title = stringResource(R.string.settings_more_spacing),
         initiallyExpanded = s.textAlignment != "justify" || s.textIndentEm != 2,
     ) {
+        LabeledSlider(stringResource(R.string.settings_line_height), String.format(Locale.US, "%.2f", s.lineHeight), s.lineHeight, 1.1f..2.4f) { v ->
+            onUpdateSettings { it.copy(lineHeight = (v * 20).roundToInt() / 20f) }
+        }
         LabeledSlider(stringResource(R.string.settings_para_spacing), String.format(Locale.US, "%.1f em", s.paragraphSpacingEm), s.paragraphSpacingEm, 0f..2.0f) { v ->
             onUpdateSettings { it.copy(paragraphSpacingEm = (v * 10).roundToInt() / 10f) }
         }
         LabeledSlider(stringResource(R.string.settings_letter_spacing), String.format(Locale.US, "%.1f px", s.letterSpacingPx), s.letterSpacingPx, -0.5f..4.0f) { v ->
             onUpdateSettings { it.copy(letterSpacingPx = (v * 10).roundToInt() / 10f) }
         }
-        Text(stringResource(R.string.settings_first_indent), style = MaterialTheme.typography.labelMedium)
+        Text(
+            stringResource(R.string.settings_first_indent),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+        )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             (0..3).forEach { em ->
                 FilterChip(
@@ -418,7 +429,11 @@ private fun ReadingTab(
                 )
             }
         }
-        Text(stringResource(R.string.settings_alignment), style = MaterialTheme.typography.labelMedium)
+        Text(
+            stringResource(R.string.settings_alignment),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = s.textAlignment == "justify",

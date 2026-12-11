@@ -358,11 +358,6 @@ struct ViewSettingsEditor: View {
                     onUpdateSettings { $0.fontSizeSp = v.rounded() }
                 }
 
-                // Line height sits with size: both answer "how dense is the text".
-                labeledSlider(L10n.string("settings_line_height"), String(format: "%.2f", settings.lineHeight), value: settings.lineHeight, range: 1.1...2.4) { v in
-                    onUpdateSettings { $0.lineHeight = (v * 20).rounded() / 20 }
-                }
-
                 Picker(
                     L10n.string("settings_font_weight"),
                     selection: Binding(
@@ -397,6 +392,11 @@ struct ViewSettingsEditor: View {
 
             Section {
                 DisclosureGroup(isExpanded: $showMoreSpacing) {
+                    // Line height lives here: rarer than alignment for most readers.
+                    labeledSlider(L10n.string("settings_line_height"), String(format: "%.2f", settings.lineHeight), value: settings.lineHeight, range: 1.1...2.4) { v in
+                        onUpdateSettings { $0.lineHeight = (v * 20).rounded() / 20 }
+                    }
+
                     labeledSlider(L10n.string("settings_para_spacing"), String(format: "%.1f em", settings.paragraphSpacingEm), value: settings.paragraphSpacingEm, range: 0.0...2.0) { v in
                         onUpdateSettings { $0.paragraphSpacingEm = (v * 10).rounded() / 10 }
                     }
