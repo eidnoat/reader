@@ -1,7 +1,8 @@
 import SwiftUI
 
+// No "All" option: the list is grouped by language, and an ungrouped view only
+// duplicated entries while hiding which language a voice belonged to.
 private let voiceGroupOptions: [(key: String, l10nKey: String)] = [
-    ("all", "tts_voice_group_all"),
     ("中文", "tts_voice_group_zh"),
     ("English", "tts_voice_group_en"),
     ("日韩", "tts_voice_group_jk"),
@@ -20,11 +21,13 @@ struct TtsPanelView: View {
 
     @State private var settings = TtsUserSettings.load()
     @State private var voices: [TtsVoiceDto] = []
-    @State private var selectedGroup: String = "all"
+    /// Starts on the language group of the current voice, so the list opens showing
+    /// the row that is actually selected.
+    @State private var selectedGroup: String = ""
     @State private var showVoices = false
 
     private var filteredVoices: [TtsVoiceDto] {
-        if selectedGroup == "all" { return voices }
+        if selectedGroup.isEmpty { return voices }
         return voices.filter { voiceLocaleGroup($0.lang) == selectedGroup }
     }
 
@@ -98,6 +101,18 @@ struct TtsPanelView: View {
         // that follow it the way a second-level heading does on Android.
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                // A title, matching the reading-settings panel. Without it the sheet
+                // opened straight onto "Playback" with nothing naming the panel. iOS
+                // already shows this as the navigation title, so only macOS needs it.
+                #if os(macOS)
+                HStack {
+                    Text(L10n.string("tts_panel_title"))
+                        .font(.headline)
+                    Spacer()
+                }
+                .padding(.bottom, 2)
+                #endif
+
                 // The status card is part of playback, not a header above it: on Android
                 // it sits under the same "Playback" label, after the heading.
                 SectionHeading(L10n.string("tts_playback_section"))
@@ -324,6 +339,15 @@ struct TtsPanelView: View {
                                             .foregroundColor(.secondary)
                                     }
                                     Spacer()
+                                    // The checkmark sits before the play button, in a
+                                    // fixed-width slot, so every play button lines up in
+                                    // one column whether or not its row is selected.
+                                    Image(systemName: "checkmark")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundColor(.accentColor)
+                                        .frame(width: 16)
+                                        .opacity(selected ? 1 : 0)
+
                                     // Preview this specific voice, not whichever is
                                     // currently selected.
                                     Button {
@@ -332,17 +356,12 @@ struct TtsPanelView: View {
                                         Image(systemName: "play.circle")
                                             .font(.system(size: 16))
                                             .foregroundColor(.accentColor)
+                                            .frame(width: 20)
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(tts.state.active || tts.state.previewing)
                                     .opacity(tts.state.active || tts.state.previewing ? 0.35 : 1)
                                     .help(L10n.string("tts_preview_btn"))
-
-                                    if selected {
-                                        Image(systemName: "checkmark")
-                                            .font(.body.weight(.semibold))
-                                            .foregroundColor(.accentColor)
-                                    }
                                 }
                                 .contentShape(Rectangle())
                             }
@@ -364,6 +383,11 @@ struct TtsPanelView: View {
                     settings.rate = bookSettings.rate
                 }
                 voices = (try? await ReaderEngineHolder.shared.engine().ttsListVoices()) ?? []
+                // Open on the current voice's language, since there is no "All" group.
+                if selectedGroup.isEmpty,
+                   let current = voices.first(where: { $0.id == settings.voiceId }) {
+                    selectedGroup = voiceLocaleGroup(current.lang)
+                }
             }
     }
 }

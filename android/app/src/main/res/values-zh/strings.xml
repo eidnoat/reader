@@ -258,7 +258,7 @@
     <string name="settings_pdf_fit_width">适配屏幕宽度</string>
     <string name="settings_pdf_cover_solo">双页对开保持首页封面单页</string>
     <string name="settings_columns_writing">分栏</string>
-    <string name="settings_col_auto">横屏自动双栏</string>
+    <string name="settings_col_auto">自动</string>
     <string name="settings_col_single">单栏</string>
     <string name="settings_col_double">双栏</string>
     <string name="settings_margins">页边距 (上/下/左/右)</string>
@@ -341,7 +341,6 @@
     <string name="tts_voices">音色列表</string>
     <string name="tts_preview_btn">试听</string>
     <string name="tts_previewing_btn">试听中…</string>
-    <string name="tts_voice_group_all">全部</string>
     <string name="tts_voice_group_zh">中文</string>
     <string name="tts_voice_group_en">English</string>
     <string name="tts_voice_group_jk">日韩</string>

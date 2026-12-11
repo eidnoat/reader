@@ -73,8 +73,9 @@ import uniffi.reader_ffi.TtsVoiceDto
 import kotlin.math.roundToInt
 import java.util.Locale
 
+// No "All" option: an ungrouped list duplicated entries and hid which language a
+// voice belonged to, which the group chips already say.
 private val VOICE_GROUP_KEYS = listOf(
-    "all" to R.string.tts_voice_group_all,
     "中文" to R.string.tts_voice_group_zh,
     "English" to R.string.tts_voice_group_en,
     "日韩" to R.string.tts_voice_group_jk,
@@ -170,7 +171,7 @@ fun TtsPanel(
     val st by TtsPlayer.state.collectAsState()
     var settings by remember { mutableStateOf(TtsPlayer.loadSettings(ctx)) }
     var voices by remember { mutableStateOf<List<TtsVoiceDto>>(emptyList()) }
-    var selectedGroup by remember { mutableStateOf("all") }
+    var selectedGroup by remember { mutableStateOf("") }
     var showVoices by rememberSaveable { mutableStateOf(false) }
     var promptedNotificationPerm by remember { mutableStateOf(false) }
     val notifPermLauncher = rememberLauncherForActivityResult(
@@ -187,10 +188,14 @@ fun TtsPanel(
         val activeForBook = st.active && st.bookId == bookId
         settings = if (activeForBook) loaded.first.copy(rate = st.rate) else loaded.first
         voices = loaded.second
+        // Open on the current voice's language, since there is no "All" group.
+        if (selectedGroup.isEmpty()) {
+            voices.firstOrNull { it.id == settings.voiceId }?.let { selectedGroup = voiceLocaleGroup(it.lang) }
+        }
     }
 
     val filteredVoices = remember(voices, selectedGroup) {
-        if (selectedGroup == "all") voices
+        if (selectedGroup.isEmpty()) voices
         else voices.filter { voiceLocaleGroup(it.lang) == selectedGroup }
     }
 

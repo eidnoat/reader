@@ -416,28 +416,40 @@ struct ViewSettingsEditor: View {
                     onUpdateSettings { $0.textIndentEm = v }
                 }
 
-                Picker(
-                    L10n.string("settings_alignment"),
-                    selection: Binding(
-                        get: { settings.textAlignment },
-                        set: { align in onUpdateSettings { $0.textAlignment = align } }
-                    )
-                ) {
-                    Text(L10n.string("settings_align_justify")).tag("justify")
-                    Text(L10n.string("settings_align_left")).tag("left")
+                // Segmented controls and switches sit against the right edge at their
+                // natural width; full-bleed they read as bars, not controls.
+                SettingsRow(L10n.string("settings_alignment"), carded: false) {
+                    Picker(
+                        "",
+                        selection: Binding(
+                            get: { settings.textAlignment },
+                            set: { align in onUpdateSettings { $0.textAlignment = align } }
+                        )
+                    ) {
+                        Text(L10n.string("settings_align_justify")).tag("justify")
+                        Text(L10n.string("settings_align_left")).tag("left")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 190)
                 }
-                .pickerStyle(.segmented)
 
-                Toggle(L10n.string("settings_hyphenation"), isOn: Binding(
-                    get: { settings.hyphenation },
-                    set: { v in onUpdateSettings { $0.hyphenation = v } }
-                ))
+                SettingsRow(L10n.string("settings_hyphenation"), carded: false) {
+                    Toggle("", isOn: Binding(
+                        get: { settings.hyphenation },
+                        set: { v in onUpdateSettings { $0.hyphenation = v } }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
             }
 
             FoldSection(
                 L10n.string("settings_zh_conv"),
                 isExpanded: $showMoreTypography,
-                summary: settings.chineseConversion == "none" ? nil : L10n.string("settings_zh_\(settings.chineseConversion)")
+                // Always show a summary, including the default: an empty right side on
+                // the default setting made the row look broken next to the others.
+                summary: L10n.string("settings_zh_\(settings.chineseConversion)")
             ) {
                 Picker(
                     L10n.string("settings_zh_conv"),
@@ -459,8 +471,16 @@ struct ViewSettingsEditor: View {
                 isExpanded: $showPageNumbering,
                 summary: headerFooterSummary
             ) {
-                Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
-                Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
+                SettingsRow(L10n.string("settings_show_header"), carded: false) {
+                    Toggle("", isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                SettingsRow(L10n.string("settings_show_footer"), carded: false) {
+                    Toggle("", isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
                 labeledStepper(L10n.string("settings_hf_font_size"), value: Int(settings.headerFooterFontSizeSp.rounded()), range: 10...18, step: 1, suffix: "pt", carded: false) { v in
                     onUpdateSettings { $0.headerFooterFontSizeSp = Double(v) }
                 }

@@ -97,6 +97,7 @@ struct ReaderMacApp: App {
                 onConsumeOpenUrl: { pendingOpenUrl = nil }
             )
             .frame(minWidth: 880, minHeight: 600)
+            .onAppear { SystemAppearance.startObserving() }
             .onOpenURL { url in
                 pendingOpenUrl = url
             }

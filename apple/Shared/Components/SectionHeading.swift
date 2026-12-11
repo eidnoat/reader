@@ -26,6 +26,10 @@ struct SectionHeading: View {
 /// `Form` supplied this chrome before; these panels are plain scroll views now, so the
 /// row draws its own surface. Rows nested inside a fold pass `carded: false`, since the
 /// fold already provides the surrounding box.
+///
+/// Controls are not allowed to expand: a `.segmented` picker or a `.menu` picker placed
+/// directly in a row stretches to the panel's full width, which made the font menu and
+/// the toggle groups read as bars rather than controls.
 struct SettingsRow<Content: View>: View {
     let title: String
     let carded: Bool
@@ -41,8 +45,11 @@ struct SettingsRow<Content: View>: View {
         HStack(spacing: 12) {
             Text(title)
                 .font(.body)
+                // The label never wraps to make room for a wide control.
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             content()
+                .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.vertical, carded ? 8 : 0)
         .padding(.horizontal, carded ? 12 : 2)

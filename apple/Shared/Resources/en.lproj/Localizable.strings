@@ -252,9 +252,9 @@
 "settings_pdf_fit_width" = "Fit screen width";
 "settings_pdf_cover_solo" = "Keep cover solo in 2-page spread";
 "settings_columns_writing" = "Columns";
-"settings_col_auto" = "Auto (2 on wide screen)";
+"settings_col_auto" = "Auto";
 "settings_col_single" = "Single";
-"settings_col_double" = "Two Columns";
+"settings_col_double" = "Two";
 "settings_margins" = "Page Margins (T/B/L/R)";
 "settings_page_margins_short" = "Page Margins";
 "settings_more_options" = "Layout Details";
@@ -335,7 +335,6 @@
 "tts_voices" = "Voices";
 "tts_preview_btn" = "Preview";
 "tts_previewing_btn" = "Previewing…";
-"tts_voice_group_all" = "All";
 "tts_voice_group_zh" = "Chinese";
 "tts_voice_group_en" = "English";
 "tts_voice_group_jk" = "JP / KR";

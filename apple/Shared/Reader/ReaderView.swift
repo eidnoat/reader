@@ -28,6 +28,9 @@ struct ReaderView: View {
     @State private var overlappingSelectionNotes: [BookNoteDto] = []
     @State private var pdfSelection: PdfActiveSelection? = nil
     @State private var didNotifyContentReady = false
+    /// Bumped when the OS appearance changes, so a reader in System mode re-resolves
+    /// its palette even though its own preferredColorScheme overrides the environment.
+    @State private var systemAppearanceTick = 0
     @State private var showDelayedSpinner = false
     #if os(macOS)
     @StateObject private var macWindowHolder = MacWindowHolder()
@@ -76,7 +79,15 @@ struct ReaderView: View {
     }
 
     private var palette: ResolvedPalette {
-        resolveReaderPalette(effectiveSettings, isSystemDark: systemColorScheme == .dark)
+        // Reads the real system appearance rather than the environment scheme, which
+        // the .preferredColorScheme below overwrites with this reader's own choice.
+        resolveReaderPalette(effectiveSettings, isSystemDark: usesDarkSystemAppearance)
+    }
+
+    /// Whether the OS itself is in dark mode, ignoring the scheme forced on this view.
+    private var usesDarkSystemAppearance: Bool {
+        _ = systemAppearanceTick
+        return SystemAppearance.isDark
     }
 
     private var tocRefs: [TocRef] {
@@ -249,7 +260,7 @@ struct ReaderView: View {
                                     paletteFgHex: palette.fgHex,
                                     bridgeConfigJson: vm.buildBridgeConfigJson(
                                         isWideViewport: wide,
-                                        isSystemDark: systemColorScheme == .dark
+                                        isSystemDark: usesDarkSystemAppearance
                                     ),
                                     notes: vm.notes,
                                     pendingAnchor: vm.pendingWebAnchor,
@@ -784,6 +795,12 @@ struct ReaderView: View {
     @ViewBuilder
     private func attachLifecycleHandlers<Content: View>(_ content: Content) -> some View {
         content
+        // The window's own scheme is fixed by the palette, so an OS appearance change
+        // never reaches us through the environment. Watch the system directly, and only
+        // while following it.
+        .onReceive(NotificationCenter.default.publisher(for: SystemAppearance.didChangeNotification)) { _ in
+            systemAppearanceTick &+= 1
+        }
         .onAppear {
             let liveTts = tts.state
             let activeSec = (liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil
