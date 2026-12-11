@@ -146,9 +146,7 @@ struct ViewSettingsEditor: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    isExpanded.wrappedValue.toggle()
-                }
+                isExpanded.wrappedValue.toggle()
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "chevron.right")
@@ -181,9 +179,15 @@ struct ViewSettingsEditor: View {
                 .padding(.leading, 22)
                 .padding(.top, 4)
                 .padding(.bottom, 10)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                // No .move transition: sliding from .top pushed the content up over
+                // the header while collapsing. Fading in place cannot escape the row.
+                .transition(.opacity)
             }
         }
+        // clipped() belongs on the container: on the content it would clip itself,
+        // while here it bounds any interpolation to the fold's own box.
+        .clipped()
+        .animation(.easeInOut(duration: 0.18), value: isExpanded.wrappedValue)
     }
 
     @ViewBuilder
