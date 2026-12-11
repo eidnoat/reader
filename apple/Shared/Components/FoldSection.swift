@@ -60,6 +60,9 @@ struct FoldSection<Content: View>: View {
                 .padding(.leading, 12)
                 .padding(.trailing, 14)
                 .padding(.vertical, 9)
+                // Fill the row so the whole band is tappable and the fold keeps the same
+                // width as the rows around it, rather than shrinking to its title.
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
 

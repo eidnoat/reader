@@ -81,6 +81,10 @@ struct SettingsRow<Content: View>: View {
             content()
                 .fixedSize(horizontal: true, vertical: false)
         }
+        // Fill the column. Without this the row sized itself to its contents, so rows
+        // with short values ended left of the panel's right edge and the cards above and
+        // below them did not share one width.
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, carded ? 8 : 0)
         .padding(.horizontal, carded ? 12 : 2)
         .background(

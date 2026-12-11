@@ -277,26 +277,23 @@ struct TtsPanelView: View {
                 // than a section of its own.
                 SectionHeading(L10n.string("tts_sleep_timer"))
 
-                Picker(
-                    L10n.string("tts_sleep_timer"),
+                // Chips rather than a segmented picker: five options do not fit an
+                // iPhone-wide sheet, and the segmented style truncates rather than wraps.
+                WrappingSegmentedControl(
+                    options: SLEEP_TIMER_OPTIONS.map(\.key),
+                    label: { key in
+                        let item = SLEEP_TIMER_OPTIONS.first { $0.key == key }
+                        let base = L10n.string(item?.l10nKey ?? "tts_sleep_off")
+                        if tts.state.sleepMode == key, let rem = tts.state.sleepRemainingSec {
+                            return "\(base) (\(formatRemainingTimer(seconds: rem)))"
+                        }
+                        return base
+                    },
                     selection: Binding(
                         get: { tts.state.sleepMode },
                         set: { tts.setSleepTimer($0) }
                     )
-                ) {
-                    ForEach(SLEEP_TIMER_OPTIONS, id: \.key) { item in
-                        let base = L10n.string(item.l10nKey)
-                        let label: String = {
-                            if tts.state.sleepMode == item.key, let rem = tts.state.sleepRemainingSec {
-                                return "\(base) (\(formatRemainingTimer(seconds: rem)))"
-                            }
-                            return base
-                        }()
-                        Text(label).tag(item.key)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                )
 
                 SectionHeading(L10n.string("tts_voice_section"))
 
