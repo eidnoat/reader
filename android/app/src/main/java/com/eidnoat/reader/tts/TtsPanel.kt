@@ -42,8 +42,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -221,11 +223,19 @@ fun TtsPanel(
         ) {
             // No close button: the sheet is dismissed by swiping down, and the only
             // explicit exit is starting playback, which closes it for you.
+            // Centred with a rule beneath, matching the appearance panel.
             Text(
                 stringResource(R.string.tts_panel_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+            )
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
             )
 
             LazyColumn(
@@ -303,16 +313,10 @@ fun TtsPanel(
                                                 )
                                             }
                                         }
-                                    }
 
-                                    // Icon-only, as on the Apple panel: the glyph says what
-                                    // the action is, and two labelled buttons filled a whole
-                                    // line for a single control pair.
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
+                                        // Controls share the status line. On their own
+                                        // row they left a wide empty band under a short
+                                        // label, which is what looked wrong.
                                         FilledIconButton(
                                             onClick = TtsPlayer::togglePause,
                                             modifier = Modifier.size(36.dp),
@@ -386,6 +390,7 @@ fun TtsPanel(
                             valueText = String.format(Locale.US, "%.2fx", settings.rate),
                             canDec = settings.rate > MIN_TTS_RATE,
                             canInc = settings.rate < MAX_TTS_RATE,
+                            icon = Icons.Outlined.Speed,
                             onDec = {
                                 settings = settings.copy(rate = clampTtsRate(((settings.rate - 0.05) * 20).roundToInt() / 20.0))
                                 TtsPlayer.setPlaybackSpeed(ctx, settings.rate)

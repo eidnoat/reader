@@ -63,6 +63,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -207,15 +208,22 @@ fun ViewSettingsEditor(
     onTogglePdfKeepCover: () -> Unit = {},
 ) {
     Column(modifier = modifier) {
-        // Titles the sheet the way the TOC and Notes panels do, so it reads as a
-        // destination rather than a panel that starts mid-list.
+        // Centred with a rule beneath, so the panel's name is clearly its heading rather
+        // than another row in the list. Material keeps its own title style; only the
+        // placement changes.
         Text(
             text = stringResource(R.string.settings_sheet_title),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+        )
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
         )
 
         if (isGlobalDefaultMode) {
@@ -710,8 +718,11 @@ private fun CollapsibleSection(
             )
         }
         if (expanded) {
+            // No horizontal padding here: SettingsRow already insets its own content by
+            // 12dp, the same inset the header uses, so adding more would push the nested
+            // glyphs right of the header's glyph.
             Column(
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                modifier = Modifier.padding(bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 content()
