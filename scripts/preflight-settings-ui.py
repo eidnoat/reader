@@ -394,6 +394,46 @@ for _root, _dirs, _files in os.walk("apple/Shared/Components"):
 UNIQUE_ATTRS = ("@ViewBuilder", "@Composable", "@MainActor", "@escaping")
 
 
+def check_attribute_adjacency():
+    """A declaration attribute must not be separated from its declaration by comments.
+
+    Twice now, inserting properties above a function stranded its `@ViewBuilder` above
+    the new code, which the compiler reported as an opaque return type with no return
+    statement. Attributes attach to the next declaration, so a comment in between means
+    the attribute was left behind.
+    """
+    decl_starts = ("func ", "var ", "let ", "struct ", "class ", "enum ", "private ",
+                   "public ", "internal ", "static ", "case ")
+    for path in SWIFT_FILES:
+        if not os.path.exists(path):
+            continue
+        lines = open(path, encoding="utf-8").read().split("\n")
+        for i, line in enumerate(lines):
+            stripped = line.strip()
+            if not stripped.startswith("@"):
+                continue
+            # "@ViewBuilder let foo" style attributes on a member are not declarations.
+            if " " in stripped and not stripped.split(" ", 1)[1].startswith("@"):
+                continue
+            j = i + 1
+            saw_comment = False
+            while j < len(lines):
+                t = lines[j].strip()
+                if t == "" or t.startswith("@"):
+                    j += 1
+                    continue
+                if t.startswith("//") or t.startswith("/*") or t.startswith("*"):
+                    saw_comment = True
+                    j += 1
+                    continue
+                break
+            if j >= len(lines):
+                continue
+            nxt = lines[j].strip()
+            if saw_comment and any(nxt.startswith(k) for k in decl_starts):
+                fail(f"{path}:{i+1}: '{stripped}' is separated from its declaration by a comment")
+
+
 def check_swift_view_init_assignments():
     """Every stored property a view declares must be assigned in its init.
 
@@ -582,6 +622,7 @@ if __name__ == "__main__":
     check_named_args()
     check_undefined_helpers()
     check_missing_imports()
+    check_attribute_adjacency()
     check_swift_view_init_assignments()
     check_no_native_disclosure_group()
     check_swift_balance()

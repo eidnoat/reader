@@ -143,7 +143,6 @@ struct ViewSettingsEditor: View {
         }
     }
 
-    @ViewBuilder
     /// One short value per folded group, shown on its collapsed row.
     ///
     /// Each reports the single setting that best identifies the group's state, never a
@@ -185,6 +184,7 @@ struct ViewSettingsEditor: View {
         return L10n.string(custom.isEmpty ? "settings_summary_default" : "settings_summary_custom")
     }
 
+    @ViewBuilder
     private func themeModeRow(
         title: String,
         isDarkMode: Bool,
