@@ -180,7 +180,10 @@ struct MacReaderTopBarOverlay: View {
                                 },
                                 onDismiss: { showTts = false }
                             )
-                            .frame(width: 440, height: 520)
+                            // Width only. A fixed 520pt height left most of the panel
+                            // empty: the content is a short list of rows whose height
+                            // changes with what is playing.
+                            .frame(width: 400)
                         }
                     }
 

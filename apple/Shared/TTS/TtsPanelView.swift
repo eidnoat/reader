@@ -253,6 +253,12 @@ struct TtsPanelView: View {
         .listStyle(.insetGrouped)
         #else
         .formStyle(.grouped)
+        // A grouped Form stretches to fill whatever height it is given, so the popover
+        // showed a tall card of empty space under four rows. Letting the content decide
+        // the height keeps the panel as short as it actually is, within a bound so a
+        // long element list cannot push it off screen.
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxHeight: 560)
         #endif
     }
 
