@@ -804,6 +804,17 @@ struct ReaderView: View {
             systemAppearanceTick &+= 1
         })
         .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
+        // UIKit does not notify a view whose traits this app has overridden, which is why
+        // the delegate callbacks above never fired in System mode. A light poll of the
+        // screen's traits is the one signal nothing in this view can mask; it runs only
+        // while the reader follows the system, and posts only on an actual flip.
+        .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
+            guard effectiveSettings.colorMode == "system" else { return }
+            let isDark = SystemAppearance.isDark
+            guard isDark != (observedSystemIsDark ?? systemColorScheme == .dark) else { return }
+            observedSystemIsDark = isDark
+            systemAppearanceTick &+= 1
+        }
         #endif
     }
 
@@ -1971,10 +1982,14 @@ private struct ReaderModalDismissGuard: UIViewControllerRepresentable {
             reportStyleIfNeeded()
         }
 
-        /// Reports the window's style, which UIKit keeps in step with the OS even though
-        /// the reader forces its own `preferredColorScheme` further down the tree.
+        /// Reports the *device* style, not this view's.
+        ///
+        /// `traitCollection` on a view inside the reader reflects the reader's own
+        /// `.preferredColorScheme`, so under "Light" it always said light and the palette
+        /// never moved to the system value. The screen's traits are the OS setting and
+        /// nothing in this view can override them.
         private func reportStyleIfNeeded() {
-            let style = traitCollection.userInterfaceStyle
+            let style = UIScreen.main.traitCollection.userInterfaceStyle
             guard style != .unspecified, style != lastReportedStyle else { return }
             lastReportedStyle = style
             onSystemStyleChange(style == .dark)

@@ -46,22 +46,15 @@ enum SystemAppearance {
         #endif
     }
 
-    #if os(iOS)
-    /// Reads the system style from the key window's traits, which reflect the OS rather
-    /// than whatever scheme this app forced onto the window.
-    private static var windowTraits: UITraitCollection? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let windows = scenes.flatMap(\.windows)
-        return (windows.first { $0.isKeyWindow } ?? windows.first)?.traitCollection
-    }
-    #endif
-
     static var isDark: Bool {
         #if os(macOS)
         let match = NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
         return match == .darkAqua
         #else
-        (windowTraits ?? UITraitCollection.current).userInterfaceStyle == .dark
+        // The screen's traits, not a window's or the current context's: a window's style
+        // is what this app forces with preferredColorScheme, so it reports that instead
+        // of the OS setting.
+        UIScreen.main.traitCollection.userInterfaceStyle == .dark
         #endif
     }
 }
