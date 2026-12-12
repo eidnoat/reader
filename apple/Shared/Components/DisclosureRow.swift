@@ -12,18 +12,21 @@ import SwiftUI
 /// - Parameter summary: shown beside the title, so a folded row still reports its value.
 struct DisclosureRow<Content: View>: View {
     let title: String
+    let systemImage: String?
     @Binding var isExpanded: Bool
     var summary: String? = nil
     @ViewBuilder let content: () -> Content
 
     init(
         _ title: String,
+        systemImage: String? = nil,
         isExpanded: Binding<Bool>,
         summary: String? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
-        self.isExpanded = isExpanded
+        self.systemImage = systemImage
+        self._isExpanded = isExpanded
         self.summary = summary
         self.content = content
     }

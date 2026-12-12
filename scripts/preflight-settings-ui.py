@@ -378,13 +378,82 @@ def check_missing_imports():
             fail(f"{path}: uses '{name}' but never imports it")
 
 
+# The panels these checks were written for, plus every shared component they use: an
+# earlier edit broke DisclosureRow's init only because it sat outside this list.
 SWIFT_FILES = [
     "apple/Shared/Reader/ReaderSettingsView.swift",
     "apple/Shared/TTS/TtsPanelView.swift",
+    "apple/Shared/Settings/WebDavSyncView.swift",
 ]
+for _root, _dirs, _files in os.walk("apple/Shared/Components"):
+    for _name in sorted(_files):
+        if _name.endswith(".swift"):
+            SWIFT_FILES.append(os.path.join(_root, _name))
 
 # Attributes that cannot appear twice on one declaration.
 UNIQUE_ATTRS = ("@ViewBuilder", "@Composable", "@MainActor", "@escaping")
+
+
+def check_swift_view_init_assignments():
+    """Every stored property a view declares must be assigned in its init.
+
+    A scripted edit added `systemImage` to DisclosureRow's body and to its callers but
+    the init update did not land, which only the compiler caught. This walks the
+    struct's stored `let`/`var` properties and checks each one is either assigned in the
+    memberwise init body or is a @State/@Binding/@Environment style one, which are
+    initialised by the wrapper itself.
+    """
+    import re as _re
+    wrapper_prefixes = ("@State", "@Binding", "@Environment", "@ObservedObject",
+                        "@StateObject", "@FocusState", "@Namespace")
+    for path in SWIFT_FILES:
+        if not os.path.exists(path):
+            continue
+        src = open(path, encoding="utf-8").read()
+        for struct_match in _re.finditer(r"\bstruct\s+(\w+)[^{]*\{", src):
+            name = struct_match.group(1)
+            body_start = struct_match.end()
+            depth = 1
+            i = body_start
+            while i < len(src) and depth:
+                if src[i] == "{":
+                    depth += 1
+                elif src[i] == "}":
+                    depth -= 1
+                i += 1
+            body = src[body_start:i]
+            init_match = _re.search(r"\n    init\s*\(", body)
+            if not init_match:
+                continue
+            stored = []
+            for line in body[: init_match.start()].split("\n"):
+                t = line.strip()
+                if t.startswith(wrapper_prefixes):
+                    continue
+                m = _re.match(r"(?:let|var)\s+(\w+)\s*:", t)
+                if m:
+                    stored.append(m.group(1))
+            init_block = body[init_match.start():]
+            # Only the init's own body counts; parameter declarations share the same
+            # names and would otherwise look like assignments.
+            brace = init_block.find("{")
+            if brace < 0:
+                continue
+            depth = 0
+            end = brace
+            for idx in range(brace, len(init_block)):
+                if init_block[idx] == "{":
+                    depth += 1
+                elif init_block[idx] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = idx
+                        break
+            init_body = init_block[brace + 1:end]
+            for prop in stored:
+                pattern = r"(?:\bself\._?|\b_)" + prop + r"\s*="
+                if not _re.search(pattern, init_body):
+                    fail(f"{path}: struct {name} declares '{prop}' but its init never assigns it")
 
 
 def check_no_native_disclosure_group():
@@ -513,6 +582,7 @@ if __name__ == "__main__":
     check_named_args()
     check_undefined_helpers()
     check_missing_imports()
+    check_swift_view_init_assignments()
     check_no_native_disclosure_group()
     check_swift_balance()
     check_swift_attributes()
