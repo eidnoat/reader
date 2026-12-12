@@ -308,7 +308,7 @@
 "sync_done_failures_fmt" = "，失败 %1$ld";
 
 /* 语音朗读 */
-"tts_panel_title" = "语音朗读 (Edge TTS)";
+"tts_panel_title" = "语音朗读";
 "tts_error_fmt" = "错误: %1$@";
 "tts_previewing" = "正在试听…";
 "tts_synthesizing" = "正在合成语音…";
@@ -378,3 +378,5 @@
 "settings_summary_header_only" = "仅页眉";
 "settings_summary_footer_only" = "仅页脚";
 "settings_summary_off" = "已隐藏";
+"panel_title_toc" = "目录";
+"panel_title_notes" = "笔记";

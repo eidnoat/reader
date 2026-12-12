@@ -308,7 +308,7 @@
 "sync_done_failures_fmt" = ", %1$ld failed";
 
 /* TTS */
-"tts_panel_title" = "Read Aloud (Edge TTS)";
+"tts_panel_title" = "Read Aloud";
 "tts_error_fmt" = "Error: %1$@";
 "tts_previewing" = "Previewing voice…";
 "tts_synthesizing" = "Synthesizing speech…";
@@ -378,3 +378,5 @@
 "settings_summary_header_only" = "Header only";
 "settings_summary_footer_only" = "Footer only";
 "settings_summary_off" = "Hidden";
+"panel_title_toc" = "Contents";
+"panel_title_notes" = "Notes";

@@ -314,7 +314,7 @@
     <string name="sync_done_failures_fmt">，失败 %1$d</string>
 
     <!-- 语音朗读 -->
-    <string name="tts_panel_title">语音朗读 (Edge TTS)</string>
+    <string name="tts_panel_title">语音朗读</string>
     <string name="tts_error_fmt">错误: %1$s</string>
     <string name="tts_previewing">正在试听…</string>
     <string name="tts_synthesizing">正在合成语音…</string>

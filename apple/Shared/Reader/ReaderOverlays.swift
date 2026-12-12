@@ -57,15 +57,10 @@ struct ReaderTocSheet: View {
                     }
                 }
             }
-            .navigationTitle(L10n.format("toc_title_count_fmt", toc.count))
+            .navigationTitle(L10n.string("panel_title_toc"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L10n.string("action_close"), action: onDismiss)
-                }
-            }
         }
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 500)
@@ -188,11 +183,6 @@ struct ReaderSearchSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L10n.string("action_close"), action: onDismiss)
-                }
-            }
         }
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 520)
@@ -260,13 +250,30 @@ struct ReaderNotesSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("", selection: $filterTab) {
-                    Text(L10n.format("notes_filter_all_fmt", notes.count)).tag("all")
-                    Text(L10n.format("notes_filter_highlights_fmt", highlightCount)).tag("highlights")
-                    Text(L10n.format("notes_filter_notes_fmt", noteCount)).tag("notes")
-                    Text(L10n.format("notes_filter_bookmarks_fmt", bookmarkCount)).tag("bookmarks")
+                HStack(spacing: 10) {
+                    Picker("", selection: $filterTab) {
+                        Text(L10n.format("notes_filter_all_fmt", notes.count)).tag("all")
+                        Text(L10n.format("notes_filter_highlights_fmt", highlightCount)).tag("highlights")
+                        Text(L10n.format("notes_filter_notes_fmt", noteCount)).tag("notes")
+                        Text(L10n.format("notes_filter_bookmarks_fmt", bookmarkCount)).tag("bookmarks")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+
+                    // Export lives here rather than in the navigation bar: it shared
+                    // that bar with the title and Close, leaving no room for either.
+                    Button {
+                        if notes.isEmpty {
+                            localToast = L10n.string("notes_export_empty")
+                        } else {
+                            onExportMarkdown()
+                        }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.body)
+                    }
+                    .foregroundStyle(notes.isEmpty ? Color.secondary : Color.accentColor)
                 }
-                .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
 
@@ -380,25 +387,10 @@ struct ReaderNotesSheet: View {
                     }
                 }
             }
-            .navigationTitle(L10n.format("notes_title_count_fmt", notes.count))
+            .navigationTitle(L10n.string("panel_title_notes"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L10n.string("notes_export_markdown")) {
-                        if notes.isEmpty {
-                            localToast = L10n.string("notes_export_empty")
-                        } else {
-                            onExportMarkdown()
-                        }
-                    }
-                    .foregroundStyle(notes.isEmpty ? Color.secondary : Color.accentColor)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L10n.string("action_close"), action: onDismiss)
-                }
-            }
         }
         .readerToast(message: $localToast, duration: 2.2, bottomPadding: 18)
         .sheet(item: Binding(
@@ -425,12 +417,11 @@ struct ReaderNotesSheet: View {
                             localToast = L10n.string("notes_export_copied")
                         }
                     }
-                    ToolbarItemGroup(placement: .confirmationAction) {
+                    // Copy and share stay; a Close button crowded them, and the sheet
+                    // dismisses by swipe anyway.
+                    ToolbarItem(placement: .confirmationAction) {
                         ShareLink(item: wrap.value) {
                             Image(systemName: "square.and.arrow.up")
-                        }
-                        Button(L10n.string("action_close")) {
-                            exportedMarkdown = nil
                         }
                     }
                 }

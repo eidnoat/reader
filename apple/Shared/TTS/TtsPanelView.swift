@@ -79,144 +79,153 @@ struct TtsPanelView: View {
 
     /// The playback status card, shared by both layouts so the two cannot drift.
     private var statusCard: some View {
-        SectionCard {
-            VStack(alignment: .leading, spacing: 12) {
-                if tts.state.active {
-                    // Status + Locate row
-                    HStack(spacing: 8) {
-                        Image(systemName: tts.state.playing ? "waveform" : "pause.circle.fill")
-                            .font(.system(size: 13, weight: .semibold))
+        // iOS shows this inside a Form row, which already supplies the surface, so a
+        // SectionCard there drew a second rounded box within the first. macOS has no
+        // such row, so the card is what gives it a surface.
+        #if os(iOS)
+        statusCardBody
+        #else
+        SectionCard { statusCardBody }
+        #endif
+    }
+
+    private var statusCardBody: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if tts.state.active {
+                // Status + Locate row
+                HStack(spacing: 8) {
+                    Image(systemName: tts.state.playing ? "waveform" : "pause.circle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+
+                    Text(statusBadgeTitle)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    if tts.state.bookId == bookId {
+                        Button {
+                            onLocateReadingPosition()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "scope")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text(L10n.string("tts_locate_reading"))
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                            }
                             .foregroundStyle(Color.accentColor)
-
-                        Text(statusBadgeTitle)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-
-                        Spacer()
-
-                        if tts.state.bookId == bookId {
-                            Button {
-                                onLocateReadingPosition()
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "scope")
-                                        .font(.system(size: 12, weight: .semibold))
-                                    Text(L10n.string("tts_locate_reading"))
-                                        .font(.caption.weight(.medium))
-                                        .lineLimit(1)
-                                }
-                                .foregroundStyle(Color.accentColor)
-                                .padding(.horizontal, 10)
-                                .frame(height: 28)
-                                .background(
-                                    Capsule(style: .continuous)
-                                        .fill(Color.accentColor.opacity(0.12))
-                                )
-                            }
-                            .buttonStyle(TtsControlPressStyle())
-                        }
-                    }
-
-                    // Balanced Pause/Resume + Stop actions
-                    HStack(spacing: 10) {
-                        Button {
-                            tts.togglePause()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: tts.state.playing ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 12, weight: .bold))
-                                Text(L10n.string(tts.state.playing ? "tts_pause" : "tts_resume"))
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 34)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(Color.accentColor)
-                            )
-                        }
-                        .buttonStyle(TtsControlPressStyle())
-
-                        Button {
-                            tts.stop()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "stop.fill")
-                                    .font(.system(size: 11, weight: .semibold))
-                                Text(L10n.string("tts_stop"))
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.red)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 34)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(Color.red.opacity(0.12))
-                            )
-                        }
-                        .buttonStyle(TtsControlPressStyle())
-                    }
-                } else {
-                    // Idle compact row: status on left, Start Reading pill on right
-                    HStack(spacing: 12) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "speaker.wave.2")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            Text(statusBadgeTitle)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-
-                        Spacer()
-
-                        Button {
-                            settings.save()
-                            onStartFromCurrentPage(settings)
-                            onDismiss()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "play.fill")
-                                    .font(.system(size: 12, weight: .bold))
-                                Text(L10n.string("tts_start"))
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 16)
-                            .frame(height: 34)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(Color.accentColor)
-                            )
-                        }
-                        .buttonStyle(TtsControlPressStyle())
-                    }
-
-                    if let err = errorText {
-                        Text(err)
-                            .font(.footnote)
-                            .foregroundStyle(Color.red)
-                            .lineSpacing(2)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
+                            .frame(height: 28)
                             .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color.red.opacity(0.08))
+                                Capsule(style: .continuous)
+                                    .fill(Color.accentColor.opacity(0.12))
                             )
+                        }
+                        .buttonStyle(TtsControlPressStyle())
                     }
                 }
+
+                // Balanced Pause/Resume + Stop actions
+                HStack(spacing: 10) {
+                    Button {
+                        tts.togglePause()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: tts.state.playing ? "pause.fill" : "play.fill")
+                                .font(.system(size: 12, weight: .bold))
+                            Text(L10n.string(tts.state.playing ? "tts_pause" : "tts_resume"))
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 34)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.accentColor)
+                        )
+                    }
+                    .buttonStyle(TtsControlPressStyle())
+
+                    Button {
+                        tts.stop()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(L10n.string("tts_stop"))
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 34)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.red.opacity(0.12))
+                        )
+                    }
+                    .buttonStyle(TtsControlPressStyle())
+                }
+            } else {
+                // Idle compact row: status on left, Start Reading pill on right
+                HStack(spacing: 12) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "speaker.wave.2")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text(statusBadgeTitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        settings.save()
+                        onStartFromCurrentPage(settings)
+                        onDismiss()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 12, weight: .bold))
+                            Text(L10n.string("tts_start"))
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .frame(height: 34)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.accentColor)
+                        )
+                    }
+                    .buttonStyle(TtsControlPressStyle())
+                }
+
+                if let err = errorText {
+                    Text(err)
+                        .font(.footnote)
+                        .foregroundStyle(Color.red)
+                        .lineSpacing(2)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.red.opacity(0.08))
+                        )
+                }
             }
-            .padding(12)
         }
+        .padding(12)
     }
 
     /// The language filter above the voice list, shared by both layouts.
@@ -302,16 +311,19 @@ struct TtsPanelView: View {
     private var iosFormContent: some View {
         Form {
             Section(L10n.string("tts_playback_section")) {
-                // The status card keeps its own surface: it is the one block that is a
-                // single object rather than a group of rows.
+                // The status card sits in the section like any other row. Zeroing its
+                // insets and clearing its background made it read as a foreign block
+                // floating over the grouped list, which is why the panel looked wrong.
                 statusCard
-                    .listRowInsets(EdgeInsets())
+                    .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
                     .listRowBackground(Color.clear)
 
                 labeledRateRow
             }
 
             Section(L10n.string("tts_sleep_timer")) {
+                // Kept inside the row's normal insets: zeroing them let the chips run to
+                // the section edge, and the first one was clipped by the rounded corner.
                 WrappingSegmentedControl(
                     options: SLEEP_TIMER_OPTIONS.map(\.key),
                     label: { key in
@@ -327,15 +339,13 @@ struct TtsPanelView: View {
                         set: { tts.setSleepTimer($0) }
                     )
                 )
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
                 .padding(.vertical, 4)
             }
 
             Section(L10n.string("tts_voice_section")) {
                 DisclosureGroup(isExpanded: $showVoices) {
                     voiceGroupPicker
-                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
+                        .padding(.vertical, 4)
 
                     ForEach(filteredVoices, id: \.id) { voice in
                         voiceRow(voice)

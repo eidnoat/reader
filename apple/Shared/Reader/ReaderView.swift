@@ -976,19 +976,10 @@ struct ReaderView: View {
                     onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
                     onDismiss: { vm.showSettings = false }
                 )
+                // The sheet dismisses by swipe and shows a drag indicator, so it needs
+                // no Done button: it only competed with the title for the bar.
                 .navigationTitle(L10n.string("settings_sheet_title"))
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    // No reset action: it crowded the navigation bar, which forced the
-                    // sheet title to truncate ("Reading Se...") between two buttons. A
-                    // book's settings can still be changed one at a time, and the action
-                    // was easy to hit by accident next to Done.
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(L10n.string("action_done")) {
-                            vm.showSettings = false
-                        }
-                    }
-                }
             }
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
