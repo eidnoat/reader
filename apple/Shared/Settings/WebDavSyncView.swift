@@ -57,6 +57,7 @@ struct WebDavSyncView: View {
                     )
                     DisclosureRow(
                         L10n.string("sync_s3_advanced_title"),
+                        systemImage: "gearshape",
                         isExpanded: $showS3Advanced
                     ) {
                         syncField(

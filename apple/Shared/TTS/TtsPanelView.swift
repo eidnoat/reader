@@ -325,6 +325,7 @@ struct TtsPanelView: View {
                 // chips it kept the panel's least-used control as its most prominent.
                 DisclosureRow(
                     L10n.string("tts_sleep_timer"),
+                    systemImage: "moon.zzz",
                     isExpanded: $showSleepTimer,
                     summary: sleepTimerSummary
                 ) {
@@ -349,6 +350,7 @@ struct TtsPanelView: View {
             Section(L10n.string("tts_voice_section")) {
                 DisclosureRow(
                     L10n.string("tts_voices"),
+                    systemImage: "waveform",
                     isExpanded: $showVoices,
                     summary: currentVoiceName
                 ) {
@@ -371,8 +373,14 @@ struct TtsPanelView: View {
 
     /// Speech rate as a plain row, for the Form layout.
     private var labeledRateRow: some View {
-        HStack {
-            Text(L10n.string("tts_rate"))
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "gauge.medium")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                    .frame(width: 18)
+                Text(L10n.string("tts_rate"))
+            }
             Spacer()
             ttsStepperButton("minus", enabled: settings.rate > MIN_TTS_RATE) {
                 setRate(settings.rate - 0.05)

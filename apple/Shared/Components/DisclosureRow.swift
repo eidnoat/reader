@@ -42,6 +42,14 @@ struct DisclosureRow<Content: View>: View {
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .frame(width: 10)
 
+                    // Glyph before the label, matching the other rows in these panels.
+                    if let systemImage {
+                        Image(systemName: systemImage)
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                            .frame(width: 18)
+                    }
+
                     Text(title)
                         .font(.body)
                         .foregroundColor(.primary)

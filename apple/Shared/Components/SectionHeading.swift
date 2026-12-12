@@ -48,21 +48,38 @@ enum PanelLayout {
 /// the toggle groups read as bars rather than controls.
 struct SettingsRow<Content: View>: View {
     let title: String
+    let systemImage: String?
     let carded: Bool
     @ViewBuilder let content: () -> Content
 
-    init(_ title: String, carded: Bool = true, @ViewBuilder content: @escaping () -> Content) {
+    init(
+        _ title: String,
+        systemImage: String? = nil,
+        carded: Bool = true,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
         self.title = title
+        self.systemImage = systemImage
         self.carded = carded
         self.content = content
     }
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(title)
-                .font(.body)
-                // The label never wraps to make room for a wide control.
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                // A small glyph ahead of the label, so a column of rows can be scanned
+                // by shape instead of read word by word.
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .frame(width: 18)
+                }
+                Text(title)
+                    .font(.body)
+                    // The label never wraps to make room for a wide control.
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Spacer(minLength: 8)
             content()
                 .fixedSize(horizontal: true, vertical: false)

@@ -271,6 +271,7 @@ struct ViewSettingsEditor: View {
 
                 DisclosureRow(
                     L10n.string("settings_themes"),
+                    systemImage: "paintpalette",
                     isExpanded: $showThemes,
                     summary: themeSummary
                 ) {
@@ -311,7 +312,8 @@ struct ViewSettingsEditor: View {
             }
 
             Section(L10n.string("settings_font_section")) {
-                Picker(L10n.string("settings_font_section"), selection: Binding<String>(
+                // A Label gives the row its glyph while the menu still shows the value.
+                Picker(selection: Binding<String>(
                     get: { settings.fontFamily },
                     set: { sel in onUpdateSettings { $0.customFontId = nil; $0.fontFamily = sel } }
                 )) {
@@ -319,13 +321,15 @@ struct ViewSettingsEditor: View {
                     Text(L10n.string("settings_font_serif")).tag("serif")
                     Text(L10n.string("settings_font_sans")).tag("sans-serif")
                     Text(L10n.string("settings_font_mono")).tag("monospace")
+                } label: {
+                    Label(L10n.string("settings_font_section"), systemImage: "textformat")
                 }
 
-                labeledStepper(L10n.string("settings_font_size"), value: Int(settings.fontSizeSp.rounded()), range: 12...40, step: 1, suffix: "pt", carded: false) { v in
+                labeledStepper(L10n.string("settings_font_size"), systemImage: "textformat.size", value: Int(settings.fontSizeSp.rounded()), range: 12...40, step: 1, suffix: "pt", carded: false) { v in
                     onUpdateSettings { $0.fontSizeSp = Double(v) }
                 }
 
-                labeledStepper(L10n.string("settings_font_weight"), value: settings.fontWeight, range: 300...700, step: 100, suffix: "", carded: false) { v in
+                labeledStepper(L10n.string("settings_font_weight"), systemImage: "bold", value: settings.fontWeight, range: 300...700, step: 100, suffix: "", carded: false) { v in
                     onUpdateSettings { $0.fontWeight = v }
                 }
             }
@@ -333,36 +337,38 @@ struct ViewSettingsEditor: View {
             Section(L10n.string("settings_more_options")) {
                 DisclosureRow(
                     L10n.string("settings_page_margins_short"),
+                    systemImage: "rectangle.inset.filled",
                     isExpanded: $showMargins
                 ) {
-                    labeledStepper(L10n.string("settings_margin_top"), value: settings.marginTopDp, range: 0...72, carded: false) { v in
+                    labeledStepper(L10n.string("settings_margin_top"), systemImage: "arrow.up.to.line", value: settings.marginTopDp, range: 0...72, carded: false) { v in
                         onUpdateSettings { $0.marginTopDp = v }
                     }
-                    labeledStepper(L10n.string("settings_margin_bottom"), value: settings.marginBottomDp, range: 0...72, carded: false) { v in
+                    labeledStepper(L10n.string("settings_margin_bottom"), systemImage: "arrow.down.to.line", value: settings.marginBottomDp, range: 0...72, carded: false) { v in
                         onUpdateSettings { $0.marginBottomDp = v }
                     }
-                    labeledStepper(L10n.string("settings_margin_left"), value: settings.marginLeftDp, range: 8...72, carded: false) { v in
+                    labeledStepper(L10n.string("settings_margin_left"), systemImage: "arrow.left.to.line", value: settings.marginLeftDp, range: 8...72, carded: false) { v in
                         onUpdateSettings { $0.marginLeftDp = v }
                     }
-                    labeledStepper(L10n.string("settings_margin_right"), value: settings.marginRightDp, range: 8...72, carded: false) { v in
+                    labeledStepper(L10n.string("settings_margin_right"), systemImage: "arrow.right.to.line", value: settings.marginRightDp, range: 8...72, carded: false) { v in
                         onUpdateSettings { $0.marginRightDp = v }
                     }
                 }
 
                 DisclosureRow(
                     L10n.string("settings_more_spacing"),
+                    systemImage: "text.alignleft",
                     isExpanded: $showMoreSpacing
                 ) {
-                    labeledStepper(L10n.string("settings_line_height"), value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2, carded: false) { v in
+                    labeledStepper(L10n.string("settings_line_height"), systemImage: "line.3.horizontal", value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2, carded: false) { v in
                         onUpdateSettings { $0.lineHeight = v }
                     }
-                    labeledStepper(L10n.string("settings_para_spacing"), value: settings.paragraphSpacingEm, range: 0.0...2.0, step: 0.1, decimals: 1, suffix: " em", carded: false) { v in
+                    labeledStepper(L10n.string("settings_para_spacing"), systemImage: "text.alignleft", value: settings.paragraphSpacingEm, range: 0.0...2.0, step: 0.1, decimals: 1, suffix: " em", carded: false) { v in
                         onUpdateSettings { $0.paragraphSpacingEm = v }
                     }
-                    labeledStepper(L10n.string("settings_letter_spacing"), value: settings.letterSpacingPx, range: -0.5...4.0, step: 0.1, decimals: 1, suffix: " px", carded: false) { v in
+                    labeledStepper(L10n.string("settings_letter_spacing"), systemImage: "textformat.characters", value: settings.letterSpacingPx, range: -0.5...4.0, step: 0.1, decimals: 1, suffix: " px", carded: false) { v in
                         onUpdateSettings { $0.letterSpacingPx = v }
                     }
-                    labeledStepper(L10n.string("settings_first_indent"), value: settings.textIndentEm, range: 0...3, step: 1, suffix: "em", carded: false) { v in
+                    labeledStepper(L10n.string("settings_first_indent"), systemImage: "arrow.right.to.line", value: settings.textIndentEm, range: 0...3, step: 1, suffix: "em", carded: false) { v in
                         onUpdateSettings { $0.textIndentEm = v }
                     }
                     Picker(L10n.string("settings_alignment"), selection: Binding(
@@ -381,6 +387,7 @@ struct ViewSettingsEditor: View {
 
                 DisclosureRow(
                     L10n.string("settings_zh_conv"),
+                    systemImage: "character",
                     isExpanded: $showMoreTypography
                 ) {
                     Picker(L10n.string("settings_zh_conv"), selection: Binding(
@@ -396,17 +403,19 @@ struct ViewSettingsEditor: View {
 
                 DisclosureRow(
                     L10n.string("settings_page_numbering"),
+                    systemImage: "textformat.number",
                     isExpanded: $showPageNumbering
                 ) {
                     Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
                     Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
-                    labeledStepper(L10n.string("settings_hf_font_size"), value: Int(settings.headerFooterFontSizeSp.rounded()), range: 10...18, step: 1, suffix: "pt", carded: false) { v in
+                    labeledStepper(L10n.string("settings_hf_font_size"), systemImage: "textformat.size", value: Int(settings.headerFooterFontSizeSp.rounded()), range: 10...18, step: 1, suffix: "pt", carded: false) { v in
                         onUpdateSettings { $0.headerFooterFontSizeSp = Double(v) }
                     }
                 }
 
                 DisclosureRow(
                     L10n.string("settings_columns_writing"),
+                    systemImage: "rectangle.split.2x1",
                     isExpanded: $showColumns
                 ) {
                     Picker(L10n.string("settings_columns_writing"), selection: Binding(
@@ -423,6 +432,7 @@ struct ViewSettingsEditor: View {
                 if isTxt {
                     DisclosureRow(
                         L10n.string("settings_txt_chapter_split"),
+                        systemImage: "text.line.first.and.arrowtriangle.forward",
                         isExpanded: $showChapterSplit
                     ) {
                         TextField(
@@ -448,6 +458,7 @@ struct ViewSettingsEditor: View {
     /// Integer stepper: discrete values such as margins and font size.
     private func labeledStepper(
         _ title: String,
+        systemImage: String? = nil,
         value: Int,
         range: ClosedRange<Int>,
         step: Int = 4,
@@ -458,6 +469,7 @@ struct ViewSettingsEditor: View {
         stepperRow(
             title,
             "\(value) \(suffix)",
+            systemImage: systemImage,
             canDec: value > range.lowerBound,
             canInc: value < range.upperBound,
             carded: carded,
@@ -469,6 +481,7 @@ struct ViewSettingsEditor: View {
     /// Stepper for values with decimals.
     private func labeledStepper(
         _ title: String,
+        systemImage: String? = nil,
         value: Double,
         range: ClosedRange<Double>,
         step: Double,
@@ -481,6 +494,7 @@ struct ViewSettingsEditor: View {
         return stepperRow(
             title,
             String(format: "%.\(decimals)f", clamped) + suffix,
+            systemImage: systemImage,
             canDec: clamped > range.lowerBound,
             canInc: clamped < range.upperBound,
             carded: carded,
@@ -495,13 +509,14 @@ struct ViewSettingsEditor: View {
     private func stepperRow(
         _ title: String,
         _ valueText: String,
+        systemImage: String? = nil,
         canDec: Bool,
         canInc: Bool,
         carded: Bool = true,
         onDec: @escaping () -> Void,
         onInc: @escaping () -> Void
     ) -> some View {
-        SettingsRow(title, carded: carded) {
+        SettingsRow(title, systemImage: systemImage, carded: carded) {
             HStack(spacing: 8) {
                 stepperButton("minus", enabled: canDec, action: onDec)
                 // Centred, not trailing: a fixed trailing-aligned box left the minus
