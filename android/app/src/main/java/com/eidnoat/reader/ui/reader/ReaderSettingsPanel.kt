@@ -53,6 +53,9 @@ import androidx.compose.material.icons.outlined.ViewColumn
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Numbers
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Segment
 import androidx.compose.material3.AlertDialog
@@ -574,17 +577,26 @@ private fun ColorModeRow(
     // Not inside SettingsCard: a segmented button draws its own container and outline, so
     // wrapping it in a tinted card stacked two surfaces and made the control look inset.
     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        // Glyphs rather than words: the three choices are a visual preference, and the
+        // icons read faster than the labels did. Each keeps its label as the segment's
+        // accessibility description.
         val modes = listOf(
-            "system" to R.string.settings_color_system,
-            "light" to R.string.settings_color_light,
-            "dark" to R.string.settings_color_dark,
+            Triple("system", Icons.Outlined.Contrast, R.string.settings_color_system),
+            Triple("light", Icons.Outlined.LightMode, R.string.settings_color_light),
+            Triple("dark", Icons.Outlined.DarkMode, R.string.settings_color_dark),
         )
-        modes.forEachIndexed { index, (key, labelRes) ->
+        modes.forEachIndexed { index, (key, icon, labelRes) ->
             SegmentedButton(
                 selected = settings.colorMode == key,
                 onClick = { onUpdateSettings { it.copy(colorMode = key) } },
                 shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
-                label = { Text(stringResource(labelRes)) },
+                label = {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = stringResource(labelRes),
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
             )
         }
     }
