@@ -311,17 +311,24 @@ struct ViewSettingsEditor: View {
             }
 
             Section(L10n.string("settings_font_section")) {
-                // A Label gives the row its glyph while the menu still shows the value.
-                Picker(selection: Binding<String>(
-                    get: { settings.fontFamily },
-                    set: { sel in onUpdateSettings { $0.customFontId = nil; $0.fontFamily = sel } }
-                )) {
-                    Text(L10n.string("settings_font_wenkai")).tag("lxgw-wenkai")
-                    Text(L10n.string("settings_font_serif")).tag("serif")
-                    Text(L10n.string("settings_font_sans")).tag("sans-serif")
-                    Text(L10n.string("settings_font_mono")).tag("monospace")
-                } label: {
-                    Label(L10n.string("settings_font_section"), systemImage: "textformat")
+                // Through SettingsRow, not a Picker with a Label: the system gives a
+                // Picker's own label a wider glyph column, so this row's icon and title
+                // sat further right than the two steppers beneath it.
+                SettingsRow(
+                    L10n.string("settings_font_section"),
+                    systemImage: "textformat",
+                    carded: false
+                ) {
+                    Picker("", selection: Binding<String>(
+                        get: { settings.fontFamily },
+                        set: { sel in onUpdateSettings { $0.customFontId = nil; $0.fontFamily = sel } }
+                    )) {
+                        Text(L10n.string("settings_font_wenkai")).tag("lxgw-wenkai")
+                        Text(L10n.string("settings_font_serif")).tag("serif")
+                        Text(L10n.string("settings_font_sans")).tag("sans-serif")
+                        Text(L10n.string("settings_font_mono")).tag("monospace")
+                    }
+                    .labelsHidden()
                 }
 
                 labeledStepper(L10n.string("settings_font_size"), systemImage: "textformat.size", value: Int(settings.fontSizeSp.rounded()), range: 12...40, step: 1, suffix: "pt", carded: false) { v in
@@ -368,21 +375,36 @@ struct ViewSettingsEditor: View {
                     labeledStepper(L10n.string("settings_first_indent"), systemImage: "arrow.right.to.line", value: settings.textIndentEm, range: 0...3, step: 1, suffix: "em", carded: false) { v in
                         onUpdateSettings { $0.textIndentEm = v }
                     }
-                    Picker(selection: Binding(
-                        get: { settings.textAlignment },
-                        set: { align in onUpdateSettings { $0.textAlignment = align } }
-                    )) {
-                        Text(L10n.string("settings_align_justify")).tag("justify")
-                        Text(L10n.string("settings_align_left")).tag("left")
-                    } label: {
-                        Label(L10n.string("settings_alignment"), systemImage: "text.alignleft")
+                    // SettingsRow supplies the glyph column, so these line up with the
+                    // steppers above them; a Label inside the native control indents its
+                    // own icon differently.
+                    SettingsRow(
+                        L10n.string("settings_alignment"),
+                        systemImage: "text.alignleft",
+                        carded: false
+                    ) {
+                        Picker("", selection: Binding(
+                            get: { settings.textAlignment },
+                            set: { align in onUpdateSettings { $0.textAlignment = align } }
+                        )) {
+                            Text(L10n.string("settings_align_justify")).tag("justify")
+                            Text(L10n.string("settings_align_left")).tag("left")
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.menu)
-                    Toggle(isOn: Binding(
-                        get: { settings.hyphenation },
-                        set: { v in onUpdateSettings { $0.hyphenation = v } }
-                    )) {
-                        Label(L10n.string("settings_hyphenation"), systemImage: "textformat")
+
+                    SettingsRow(
+                        L10n.string("settings_hyphenation"),
+                        systemImage: "textformat",
+                        carded: false
+                    ) {
+                        Toggle("", isOn: Binding(
+                            get: { settings.hyphenation },
+                            set: { v in onUpdateSettings { $0.hyphenation = v } }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
                     }
                 }
 
@@ -408,11 +430,24 @@ struct ViewSettingsEditor: View {
                     L10n.string("settings_page_numbering"),
                     isExpanded: $showPageNumbering
                 ) {
-                    Toggle(isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } })) {
-                        Label(L10n.string("settings_show_header"), systemImage: "textformat.size.smaller")
+                    SettingsRow(
+                        L10n.string("settings_show_header"),
+                        systemImage: "textformat.size.smaller",
+                        carded: false
+                    ) {
+                        Toggle("", isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
                     }
-                    Toggle(isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } })) {
-                        Label(L10n.string("settings_show_footer"), systemImage: "textformat.size.larger")
+
+                    SettingsRow(
+                        L10n.string("settings_show_footer"),
+                        systemImage: "textformat.size.larger",
+                        carded: false
+                    ) {
+                        Toggle("", isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
                     }
                     labeledStepper(L10n.string("settings_hf_font_size"), systemImage: "textformat.size", value: Int(settings.headerFooterFontSizeSp.rounded()), range: 10...18, step: 1, suffix: "pt", carded: false) { v in
                         onUpdateSettings { $0.headerFooterFontSizeSp = Double(v) }
