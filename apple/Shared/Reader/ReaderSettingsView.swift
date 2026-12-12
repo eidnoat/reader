@@ -144,6 +144,47 @@ struct ViewSettingsEditor: View {
     }
 
     @ViewBuilder
+    /// One short value per folded group, shown on its collapsed row.
+    ///
+    /// Each reports the single setting that best identifies the group's state, never a
+    /// list of everything inside: the row has room for a handful of characters before it
+    /// truncates, and a wall of values defeats the point of folding.
+    private var marginsSummary: String {
+        let d = ViewSettingsState()
+        if settings.marginTopDp == d.marginTopDp, settings.marginBottomDp == d.marginBottomDp,
+           settings.marginLeftDp == d.marginLeftDp, settings.marginRightDp == d.marginRightDp {
+            return L10n.string("settings_summary_default")
+        }
+        return "\(settings.marginTopDp)/\(settings.marginBottomDp) · \(settings.marginLeftDp)/\(settings.marginRightDp)"
+    }
+
+    /// Line height stands in for the spacing group: it is the setting most readers touch.
+    private var spacingSummary: String {
+        String(format: "%.2f", settings.lineHeight)
+    }
+
+    private var chineseConversionSummary: String {
+        L10n.string("settings_zh_\(settings.chineseConversion)")
+    }
+
+    private var pageNumberingSummary: String {
+        switch (settings.showHeader, settings.showFooter) {
+        case (true, true): return L10n.string("settings_summary_header_footer")
+        case (true, false): return L10n.string("settings_summary_header_only")
+        case (false, true): return L10n.string("settings_summary_footer_only")
+        case (false, false): return L10n.string("settings_summary_off")
+        }
+    }
+
+    private var columnsSummary: String {
+        L10n.string("settings_col_\(settings.columnMode)")
+    }
+
+    private var chapterSplitSummary: String {
+        let custom = (txtCustomRegex ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return L10n.string(custom.isEmpty ? "settings_summary_default" : "settings_summary_custom")
+    }
+
     private func themeModeRow(
         title: String,
         isDarkMode: Bool,
@@ -343,7 +384,8 @@ struct ViewSettingsEditor: View {
             Section(L10n.string("settings_more_options")) {
                 DisclosureRow(
                     L10n.string("settings_page_margins_short"),
-                    isExpanded: $showMargins
+                    isExpanded: $showMargins,
+                    summary: marginsSummary
                 ) {
                     labeledStepper(L10n.string("settings_margin_top"), systemImage: "arrow.up.to.line", value: settings.marginTopDp, range: 0...72, carded: false) { v in
                         onUpdateSettings { $0.marginTopDp = v }
@@ -361,7 +403,8 @@ struct ViewSettingsEditor: View {
 
                 DisclosureRow(
                     L10n.string("settings_more_spacing"),
-                    isExpanded: $showMoreSpacing
+                    isExpanded: $showMoreSpacing,
+                    summary: spacingSummary
                 ) {
                     labeledStepper(L10n.string("settings_line_height"), systemImage: "line.3.horizontal", value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2, carded: false) { v in
                         onUpdateSettings { $0.lineHeight = v }
@@ -410,7 +453,8 @@ struct ViewSettingsEditor: View {
 
                 DisclosureRow(
                     L10n.string("settings_zh_conv"),
-                    isExpanded: $showMoreTypography
+                    isExpanded: $showMoreTypography,
+                    summary: chineseConversionSummary
                 ) {
                     // Inline radio list rather than a menu: three short options are
                     // clearer all at once, and this matches how the columns choice reads.
@@ -433,7 +477,8 @@ struct ViewSettingsEditor: View {
 
                 DisclosureRow(
                     L10n.string("settings_page_numbering"),
-                    isExpanded: $showPageNumbering
+                    isExpanded: $showPageNumbering,
+                    summary: pageNumberingSummary
                 ) {
                     SettingsRow(
                         L10n.string("settings_show_header"),
@@ -461,7 +506,8 @@ struct ViewSettingsEditor: View {
 
                 DisclosureRow(
                     L10n.string("settings_columns_writing"),
-                    isExpanded: $showColumns
+                    isExpanded: $showColumns,
+                    summary: columnsSummary
                 ) {
                     Picker(L10n.string("settings_columns_writing"), selection: Binding(
                         get: { settings.columnMode },
@@ -481,7 +527,8 @@ struct ViewSettingsEditor: View {
                 if isTxt {
                     DisclosureRow(
                         L10n.string("settings_txt_chapter_split"),
-                        isExpanded: $showChapterSplit
+                        isExpanded: $showChapterSplit,
+                        summary: chapterSplitSummary
                     ) {
                         TextField(
                             L10n.string("settings_txt_regex_label"),

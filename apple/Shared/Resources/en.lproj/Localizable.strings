@@ -375,3 +375,4 @@
 "panel_title_notes" = "Notes";
 "reader_copied_toast" = "Copied to clipboard";
 "tts_voice_group_label" = "Language";
+"settings_summary_custom" = "Custom";

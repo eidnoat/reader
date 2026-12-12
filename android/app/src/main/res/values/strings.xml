@@ -362,4 +362,5 @@
     <string name="settings_summary_footer_only">Footer only</string>
     <string name="settings_summary_off">Hidden</string>
     <string name="tts_voice_group_label">Language</string>
+    <string name="settings_summary_custom">Custom</string>
 </resources>
