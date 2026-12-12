@@ -713,9 +713,6 @@ struct ReaderView: View {
                         onEditNote: { note in
                             vm.onHighlightTap(note.noteId)
                         },
-                        onCopyExported: { text in
-                            copyToPlatformClipboard(text)
-                        },
                         onStartTtsFromCurrentPage: { ttsSettings in
                             startTtsFromCurrentPage(activeBook: macActiveBook, ttsSettings: ttsSettings)
                         },
@@ -1016,7 +1013,6 @@ struct ReaderView: View {
                 isPdf: isPdf,
                 format: vm.book?.format ?? initialBook.format,
                 epubSpine: vm.epubSpine,
-                exportedMarkdown: $vm.exportedMarkdown,
                 onJump: {
                     pauseAutoFollowIfTtsActive()
                     vm.jumpToNote($0)
@@ -1029,10 +1025,6 @@ struct ReaderView: View {
                 },
                 onDelete: { vm.deleteNote($0) },
                 onAddPageNote: nil,
-                onExportMarkdown: { vm.exportNotesMarkdown() },
-                onCopyExported: { text in
-                    copyToPlatformClipboard(text)
-                },
                 onDismiss: { vm.showNotes = false }
             )
         }
@@ -1390,7 +1382,6 @@ struct ReaderView: View {
     private func handleMacKeyDown(event: NSEvent, hostWin: NSWindow, targetWin: NSWindow) -> NSEvent? {
         if hostWin.attachedSheet != nil
             || vm.pendingNoteEdit != nil || vm.fullscreenImageUrl != nil
-            || vm.exportedMarkdown != nil
         {
             return event
         }
@@ -1412,7 +1403,8 @@ struct ReaderView: View {
                !sel.text.isEmpty
             {
                 copyToPlatformClipboard(sel.text)
-                vm.snackbarMessage = L10n.string("notes_export_copied")
+                // Generic copy confirmation: this is PDF text selection, not an export.
+                vm.snackbarMessage = L10n.string("reader_copied_toast")
                 return nil
             }
             if chars == "w" {

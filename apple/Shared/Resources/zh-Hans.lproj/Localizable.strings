@@ -126,7 +126,6 @@
 "reader_pdf_crop_reset" = "重置";
 "reader_pdf_crop_apply" = "应用";
 "reader_pdf_crop_summary_fmt" = "上 %1$ld%% · 下 %2$ld%% · 左 %3$ld%% · 右 %4$ld%%";
-"reader_notes_export_subject_fmt" = "%1$@ - 阅读笔记";
 "reader_reset_to_defaults_done" = "已恢复跟随默认排版配置";
 "reader_hud_bookmark_add" = "添加书签";
 "reader_hud_bookmark_remove" = "取消书签";
@@ -155,13 +154,9 @@
 "search_page_label_fmt" = "第 %1$ld 页";
 "search_section_label_fmt" = "第 %1$ld 节";
 "notes_title_count_fmt" = "书签与笔记 (%1$ld)";
-"notes_export_markdown" = "导出";
-"notes_export_empty" = "暂无可导出的书签或笔记";
-"notes_export_copied" = "已复制到剪贴板";
 "notes_empty_hint" = "选中正文可划线或记录想法，点击右上角可添加书签。";
 "notes_bookmark_prefix_fmt" = "书签 · %1$@";
 "notes_body_prefix_fmt" = "笔记：%1$@";
-"notes_filter_all_fmt" = "全部 (%1$ld)";
 "notes_filter_highlights_fmt" = "划线 (%1$ld)";
 "notes_filter_notes_fmt" = "笔记 (%1$ld)";
 "notes_filter_bookmarks_fmt" = "书签 (%1$ld)";
@@ -380,3 +375,4 @@
 "settings_summary_off" = "已隐藏";
 "panel_title_toc" = "目录";
 "panel_title_notes" = "笔记";
+"reader_copied_toast" = "已复制到剪贴板";

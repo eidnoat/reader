@@ -123,7 +123,6 @@ data class ReaderUiState(
     val searchResults: List<SearchHitDto> = emptyList(),
     val isSearching: Boolean = false,
     val snackbarMessage: String? = null,
-    val exportedMarkdown: String? = null,
 )
 
 class ReaderViewModel(app: Application) : AndroidViewModel(app) {
@@ -1661,25 +1660,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             _uiState.update { it.copy(snackbarMessage = str(R.string.reader_note_deleted)) }
             WebDavActions.triggerDebouncedBookStateSync(getApplication(), note.bookId)
         }
-    }
-
-    fun exportNotesMarkdown() {
-        val state = _uiState.value
-        val bookId = state.book?.bookId ?: return
-        val chineseMode = state.settings.chineseConversion
-        viewModelScope.launch {
-            val md = withContext(Dispatchers.IO) {
-                runCatching { ReaderCoreHolder.engine().exportNotesMarkdownWithConv(bookId, chineseMode) }
-            }
-            md.onSuccess { text -> _uiState.update { it.copy(exportedMarkdown = text) } }
-                .onFailure { err ->
-                    _uiState.update { it.copy(snackbarMessage = str(R.string.reader_export_failed_fmt, err.message.orEmpty())) }
-                }
-        }
-    }
-
-    fun clearExportedMarkdown() {
-        _uiState.update { it.copy(exportedMarkdown = null) }
     }
 
     private suspend fun refreshNotes(bookId: String) {

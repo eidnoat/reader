@@ -126,7 +126,6 @@
 "reader_pdf_crop_reset" = "Reset";
 "reader_pdf_crop_apply" = "Apply";
 "reader_pdf_crop_summary_fmt" = "Top %1$ld%% · Bottom %2$ld%% · Left %3$ld%% · Right %4$ld%%";
-"reader_notes_export_subject_fmt" = "%1$@ - Reading Notes";
 "reader_reset_to_defaults_done" = "Restored default reading layout";
 "reader_hud_bookmark_add" = "Add bookmark";
 "reader_hud_bookmark_remove" = "Remove bookmark";
@@ -155,13 +154,9 @@
 "search_page_label_fmt" = "Page %1$ld";
 "search_section_label_fmt" = "Section %1$ld";
 "notes_title_count_fmt" = "Bookmarks & Notes (%1$ld)";
-"notes_export_markdown" = "Export";
-"notes_export_empty" = "No bookmarks or notes to export";
-"notes_export_copied" = "Copied to clipboard";
 "notes_empty_hint" = "Select text to highlight or add a note, or tap bookmark at top right.";
 "notes_bookmark_prefix_fmt" = "Bookmark · %1$@";
 "notes_body_prefix_fmt" = "Note: %1$@";
-"notes_filter_all_fmt" = "All (%1$ld)";
 "notes_filter_highlights_fmt" = "Highlights (%1$ld)";
 "notes_filter_notes_fmt" = "Notes (%1$ld)";
 "notes_filter_bookmarks_fmt" = "Bookmarks (%1$ld)";
@@ -380,3 +375,4 @@
 "settings_summary_off" = "Hidden";
 "panel_title_toc" = "Contents";
 "panel_title_notes" = "Notes";
+"reader_copied_toast" = "Copied to clipboard";

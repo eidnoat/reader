@@ -390,21 +390,6 @@ fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(state.exportedMarkdown) {
-        val md = state.exportedMarkdown ?: return@LaunchedEffect
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.reader_notes_export_subject_fmt, book.title))
-            putExtra(Intent.EXTRA_TEXT, md)
-        }
-        runCatching {
-            context.startActivity(
-                Intent.createChooser(shareIntent, context.getString(R.string.reader_notes_export_chooser)),
-            )
-        }
-        viewModel.clearExportedMarkdown()
-    }
-
     // Keep system status and navigation bars always visible, matching the reading theme's icon contrast.
     LaunchedEffect(palette.isDark, effectiveSettings.orientationLock) {
         val activity = context.findActivity() ?: return@LaunchedEffect
@@ -1188,7 +1173,6 @@ fun ReaderScreen(
                 },
                 onDelete = viewModel::deleteNote,
                 onAddPageNote = null,
-                onExportMarkdown = viewModel::exportNotesMarkdown,
                 onDismiss = { viewModel.setShowNotes(false) },
             )
         }

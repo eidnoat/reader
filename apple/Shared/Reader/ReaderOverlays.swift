@@ -210,16 +210,15 @@ struct ReaderNotesSheet: View {
     let isPdf: Bool
     var format: String = "EPUB"
     var epubSpine: [String] = []
-    @Binding var exportedMarkdown: String?
     var onJump: (BookNoteDto) -> Void
     var onEdit: (BookNoteDto) -> Void = { _ in }
     var onDelete: (BookNoteDto) -> Void
     var onAddPageNote: (() -> Void)? = nil
-    var onExportMarkdown: () -> Void
-    var onCopyExported: (String) -> Void = { _ in }
     var onDismiss: () -> Void
 
-    @State private var filterTab: String = "all"
+    // No "All" tab: the three real filters cover every kind of entry, and All only
+    // repeated what the list already showed.
+    @State private var filterTab: String = "highlights"
     @State private var localToast: String? = nil
 
     private var highlightCount: Int {
@@ -236,44 +235,25 @@ struct ReaderNotesSheet: View {
 
     private var filteredNotes: [BookNoteDto] {
         switch filterTab {
-        case "highlights":
-            return notes.filter { $0.noteType != "bookmark" }
         case "notes":
             return notes.filter { ($0.noteText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) }
         case "bookmarks":
             return notes.filter { $0.noteType == "bookmark" }
         default:
-            return notes
+            return notes.filter { $0.noteType != "bookmark" }
         }
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Picker("", selection: $filterTab) {
-                        Text(L10n.format("notes_filter_all_fmt", notes.count)).tag("all")
-                        Text(L10n.format("notes_filter_highlights_fmt", highlightCount)).tag("highlights")
-                        Text(L10n.format("notes_filter_notes_fmt", noteCount)).tag("notes")
-                        Text(L10n.format("notes_filter_bookmarks_fmt", bookmarkCount)).tag("bookmarks")
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-
-                    // Export lives here rather than in the navigation bar: it shared
-                    // that bar with the title and Close, leaving no room for either.
-                    Button {
-                        if notes.isEmpty {
-                            localToast = L10n.string("notes_export_empty")
-                        } else {
-                            onExportMarkdown()
-                        }
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.body)
-                    }
-                    .foregroundStyle(notes.isEmpty ? Color.secondary : Color.accentColor)
+                Picker("", selection: $filterTab) {
+                    Text(L10n.format("notes_filter_highlights_fmt", highlightCount)).tag("highlights")
+                    Text(L10n.format("notes_filter_notes_fmt", noteCount)).tag("notes")
+                    Text(L10n.format("notes_filter_bookmarks_fmt", bookmarkCount)).tag("bookmarks")
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
 
@@ -393,53 +373,10 @@ struct ReaderNotesSheet: View {
             #endif
         }
         .readerToast(message: $localToast, duration: 2.2, bottomPadding: 18)
-        .sheet(item: Binding(
-            get: { exportedMarkdown.map { ExportedNotesSheetItem($0) } },
-            set: { if $0 == nil { exportedMarkdown = nil } }
-        )) { wrap in
-            NavigationStack {
-                ScrollView {
-                    Text(wrap.value)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                }
-                .navigationTitle(L10n.string("notes_export_markdown"))
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                #endif
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(L10n.string("selection_copy")) {
-                            onCopyExported(wrap.value)
-                            exportedMarkdown = nil
-                            localToast = L10n.string("notes_export_copied")
-                        }
-                    }
-                    // Copy and share stay; a Close button crowded them, and the sheet
-                    // dismisses by swipe anyway.
-                    ToolbarItem(placement: .confirmationAction) {
-                        ShareLink(item: wrap.value) {
-                            Image(systemName: "square.and.arrow.up")
-                        }
-                    }
-                }
-            }
-            #if os(macOS)
-            .frame(minWidth: 460, minHeight: 500)
-            #endif
-        }
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 500)
         #endif
     }
-}
-
-private struct ExportedNotesSheetItem: Identifiable {
-    let value: String
-    var id: String { value }
-    init(_ value: String) { self.value = value }
 }
 
 private func localizedHighlightColorName(_ colorId: String) -> String {

@@ -131,7 +131,6 @@ final class ReaderViewModel: ObservableObject {
     @Published var searchResults: [SearchHitDto] = []
     @Published var isSearching: Bool = false
     @Published var snackbarMessage: String? = nil
-    @Published var exportedMarkdown: String? = nil
 
     var isTtsPanelPresented: Bool = false
     var isPdfTwoPageSpread: Bool = false
@@ -1333,22 +1332,6 @@ final class ReaderViewModel: ObservableObject {
                 await refreshNotes(bookId: note.bookId)
                 self.snackbarMessage = L10n.string("reader_note_deleted")
                 WebDavActions.triggerDebouncedBookStateSync(bookId: note.bookId)
-            }
-        }
-    }
-
-    func exportNotesMarkdown() {
-        guard let bookId = book?.bookId else { return }
-        let chineseMode = settings.chineseConversion
-        Task {
-            do {
-                let md = try await ReaderEngineHolder.shared.engine().exportNotesMarkdownWithConv(
-                    bookId: bookId,
-                    chineseMode: chineseMode
-                )
-                self.exportedMarkdown = md
-            } catch {
-                self.snackbarMessage = L10n.format("reader_export_failed_fmt", error.localizedDescription)
             }
         }
     }

@@ -43,7 +43,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
@@ -361,20 +360,19 @@ fun ReaderNotesSheet(
     onEdit: (BookNoteDto) -> Unit = {},
     onDelete: (BookNoteDto) -> Unit,
     onAddPageNote: (() -> Unit)? = null,
-    onExportMarkdown: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    var filterTab by remember { mutableStateOf("all") }
+    // No "all" tab: the three real filters cover every kind of entry.
+    var filterTab by remember { mutableStateOf("highlights") }
     val highlightCount = remember(notes) { notes.count { it.noteType != "bookmark" } }
     val noteCount = remember(notes) { notes.count { !it.noteText.isNullOrBlank() } }
     val bookmarkCount = remember(notes) { notes.count { it.noteType == "bookmark" } }
     val filteredNotes = remember(notes, filterTab) {
         when (filterTab) {
-            "highlights" -> notes.filter { it.noteType != "bookmark" }
             "notes" -> notes.filter { !it.noteText.isNullOrBlank() }
             "bookmarks" -> notes.filter { it.noteType == "bookmark" }
-            else -> notes
+            else -> notes.filter { it.noteType != "bookmark" }
         }
     }
     ModalBottomSheet(
@@ -403,11 +401,6 @@ fun ReaderNotesSheet(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
-                TextButton(onClick = onExportMarkdown, enabled = notes.isNotEmpty()) {
-                    Icon(Icons.Outlined.IosShare, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.notes_export_markdown))
-                }
             }
             Row(
                 modifier = Modifier
@@ -415,11 +408,6 @@ fun ReaderNotesSheet(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChip(
-                    selected = filterTab == "all",
-                    onClick = { filterTab = "all" },
-                    label = { Text(stringResource(R.string.notes_filter_all_fmt, notes.size)) },
-                )
                 FilterChip(
                     selected = filterTab == "highlights",
                     onClick = { filterTab = "highlights" },
