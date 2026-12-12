@@ -19,51 +19,36 @@ enum SystemAppearance {
     /// `.preferredColorScheme` masks the environment change can still react.
     static let didChangeNotification = Notification.Name("ReaderSystemAppearanceDidChange")
 
-    private static var observer: NSObjectProtocol?
-
-    /// The style last reported, so unrelated trait notifications are filtered out.
+    /// The style last reported, so duplicate observations are collapsed into one post.
     private static var lastKnownIsDark: Bool?
 
-    /// Installs the observer behind `didChangeNotification`. Idempotent.
+    /// Reports a new system style, posting only on an actual light/dark flip.
+    static func report(_ isDark: Bool) {
+        guard lastKnownIsDark != isDark else { return }
+        lastKnownIsDark = isDark
+        NotificationCenter.default.post(name: didChangeNotification, object: nil)
+    }
+
+    private static var macObserver: NSObjectProtocol?
+
+    /// macOS posts a distributed notification when the interface style flips. iOS has no
+    /// equivalent, so it uses `SystemAppearanceObserver` instead. Idempotent.
     static func startObserving() {
-        guard observer == nil else { return }
         #if os(macOS)
-        observer = DistributedNotificationCenter.default.addObserver(
+        guard macObserver == nil else { return }
+        macObserver = DistributedNotificationCenter.default.addObserver(
             forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
             object: nil,
             queue: .main
         ) { _ in
-            NotificationCenter.default.post(name: didChangeNotification, object: nil)
-        }
-        #else
-        // Seed the baseline so the first notification that arrives is compared against
-        // the style in effect at launch.
-        lastKnownIsDark = (UIApplication.shared.connectedScenes.isEmpty)
-            ? nil
-            : (windowTraits ?? UITraitCollection.current).userInterfaceStyle == .dark
-        // iOS had no observer at all, so in System mode nothing ever re-resolved the
-        // palette: the page only picked up the new colours after something else forced
-        // a redraw, and the chrome around it never did.
-        observer = NotificationCenter.default.addObserver(
-            forName: UIViewController.traitCollectionDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { _ in
-            // The notification's object is the view or controller whose traits changed,
-            // not a UITraitCollection, so its payload cannot be type-checked usefully.
-            // Re-read the window traits instead, and only forward a real light/dark flip
-            // so unrelated trait changes do not churn the palette.
-            let nowDark = (windowTraits ?? UITraitCollection.current).userInterfaceStyle == .dark
-            guard nowDark != lastKnownIsDark else { return }
-            lastKnownIsDark = nowDark
-            NotificationCenter.default.post(name: didChangeNotification, object: nil)
+            report(isDark)
         }
         #endif
     }
 
     #if os(iOS)
-    /// Window traits reflect the system style on the main thread, unlike the trait
-    /// collection of whatever context the call happens to run in.
+    /// Reads the system style from the key window's traits, which reflect the OS rather
+    /// than whatever scheme this app forced onto the window.
     private static var windowTraits: UITraitCollection? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let windows = scenes.flatMap(\.windows)
@@ -80,3 +65,26 @@ enum SystemAppearance {
         #endif
     }
 }
+
+#if os(iOS)
+/// Attaches a view controller to SwiftUI purely to observe trait changes.
+///
+/// UIKit does not post a general notification for light/dark changes, so the only
+/// reliable signal is `traitCollectionDidChange` on a view controller in the hierarchy.
+/// An earlier attempt used a notification name that does not exist on iOS.
+struct SystemAppearanceObserver: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        ObserverController()
+    }
+
+    func updateUIViewController(_ controller: UIViewController, context: Context) {}
+
+    final class ObserverController: UIViewController {
+        override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+            super.traitCollectionDidChange(previous)
+            guard previous?.userInterfaceStyle != traitCollection.userInterfaceStyle else { return }
+            SystemAppearance.report(traitCollection.userInterfaceStyle == .dark)
+        }
+    }
+}
+#endif
