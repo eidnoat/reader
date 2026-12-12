@@ -31,6 +31,9 @@ struct ReaderView: View {
     /// Bumped when the OS appearance changes, so a reader in System mode re-resolves
     /// its palette even though its own preferredColorScheme overrides the environment.
     @State private var systemAppearanceTick = 0
+    /// The OS style as observed from inside this view, which is the only place that sees
+    /// the window's real traits while this reader forces its own colour scheme.
+    @State private var observedSystemIsDark: Bool? = nil
     @State private var showDelayedSpinner = false
     #if os(macOS)
     @StateObject private var macWindowHolder = MacWindowHolder()
@@ -86,8 +89,21 @@ struct ReaderView: View {
         // when the passed-in scheme has not been refreshed yet.
         resolveReaderPalette(
             effectiveSettings,
-            isSystemDark: (systemAppearanceTick >= 0 && systemColorScheme == .dark)
+            isSystemDark: usesDarkSystemAppearance
         )
+    }
+
+    /// The OS style, preferring what this view observed directly.
+    ///
+    /// `systemColorScheme` is passed in from outside, but a full-screen cover does not
+    /// inherit the presenter's environment updates, so it can go stale while the reader
+    /// is open. The observer inside this view is attached to the window that is actually
+    /// on screen, and the tick is a real read of the @State that drives re-evaluation.
+    private var usesDarkSystemAppearance: Bool {
+        // The comparison against the tick is a genuine read, so SwiftUI records the
+        // dependency; `_ = tick` could be treated as not participating.
+        let seen = systemAppearanceTick >= 0
+        return seen ? (observedSystemIsDark ?? (systemColorScheme == .dark)) : false
     }
 
     private var tocRefs: [TocRef] {
@@ -260,7 +276,7 @@ struct ReaderView: View {
                                     paletteFgHex: palette.fgHex,
                                     bridgeConfigJson: vm.buildBridgeConfigJson(
                                         isWideViewport: wide,
-                                        isSystemDark: systemAppearanceTick >= 0 && systemColorScheme == .dark
+                                        isSystemDark: usesDarkSystemAppearance
                                     ),
                                     notes: vm.notes,
                                     pendingAnchor: vm.pendingWebAnchor,
@@ -783,7 +799,10 @@ struct ReaderView: View {
         )
         .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
         #else
-        .background(ReaderModalDismissGuard())
+        .background(ReaderModalDismissGuard { isDark in
+            observedSystemIsDark = isDark
+            systemAppearanceTick &+= 1
+        })
         .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
         #endif
     }
@@ -1919,23 +1938,46 @@ private func copyToPlatformClipboard(_ text: String) {
 
 #if os(iOS)
 private struct ReaderModalDismissGuard: UIViewControllerRepresentable {
+    /// Called with the system's light/dark state whenever the reader's own traits change.
+    var onSystemStyleChange: (Bool) -> Void = { _ in }
+
     func makeUIViewController(context: Context) -> GuardViewController {
         GuardViewController()
     }
 
     func updateUIViewController(_ uiViewController: GuardViewController, context: Context) {
         uiViewController.applyModalGuard()
+        uiViewController.onSystemStyleChange = onSystemStyleChange
     }
 
     final class GuardViewController: UIViewController {
+        var onSystemStyleChange: (Bool) -> Void = { _ in }
+        private var lastReportedStyle: UIUserInterfaceStyle = .unspecified
+
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             applyModalGuard()
+            reportStyleIfNeeded()
         }
 
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
             applyModalGuard()
+            reportStyleIfNeeded()
+        }
+
+        override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+            super.traitCollectionDidChange(previous)
+            reportStyleIfNeeded()
+        }
+
+        /// Reports the window's style, which UIKit keeps in step with the OS even though
+        /// the reader forces its own `preferredColorScheme` further down the tree.
+        private func reportStyleIfNeeded() {
+            let style = traitCollection.userInterfaceStyle
+            guard style != .unspecified, style != lastReportedStyle else { return }
+            lastReportedStyle = style
+            onSystemStyleChange(style == .dark)
         }
 
         func applyModalGuard() {
