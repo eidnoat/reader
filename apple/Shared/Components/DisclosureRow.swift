@@ -12,20 +12,17 @@ import SwiftUI
 /// - Parameter summary: shown beside the title, so a folded row still reports its value.
 struct DisclosureRow<Content: View>: View {
     let title: String
-    let systemImage: String?
     @Binding var isExpanded: Bool
     var summary: String? = nil
     @ViewBuilder let content: () -> Content
 
     init(
         _ title: String,
-        systemImage: String? = nil,
         isExpanded: Binding<Bool>,
         summary: String? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
-        self.systemImage = systemImage
         self._isExpanded = isExpanded
         self.summary = summary
         self.content = content
@@ -39,19 +36,14 @@ struct DisclosureRow<Content: View>: View {
                 }
             } label: {
                 HStack(spacing: 8) {
+                    // The chevron occupies the same 18pt slot as the glyphs on the other
+                    // rows, so every label in the panel starts at the same x. A narrower
+                    // slot pulled fold titles left of their neighbours.
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(.secondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: 10)
-
-                    // Glyph before the label, matching the other rows in these panels.
-                    if let systemImage {
-                        Image(systemName: systemImage)
-                            .font(.system(size: 13))
-                            .foregroundColor(.secondary)
-                            .frame(width: 18)
-                    }
+                        .frame(width: 18)
 
                     Text(title)
                         .font(.body)
