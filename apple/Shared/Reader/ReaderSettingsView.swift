@@ -847,6 +847,13 @@ struct ViewSettingsEditor: View {
         }
     }
 
+    /// The theme summary shown on the macOS fold, following the active colour mode so
+    /// it reports the theme the reader is actually looking at.
+    private var themeSummary: String {
+        L10n.string(resolvesDark ? "settings_dark_theme" : "settings_light_theme")
+            + ": " + themePresetLabel(resolvesDark ? settings.darkThemePreset : settings.lightThemePreset)
+    }
+
     /// Integer stepper: discrete values such as margins and font size.
     private func labeledStepper(
         _ title: String,
