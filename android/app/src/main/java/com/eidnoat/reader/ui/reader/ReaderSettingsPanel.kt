@@ -359,6 +359,7 @@ private fun ReadingTab(
             s.marginTopDp,
             0..72,
             icon = Icons.Outlined.ArrowUpward,
+            inset = false,
         ) { v ->
             onUpdateSettings { it.copy(marginTopDp = v) }
         }
@@ -367,6 +368,7 @@ private fun ReadingTab(
             s.marginBottomDp,
             0..72,
             icon = Icons.Outlined.ArrowDownward,
+            inset = false,
         ) { v ->
             onUpdateSettings { it.copy(marginBottomDp = v) }
         }
@@ -375,6 +377,7 @@ private fun ReadingTab(
             s.marginLeftDp,
             8..72,
             icon = Icons.Outlined.ArrowBack,
+            inset = false,
         ) { v ->
             onUpdateSettings { it.copy(marginLeftDp = v) }
         }
@@ -383,6 +386,7 @@ private fun ReadingTab(
             s.marginRightDp,
             8..72,
             icon = Icons.Outlined.ArrowForward,
+            inset = false,
         ) { v ->
             onUpdateSettings { it.copy(marginRightDp = v) }
         }
@@ -402,6 +406,7 @@ private fun ReadingTab(
             decimals = 2,
             suffix = "",
             icon = Icons.Outlined.FormatLineSpacing,
+            inset = false,
         ) { v -> onUpdateSettings { it.copy(lineHeight = v) } }
         LabeledDecimalStepper(
             label = stringResource(R.string.settings_para_spacing),
@@ -411,6 +416,7 @@ private fun ReadingTab(
             decimals = 1,
             suffix = " em",
             icon = Icons.Outlined.FormatAlignLeft,
+            inset = false,
         ) { v -> onUpdateSettings { it.copy(paragraphSpacingEm = v) } }
         LabeledDecimalStepper(
             label = stringResource(R.string.settings_letter_spacing),
@@ -420,6 +426,7 @@ private fun ReadingTab(
             decimals = 1,
             suffix = " px",
             icon = Icons.Outlined.FormatClear,
+            inset = false,
         ) { v -> onUpdateSettings { it.copy(letterSpacingPx = v) } }
         LabeledStepper(
             label = stringResource(R.string.settings_first_indent),
@@ -428,10 +435,12 @@ private fun ReadingTab(
             step = 1,
             suffix = "em",
             icon = Icons.Outlined.FormatIndentIncrease,
+            inset = false,
         ) { v -> onUpdateSettings { it.copy(textIndentEm = v) } }
         SettingsStackedRow(
             title = stringResource(R.string.settings_alignment),
             icon = Icons.Outlined.FormatAlignLeft,
+            inset = false,
         ) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
@@ -496,6 +505,7 @@ private fun ReadingTab(
             step = 1,
             suffix = "sp",
             icon = Icons.Outlined.FormatSize,
+            inset = false,
         ) { v -> onUpdateSettings { it.copy(headerFooterFontSizeSp = v.toFloat()) } }
     }
 
@@ -718,11 +728,11 @@ private fun CollapsibleSection(
             )
         }
         if (expanded) {
-            // No horizontal padding here: SettingsRow already insets its own content by
-            // 12dp, the same inset the header uses, so adding more would push the nested
-            // glyphs right of the header's glyph.
+            // The stack supplies the horizontal inset and the rows inside drop theirs, so
+            // chips and other full-width children keep the card's margin while the row
+            // glyphs still line up with the header's.
             Column(
-                modifier = Modifier.padding(bottom = 10.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 content()
@@ -759,12 +769,14 @@ private fun LabeledStepper(
     step: Int = 4,
     suffix: String = "dp",
     icon: ImageVector? = null,
+    inset: Boolean = true,
     onChange: (Int) -> Unit,
 ) {
     FloatingStepper(
         label = label,
         valueText = "$value $suffix",
         icon = icon,
+        inset = inset,
         canDec = value > range.first,
         canInc = value < range.last,
         onDec = { onChange(snapToStep(value - step, range, step)) },
@@ -792,6 +804,7 @@ private fun LabeledDecimalStepper(
     decimals: Int,
     suffix: String,
     icon: ImageVector? = null,
+    inset: Boolean = true,
     onChange: (Float) -> Unit,
 ) {
     val factor = if (decimals == 1) 10f else 100f
@@ -801,6 +814,7 @@ private fun LabeledDecimalStepper(
         label = label,
         valueText = String.format(Locale.US, fmt, snapped) + suffix,
         icon = icon,
+        inset = inset,
         canDec = snapped > range.start,
         canInc = snapped < range.endInclusive,
         onDec = {
@@ -821,10 +835,11 @@ private fun FloatingStepper(
     canDec: Boolean,
     canInc: Boolean,
     icon: ImageVector? = null,
+    inset: Boolean = true,
     onDec: () -> Unit,
     onInc: () -> Unit,
 ) {
-    SettingsRow(title = label, icon = icon) {
+    SettingsRow(title = label, icon = icon, inset = inset) {
         StepperButton(symbol = "\u2212", enabled = canDec, onClick = onDec)
         Text(
             valueText,
@@ -861,9 +876,10 @@ private fun SwitchRow(
     label: String,
     checked: Boolean,
     icon: ImageVector? = null,
+    inset: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    SettingsRow(title = label, icon = icon) {
+    SettingsRow(title = label, icon = icon, inset = inset) {
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

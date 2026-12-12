@@ -66,12 +66,18 @@ internal fun SettingsRow(
     title: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    inset: Boolean = true,
     trailing: @Composable RowScope.() -> Unit,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = RowHorizontalPadding, vertical = RowVerticalPadding),
+            .padding(
+                start = if (inset) RowHorizontalPadding else 0.dp,
+                end = if (inset) RowHorizontalPadding else 0.dp,
+                top = RowVerticalPadding,
+                bottom = RowVerticalPadding,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(GlyphGap),
     ) {
@@ -99,12 +105,18 @@ internal fun SettingsStackedRow(
     title: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    inset: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = RowHorizontalPadding, vertical = RowVerticalPadding),
+            .padding(
+                start = if (inset) RowHorizontalPadding else 0.dp,
+                end = if (inset) RowHorizontalPadding else 0.dp,
+                top = RowVerticalPadding,
+                bottom = RowVerticalPadding,
+            ),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
