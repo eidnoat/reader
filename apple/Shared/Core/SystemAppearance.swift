@@ -45,7 +45,7 @@ enum SystemAppearance {
         // palette: the page only picked up the new colours after something else forced
         // a redraw, and the chrome around it never did.
         observer = NotificationCenter.default.addObserver(
-            forName: UITraitCollection.traitCollectionDidChangeNotification,
+            forName: UIViewController.traitCollectionDidChangeNotification,
             object: nil,
             queue: .main
         ) { _ in
