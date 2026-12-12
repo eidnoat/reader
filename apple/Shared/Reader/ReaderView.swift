@@ -79,20 +79,15 @@ struct ReaderView: View {
     }
 
     private var palette: ResolvedPalette {
-        // Reads the real system appearance rather than the environment scheme, which
-        // the .preferredColorScheme below overwrites with this reader's own choice.
-        resolveReaderPalette(effectiveSettings, isSystemDark: usesDarkSystemAppearance)
-    }
-
-    /// Whether the OS itself is in dark mode, ignoring the scheme forced on this view.
-    /// Reads [systemAppearanceTick] so a change to it invalidates the palette.
-    private var usesDarkSystemAppearance: Bool {
-        resolvesSystemDark(tick: systemAppearanceTick)
-    }
-
-    private func resolvesSystemDark(tick: Int) -> Bool {
-        _ = tick
-        return SystemAppearance.isDark
+        resolveReaderPalette(
+            effectiveSettings,
+            // Reads the real system appearance rather than the environment scheme, which
+            // the .preferredColorScheme below overwrites with this reader's own choice.
+            // The switch on the tick is a real read of the @State, so SwiftUI re-runs
+            // this when the OS appearance changes; a discarded `_ = tick` could be
+            // treated as not participating in dependency tracking.
+            isSystemDark: systemAppearanceTick >= 0 ? SystemAppearance.isDark : false
+        )
     }
 
     private var tocRefs: [TocRef] {
@@ -265,7 +260,7 @@ struct ReaderView: View {
                                     paletteFgHex: palette.fgHex,
                                     bridgeConfigJson: vm.buildBridgeConfigJson(
                                         isWideViewport: wide,
-                                        isSystemDark: usesDarkSystemAppearance
+                                        isSystemDark: systemAppearanceTick >= 0 ? SystemAppearance.isDark : false
                                     ),
                                     notes: vm.notes,
                                     pendingAnchor: vm.pendingWebAnchor,
