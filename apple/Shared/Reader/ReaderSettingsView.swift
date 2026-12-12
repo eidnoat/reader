@@ -69,22 +69,21 @@ struct ViewSettingsEditor: View {
             // group the rows beneath them the way the Android sheet does: heading-then-
             // rows was impossible without each part landing in a separate box.
             #if os(iOS)
-            // Compact scrolling cards in the style of Apple Books' reading settings,
-            // rather than a grouped Form: the panels below use their own small-type
-            // cards with sliders and a theme grid, which a Form row cannot express.
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if isGlobalDefaultMode && !showInlineHeader {
+            // iOS is not the macOS sheet in a smaller window: a phone wants the system
+            // settings idiom, so the content is a native inset-grouped Form with real
+            // Sections and DisclosureGroups. The macOS branch below keeps the custom
+            // cards, where a grouped Form would box every heading separately.
+            Form {
+                if isGlobalDefaultMode && !showInlineHeader {
+                    Section {
                         Text(L10n.string(isTablet ? "settings_global_banner_tablet" : "settings_global_banner_phone"))
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundColor(.secondary)
                     }
-                    iosReadingSections
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
+                iosReadingSections
             }
+            .listStyle(.insetGrouped)
             #else
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -544,311 +543,197 @@ struct ViewSettingsEditor: View {
     @ViewBuilder
     private var iosReadingSections: some View {
         if !isGlobalDefaultMode && isPdf {
-            CompactSection(L10n.string("settings_reading_flow")) {
+            Section {
                 Text(L10n.string("settings_pdf_fixed_layout_note"))
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundColor(.secondary)
-
-                CompactToggleRow(
-                    systemImage: "arrow.left.and.right",
-                    title: L10n.string("settings_pdf_fit_width"),
-                    isOn: Binding(get: { pdfFitWidth }, set: { _ in onTogglePdfFitWidth() })
-                )
-                CompactToggleRow(
-                    systemImage: "rectangle.split.2x1",
-                    title: L10n.string("settings_pdf_cover_solo"),
-                    isOn: Binding(get: { pdfKeepCoverSpread }, set: { _ in onTogglePdfKeepCover() })
-                )
+            }
+            Section(L10n.string("settings_reading_flow")) {
+                Toggle(L10n.string("settings_pdf_fit_width"), isOn: Binding(get: { pdfFitWidth }, set: { _ in onTogglePdfFitWidth() }))
+                Toggle(L10n.string("settings_pdf_cover_solo"), isOn: Binding(get: { pdfKeepCoverSpread }, set: { _ in onTogglePdfKeepCover() }))
             }
         } else {
-            iosAppearanceSection
-            iosFontSection
-            iosLayoutSection
-            if isTxt {
-                iosChapterSplitSection
-            }
-        }
-    }
+            Section(L10n.string("settings_color_mode")) {
+                Picker(
+                    L10n.string("settings_color_mode"),
+                    selection: Binding(
+                        get: { settings.colorMode },
+                        set: { k in onUpdateSettings { $0.colorMode = k } }
+                    )
+                ) {
+                    Text(L10n.string("settings_color_system")).tag("system")
+                    Text(L10n.string("settings_color_light")).tag("light")
+                    Text(L10n.string("settings_color_dark")).tag("dark")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
 
-    /// Appearance: colour mode as a compact segmented control, then the theme grid.
-    ///
-    /// A grid of page swatches shows what a theme looks like at a glance, which a list of
-    /// names could not; this is the layout Apple Books uses for the same reason.
-    private var iosAppearanceSection: some View {
-        CompactSection(L10n.string("settings_color_mode")) {
-            Picker("", selection: Binding(
-                get: { settings.colorMode },
-                set: { k in onUpdateSettings { $0.colorMode = k } }
-            )) {
-                Text(L10n.string("settings_color_system")).tag("system")
-                Text(L10n.string("settings_color_light")).tag("light")
-                Text(L10n.string("settings_color_dark")).tag("dark")
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-
-            let isDarkGroup = resolvesDark
-            let builtins = BUILTIN_THEME_PRESETS.filter { $0.isDark == isDarkGroup }
-            let customs = settings.customThemes.filter { $0.isDark == isDarkGroup }
-            let activePreset = isDarkGroup ? settings.darkThemePreset : settings.lightThemePreset
-            let activeCustom = isDarkGroup ? settings.darkCustomThemeId : settings.lightCustomThemeId
-
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 12) {
-                ForEach(builtins, id: \.id) { preset in
-                    ThemeSwatch(
-                        name: themePresetLabel(preset.id),
-                        bgHex: preset.bgHex,
-                        fgHex: preset.fgHex,
-                        isSelected: activePreset == preset.id,
-                        action: {
-                            onUpdateSettings {
-                                if isDarkGroup {
-                                    $0.darkThemePreset = preset.id
-                                    $0.darkCustomThemeId = nil
-                                } else {
-                                    $0.lightThemePreset = preset.id
-                                    $0.lightCustomThemeId = nil
-                                }
-                            }
+                DisclosureGroup(isExpanded: $showThemes) {
+                    themeModeRow(
+                        title: L10n.string("settings_light_theme"),
+                        isDarkMode: false,
+                        selectedPresetId: settings.lightThemePreset,
+                        selectedCustomId: settings.lightCustomThemeId,
+                        onSelectBuiltin: { presetId in
+                            onUpdateSettings { $0.lightThemePreset = presetId; $0.lightCustomThemeId = nil }
+                        },
+                        onSelectCustom: { customId in
+                            onUpdateSettings { $0.lightThemePreset = "custom"; $0.lightCustomThemeId = customId }
+                        },
+                        onNewTheme: {
+                            customThemeCreatorIsDark = false
+                            showCustomThemeCreator = true
                         }
                     )
-                }
-                ForEach(customs) { ct in
-                    ThemeSwatch(
-                        name: ct.name,
-                        bgHex: ct.backgroundHex,
-                        fgHex: ct.textHex,
-                        isSelected: activePreset == "custom" && activeCustom == ct.id,
-                        isCustom: true,
-                        action: {
-                            onUpdateSettings {
-                                if isDarkGroup {
-                                    $0.darkThemePreset = "custom"
-                                    $0.darkCustomThemeId = ct.id
-                                } else {
-                                    $0.lightThemePreset = "custom"
-                                    $0.lightCustomThemeId = ct.id
-                                }
-                            }
+
+                    themeModeRow(
+                        title: L10n.string("settings_dark_theme"),
+                        isDarkMode: true,
+                        selectedPresetId: settings.darkThemePreset,
+                        selectedCustomId: settings.darkCustomThemeId,
+                        onSelectBuiltin: { presetId in
+                            onUpdateSettings { $0.darkThemePreset = presetId; $0.darkCustomThemeId = nil }
+                        },
+                        onSelectCustom: { customId in
+                            onUpdateSettings { $0.darkThemePreset = "custom"; $0.darkCustomThemeId = customId }
+                        },
+                        onNewTheme: {
+                            customThemeCreatorIsDark = true
+                            showCustomThemeCreator = true
                         }
                     )
-                }
-
-                // The tile that opens the custom-theme creator, matching Apple Books'
-                // "Custom" entry rather than hiding it behind a menu.
-                Button {
-                    customThemeCreatorIsDark = isDarkGroup
-                    showCustomThemeCreator = true
                 } label: {
-                    VStack(spacing: 5) {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                            .frame(height: 58)
-                            .overlay(
-                                Image(systemName: "plus")
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundColor(.secondary)
-                            )
-                        Text(L10n.string("settings_theme_new"))
-                            .font(.caption2)
+                    LabeledContent(L10n.string("settings_themes")) {
+                        Text(themeSummary)
                             .foregroundColor(.secondary)
-                            .lineLimit(1)
                     }
                 }
-                .buttonStyle(.plain)
             }
-            .padding(.top, 2)
-        }
-    }
 
-    private var iosFontSection: some View {
-        CompactSection(L10n.string("settings_font_section")) {
-            CompactMenuRow(
-                systemImage: "textformat",
-                title: L10n.string("settings_font_section"),
-                options: [
-                    (value: "lxgw-wenkai", label: L10n.string("settings_font_wenkai")),
-                    (value: "serif", label: L10n.string("settings_font_serif")),
-                    (value: "sans-serif", label: L10n.string("settings_font_sans")),
-                    (value: "monospace", label: L10n.string("settings_font_mono")),
-                ],
-                selection: Binding<String>(
+            Section(L10n.string("settings_font_section")) {
+                Picker(L10n.string("settings_font_section"), selection: Binding<String>(
                     get: { settings.fontFamily },
                     set: { sel in onUpdateSettings { $0.customFontId = nil; $0.fontFamily = sel } }
-                )
-            )
+                )) {
+                    Text(L10n.string("settings_font_wenkai")).tag("lxgw-wenkai")
+                    Text(L10n.string("settings_font_serif")).tag("serif")
+                    Text(L10n.string("settings_font_sans")).tag("sans-serif")
+                    Text(L10n.string("settings_font_mono")).tag("monospace")
+                }
 
-            IconSliderRow(
-                systemImage: "textformat.size",
-                title: L10n.string("settings_font_size"),
-                valueText: "\(Int(settings.fontSizeSp.rounded())) pt",
-                value: Binding(
-                    get: { settings.fontSizeSp },
-                    set: { v in onUpdateSettings { $0.fontSizeSp = v.rounded() } }
-                ),
-                range: 12...40,
-                step: 1
-            )
+                labeledStepper(L10n.string("settings_font_size"), value: Int(settings.fontSizeSp.rounded()), range: 12...40, step: 1, suffix: "pt", carded: false) { v in
+                    onUpdateSettings { $0.fontSizeSp = Double(v) }
+                }
 
-            IconSliderRow(
-                systemImage: "bold",
-                title: L10n.string("settings_font_weight"),
-                valueText: "\(settings.fontWeight)",
-                value: Binding(
-                    get: { Double(settings.fontWeight) },
-                    set: { v in onUpdateSettings { $0.fontWeight = Int((v / 100).rounded()) * 100 } }
-                ),
-                range: 300...700,
-                step: 100
-            )
-        }
-    }
-
-    private var iosLayoutSection: some View {
-        CompactSection(L10n.string("settings_more_options")) {
-            IconSliderRow(
-                systemImage: "line.3.horizontal",
-                title: L10n.string("settings_line_height"),
-                valueText: String(format: "%.2f", settings.lineHeight),
-                value: Binding(
-                    get: { settings.lineHeight },
-                    set: { v in onUpdateSettings { $0.lineHeight = (v * 100).rounded() / 100 } }
-                ),
-                range: 1.1...2.4,
-                step: 0.05
-            )
-
-            IconSliderRow(
-                systemImage: "text.alignleft",
-                title: L10n.string("settings_para_spacing"),
-                valueText: String(format: "%.1f em", settings.paragraphSpacingEm),
-                value: Binding(
-                    get: { settings.paragraphSpacingEm },
-                    set: { v in onUpdateSettings { $0.paragraphSpacingEm = (v * 10).rounded() / 10 } }
-                ),
-                range: 0...2,
-                step: 0.1
-            )
-
-            IconSliderRow(
-                systemImage: "textformat.characters",
-                title: L10n.string("settings_letter_spacing"),
-                valueText: String(format: "%.1f px", settings.letterSpacingPx),
-                value: Binding(
-                    get: { settings.letterSpacingPx },
-                    set: { v in onUpdateSettings { $0.letterSpacingPx = (v * 10).rounded() / 10 } }
-                ),
-                range: -0.5...4,
-                step: 0.1
-            )
-
-            IconSliderRow(
-                systemImage: "arrow.right.to.line",
-                title: L10n.string("settings_first_indent"),
-                valueText: "\(settings.textIndentEm) em",
-                value: Binding(
-                    get: { Double(settings.textIndentEm) },
-                    set: { v in onUpdateSettings { $0.textIndentEm = Int(v.rounded()) } }
-                ),
-                range: 0...3,
-                step: 1
-            )
-
-            IconSliderRow(
-                systemImage: "arrow.left.and.right",
-                title: L10n.string("settings_margin_left"),
-                valueText: "\(settings.marginLeftDp) pt",
-                value: Binding(
-                    get: { Double(settings.marginLeftDp) },
-                    set: { v in onUpdateSettings { $0.marginLeftDp = Int(v.rounded()) } }
-                ),
-                range: 8...72,
-                step: 4
-            )
-
-            CompactMenuRow(
-                systemImage: "text.aligncenter",
-                title: L10n.string("settings_alignment"),
-                options: [
-                    (value: "justify", label: L10n.string("settings_align_justify")),
-                    (value: "left", label: L10n.string("settings_align_left")),
-                ],
-                selection: Binding(
-                    get: { settings.textAlignment },
-                    set: { align in onUpdateSettings { $0.textAlignment = align } }
-                )
-            )
-
-            CompactMenuRow(
-                systemImage: "character",
-                title: L10n.string("settings_zh_conv"),
-                options: [
-                    (value: "none", label: L10n.string("settings_zh_none")),
-                    (value: "t2s", label: L10n.string("settings_zh_t2s")),
-                    (value: "s2t", label: L10n.string("settings_zh_s2t")),
-                ],
-                selection: Binding(
-                    get: { settings.chineseConversion },
-                    set: { k in onUpdateSettings { $0.chineseConversion = k } }
-                )
-            )
-
-            CompactMenuRow(
-                systemImage: "rectangle.split.2x1",
-                title: L10n.string("settings_columns_writing"),
-                options: [
-                    (value: "auto", label: L10n.string("settings_col_auto")),
-                    (value: "single", label: L10n.string("settings_col_single")),
-                    (value: "double", label: L10n.string("settings_col_double")),
-                ],
-                selection: Binding(
-                    get: { settings.columnMode },
-                    set: { k in onUpdateSettings { $0.columnMode = k } }
-                )
-            )
-
-            CompactToggleRow(
-                systemImage: "textformat",
-                title: L10n.string("settings_hyphenation"),
-                isOn: Binding(
-                    get: { settings.hyphenation },
-                    set: { v in onUpdateSettings { $0.hyphenation = v } }
-                )
-            )
-
-            CompactToggleRow(
-                systemImage: "text.alignleft",
-                title: L10n.string("settings_show_header"),
-                isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } })
-            )
-
-            CompactToggleRow(
-                systemImage: "number",
-                title: L10n.string("settings_show_footer"),
-                isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } })
-            )
-        }
-    }
-
-    private var iosChapterSplitSection: some View {
-        CompactSection(L10n.string("settings_txt_chapter_split")) {
-            TextField(
-                L10n.string("settings_txt_regex_label"),
-                text: $regexInput,
-                prompt: Text(L10n.string("settings_txt_regex_label"))
-            )
-            .font(.caption.monospaced())
-            .textFieldStyle(.roundedBorder)
-
-            Button(L10n.string("settings_txt_reindex_btn")) {
-                onTxtReindexRegex(regexInput)
+                labeledStepper(L10n.string("settings_font_weight"), value: settings.fontWeight, range: 300...700, step: 100, suffix: "", carded: false) { v in
+                    onUpdateSettings { $0.fontWeight = v }
+                }
             }
-            .font(.caption)
+
+            Section(L10n.string("settings_more_options")) {
+                DisclosureGroup(isExpanded: $showMargins) {
+                    labeledStepper(L10n.string("settings_margin_top"), value: settings.marginTopDp, range: 0...72, carded: false) { v in
+                        onUpdateSettings { $0.marginTopDp = v }
+                    }
+                    labeledStepper(L10n.string("settings_margin_bottom"), value: settings.marginBottomDp, range: 0...72, carded: false) { v in
+                        onUpdateSettings { $0.marginBottomDp = v }
+                    }
+                    labeledStepper(L10n.string("settings_margin_left"), value: settings.marginLeftDp, range: 8...72, carded: false) { v in
+                        onUpdateSettings { $0.marginLeftDp = v }
+                    }
+                    labeledStepper(L10n.string("settings_margin_right"), value: settings.marginRightDp, range: 8...72, carded: false) { v in
+                        onUpdateSettings { $0.marginRightDp = v }
+                    }
+                } label: {
+                    Text(L10n.string("settings_page_margins_short"))
+                }
+
+                DisclosureGroup(isExpanded: $showMoreSpacing) {
+                    labeledStepper(L10n.string("settings_line_height"), value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2, carded: false) { v in
+                        onUpdateSettings { $0.lineHeight = v }
+                    }
+                    labeledStepper(L10n.string("settings_para_spacing"), value: settings.paragraphSpacingEm, range: 0.0...2.0, step: 0.1, decimals: 1, suffix: " em", carded: false) { v in
+                        onUpdateSettings { $0.paragraphSpacingEm = v }
+                    }
+                    labeledStepper(L10n.string("settings_letter_spacing"), value: settings.letterSpacingPx, range: -0.5...4.0, step: 0.1, decimals: 1, suffix: " px", carded: false) { v in
+                        onUpdateSettings { $0.letterSpacingPx = v }
+                    }
+                    labeledStepper(L10n.string("settings_first_indent"), value: settings.textIndentEm, range: 0...3, step: 1, suffix: "em", carded: false) { v in
+                        onUpdateSettings { $0.textIndentEm = v }
+                    }
+                    Picker(L10n.string("settings_alignment"), selection: Binding(
+                        get: { settings.textAlignment },
+                        set: { align in onUpdateSettings { $0.textAlignment = align } }
+                    )) {
+                        Text(L10n.string("settings_align_justify")).tag("justify")
+                        Text(L10n.string("settings_align_left")).tag("left")
+                    }
+                    .pickerStyle(.menu)
+                    Toggle(L10n.string("settings_hyphenation"), isOn: Binding(
+                        get: { settings.hyphenation },
+                        set: { v in onUpdateSettings { $0.hyphenation = v } }
+                    ))
+                } label: {
+                    Text(L10n.string("settings_more_spacing"))
+                }
+
+                DisclosureGroup(isExpanded: $showMoreTypography) {
+                    Picker(L10n.string("settings_zh_conv"), selection: Binding(
+                        get: { settings.chineseConversion },
+                        set: { k in onUpdateSettings { $0.chineseConversion = k } }
+                    )) {
+                        Text(L10n.string("settings_zh_none")).tag("none")
+                        Text(L10n.string("settings_zh_t2s")).tag("t2s")
+                        Text(L10n.string("settings_zh_s2t")).tag("s2t")
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Text(L10n.string("settings_zh_conv"))
+                }
+
+                DisclosureGroup(isExpanded: $showPageNumbering) {
+                    Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
+                    Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
+                    labeledStepper(L10n.string("settings_hf_font_size"), value: Int(settings.headerFooterFontSizeSp.rounded()), range: 10...18, step: 1, suffix: "pt", carded: false) { v in
+                        onUpdateSettings { $0.headerFooterFontSizeSp = Double(v) }
+                    }
+                } label: {
+                    Text(L10n.string("settings_page_numbering"))
+                }
+
+                DisclosureGroup(isExpanded: $showColumns) {
+                    Picker(L10n.string("settings_columns_writing"), selection: Binding(
+                        get: { settings.columnMode },
+                        set: { k in onUpdateSettings { $0.columnMode = k } }
+                    )) {
+                        Text(L10n.string("settings_col_auto")).tag("auto")
+                        Text(L10n.string("settings_col_single")).tag("single")
+                        Text(L10n.string("settings_col_double")).tag("double")
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Text(L10n.string("settings_columns_writing"))
+                }
+
+                if isTxt {
+                    DisclosureGroup(isExpanded: $showChapterSplit) {
+                        TextField(
+                            L10n.string("settings_txt_regex_label"),
+                            text: $regexInput,
+                            prompt: Text(L10n.string("settings_txt_regex_label"))
+                        )
+                        Button(L10n.string("settings_txt_reindex_btn")) {
+                            onTxtReindexRegex(regexInput)
+                        }
+                    } label: {
+                        Text(L10n.string("settings_txt_chapter_split"))
+                    }
+                }
+            }
         }
     }
 
-    /// The theme summary shown on the macOS fold, following the active colour mode so
-    /// it reports the theme the reader is actually looking at.
+    /// The theme summary, shared by both layouts.
     private var themeSummary: String {
         L10n.string(resolvesDark ? "settings_dark_theme" : "settings_light_theme")
             + ": " + themePresetLabel(resolvesDark ? settings.darkThemePreset : settings.lightThemePreset)
