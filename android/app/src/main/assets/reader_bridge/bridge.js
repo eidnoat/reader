@@ -1714,15 +1714,22 @@
   function jumpToRangeInternal(range, silent) {
     if (!clipEl || !contentEl) return;
     cancelOngoingAnimation();
-    resizeAnchor = -1;
     const rect = firstNonZeroRangeRect(range);
     if (!rect) return;
+    // Cleared here and set again after the transform below: a relayout arriving before
+    // the page has moved would otherwise re-sample currentAnchorOffset() from a viewport
+    // still showing the previous page and pull the reader back one page.
+    resizeAnchor = -1;
     if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
       const clipRect = clipEl.getBoundingClientRect();
       const originX = clipRect.left + contentLeftPx;
       const absX = rect.left - originX - currentContentTx;
       pageIndex = pageIndexForOffset(absX);
       applyPageTransform(silent);
+      // Now that the page has actually moved, pin the anchor so any later relayout
+      // preserves this position instead of re-deriving it from a stale viewport.
+      const settled = currentAnchorOffset();
+      resizeAnchor = settled >= 0 ? settled : -1;
     } else {
       markProgrammaticScroll(350);
       window.scrollTo(0, Math.max(0, window.scrollY + rect.top - 48));
