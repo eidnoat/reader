@@ -78,8 +78,6 @@ import java.util.Locale
 private val VOICE_GROUP_KEYS = listOf(
     "中文" to R.string.tts_voice_group_zh,
     "English" to R.string.tts_voice_group_en,
-    "日韩" to R.string.tts_voice_group_jk,
-    "其他" to R.string.tts_voice_group_other,
 )
 
 /** Section heading, matching the settings sheet's SectionHeading. */
@@ -188,9 +186,13 @@ fun TtsPanel(
         val activeForBook = st.active && st.bookId == bookId
         settings = if (activeForBook) loaded.first.copy(rate = st.rate) else loaded.first
         voices = loaded.second
-        // Open on the current voice's language, since there is no "All" group.
+        // Open on the current voice's language. A group outside the two offered falls
+        // back to Chinese, or the chips would show nothing selected.
         if (selectedGroup.isEmpty()) {
-            voices.firstOrNull { it.id == settings.voiceId }?.let { selectedGroup = voiceLocaleGroup(it.lang) }
+            voices.firstOrNull { it.id == settings.voiceId }?.let {
+                val group = voiceLocaleGroup(it.lang)
+                selectedGroup = if (VOICE_GROUP_KEYS.any { k -> k.first == group }) group else "中文"
+            }
         }
     }
 

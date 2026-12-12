@@ -1,12 +1,10 @@
 import SwiftUI
 
-// No "All" option: the list is grouped by language, and an ungrouped view only
-// duplicated entries while hiding which language a voice belonged to.
+// Chinese and English only. The Japanese/Korean and "other" groups held a handful of
+// voices and pushed the list long enough to need scrolling for the common cases.
 private let voiceGroupOptions: [(key: String, l10nKey: String)] = [
     ("中文", "tts_voice_group_zh"),
     ("English", "tts_voice_group_en"),
-    ("日韩", "tts_voice_group_jk"),
-    ("其他", "tts_voice_group_other"),
 ]
 
 struct TtsPanelView: View {
@@ -24,8 +22,6 @@ struct TtsPanelView: View {
     /// Starts on the language group of the current voice, so the list opens showing
     /// the row that is actually selected.
     @State private var selectedGroup: String = ""
-    @State private var showVoices = false
-    @State private var showSleepTimer = false
 
     private var filteredVoices: [TtsVoiceDto] {
         if selectedGroup.isEmpty { return voices }
@@ -127,13 +123,9 @@ struct TtsPanelView: View {
                         }
                         .buttonStyle(TtsControlPressStyle())
                     }
-                }
 
-                // Icon-only controls: two full-width capsules with labels made the
-                // panel heavy, and the action is obvious from the glyph.
-                HStack(spacing: 10) {
-                    Spacer()
-
+                    // Controls share this line: as their own row they left a wide empty
+                    // band beneath a short status label.
                     ttsIconButton(
                         systemName: tts.state.playing ? "pause.fill" : "play.fill",
                         label: L10n.string(tts.state.playing ? "tts_pause" : "tts_resume"),
@@ -220,74 +212,11 @@ struct TtsPanelView: View {
     }
 
     /// What the sleep timer is currently set to, shown on its folded row.
-    private var sleepTimerSummary: String {
-        let item = SLEEP_TIMER_OPTIONS.first { $0.key == tts.state.sleepMode }
-        let base = L10n.string(item?.l10nKey ?? "tts_sleep_off")
-        if let rem = tts.state.sleepRemainingSec, tts.state.sleepMode != "off" {
-            return "\(base) · \(formatRemainingTimer(seconds: rem))"
-        }
-        return base
-    }
 
     /// The language filter above the voice list, shared by both layouts.
-    private var voiceGroupPicker: some View {
-        Picker("", selection: $selectedGroup) {
-            ForEach(voiceGroupOptions, id: \.key) { grp in
-                Text(L10n.string(grp.l10nKey)).tag(grp.key)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-    }
 
     /// One selectable voice, with its own preview control.
     @ViewBuilder
-    private func voiceRow(_ voice: TtsVoiceDto) -> some View {
-        let selected = settings.voiceId == voice.id
-        Button {
-            settings.voiceId = voice.id
-            settings.lang = voice.lang
-            settings.save()
-            tts.changeVoice(voiceId: voice.id, lang: voice.lang)
-        } label: {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(voice.name)
-                        .font(.body)
-                        .foregroundColor(.primary)
-                    Text("\(voice.localeDisplay) · \(voice.gender)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                Spacer()
-                // The checkmark sits before the play button, in a fixed-width slot, so
-                // every play button lines up in one column whether or not its row is
-                // selected.
-                Image(systemName: "checkmark")
-                    .font(.body.weight(.semibold))
-                    .foregroundColor(.accentColor)
-                    .frame(width: 16)
-                    .opacity(selected ? 1 : 0)
-
-                // Preview this specific voice, not whichever is currently selected.
-                Button {
-                    tts.previewVoice(voiceId: voice.id, lang: voice.lang)
-                } label: {
-                    Image(systemName: "play.circle")
-                        .font(.system(size: 16))
-                        .foregroundColor(.accentColor)
-                        .frame(width: 20)
-                }
-                .buttonStyle(.plain)
-                .disabled(tts.state.active || tts.state.previewing)
-                .opacity(tts.state.active || tts.state.previewing ? 0.35 : 1)
-                .help(L10n.string("tts_preview_btn"))
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.vertical, 3)
-    }
 
     private func setRate(_ value: Double) {
         settings.rate = clampTtsRate((value * 20).rounded() / 20)
@@ -311,56 +240,19 @@ struct TtsPanelView: View {
     /// iOS layout: native grouped Form, matching the reading-settings sheet.
     private var panelFormContent: some View {
         Form {
-            // Status and speed share one section: they answer the same question (what is
-            // playing, and how fast), and splitting them produced two stacked boxes that
-            // read as unrelated controls.
-            Section(L10n.string("tts_playback_section")) {
+            // One section, no heading: every control here belongs to playback, and a
+            // "Playback" label above the status row only added a level to skip.
+            Section {
                 statusCard
                     .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 0, trailing: 8))
                     .listRowBackground(Color.clear)
 
                 labeledRateRow
 
-                // Sleep timer folds away inside Playback. As a permanent row of five
-                // chips it kept the panel's least-used control as its most prominent.
-                DisclosureRow(
-                    L10n.string("tts_sleep_timer"),
-                    systemImage: "moon.zzz",
-                    isExpanded: $showSleepTimer,
-                    summary: sleepTimerSummary
-                ) {
-                    WrappingSegmentedControl(
-                        options: SLEEP_TIMER_OPTIONS.map(\.key),
-                        label: { key in
-                            let item = SLEEP_TIMER_OPTIONS.first { $0.key == key }
-                            let base = L10n.string(item?.l10nKey ?? "tts_sleep_off")
-                            if tts.state.sleepMode == key, let rem = tts.state.sleepRemainingSec {
-                                return "\(base) (\(formatRemainingTimer(seconds: rem)))"
-                            }
-                            return base
-                        },
-                        selection: Binding(
-                            get: { tts.state.sleepMode },
-                            set: { tts.setSleepTimer($0) }
-                        )
-                    )
-                }
-            }
+                // Menus rather than folds: each holds a single value, shown in place.
+                sleepTimerRow
 
-            Section(L10n.string("tts_voice_section")) {
-                DisclosureRow(
-                    L10n.string("tts_voices"),
-                    systemImage: "waveform",
-                    isExpanded: $showVoices,
-                    summary: currentVoiceName
-                ) {
-                    voiceGroupPicker
-                        .padding(.vertical, 4)
-
-                    ForEach(filteredVoices, id: \.id) { voice in
-                        voiceRow(voice)
-                    }
-                }
+                voiceMenuRow
             }
         }
         // Each platform needs its own grouping style; neither Form defaults to one.
@@ -369,6 +261,78 @@ struct TtsPanelView: View {
         #else
         .formStyle(.grouped)
         #endif
+    }
+
+    /// Sleep timer as a menu, showing the current choice in the row.
+    private var sleepTimerRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "moon.zzz")
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .frame(width: 18)
+            Text(L10n.string("tts_sleep_timer"))
+            Spacer(minLength: 8)
+            Picker("", selection: Binding(
+                get: { tts.state.sleepMode },
+                set: { tts.setSleepTimer($0) }
+            )) {
+                ForEach(SLEEP_TIMER_OPTIONS, id: \.key) { item in
+                    Text(L10n.string(item.l10nKey)).tag(item.key)
+                }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+        }
+    }
+
+    /// Language filter and voice choice, both as menus.
+    ///
+    /// A fold here hid the voice list behind a chevron even though picking a voice is a
+    /// single choice; two menus say the same thing in two rows.
+    private var voiceMenuRow: some View {
+        Group {
+            HStack(spacing: 8) {
+                Image(systemName: "globe")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                    .frame(width: 18)
+                Text(L10n.string("tts_voice_group_label"))
+                Spacer(minLength: 8)
+                Picker("", selection: $selectedGroup) {
+                    ForEach(voiceGroupOptions, id: \.key) { grp in
+                        Text(L10n.string(grp.l10nKey)).tag(grp.key)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "waveform")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                    .frame(width: 18)
+                Text(L10n.string("tts_voices"))
+                Spacer(minLength: 8)
+                Picker("", selection: Binding(
+                    get: { settings.voiceId },
+                    set: { id in
+                        guard let voice = voices.first(where: { $0.id == id }) else { return }
+                        settings.voiceId = voice.id
+                        settings.lang = voice.lang
+                        settings.save()
+                        tts.changeVoice(voiceId: voice.id, lang: voice.lang)
+                    }
+                )) {
+                    ForEach(filteredVoices, id: \.id) { voice in
+                        Text(voice.name).tag(voice.id)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+            }
+            .disabled(filteredVoices.isEmpty)
+        }
     }
 
     /// Speech rate as a plain row, for the Form layout.
@@ -409,13 +373,12 @@ struct TtsPanelView: View {
             settings.rate = bookSettings.rate
         }
         voices = (try? await ReaderEngineHolder.shared.engine().ttsListVoices()) ?? []
-        // Open on the current voice's language, since there is no "All" group.
+        // Open on the current voice's language. Groups outside the two offered fall back
+        // to Chinese, otherwise the menu would show no selection for a voice that is
+        // still selected.
         if selectedGroup.isEmpty, let current = voices.first(where: { $0.id == settings.voiceId }) {
-            selectedGroup = voiceLocaleGroup(current.lang)
-        }
-        // A running countdown should be visible, not hidden behind a folded row.
-        if tts.state.sleepMode != "off" {
-            showSleepTimer = true
+            let group = voiceLocaleGroup(current.lang)
+            selectedGroup = voiceGroupOptions.contains { $0.key == group } ? group : "中文"
         }
     }
 }

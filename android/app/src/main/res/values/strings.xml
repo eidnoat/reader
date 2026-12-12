@@ -196,7 +196,7 @@
     <!-- Reading Layout Settings -->
     <string name="settings_global_banner_tablet">Default layout for newly opened books on tablets</string>
     <string name="settings_global_banner_phone">Default layout for newly opened books on phones</string>
-    <string name="settings_sheet_title">Reading Settings</string>
+    <string name="settings_sheet_title">Appearance</string>
     <string name="settings_themes">Themes</string>
     <string name="settings_more_typography">More Typography</string>
     <string name="settings_more_spacing">Paragraph &amp; Alignment</string>
@@ -337,8 +337,6 @@
     <string name="tts_preview_btn">Preview</string>
     <string name="tts_voice_group_zh">Chinese</string>
     <string name="tts_voice_group_en">English</string>
-    <string name="tts_voice_group_jk">JP / KR</string>
-    <string name="tts_voice_group_other">Other</string>
     <string name="tts_minibar_reading_sec_fmt">Reading section %1$d</string>
     <string name="tts_minibar_back_to_reading">Jump Back</string>
     <string name="tts_locate_reading">Locate Reading Page</string>
@@ -363,4 +361,5 @@
     <string name="settings_summary_header_only">Header only</string>
     <string name="settings_summary_footer_only">Footer only</string>
     <string name="settings_summary_off">Hidden</string>
+    <string name="tts_voice_group_label">Language</string>
 </resources>

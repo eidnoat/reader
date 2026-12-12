@@ -196,7 +196,7 @@
     <!-- 阅读排版设置 -->
     <string name="settings_global_banner_tablet">平板新打开的书籍将默认采用此布局与排版</string>
     <string name="settings_global_banner_phone">手机新打开的书籍将默认采用此布局与排版</string>
-    <string name="settings_sheet_title">阅读设置</string>
+    <string name="settings_sheet_title">外观</string>
     <string name="settings_themes">主题</string>
     <string name="settings_more_typography">更多排版</string>
     <string name="settings_more_spacing">段落与对齐</string>
@@ -337,8 +337,6 @@
     <string name="tts_preview_btn">试听</string>
     <string name="tts_voice_group_zh">中文</string>
     <string name="tts_voice_group_en">English</string>
-    <string name="tts_voice_group_jk">日韩</string>
-    <string name="tts_voice_group_other">其他</string>
     <string name="tts_minibar_reading_sec_fmt">第 %1$d 节朗读中</string>
     <string name="tts_minibar_back_to_reading">回到朗读</string>
     <string name="tts_locate_reading">定位到朗读页</string>
@@ -363,4 +361,5 @@
     <string name="settings_summary_header_only">仅页眉</string>
     <string name="settings_summary_footer_only">仅页脚</string>
     <string name="settings_summary_off">已隐藏</string>
+    <string name="tts_voice_group_label">语言</string>
 </resources>

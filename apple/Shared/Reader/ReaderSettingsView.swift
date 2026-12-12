@@ -271,7 +271,6 @@ struct ViewSettingsEditor: View {
 
                 DisclosureRow(
                     L10n.string("settings_themes"),
-                    systemImage: "paintpalette",
                     isExpanded: $showThemes,
                     summary: themeSummary
                 ) {
@@ -337,7 +336,6 @@ struct ViewSettingsEditor: View {
             Section(L10n.string("settings_more_options")) {
                 DisclosureRow(
                     L10n.string("settings_page_margins_short"),
-                    systemImage: "rectangle.inset.filled",
                     isExpanded: $showMargins
                 ) {
                     labeledStepper(L10n.string("settings_margin_top"), systemImage: "arrow.up.to.line", value: settings.marginTopDp, range: 0...72, carded: false) { v in
@@ -356,7 +354,6 @@ struct ViewSettingsEditor: View {
 
                 DisclosureRow(
                     L10n.string("settings_more_spacing"),
-                    systemImage: "text.alignleft",
                     isExpanded: $showMoreSpacing
                 ) {
                     labeledStepper(L10n.string("settings_line_height"), systemImage: "line.3.horizontal", value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2, carded: false) { v in
@@ -371,25 +368,30 @@ struct ViewSettingsEditor: View {
                     labeledStepper(L10n.string("settings_first_indent"), systemImage: "arrow.right.to.line", value: settings.textIndentEm, range: 0...3, step: 1, suffix: "em", carded: false) { v in
                         onUpdateSettings { $0.textIndentEm = v }
                     }
-                    Picker(L10n.string("settings_alignment"), selection: Binding(
+                    Picker(selection: Binding(
                         get: { settings.textAlignment },
                         set: { align in onUpdateSettings { $0.textAlignment = align } }
                     )) {
                         Text(L10n.string("settings_align_justify")).tag("justify")
                         Text(L10n.string("settings_align_left")).tag("left")
+                    } label: {
+                        Label(L10n.string("settings_alignment"), systemImage: "text.alignleft")
                     }
                     .pickerStyle(.menu)
-                    Toggle(L10n.string("settings_hyphenation"), isOn: Binding(
+                    Toggle(isOn: Binding(
                         get: { settings.hyphenation },
                         set: { v in onUpdateSettings { $0.hyphenation = v } }
-                    ))
+                    )) {
+                        Label(L10n.string("settings_hyphenation"), systemImage: "textformat")
+                    }
                 }
 
                 DisclosureRow(
                     L10n.string("settings_zh_conv"),
-                    systemImage: "character",
                     isExpanded: $showMoreTypography
                 ) {
+                    // Inline radio list rather than a menu: three short options are
+                    // clearer all at once, and this matches how the columns choice reads.
                     Picker(L10n.string("settings_zh_conv"), selection: Binding(
                         get: { settings.chineseConversion },
                         set: { k in onUpdateSettings { $0.chineseConversion = k } }
@@ -399,15 +401,19 @@ struct ViewSettingsEditor: View {
                         Text(L10n.string("settings_zh_s2t")).tag("s2t")
                     }
                     .pickerStyle(.inline)
+                    .labelsHidden()
                 }
 
                 DisclosureRow(
                     L10n.string("settings_page_numbering"),
-                    systemImage: "textformat.number",
                     isExpanded: $showPageNumbering
                 ) {
-                    Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
-                    Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
+                    Toggle(isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } })) {
+                        Label(L10n.string("settings_show_header"), systemImage: "textformat.size.smaller")
+                    }
+                    Toggle(isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } })) {
+                        Label(L10n.string("settings_show_footer"), systemImage: "textformat.size.larger")
+                    }
                     labeledStepper(L10n.string("settings_hf_font_size"), systemImage: "textformat.size", value: Int(settings.headerFooterFontSizeSp.rounded()), range: 10...18, step: 1, suffix: "pt", carded: false) { v in
                         onUpdateSettings { $0.headerFooterFontSizeSp = Double(v) }
                     }
@@ -415,7 +421,6 @@ struct ViewSettingsEditor: View {
 
                 DisclosureRow(
                     L10n.string("settings_columns_writing"),
-                    systemImage: "rectangle.split.2x1",
                     isExpanded: $showColumns
                 ) {
                     Picker(L10n.string("settings_columns_writing"), selection: Binding(
@@ -427,12 +432,12 @@ struct ViewSettingsEditor: View {
                         Text(L10n.string("settings_col_double")).tag("double")
                     }
                     .pickerStyle(.inline)
+                    .labelsHidden()
                 }
 
                 if isTxt {
                     DisclosureRow(
                         L10n.string("settings_txt_chapter_split"),
-                        systemImage: "text.line.first.and.arrowtriangle.forward",
                         isExpanded: $showChapterSplit
                     ) {
                         TextField(

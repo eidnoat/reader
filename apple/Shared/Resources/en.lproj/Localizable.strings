@@ -190,7 +190,7 @@
 /* Reading Layout Settings */
 "settings_global_banner_tablet" = "Default layout for newly opened books";
 "settings_global_banner_phone" = "Default layout for newly opened books on iPhone";
-"settings_sheet_title" = "Reading Settings";
+"settings_sheet_title" = "Appearance";
 "settings_themes" = "Themes";
 "settings_more_typography" = "More Typography";
 "settings_more_spacing" = "Paragraph & Alignment";
@@ -330,8 +330,6 @@
 "tts_preview_btn" = "Preview";
 "tts_voice_group_zh" = "Chinese";
 "tts_voice_group_en" = "English";
-"tts_voice_group_jk" = "JP / KR";
-"tts_voice_group_other" = "Other";
 "tts_minibar_reading_sec_fmt" = "Reading section %1$ld";
 "tts_minibar_back_to_reading" = "Jump Back";
 "tts_locate_reading" = "Locate Reading Page";
@@ -376,3 +374,4 @@
 "panel_title_toc" = "Contents";
 "panel_title_notes" = "Notes";
 "reader_copied_toast" = "Copied to clipboard";
+"tts_voice_group_label" = "Language";
