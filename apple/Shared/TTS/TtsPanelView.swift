@@ -76,16 +76,12 @@ struct TtsPanelView: View {
         #endif
     }
 
-    /// The playback status card, shared by both layouts so the two cannot drift.
+    /// The playback status card, shared by both platforms.
+    ///
+    /// Both now show it inside a Form row, which supplies the surface, so it carries no
+    /// card of its own; wrapping it would draw a box inside a box.
     private var statusCard: some View {
-        // iOS shows this inside a Form row, which already supplies the surface, so a
-        // SectionCard there drew a second rounded box within the first. macOS has no
-        // such row, so the card is what gives it a surface.
-        #if os(iOS)
         statusCardBody
-        #else
-        SectionCard { statusCardBody }
-        #endif
     }
 
     private var statusCardBody: some View {
@@ -224,11 +220,6 @@ struct TtsPanelView: View {
                 }
             }
         }
-        // macOS: the card supplies its own padding. iOS: the Form row already insets its
-        // content, so adding 12 on top would double it.
-        #if os(macOS)
-        .padding(12)
-        #endif
     }
 
     /// The language filter above the voice list, shared by both layouts.

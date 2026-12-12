@@ -22,6 +22,13 @@ struct PanelTitle: View {
     }
 }
 
+/// Shared page metrics for both panels.
+enum PanelLayout {
+    /// Horizontal inset for titles and the scrolling column, so a title lines up with the
+    /// rows beneath it.
+    static let inset = 16.0
+}
+
 /// A row with a label on the left and its value or control on the right.
 ///
 /// `Form` supplied this chrome before; these panels are plain scroll views now, so the
