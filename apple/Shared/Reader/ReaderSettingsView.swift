@@ -68,11 +68,11 @@ struct ViewSettingsEditor: View {
             // draws every Section as its own card, so second-level headings could not
             // group the rows beneath them the way the Android sheet does: heading-then-
             // rows was impossible without each part landing in a separate box.
-            #if os(iOS)
-            // iOS is not the macOS sheet in a smaller window: a phone wants the system
-            // settings idiom, so the content is a native inset-grouped Form with real
-            // Sections and DisclosureGroups. The macOS branch below keeps the custom
-            // cards, where a grouped Form would box every heading separately.
+            // One layout for both platforms now: a native inset-grouped Form with real
+            // Sections and DisclosureGroups. macOS used custom cards because a grouped
+            // Form drawings each Section as its own box, but the resulting sheet was
+            // inconsistent with iOS, and the platform's own grouping is what users of
+            // both actually expect.
             Form {
                 if isGlobalDefaultMode && !showInlineHeader {
                     Section {
@@ -81,24 +81,11 @@ struct ViewSettingsEditor: View {
                             .foregroundColor(.secondary)
                     }
                 }
-                iosReadingSections
+                panelReadingSections
             }
+            // .insetGrouped does not exist on macOS; its Form already draws grouped rows.
+            #if os(iOS)
             .listStyle(.insetGrouped)
-            #else
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    if isGlobalDefaultMode && !showInlineHeader {
-                        Text(L10n.string(isTablet ? "settings_global_banner_tablet" : "settings_global_banner_phone"))
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    }
-
-                    readingSections
-                }
-                .padding(.horizontal, PanelLayout.inset)
-                .padding(.top, 8)
-                .padding(.bottom, 20)
-            }
             #endif
         }
         .sheet(isPresented: $showCustomThemeCreator) {
@@ -148,63 +135,6 @@ struct ViewSettingsEditor: View {
         case "dark": return true
         case "light": return false
         default: return colorScheme == .dark
-        }
-    }
-
-    @ViewBuilder
-    private var themeGroup: some View {
-        FoldSection(
-            L10n.string("settings_themes"),
-            isExpanded: $showThemes,
-            // The summary follows the active colour mode: under Dark it is misleading to
-            // report the light theme, which the reader is not seeing.
-            summary: themeSummary
-        ) {
-                themeModeRow(
-                    title: L10n.string("settings_light_theme"),
-                    isDarkMode: false,
-                    selectedPresetId: settings.lightThemePreset,
-                    selectedCustomId: settings.lightCustomThemeId,
-                    onSelectBuiltin: { presetId in
-                        onUpdateSettings {
-                            $0.lightThemePreset = presetId
-                            $0.lightCustomThemeId = nil
-                        }
-                    },
-                    onSelectCustom: { customId in
-                        onUpdateSettings {
-                            $0.lightThemePreset = "custom"
-                            $0.lightCustomThemeId = customId
-                        }
-                    },
-                    onNewTheme: {
-                        customThemeCreatorIsDark = false
-                        showCustomThemeCreator = true
-                    }
-                )
-
-                themeModeRow(
-                    title: L10n.string("settings_dark_theme"),
-                    isDarkMode: true,
-                    selectedPresetId: settings.darkThemePreset,
-                    selectedCustomId: settings.darkCustomThemeId,
-                    onSelectBuiltin: { presetId in
-                        onUpdateSettings {
-                            $0.darkThemePreset = presetId
-                            $0.darkCustomThemeId = nil
-                        }
-                    },
-                    onSelectCustom: { customId in
-                        onUpdateSettings {
-                            $0.darkThemePreset = "custom"
-                            $0.darkCustomThemeId = customId
-                        }
-                    },
-                    onNewTheme: {
-                        customThemeCreatorIsDark = true
-                        showCustomThemeCreator = true
-                    }
-                )
         }
     }
 
@@ -291,257 +221,10 @@ struct ViewSettingsEditor: View {
         .buttonStyle(.plain)
     }
 
-    /// Which margins differ from the defaults, e.g. "Top/Bottom 16/16 · Sides 28/28".
-    /// Four bare numbers said nothing about which edge each one belonged to.
-    private var marginSummary: String {
-        let d = ViewSettingsState()
-        var parts: [String] = []
-        if settings.marginTopDp != d.marginTopDp || settings.marginBottomDp != d.marginBottomDp {
-            parts.append("\(L10n.string("settings_summary_top_bottom")) \(settings.marginTopDp)/\(settings.marginBottomDp)")
-        }
-        if settings.marginLeftDp != d.marginLeftDp || settings.marginRightDp != d.marginRightDp {
-            parts.append("\(L10n.string("settings_summary_sides")) \(settings.marginLeftDp)/\(settings.marginRightDp)")
-        }
-        return parts.isEmpty ? L10n.string("settings_summary_default") : parts.joined(separator: " · ")
-    }
-
-    /// Reports which parts of the page furniture are on, since the size alone says
-    /// nothing about whether anything is shown.
-    private var headerFooterSummary: String {
-        switch (settings.showHeader, settings.showFooter) {
-        case (true, true): return L10n.string("settings_summary_header_footer")
-        case (true, false): return L10n.string("settings_summary_header_only")
-        case (false, true): return L10n.string("settings_summary_footer_only")
-        case (false, false): return L10n.string("settings_summary_off")
-        }
-    }
-
-    /// Reading: everything about how the text flows.
-    ///
-    /// Laid out like the Android sheet: a second-level heading owns the rows directly
-    /// beneath it, and the rarer controls fold away inside that group.
+    /// The panel's content: native grouped Form with Sections and DisclosureGroups,
+    /// shared by macOS and iOS.
     @ViewBuilder
-    private var readingSections: some View {
-        if !isGlobalDefaultMode && isPdf {
-            Text(L10n.string("settings_pdf_fixed_layout_note"))
-                .font(.footnote)
-                .foregroundColor(.secondary)
-
-            SectionHeading(L10n.string("settings_reading_flow"))
-            Toggle(L10n.string("settings_pdf_fit_width"), isOn: Binding(get: { pdfFitWidth }, set: { _ in onTogglePdfFitWidth() }))
-            Toggle(L10n.string("settings_pdf_cover_solo"), isOn: Binding(get: { pdfKeepCoverSpread }, set: { _ in onTogglePdfKeepCover() }))
-        } else {
-            // Colour mode leads: it sits directly under the panel title and colours
-            // everything below it.
-            SectionHeading(L10n.string("settings_color_mode"))
-            Picker(
-                L10n.string("settings_color_mode"),
-                selection: Binding(
-                    get: { settings.colorMode },
-                    set: { k in onUpdateSettings { $0.colorMode = k } }
-                )
-            ) {
-                Text(L10n.string("settings_color_system")).tag("system")
-                Text(L10n.string("settings_color_light")).tag("light")
-                Text(L10n.string("settings_color_dark")).tag("dark")
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-
-            // The theme fold leads the folds: it is the one a reader is most likely to
-            // revisit, and it sits under the colour mode it refines.
-            themeGroup
-
-            // Type: only the three most-reached settings stay out here.
-            SectionHeading(L10n.string("settings_font_section"))
-            SettingsRow(L10n.string("settings_font_section")) {
-                Picker(
-                    "",
-                    selection: Binding<String>(
-                        get: { settings.fontFamily },
-                        set: { sel in
-                            onUpdateSettings { $0.customFontId = nil; $0.fontFamily = sel }
-                        }
-                    )
-                ) {
-                    Text(L10n.string("settings_font_wenkai")).tag("lxgw-wenkai")
-                    Text(L10n.string("settings_font_serif")).tag("serif")
-                    Text(L10n.string("settings_font_sans")).tag("sans-serif")
-                    Text(L10n.string("settings_font_mono")).tag("monospace")
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-            }
-
-            labeledStepper(L10n.string("settings_font_size"), value: Int(settings.fontSizeSp.rounded()), range: 12...40, step: 1, suffix: "pt") { v in
-                onUpdateSettings { $0.fontSizeSp = Double(v) }
-            }
-
-            labeledStepper(L10n.string("settings_font_weight"), value: settings.fontWeight, range: 300...700, step: 100, suffix: "") { v in
-                onUpdateSettings { $0.fontWeight = v }
-            }
-
-            // One heading carries every fold beneath it.
-            SectionHeading(L10n.string("settings_more_options"))
-
-            FoldSection(
-                L10n.string("settings_page_margins_short"),
-                isExpanded: $showMargins,
-                summary: marginSummary
-            ) {
-                labeledStepper(L10n.string("settings_margin_top"), value: settings.marginTopDp, range: 0...72, carded: false) { v in
-                    onUpdateSettings { $0.marginTopDp = v }
-                }
-                labeledStepper(L10n.string("settings_margin_bottom"), value: settings.marginBottomDp, range: 0...72, carded: false) { v in
-                    onUpdateSettings { $0.marginBottomDp = v }
-                }
-                labeledStepper(L10n.string("settings_margin_left"), value: settings.marginLeftDp, range: 8...72, carded: false) { v in
-                    onUpdateSettings { $0.marginLeftDp = v }
-                }
-                labeledStepper(L10n.string("settings_margin_right"), value: settings.marginRightDp, range: 8...72, carded: false) { v in
-                    onUpdateSettings { $0.marginRightDp = v }
-                }
-            }
-
-            FoldSection(
-                L10n.string("settings_more_spacing"),
-                isExpanded: $showMoreSpacing,
-                summary: String(format: L10n.string("settings_line_height_summary_fmt"), settings.lineHeight)
-            ) {
-                // Line height lives here: rarer than alignment for most readers.
-                labeledStepper(L10n.string("settings_line_height"), value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2, carded: false) { v in
-                    onUpdateSettings { $0.lineHeight = v }
-                }
-
-                labeledStepper(L10n.string("settings_para_spacing"), value: settings.paragraphSpacingEm, range: 0.0...2.0, step: 0.1, decimals: 1, suffix: " em", carded: false) { v in
-                    onUpdateSettings { $0.paragraphSpacingEm = v }
-                }
-
-                labeledStepper(L10n.string("settings_letter_spacing"), value: settings.letterSpacingPx, range: -0.5...4.0, step: 0.1, decimals: 1, suffix: " px", carded: false) { v in
-                    onUpdateSettings { $0.letterSpacingPx = v }
-                }
-
-                labeledStepper(L10n.string("settings_first_indent"), value: settings.textIndentEm, range: 0...3, step: 1, suffix: "em", carded: false) { v in
-                    onUpdateSettings { $0.textIndentEm = v }
-                }
-
-                // Segmented controls and switches sit against the right edge at their
-                // natural width; full-bleed they read as bars, not controls.
-                SettingsRow(L10n.string("settings_alignment"), carded: false) {
-                    Picker(
-                        "",
-                        selection: Binding(
-                            get: { settings.textAlignment },
-                            set: { align in onUpdateSettings { $0.textAlignment = align } }
-                        )
-                    ) {
-                        Text(L10n.string("settings_align_justify")).tag("justify")
-                        Text(L10n.string("settings_align_left")).tag("left")
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 190)
-                }
-
-                SettingsRow(L10n.string("settings_hyphenation"), carded: false) {
-                    Toggle("", isOn: Binding(
-                        get: { settings.hyphenation },
-                        set: { v in onUpdateSettings { $0.hyphenation = v } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-            }
-
-            FoldSection(
-                L10n.string("settings_zh_conv"),
-                isExpanded: $showMoreTypography,
-                // Always show a summary, including the default: an empty right side on
-                // the default setting made the row look broken next to the others.
-                summary: L10n.string("settings_zh_\(settings.chineseConversion)")
-            ) {
-                Picker(
-                    L10n.string("settings_zh_conv"),
-                    selection: Binding(
-                        get: { settings.chineseConversion },
-                        set: { k in onUpdateSettings { $0.chineseConversion = k } }
-                    )
-                ) {
-                    Text(L10n.string("settings_zh_none")).tag("none")
-                    Text(L10n.string("settings_zh_t2s")).tag("t2s")
-                    Text(L10n.string("settings_zh_s2t")).tag("s2t")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-
-            FoldSection(
-                L10n.string("settings_page_numbering"),
-                isExpanded: $showPageNumbering,
-                summary: headerFooterSummary
-            ) {
-                SettingsRow(L10n.string("settings_show_header"), carded: false) {
-                    Toggle("", isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                }
-                SettingsRow(L10n.string("settings_show_footer"), carded: false) {
-                    Toggle("", isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                }
-                labeledStepper(L10n.string("settings_hf_font_size"), value: Int(settings.headerFooterFontSizeSp.rounded()), range: 10...18, step: 1, suffix: "pt", carded: false) { v in
-                    onUpdateSettings { $0.headerFooterFontSizeSp = Double(v) }
-                }
-            }
-
-            FoldSection(
-                L10n.string("settings_columns_writing"),
-                isExpanded: $showColumns,
-                summary: L10n.string("settings_col_\(settings.columnMode)")
-            ) {
-                Picker(
-                    L10n.string("settings_columns_writing"),
-                    selection: Binding(
-                        get: { settings.columnMode },
-                        set: { k in onUpdateSettings { $0.columnMode = k } }
-                    )
-                ) {
-                    Text(L10n.string("settings_col_auto")).tag("auto")
-                    Text(L10n.string("settings_col_single")).tag("single")
-                    Text(L10n.string("settings_col_double")).tag("double")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-
-            // Chapter splitting is a TXT-only concern; the encoding picker is gone
-            // because the format crate detects encoding per file.
-            if isTxt {
-                FoldSection(L10n.string("settings_txt_chapter_split"), isExpanded: $showChapterSplit) {
-                    TextField(
-                        L10n.string("settings_txt_regex_label"),
-                        text: $regexInput,
-                        prompt: Text(L10n.string("settings_txt_regex_label"))
-                    )
-                    .textFieldStyle(.roundedBorder)
-
-                    Button(L10n.string("settings_txt_reindex_btn")) {
-                        onTxtReindexRegex(regexInput)
-                    }
-                }
-            }
-        }
-    }
-
-    /// iOS layout: native grouped Form with Sections and DisclosureGroups.
-    ///
-    /// Kept separate from `readingSections` rather than sharing one tree with `#if`
-    /// sprinkled through it: the two platforms want genuinely different grouping
-    /// primitives (Form Sections vs custom cards), and interleaving them made both
-    /// harder to read.
-    @ViewBuilder
-    private var iosReadingSections: some View {
+    private var panelReadingSections: some View {
         if !isGlobalDefaultMode && isPdf {
             Section {
                 Text(L10n.string("settings_pdf_fixed_layout_note"))

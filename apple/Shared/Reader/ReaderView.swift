@@ -103,7 +103,16 @@ struct ReaderView: View {
         // The comparison against the tick is a genuine read, so SwiftUI records the
         // dependency; `_ = tick` could be treated as not participating.
         let seen = systemAppearanceTick >= 0
-        return seen ? (observedSystemIsDark ?? (systemColorScheme == .dark)) : false
+        guard seen else { return false }
+        // macOS: ask the app's appearance directly. The environment scheme here has
+        // already been overwritten by this reader's own preferredColorScheme, so going
+        // from System to Light/Dark left the system value stale and the page did not
+        // change while the settings panel did.
+        #if os(macOS)
+        return SystemAppearance.isDark
+        #else
+        return observedSystemIsDark ?? (systemColorScheme == .dark)
+        #endif
     }
 
     private var tocRefs: [TocRef] {
@@ -797,13 +806,17 @@ struct ReaderView: View {
             )
             .ignoresSafeArea()
         )
-        .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
+        .preferredColorScheme(palette.isDark ? .dark : .light)
         #else
         .background(ReaderModalDismissGuard { isDark in
             observedSystemIsDark = isDark
             systemAppearanceTick &+= 1
         })
-        .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
+        // Always an explicit scheme, never nil. Under "System" a nil let each sheet pick
+        // up whatever the window had been forced to earlier, so the panels kept the old
+        // appearance while the page itself followed the OS. The palette already resolves
+        // the OS style, so stating it here is both correct and stable.
+        .preferredColorScheme(palette.isDark ? .dark : .light)
         // UIKit does not notify a view whose traits this app has overridden, which is why
         // the delegate callbacks above never fired in System mode. A light poll of the
         // screen's traits is the one signal nothing in this view can mask; it runs only

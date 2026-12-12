@@ -61,19 +61,18 @@ struct TtsPanelView: View {
     }
 
     var body: some View {
-        #if os(macOS)
-        // No intrinsic size here: the hosting popover sets the frame. A minWidth larger
-        // than the popover's own width made this panel lay out wider than the
-        // reading-settings sheet, so their content gutters did not line up.
-        formContent
-            .task { await loadVoicesAndRate() }
-        #else
+        // One layout for both platforms, matching the reading-settings sheet: a native
+        // grouped Form. The hosting popover (macOS) or cover (iOS) sets the frame.
+        #if os(iOS)
         NavigationStack {
-            iosFormContent
+            panelFormContent
                 .navigationTitle(L10n.string("tts_panel_title"))
                 .navigationBarTitleDisplayMode(.inline)
         }
         .task { await loadVoicesAndRate() }
+        #else
+        panelFormContent
+            .task { await loadVoicesAndRate() }
         #endif
     }
 
@@ -312,17 +311,16 @@ struct TtsPanelView: View {
     }
 
     /// iOS layout: native grouped Form, matching the reading-settings sheet.
-    private var iosFormContent: some View {
+    private var panelFormContent: some View {
         Form {
-            // The status card is its own section. Sharing one with the rate row merged
-            // two unrelated things into a single rounded block: the card carried no
-            // surface of its own while the row did, so the seam between them read as a
-            // layout bug rather than a boundary.
+            // Status and speed share one section: they answer the same question (what is
+            // playing, and how fast), and splitting them produced two stacked boxes that
+            // read as unrelated controls.
             Section(L10n.string("tts_playback_section")) {
                 statusCard
-            }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 0, trailing: 8))
+                    .listRowBackground(Color.clear)
 
-            Section {
                 labeledRateRow
             }
 
@@ -387,91 +385,6 @@ struct TtsPanelView: View {
         }
     }
 
-    private var formContent: some View {
-        // A plain scrolling column, matching the reading-settings sheet: a grouped Form
-        // on macOS boxes every Section separately, so "Playback" could not own the rows
-        // that follow it the way a second-level heading does on Android.
-        VStack(spacing: 0) {
-            // Outside the scrolling column, like the reading-settings panel, so the title
-            // stays put and sits on the same inset as the rows beneath it. iOS names the
-            // modal in its navigation bar instead, as is conventional there.
-            #if os(macOS)
-            PanelTitle(L10n.string("tts_panel_title"))
-            #endif
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                // The status card is part of playback, not a header above it: on Android
-                // it sits under the same "Playback" label, after the heading.
-                SectionHeading(L10n.string("tts_playback_section"))
-
-                statusCard
-
-                // Same control as the settings sheet: macOS's Stepper draws two tiny
-                // chevrons that are hard to hit and look nothing like the rest.
-                SettingsRow(L10n.string("tts_rate")) {
-                    HStack(spacing: 8) {
-                        ttsStepperButton("minus", enabled: settings.rate > MIN_TTS_RATE) {
-                            setRate(settings.rate - 0.05)
-                        }
-                        Text(String(format: "%.2fx", settings.rate))
-                            .font(.body)
-                            .monospacedDigit()
-                            .frame(minWidth: 58)
-                            .multilineTextAlignment(.center)
-                        ttsStepperButton("plus", enabled: settings.rate < MAX_TTS_RATE) {
-                            setRate(settings.rate + 0.05)
-                        }
-                    }
-                }
-
-                // Its own second-level heading, like Playback and Voices. As a small
-                // grey label it read as a field name inside the Playback group rather
-                // than a section of its own.
-                SectionHeading(L10n.string("tts_sleep_timer"))
-
-                // Chips rather than a segmented picker: five options do not fit an
-                // iPhone-wide sheet, and the segmented style truncates rather than wraps.
-                WrappingSegmentedControl(
-                    options: SLEEP_TIMER_OPTIONS.map(\.key),
-                    label: { key in
-                        let item = SLEEP_TIMER_OPTIONS.first { $0.key == key }
-                        let base = L10n.string(item?.l10nKey ?? "tts_sleep_off")
-                        if tts.state.sleepMode == key, let rem = tts.state.sleepRemainingSec {
-                            return "\(base) (\(formatRemainingTimer(seconds: rem)))"
-                        }
-                        return base
-                    },
-                    selection: Binding(
-                        get: { tts.state.sleepMode },
-                        set: { tts.setSleepTimer($0) }
-                    )
-                )
-
-                SectionHeading(L10n.string("tts_voice_section"))
-
-                FoldSection(
-                    L10n.string("tts_voices"),
-                    isExpanded: $showVoices,
-                    summary: currentVoiceName
-                ) {
-                        voiceGroupPicker
-
-                        ForEach(filteredVoices, id: \.id) { voice in
-                            voiceRow(voice)
-                        }
-                }
-                }
-                // Insets belong on the content column, not on the ScrollView, exactly as
-                // in the reading-settings panel: on the ScrollView the scrollable area
-                // itself shrinks, which left the two panels with different gutters.
-                .padding(.horizontal, PanelLayout.inset)
-                .padding(.top, 8)
-                .padding(.bottom, 20)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
 
     /// Loads the voice list and restores the saved rate.
     ///

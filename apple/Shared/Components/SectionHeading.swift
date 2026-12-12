@@ -22,35 +22,6 @@ struct PanelTitle: View {
     }
 }
 
-/// Second-level heading inside a settings panel: "Fonts", "Layout Details", "Playback".
-///
-/// Mirrors the Android `SectionHeading`: semibold and accent-tinted, sized a step above
-/// body text so it clearly outranks the rows it groups. `.headline` rather than
-/// `.subheadline`: at the old size a heading sat too close to the body rows it labelled.
-struct SectionHeading: View {
-    let text: String
-
-    init(_ text: String) {
-        self.text = text
-    }
-
-    var body: some View {
-        Text(text)
-            .font(.headline.weight(.semibold))
-            .foregroundColor(.accentColor)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 12)
-            .padding(.bottom, 2)
-    }
-}
-
-/// Shared page metrics for both panels.
-enum PanelLayout {
-    /// Horizontal inset for titles and the scrolling column, so a title lines up with the
-    /// rows beneath it.
-    static let inset = 16.0
-}
-
 /// A row with a label on the left and its value or control on the right.
 ///
 /// `Form` supplied this chrome before; these panels are plain scroll views now, so the
@@ -91,24 +62,6 @@ struct SettingsRow<Content: View>: View {
             RoundedRectangle(cornerRadius: SettingsSurface.corner, style: .continuous)
                 .fill(Color.secondary.opacity(carded ? 0.10 : 0))
         )
-    }
-}
-
-/// A tinted, rounded container for a self-contained block such as the TTS status card.
-struct SectionCard<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    init(@ViewBuilder content: @escaping () -> Content) {
-        self.content = content
-    }
-
-    var body: some View {
-        content()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: SettingsSurface.corner, style: .continuous)
-                    .fill(Color.secondary.opacity(0.10))
-            )
     }
 }
 
