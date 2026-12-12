@@ -71,8 +71,12 @@ struct TtsPanelView: View {
         }
         .task { await loadVoicesAndRate() }
         #else
-        panelFormContent
-            .task { await loadVoicesAndRate() }
+        // macOS popovers have no navigation bar, so the panel names itself.
+        VStack(spacing: 0) {
+            PanelTitle(L10n.string("tts_panel_title"))
+            panelFormContent
+        }
+        .task { await loadVoicesAndRate() }
         #endif
     }
 
@@ -351,10 +355,11 @@ struct TtsPanelView: View {
                 }
             }
         }
-        // Both Form layouts are iOS-only, but Swift still type-checks the whole body for
-        // every platform, and .insetGrouped does not exist on macOS.
+        // Each platform needs its own grouping style; neither Form defaults to one.
         #if os(iOS)
         .listStyle(.insetGrouped)
+        #else
+        .formStyle(.grouped)
         #endif
     }
 

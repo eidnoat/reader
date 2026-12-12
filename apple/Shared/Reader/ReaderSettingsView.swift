@@ -83,9 +83,14 @@ struct ViewSettingsEditor: View {
                 }
                 panelReadingSections
             }
-            // .insetGrouped does not exist on macOS; its Form already draws grouped rows.
+            // Each platform needs its own grouping style, and neither one defaults to a
+            // grouped look: iOS wants .insetGrouped (which does not exist on macOS), and
+            // macOS needs .formStyle(.grouped) or the Form renders as a bare list with no
+            // card surfaces, no row separators and no insets.
             #if os(iOS)
             .listStyle(.insetGrouped)
+            #else
+            .formStyle(.grouped)
             #endif
         }
         .sheet(isPresented: $showCustomThemeCreator) {
