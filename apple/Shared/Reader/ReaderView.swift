@@ -79,14 +79,14 @@ struct ReaderView: View {
     }
 
     private var palette: ResolvedPalette {
+        // systemColorScheme is handed down by the root view, which sits outside this
+        // reader's own .preferredColorScheme and therefore sees the real system style.
+        // Reading it here instead of querying UIKit stopped the two sources disagreeing.
+        // `systemAppearanceTick` is read so a reported flip invalidates this value even
+        // when the passed-in scheme has not been refreshed yet.
         resolveReaderPalette(
             effectiveSettings,
-            // Reads the real system appearance rather than the environment scheme, which
-            // the .preferredColorScheme below overwrites with this reader's own choice.
-            // The switch on the tick is a real read of the @State, so SwiftUI re-runs
-            // this when the OS appearance changes; a discarded `_ = tick` could be
-            // treated as not participating in dependency tracking.
-            isSystemDark: systemAppearanceTick >= 0 ? SystemAppearance.isDark : false
+            isSystemDark: (systemAppearanceTick >= 0 && systemColorScheme == .dark)
         )
     }
 
@@ -260,7 +260,7 @@ struct ReaderView: View {
                                     paletteFgHex: palette.fgHex,
                                     bridgeConfigJson: vm.buildBridgeConfigJson(
                                         isWideViewport: wide,
-                                        isSystemDark: systemAppearanceTick >= 0 ? SystemAppearance.isDark : false
+                                        isSystemDark: systemAppearanceTick >= 0 && systemColorScheme == .dark
                                     ),
                                     notes: vm.notes,
                                     pendingAnchor: vm.pendingWebAnchor,

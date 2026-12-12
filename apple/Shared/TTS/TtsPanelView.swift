@@ -225,7 +225,11 @@ struct TtsPanelView: View {
                 }
             }
         }
+        // macOS: the card supplies its own padding. iOS: the Form row already insets its
+        // content, so adding 12 on top would double it.
+        #if os(macOS)
         .padding(12)
+        #endif
     }
 
     /// The language filter above the voice list, shared by both layouts.
@@ -310,14 +314,15 @@ struct TtsPanelView: View {
     /// iOS layout: native grouped Form, matching the reading-settings sheet.
     private var iosFormContent: some View {
         Form {
+            // The status card is its own section. Sharing one with the rate row merged
+            // two unrelated things into a single rounded block: the card carried no
+            // surface of its own while the row did, so the seam between them read as a
+            // layout bug rather than a boundary.
             Section(L10n.string("tts_playback_section")) {
-                // The status card sits in the section like any other row. Zeroing its
-                // insets and clearing its background made it read as a foreign block
-                // floating over the grouped list, which is why the panel looked wrong.
                 statusCard
-                    .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
-                    .listRowBackground(Color.clear)
+            }
 
+            Section {
                 labeledRateRow
             }
 
