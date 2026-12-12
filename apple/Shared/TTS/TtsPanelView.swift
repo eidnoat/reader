@@ -25,6 +25,7 @@ struct TtsPanelView: View {
     /// the row that is actually selected.
     @State private var selectedGroup: String = ""
     @State private var showVoices = false
+    @State private var showSleepTimer = false
 
     private var filteredVoices: [TtsVoiceDto] {
         if selectedGroup.isEmpty { return voices }
@@ -128,47 +129,26 @@ struct TtsPanelView: View {
                     }
                 }
 
-                // Balanced Pause/Resume + Stop actions
+                // Icon-only controls: two full-width capsules with labels made the
+                // panel heavy, and the action is obvious from the glyph.
                 HStack(spacing: 10) {
-                    Button {
-                        tts.togglePause()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: tts.state.playing ? "pause.fill" : "play.fill")
-                                .font(.system(size: 12, weight: .bold))
-                            Text(L10n.string(tts.state.playing ? "tts_pause" : "tts_resume"))
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 34)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(Color.accentColor)
-                        )
-                    }
-                    .buttonStyle(TtsControlPressStyle())
+                    Spacer()
 
-                    Button {
-                        tts.stop()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(L10n.string("tts_stop"))
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(.red)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 34)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(Color.red.opacity(0.12))
-                        )
+                    ttsIconButton(
+                        systemName: tts.state.playing ? "pause.fill" : "play.fill",
+                        label: L10n.string(tts.state.playing ? "tts_pause" : "tts_resume"),
+                        tint: .accentColor
+                    ) {
+                        tts.togglePause()
                     }
-                    .buttonStyle(TtsControlPressStyle())
+
+                    ttsIconButton(
+                        systemName: "stop.fill",
+                        label: L10n.string("tts_stop"),
+                        tint: .red
+                    ) {
+                        tts.stop()
+                    }
                 }
             } else {
                 // Idle compact row: status on left, Start Reading pill on right
@@ -185,27 +165,15 @@ struct TtsPanelView: View {
 
                     Spacer()
 
-                    Button {
+                    ttsIconButton(
+                        systemName: "play.fill",
+                        label: L10n.string("tts_start"),
+                        tint: .accentColor
+                    ) {
                         settings.save()
                         onStartFromCurrentPage(settings)
                         onDismiss()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "play.fill")
-                                .font(.system(size: 12, weight: .bold))
-                            Text(L10n.string("tts_start"))
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .frame(height: 34)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(Color.accentColor)
-                        )
                     }
-                    .buttonStyle(TtsControlPressStyle())
                 }
 
                 if let err = errorText {
@@ -224,6 +192,41 @@ struct TtsPanelView: View {
                 }
             }
         }
+    }
+
+    /// A round, icon-only control used by the playback row.
+    ///
+    /// The filled capsules these replaced carried a text label each, which made a
+    /// single action occupy a whole line.
+    private func ttsIconButton(
+        systemName: String,
+        label: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(tint)
+                .frame(width: 34, height: 34)
+                .background(
+                    Circle().fill(tint.opacity(0.14))
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(TtsControlPressStyle())
+        .accessibilityLabel(label)
+        .help(label)
+    }
+
+    /// What the sleep timer is currently set to, shown on its folded row.
+    private var sleepTimerSummary: String {
+        let item = SLEEP_TIMER_OPTIONS.first { $0.key == tts.state.sleepMode }
+        let base = L10n.string(item?.l10nKey ?? "tts_sleep_off")
+        if let rem = tts.state.sleepRemainingSec, tts.state.sleepMode != "off" {
+            return "\(base) · \(formatRemainingTimer(seconds: rem))"
+        }
+        return base
     }
 
     /// The language filter above the voice list, shared by both layouts.
@@ -317,40 +320,43 @@ struct TtsPanelView: View {
                     .listRowBackground(Color.clear)
 
                 labeledRateRow
-            }
 
-            Section(L10n.string("tts_sleep_timer")) {
-                // Kept inside the row's normal insets: zeroing them let the chips run to
-                // the section edge, and the first one was clipped by the rounded corner.
-                WrappingSegmentedControl(
-                    options: SLEEP_TIMER_OPTIONS.map(\.key),
-                    label: { key in
-                        let item = SLEEP_TIMER_OPTIONS.first { $0.key == key }
-                        let base = L10n.string(item?.l10nKey ?? "tts_sleep_off")
-                        if tts.state.sleepMode == key, let rem = tts.state.sleepRemainingSec {
-                            return "\(base) (\(formatRemainingTimer(seconds: rem)))"
-                        }
-                        return base
-                    },
-                    selection: Binding(
-                        get: { tts.state.sleepMode },
-                        set: { tts.setSleepTimer($0) }
+                // Sleep timer folds away inside Playback. As a permanent row of five
+                // chips it kept the panel's least-used control as its most prominent.
+                DisclosureRow(
+                    L10n.string("tts_sleep_timer"),
+                    isExpanded: $showSleepTimer,
+                    summary: sleepTimerSummary
+                ) {
+                    WrappingSegmentedControl(
+                        options: SLEEP_TIMER_OPTIONS.map(\.key),
+                        label: { key in
+                            let item = SLEEP_TIMER_OPTIONS.first { $0.key == key }
+                            let base = L10n.string(item?.l10nKey ?? "tts_sleep_off")
+                            if tts.state.sleepMode == key, let rem = tts.state.sleepRemainingSec {
+                                return "\(base) (\(formatRemainingTimer(seconds: rem)))"
+                            }
+                            return base
+                        },
+                        selection: Binding(
+                            get: { tts.state.sleepMode },
+                            set: { tts.setSleepTimer($0) }
+                        )
                     )
-                )
-                .padding(.vertical, 4)
+                }
             }
 
             Section(L10n.string("tts_voice_section")) {
-                DisclosureGroup(isExpanded: $showVoices) {
+                DisclosureRow(
+                    L10n.string("tts_voices"),
+                    isExpanded: $showVoices,
+                    summary: currentVoiceName
+                ) {
                     voiceGroupPicker
                         .padding(.vertical, 4)
 
                     ForEach(filteredVoices, id: \.id) { voice in
                         voiceRow(voice)
-                    }
-                } label: {
-                    LabeledContent(L10n.string("tts_voices")) {
-                        Text(currentVoiceName).foregroundColor(.secondary)
                     }
                 }
             }
@@ -398,6 +404,10 @@ struct TtsPanelView: View {
         // Open on the current voice's language, since there is no "All" group.
         if selectedGroup.isEmpty, let current = voices.first(where: { $0.id == settings.voiceId }) {
             selectedGroup = voiceLocaleGroup(current.lang)
+        }
+        // A running countdown should be visible, not hidden behind a folded row.
+        if tts.state.sleepMode != "off" {
+            showSleepTimer = true
         }
     }
 }

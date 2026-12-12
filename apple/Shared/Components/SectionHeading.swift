@@ -13,12 +13,20 @@ struct PanelTitle: View {
     }
 
     var body: some View {
-        Text(text)
-            .font(.headline)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, PanelLayout.inset)
-            .padding(.top, 14)
-            .padding(.bottom, 2)
+        VStack(spacing: 0) {
+            // Centred, with a hairline beneath, the way Apple Books titles its panels:
+            // a left-aligned title read like another row, and the rule separates the
+            // panel's name from its content.
+            Text(text)
+                .font(.headline)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.horizontal, PanelLayout.inset)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+
+            Divider()
+                .padding(.horizontal, PanelLayout.inset)
+        }
     }
 }
 

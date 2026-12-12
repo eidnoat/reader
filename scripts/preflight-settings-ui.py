@@ -387,6 +387,33 @@ SWIFT_FILES = [
 UNIQUE_ATTRS = ("@ViewBuilder", "@Composable", "@MainActor", "@escaping")
 
 
+def check_no_native_disclosure_group():
+    """Panels must use DisclosureRow, not the native DisclosureGroup.
+
+    On macOS a DisclosureGroup only responds to its chevron, so tapping the label did
+    nothing, and the behaviour differs from platform to platform. This regressed once
+    already because each panel drew its own fold; fail loudly if one comes back.
+    """
+    allowed = {"apple/Shared/Components/DisclosureRow.swift"}
+    for root, _dirs, files in os.walk("apple"):
+        for name in files:
+            if not name.endswith(".swift"):
+                continue
+            path = os.path.join(root, name)
+            if path in allowed:
+                continue
+            try:
+                text = open(path, encoding="utf-8").read()
+            except OSError:
+                continue
+            for i, line in enumerate(text.split("\n"), 1):
+                stripped = line.strip()
+                if stripped.startswith("//"):
+                    continue
+                if "DisclosureGroup(" in stripped and "isExpanded" in stripped:
+                    fail(f"{path}:{i}: use DisclosureRow, not DisclosureGroup")
+
+
 def check_swift_balance():
     """Every Swift file in scope must have balanced braces and parentheses.
 
@@ -486,6 +513,7 @@ if __name__ == "__main__":
     check_named_args()
     check_undefined_helpers()
     check_missing_imports()
+    check_no_native_disclosure_group()
     check_swift_balance()
     check_swift_attributes()
     if failures:

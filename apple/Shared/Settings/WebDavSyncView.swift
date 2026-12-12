@@ -55,7 +55,10 @@ struct WebDavSyncView: View {
                         text: $vm.config.s3SecretKey,
                         isSecure: true
                     )
-                    DisclosureGroup(isExpanded: $showS3Advanced) {
+                    DisclosureRow(
+                        L10n.string("sync_s3_advanced_title"),
+                        isExpanded: $showS3Advanced
+                    ) {
                         syncField(
                             title: L10n.string("sync_s3_region_label"),
                             placeholder: "auto",
@@ -75,18 +78,6 @@ struct WebDavSyncView: View {
                                 }
                             )
                         )
-                    } label: {
-                        HStack {
-                            Text(L10n.string("sync_s3_advanced_title"))
-                                .font(.subheadline.weight(.medium))
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                showS3Advanced.toggle()
-                            }
-                        }
                     }
                 } else {
                     syncField(

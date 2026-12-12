@@ -256,7 +256,11 @@ struct ViewSettingsEditor: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
 
-                DisclosureGroup(isExpanded: $showThemes) {
+                DisclosureRow(
+                    L10n.string("settings_themes"),
+                    isExpanded: $showThemes,
+                    summary: themeSummary
+                ) {
                     themeModeRow(
                         title: L10n.string("settings_light_theme"),
                         isDarkMode: false,
@@ -290,11 +294,6 @@ struct ViewSettingsEditor: View {
                             showCustomThemeCreator = true
                         }
                     )
-                } label: {
-                    LabeledContent(L10n.string("settings_themes")) {
-                        Text(themeSummary)
-                            .foregroundColor(.secondary)
-                    }
                 }
             }
 
@@ -319,7 +318,10 @@ struct ViewSettingsEditor: View {
             }
 
             Section(L10n.string("settings_more_options")) {
-                DisclosureGroup(isExpanded: $showMargins) {
+                DisclosureRow(
+                    L10n.string("settings_page_margins_short"),
+                    isExpanded: $showMargins
+                ) {
                     labeledStepper(L10n.string("settings_margin_top"), value: settings.marginTopDp, range: 0...72, carded: false) { v in
                         onUpdateSettings { $0.marginTopDp = v }
                     }
@@ -332,11 +334,12 @@ struct ViewSettingsEditor: View {
                     labeledStepper(L10n.string("settings_margin_right"), value: settings.marginRightDp, range: 8...72, carded: false) { v in
                         onUpdateSettings { $0.marginRightDp = v }
                     }
-                } label: {
-                    Text(L10n.string("settings_page_margins_short"))
                 }
 
-                DisclosureGroup(isExpanded: $showMoreSpacing) {
+                DisclosureRow(
+                    L10n.string("settings_more_spacing"),
+                    isExpanded: $showMoreSpacing
+                ) {
                     labeledStepper(L10n.string("settings_line_height"), value: settings.lineHeight, range: 1.1...2.4, step: 0.05, decimals: 2, carded: false) { v in
                         onUpdateSettings { $0.lineHeight = v }
                     }
@@ -361,11 +364,12 @@ struct ViewSettingsEditor: View {
                         get: { settings.hyphenation },
                         set: { v in onUpdateSettings { $0.hyphenation = v } }
                     ))
-                } label: {
-                    Text(L10n.string("settings_more_spacing"))
                 }
 
-                DisclosureGroup(isExpanded: $showMoreTypography) {
+                DisclosureRow(
+                    L10n.string("settings_zh_conv"),
+                    isExpanded: $showMoreTypography
+                ) {
                     Picker(L10n.string("settings_zh_conv"), selection: Binding(
                         get: { settings.chineseConversion },
                         set: { k in onUpdateSettings { $0.chineseConversion = k } }
@@ -375,21 +379,23 @@ struct ViewSettingsEditor: View {
                         Text(L10n.string("settings_zh_s2t")).tag("s2t")
                     }
                     .pickerStyle(.inline)
-                } label: {
-                    Text(L10n.string("settings_zh_conv"))
                 }
 
-                DisclosureGroup(isExpanded: $showPageNumbering) {
+                DisclosureRow(
+                    L10n.string("settings_page_numbering"),
+                    isExpanded: $showPageNumbering
+                ) {
                     Toggle(L10n.string("settings_show_header"), isOn: Binding(get: { settings.showHeader }, set: { v in onUpdateSettings { $0.showHeader = v } }))
                     Toggle(L10n.string("settings_show_footer"), isOn: Binding(get: { settings.showFooter }, set: { v in onUpdateSettings { $0.showFooter = v } }))
                     labeledStepper(L10n.string("settings_hf_font_size"), value: Int(settings.headerFooterFontSizeSp.rounded()), range: 10...18, step: 1, suffix: "pt", carded: false) { v in
                         onUpdateSettings { $0.headerFooterFontSizeSp = Double(v) }
                     }
-                } label: {
-                    Text(L10n.string("settings_page_numbering"))
                 }
 
-                DisclosureGroup(isExpanded: $showColumns) {
+                DisclosureRow(
+                    L10n.string("settings_columns_writing"),
+                    isExpanded: $showColumns
+                ) {
                     Picker(L10n.string("settings_columns_writing"), selection: Binding(
                         get: { settings.columnMode },
                         set: { k in onUpdateSettings { $0.columnMode = k } }
@@ -399,12 +405,13 @@ struct ViewSettingsEditor: View {
                         Text(L10n.string("settings_col_double")).tag("double")
                     }
                     .pickerStyle(.inline)
-                } label: {
-                    Text(L10n.string("settings_columns_writing"))
                 }
 
                 if isTxt {
-                    DisclosureGroup(isExpanded: $showChapterSplit) {
+                    DisclosureRow(
+                        L10n.string("settings_txt_chapter_split"),
+                        isExpanded: $showChapterSplit
+                    ) {
                         TextField(
                             L10n.string("settings_txt_regex_label"),
                             text: $regexInput,
@@ -413,8 +420,6 @@ struct ViewSettingsEditor: View {
                         Button(L10n.string("settings_txt_reindex_btn")) {
                             onTxtReindexRegex(regexInput)
                         }
-                    } label: {
-                        Text(L10n.string("settings_txt_chapter_split"))
                     }
                 }
             }
