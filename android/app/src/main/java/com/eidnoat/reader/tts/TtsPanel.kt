@@ -11,8 +11,6 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,7 +36,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +74,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.TtsVoiceDto
 import kotlin.math.roundToInt
+import com.eidnoat.reader.ui.reader.SettingsRow
+import com.eidnoat.reader.ui.reader.SettingsCard
 import java.util.Locale
 
 // No "All" option: an ungrouped list duplicated entries and hid which language a
@@ -99,30 +104,20 @@ private fun LabeledTtsStepper(
     valueText: String,
     canDec: Boolean,
     canInc: Boolean,
+    icon: ImageVector? = null,
     onDec: () -> Unit,
     onInc: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    SettingsRow(title = label, icon = icon) {
+        TtsStepperButton("\u2212", canDec, onDec)
         Text(
-            label,
+            valueText,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(min = 64.dp),
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TtsStepperButton("\u2212", canDec, onDec)
-            Text(
-                valueText,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.widthIn(min = 64.dp),
-            )
-            TtsStepperButton("+", canInc, onInc)
-        }
+        TtsStepperButton("+", canInc, onInc)
     }
 }
 
@@ -153,7 +148,7 @@ private fun sleepTimerLabel(key: String): String = when (key) {
     else -> stringResource(R.string.tts_sleep_off)
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TtsPanel(
     bookId: String,
@@ -170,7 +165,6 @@ fun TtsPanel(
     var settings by remember { mutableStateOf(TtsPlayer.loadSettings(ctx)) }
     var voices by remember { mutableStateOf<List<TtsVoiceDto>>(emptyList()) }
     var selectedGroup by remember { mutableStateOf("") }
-    var showVoices by rememberSaveable { mutableStateOf(false) }
     var promptedNotificationPerm by remember { mutableStateOf(false) }
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -405,122 +399,68 @@ fun TtsPanel(
                             },
                         )
 
-                        TtsSectionLabel(stringResource(R.string.tts_sleep_timer))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SLEEP_TIMER_OPTIONS.forEach { (key, _) ->
-                                val base = sleepTimerLabel(key)
-                                val chipLabel = if (key == st.sleepMode && st.sleepRemainingMs != null) {
-                                    "$base (${formatRemainingTimer(st.sleepRemainingMs ?: 0L)})"
-                                } else {
-                                    base
-                                }
-                                FilterChip(
-                                    selected = st.sleepMode == key,
-                                    onClick = { TtsPlayer.setSleepTimer(key) },
-                                    label = { Text(chipLabel) },
-                                )
-                            }
-                        }
-
-                        TtsSectionLabel(stringResource(R.string.tts_voice_section))
-                        val currentVoiceName =
-                            voices.firstOrNull { it.id == settings.voiceId }?.name ?: settings.voiceId
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f))
-                                .clickable { showVoices = !showVoices }
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        // Menus rather than chips and a fold: each holds one value, so
+                        // both show their current choice in the row itself.
+                        SettingsRow(
+                            title = stringResource(R.string.tts_sleep_timer),
+                            icon = Icons.Outlined.Bedtime,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    stringResource(R.string.tts_voices),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
-                                )
-                                Text(
-                                    currentVoiceName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Icon(
-                                imageVector = if (showVoices) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                            )
-                        }
-
-                        if (showVoices) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                VOICE_GROUP_KEYS.forEach { (key, labelRes) ->
-                                    FilterChip(
-                                        selected = selectedGroup == key,
-                                        onClick = { selectedGroup = key },
-                                        label = { Text(stringResource(labelRes)) },
-                                    )
+                            var sleepMenuOpen by remember { mutableStateOf(false) }
+                            Box {
+                                TextButton(onClick = { sleepMenuOpen = true }) {
+                                    Text(sleepTimerLabel(st.sleepMode))
+                                }
+                                DropdownMenu(
+                                    expanded = sleepMenuOpen,
+                                    onDismissRequest = { sleepMenuOpen = false },
+                                ) {
+                                    SLEEP_TIMER_OPTIONS.forEach { (key, _) ->
+                                        DropdownMenuItem(
+                                            text = { Text(sleepTimerLabel(key)) },
+                                            onClick = {
+                                                TtsPlayer.setSleepTimer(key)
+                                                sleepMenuOpen = false
+                                            },
+                                        )
+                                    }
                                 }
                             }
+                        }
 
-                            // No standalone Preview button: it could only ever hear the
-                            // voice already selected, and it floated above the list with
-                            // nothing to attach to. Each row carries its own play control
-                            // instead, matching the Apple panel.
-                            filteredVoices.forEach { v ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            settings = settings.copy(voiceId = v.id, lang = v.lang)
-                                            TtsPlayer.saveSettings(ctx, settings)
-                                            val activeBook = st.bookId
-                                            if (st.active && activeBook != null) {
-                                                TtsPlayer.start(
-                                                    ctx = ctx,
-                                                    bookId = activeBook,
-                                                    bookTitle = st.bookTitle,
-                                                    section = st.section,
-                                                    settings = settings,
-                                                    startSnippet = st.currentText.ifBlank { null },
-                                                )
-                                            }
-                                        }
-                                        .padding(vertical = 6.dp, horizontal = 8.dp),
-                                ) {
-                                    RadioButton(selected = settings.voiceId == v.id, onClick = null)
+                        SettingsRow(
+                            title = stringResource(R.string.tts_voices),
+                            icon = Icons.Outlined.RecordVoiceOver,
+                        ) {
+                            var voiceMenuOpen by remember { mutableStateOf(false) }
+                            Box {
+                                TextButton(onClick = { voiceMenuOpen = true }) {
                                     Text(
-                                        "${v.name} · ${v.localeDisplay} · ${v.gender}",
-                                        modifier = Modifier
-                                            .padding(start = 8.dp)
-                                            .weight(1f),
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        voices.firstOrNull { it.id == settings.voiceId }?.name
+                                            ?: stringResource(R.string.tts_voices),
                                     )
-                                    // Preview this specific voice. Always present at the
-                                    // row's end so the play buttons form one column.
-                                    // No size override: IconButton already provides a
-                                    // 48dp touch target, and shrinking it would drop
-                                    // below the platform's minimum.
-                                    IconButton(
-                                        enabled = !st.active && !st.previewing,
-                                        onClick = { TtsPlayer.previewVoice(ctx, v.id, v.lang) },
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = stringResource(R.string.tts_preview_btn),
-                                            modifier = Modifier.size(20.dp),
-                                            tint = if (st.active || st.previewing) {
-                                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-                                            } else {
-                                                MaterialTheme.colorScheme.primary
+                                }
+                                DropdownMenu(
+                                    expanded = voiceMenuOpen,
+                                    onDismissRequest = { voiceMenuOpen = false },
+                                ) {
+                                    filteredVoices.forEach { v ->
+                                        DropdownMenuItem(
+                                            text = { Text(v.name) },
+                                            onClick = {
+                                                settings = settings.copy(voiceId = v.id, lang = v.lang)
+                                                TtsPlayer.saveSettings(ctx, settings)
+                                                val activeBook = st.bookId
+                                                if (st.active && activeBook != null) {
+                                                    TtsPlayer.start(
+                                                        ctx = ctx,
+                                                        bookId = activeBook,
+                                                        bookTitle = st.bookTitle,
+                                                        section = st.section,
+                                                        settings = settings,
+                                                        startSnippet = st.currentText.ifBlank { null },
+                                                    )
+                                                }
+                                                voiceMenuOpen = false
                                             },
                                         )
                                     }

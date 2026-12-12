@@ -420,22 +420,22 @@ private fun ReadingTab(
             suffix = "em",
             icon = Icons.Outlined.FormatIndentIncrease,
         ) { v -> onUpdateSettings { it.copy(textIndentEm = v) } }
-        Text(
-            stringResource(R.string.settings_alignment),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = s.textAlignment == "justify",
-                onClick = { onUpdateSettings { it.copy(textAlignment = "justify") } },
-                label = { Text(stringResource(R.string.settings_align_justify)) },
-            )
-            FilterChip(
-                selected = s.textAlignment == "left",
-                onClick = { onUpdateSettings { it.copy(textAlignment = "left") } },
-                label = { Text(stringResource(R.string.settings_align_left)) },
-            )
+        SettingsStackedRow(
+            title = stringResource(R.string.settings_alignment),
+            icon = Icons.Outlined.FormatAlignLeft,
+        ) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = s.textAlignment == "justify",
+                    onClick = { onUpdateSettings { it.copy(textAlignment = "justify") } },
+                    label = { Text(stringResource(R.string.settings_align_justify)) },
+                )
+                FilterChip(
+                    selected = s.textAlignment == "left",
+                    onClick = { onUpdateSettings { it.copy(textAlignment = "left") } },
+                    label = { Text(stringResource(R.string.settings_align_left)) },
+                )
+            }
         }
         SwitchRow(stringResource(R.string.settings_hyphenation), s.hyphenation, icon = Icons.Outlined.FormatClear) { c -> onUpdateSettings { it.copy(hyphenation = c) } }
     }
@@ -484,6 +484,7 @@ private fun ReadingTab(
             range = 10..18,
             step = 1,
             suffix = "sp",
+            icon = Icons.Outlined.FormatSize,
         ) { v -> onUpdateSettings { it.copy(headerFooterFontSizeSp = v.toFloat()) } }
     }
 
@@ -547,23 +548,21 @@ private fun ColorModeRow(
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
 ) {
     SectionHeading(stringResource(R.string.settings_color_mode))
-    SettingsCard {
-        // A segmented button, matching the Apple panel: one mutually-exclusive choice with
-        // three options reads better as a single control than as three loose chips.
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            val modes = listOf(
-                "system" to R.string.settings_color_system,
-                "light" to R.string.settings_color_light,
-                "dark" to R.string.settings_color_dark,
+    // Not inside SettingsCard: a segmented button draws its own container and outline, so
+    // wrapping it in a tinted card stacked two surfaces and made the control look inset.
+    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        val modes = listOf(
+            "system" to R.string.settings_color_system,
+            "light" to R.string.settings_color_light,
+            "dark" to R.string.settings_color_dark,
+        )
+        modes.forEachIndexed { index, (key, labelRes) ->
+            SegmentedButton(
+                selected = settings.colorMode == key,
+                onClick = { onUpdateSettings { it.copy(colorMode = key) } },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+                label = { Text(stringResource(labelRes)) },
             )
-            modes.forEachIndexed { index, (key, labelRes) ->
-                SegmentedButton(
-                    selected = settings.colorMode == key,
-                    onClick = { onUpdateSettings { it.copy(colorMode = key) } },
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
-                    label = { Text(stringResource(labelRes)) },
-                )
-            }
         }
     }
 }
