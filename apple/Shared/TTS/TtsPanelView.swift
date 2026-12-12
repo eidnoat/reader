@@ -211,13 +211,6 @@ struct TtsPanelView: View {
         .help(label)
     }
 
-    /// What the sleep timer is currently set to, shown on its folded row.
-
-    /// The language filter above the voice list, shared by both layouts.
-
-    /// One selectable voice, with its own preview control.
-    @ViewBuilder
-
     private func setRate(_ value: Double) {
         settings.rate = clampTtsRate((value * 20).rounded() / 20)
         tts.setPlaybackSpeed(settings.rate)
