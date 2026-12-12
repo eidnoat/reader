@@ -242,6 +242,10 @@ struct ViewSettingsEditor: View {
             }
         } else {
             Section(L10n.string("settings_color_mode")) {
+                // Icons rather than words: the three choices are a visual preference,
+                // and the glyphs read at a glance without pulling the eye the way a
+                // row of text labels does. Each keeps its label as an accessibility
+                // description so the meaning is not lost to VoiceOver.
                 Picker(
                     L10n.string("settings_color_mode"),
                     selection: Binding(
@@ -249,9 +253,18 @@ struct ViewSettingsEditor: View {
                         set: { k in onUpdateSettings { $0.colorMode = k } }
                     )
                 ) {
-                    Text(L10n.string("settings_color_system")).tag("system")
-                    Text(L10n.string("settings_color_light")).tag("light")
-                    Text(L10n.string("settings_color_dark")).tag("dark")
+                    // Label with .iconOnly, not a bare Image: a segmented Picker lays its
+                    // options out as labels, and this keeps the title available to
+                    // VoiceOver while showing only the glyph.
+                    Label(L10n.string("settings_color_system"), systemImage: "circle.lefthalf.filled")
+                        .labelStyle(.iconOnly)
+                        .tag("system")
+                    Label(L10n.string("settings_color_light"), systemImage: "sun.max")
+                        .labelStyle(.iconOnly)
+                        .tag("light")
+                    Label(L10n.string("settings_color_dark"), systemImage: "moon")
+                        .labelStyle(.iconOnly)
+                        .tag("dark")
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
