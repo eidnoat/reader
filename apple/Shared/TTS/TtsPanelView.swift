@@ -77,15 +77,11 @@ struct TtsPanelView: View {
         #endif
     }
 
-    /// The playback status card, shared by both platforms.
+    /// The playback status row.
     ///
-    /// Both now show it inside a Form row, which supplies the surface, so it carries no
-    /// card of its own; wrapping it would draw a box inside a box.
+    /// It sits in a Form row like the controls below it, and the row supplies the surface;
+    /// wrapping it in a card would draw a box inside a box.
     private var statusCard: some View {
-        statusCardBody
-    }
-
-    private var statusCardBody: some View {
         VStack(alignment: .leading, spacing: 12) {
             if tts.state.active {
                 // Status + Locate row
@@ -236,9 +232,10 @@ struct TtsPanelView: View {
             // One section, no heading: every control here belongs to playback, and a
             // "Playback" label above the status row only added a level to skip.
             Section {
+                // A normal row, like the four beneath it. Clearing its background and
+                // insets lifted it onto a bare surface, leaving a visible seam where the
+                // grouped card started under it.
                 statusCard
-                    .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 0, trailing: 8))
-                    .listRowBackground(Color.clear)
 
                 labeledRateRow
 
