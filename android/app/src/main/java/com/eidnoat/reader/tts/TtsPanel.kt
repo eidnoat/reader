@@ -33,8 +33,10 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
@@ -76,7 +78,6 @@ import uniffi.reader_ffi.TtsVoiceDto
 import kotlin.math.roundToInt
 import com.eidnoat.reader.ui.reader.SettingsRow
 import com.eidnoat.reader.ui.reader.SettingsCard
-import com.eidnoat.reader.ui.reader.SettingsDivider
 import java.util.Locale
 
 // No "All" option: an ungrouped list duplicated entries and hid which language a
@@ -304,38 +305,39 @@ fun TtsPanel(
                                         }
                                     }
 
+                                    // Icon-only, as on the Apple panel: the glyph says what
+                                    // the action is, and two labelled buttons filled a whole
+                                    // line for a single control pair.
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Button(
+                                        FilledIconButton(
                                             onClick = TtsPlayer::togglePause,
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier.size(36.dp),
                                         ) {
                                             Icon(
                                                 imageVector = if (st.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                contentDescription = null,
+                                                contentDescription = stringResource(
+                                                    if (st.playing) R.string.tts_pause else R.string.tts_resume,
+                                                ),
                                                 modifier = Modifier.size(18.dp),
                                             )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(stringResource(if (st.playing) R.string.tts_pause else R.string.tts_resume))
                                         }
-                                        FilledTonalButton(
+                                        FilledTonalIconButton(
                                             onClick = { TtsPlayer.stop(ctx) },
-                                            modifier = Modifier.weight(1f),
-                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                            modifier = Modifier.size(36.dp),
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
                                                 containerColor = MaterialTheme.colorScheme.errorContainer,
                                                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                             ),
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Stop,
-                                                contentDescription = null,
+                                                contentDescription = stringResource(R.string.tts_stop),
                                                 modifier = Modifier.size(18.dp),
                                             )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(stringResource(R.string.tts_stop))
                                         }
                                     }
                                 }
@@ -366,22 +368,19 @@ fun TtsPanel(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Button(
+                                    FilledIconButton(
                                         onClick = triggerStartOrRestart,
-                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                        modifier = Modifier.size(36.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = null,
+                                            contentDescription = stringResource(R.string.tts_start),
                                             modifier = Modifier.size(18.dp),
                                         )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(stringResource(R.string.tts_start))
                                     }
                                 }
                             }
                         }
-                        SettingsDivider()
                         LabeledTtsStepper(
                             label = stringResource(R.string.tts_rate),
                             valueText = String.format(Locale.US, "%.2fx", settings.rate),
@@ -401,7 +400,6 @@ fun TtsPanel(
 
                         // Menus rather than chips and a fold: each holds one value, so
                         // both show their current choice in the row itself.
-                        SettingsDivider()
                         SettingsRow(
                             title = stringResource(R.string.tts_sleep_timer),
                             icon = Icons.Outlined.Bedtime,
@@ -427,8 +425,6 @@ fun TtsPanel(
                                 }
                             }
                         }
-
-                        SettingsDivider()
                         SettingsRow(
                             title = stringResource(R.string.tts_voices),
                             icon = Icons.Outlined.RecordVoiceOver,

@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Numbers
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.Segment
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -318,8 +319,6 @@ private fun ReadingTab(
                 }
             }
         }
-
-        SettingsDivider()
         LabeledStepper(
             label = stringResource(R.string.settings_font_size),
             value = s.fontSizeSp.roundToInt(),
@@ -328,8 +327,6 @@ private fun ReadingTab(
             suffix = "sp",
             icon = Icons.Outlined.FormatSize,
         ) { v -> onUpdateSettings { it.copy(fontSizeSp = v.toFloat()) } }
-
-        SettingsDivider()
         LabeledStepper(
             label = stringResource(R.string.settings_font_weight),
             value = s.fontWeight,
@@ -346,6 +343,7 @@ private fun ReadingTab(
     CollapsibleSection(
         title = stringResource(R.string.settings_page_margins_short),
         initiallyExpanded = false,
+        icon = Icons.Outlined.BorderOuter,
         summary = "${s.marginTopDp}/${s.marginBottomDp} · ${s.marginLeftDp}/${s.marginRightDp}",
     ) {
         LabeledStepper(
@@ -385,6 +383,7 @@ private fun ReadingTab(
     CollapsibleSection(
         title = stringResource(R.string.settings_more_spacing),
         initiallyExpanded = s.textAlignment != "justify" || s.textIndentEm != 2,
+        icon = Icons.Outlined.FormatAlignLeft,
         summary = String.format(Locale.US, "%.2f", s.lineHeight),
     ) {
         LabeledDecimalStepper(
@@ -445,6 +444,7 @@ private fun ReadingTab(
     CollapsibleSection(
         title = stringResource(R.string.settings_zh_conv),
         initiallyExpanded = s.chineseConversion != "none",
+        icon = Icons.Outlined.Translate,
         summary = stringResource(
             when (s.chineseConversion) {
                 "t2s" -> R.string.settings_zh_t2s
@@ -471,6 +471,7 @@ private fun ReadingTab(
     CollapsibleSection(
         title = stringResource(R.string.settings_page_numbering),
         initiallyExpanded = false,
+        icon = Icons.Outlined.Numbers,
         summary = when {
             s.showHeader && s.showFooter -> stringResource(R.string.settings_summary_header_footer)
             s.showHeader -> stringResource(R.string.settings_summary_header_only)
@@ -493,6 +494,7 @@ private fun ReadingTab(
     CollapsibleSection(
         title = stringResource(R.string.settings_columns_writing),
         initiallyExpanded = s.columnMode == "double",
+        icon = Icons.Outlined.ViewColumn,
         summary = stringResource(
             when (s.columnMode) {
                 "single" -> R.string.settings_col_single
@@ -522,6 +524,7 @@ private fun ReadingTab(
         CollapsibleSection(
             title = stringResource(R.string.settings_txt_chapter_split),
             initiallyExpanded = !txtCustomRegex.isNullOrBlank(),
+            icon = Icons.Outlined.Segment,
             summary = stringResource(
                 if (txtCustomRegex.isNullOrBlank()) R.string.settings_summary_default
                 else R.string.settings_summary_custom,
@@ -583,6 +586,7 @@ private fun ThemeTab(
     CollapsibleSection(
         title = stringResource(R.string.settings_themes),
         initiallyExpanded = s.lightThemePreset != "white" || s.darkThemePreset != "darkgray",
+        icon = Icons.Outlined.Palette,
     ) {
         ThemeModeRow(
             title = stringResource(R.string.settings_light_theme),
@@ -653,6 +657,7 @@ private fun CollapsibleSection(
     title: String,
     initiallyExpanded: Boolean = false,
     summary: String? = null,
+    icon: ImageVector? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var expanded by rememberSaveable(title, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
@@ -670,6 +675,17 @@ private fun CollapsibleSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // The glyph leads the title, as on every other row. Android puts the expand
+            // chevron on the right, so a leading glyph does not repeat it the way it
+            // would next to a leading chevron.
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                )
+            }
             Text(
                 title,
                 style = MaterialTheme.typography.bodyLarge,
