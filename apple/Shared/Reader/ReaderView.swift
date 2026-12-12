@@ -811,7 +811,7 @@ struct ReaderView: View {
         .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
             guard effectiveSettings.colorMode == "system" else { return }
             let isDark = SystemAppearance.isDark
-            guard isDark != (observedSystemIsDark ?? systemColorScheme == .dark) else { return }
+            guard isDark != (observedSystemIsDark ?? (systemColorScheme == .dark)) else { return }
             observedSystemIsDark = isDark
             systemAppearanceTick &+= 1
         }
