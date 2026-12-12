@@ -32,9 +32,34 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FormatBold
+import androidx.compose.material.icons.outlined.FitScreen
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.VerticalAlignTop
+import androidx.compose.material.icons.outlined.VerticalAlignBottom
+import androidx.compose.material.icons.outlined.FormatClear
+import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.FormatLineSpacing
+import androidx.compose.material.icons.outlined.FormatAlignLeft
+import androidx.compose.material.icons.outlined.FormatIndentIncrease
+import androidx.compose.material.icons.outlined.SpaceBar
+import androidx.compose.material.icons.outlined.BorderAll
+import androidx.compose.material.icons.outlined.BorderOuter
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.ViewColumn
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Numbers
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,9 +82,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
 import java.util.Locale
@@ -255,8 +282,8 @@ private fun ReadingTab(
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
         )
-        SwitchRow(stringResource(R.string.settings_pdf_fit_width), pdfFitWidth) { onTogglePdfFitWidth() }
-        SwitchRow(stringResource(R.string.settings_pdf_cover_solo), pdfKeepCoverSpread) { onTogglePdfKeepCover() }
+        SwitchRow(stringResource(R.string.settings_pdf_fit_width), pdfFitWidth, icon = Icons.Outlined.FitScreen) { onTogglePdfFitWidth() }
+        SwitchRow(stringResource(R.string.settings_pdf_cover_solo), pdfKeepCoverSpread, icon = Icons.Outlined.MenuBook) { onTogglePdfKeepCover() }
         return
     }
 
@@ -268,37 +295,48 @@ private fun ReadingTab(
     // revisit, and it sits directly under the colour mode it refines.
     ThemeTab(settings = settings, onUpdateSettings = onUpdateSettings)
 
-    // Type: only the three most-reached settings stay out here.
+    // Type: one card holding the family chips and the two numeric rows, so the
+    // group reads as a section rather than three unrelated controls.
     SectionHeading(stringResource(R.string.settings_font_section))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "lxgw-wenkai" to R.string.settings_font_wenkai,
-            "serif" to R.string.settings_font_serif,
-            "sans-serif" to R.string.settings_font_sans,
-            "monospace" to R.string.settings_font_mono,
-        ).forEach { (id, lblRes) ->
-            FilterChip(
-                selected = s.fontFamily == id,
-                onClick = { onUpdateSettings { it.copy(customFontId = null, fontFamily = id) } },
-                label = { Text(stringResource(lblRes)) },
-            )
+    SettingsCard {
+        SettingsStackedRow(
+            title = stringResource(R.string.settings_font_section),
+            icon = Icons.Outlined.TextFields,
+        ) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    "lxgw-wenkai" to R.string.settings_font_wenkai,
+                    "serif" to R.string.settings_font_serif,
+                    "sans-serif" to R.string.settings_font_sans,
+                    "monospace" to R.string.settings_font_mono,
+                ).forEach { (id, lblRes) ->
+                    FilterChip(
+                        selected = s.fontFamily == id,
+                        onClick = { onUpdateSettings { it.copy(customFontId = null, fontFamily = id) } },
+                        label = { Text(stringResource(lblRes)) },
+                    )
+                }
+            }
         }
-    }
-    LabeledStepper(
-        label = stringResource(R.string.settings_font_size),
-        value = s.fontSizeSp.roundToInt(),
-        range = 12..40,
-        step = 1,
-        suffix = "sp",
-    ) { v -> onUpdateSettings { it.copy(fontSizeSp = v.toFloat()) } }
 
-    LabeledStepper(
-        label = stringResource(R.string.settings_font_weight),
-        value = s.fontWeight,
-        range = 300..700,
-        step = 100,
-        suffix = "",
-    ) { v -> onUpdateSettings { it.copy(fontWeight = v) } }
+        LabeledStepper(
+            label = stringResource(R.string.settings_font_size),
+            value = s.fontSizeSp.roundToInt(),
+            range = 12..40,
+            step = 1,
+            suffix = "sp",
+            icon = Icons.Outlined.FormatSize,
+        ) { v -> onUpdateSettings { it.copy(fontSizeSp = v.toFloat()) } }
+
+        LabeledStepper(
+            label = stringResource(R.string.settings_font_weight),
+            value = s.fontWeight,
+            range = 300..700,
+            step = 100,
+            suffix = "",
+            icon = Icons.Outlined.FormatBold,
+        ) { v -> onUpdateSettings { it.copy(fontWeight = v) } }
+    }
 
     // Separates the two always-visible type controls above from the folds below.
     SectionHeading(stringResource(R.string.settings_more_options))
@@ -306,17 +344,38 @@ private fun ReadingTab(
     CollapsibleSection(
         title = stringResource(R.string.settings_page_margins_short),
         initiallyExpanded = false,
+        summary = "${s.marginTopDp}/${s.marginBottomDp} · ${s.marginLeftDp}/${s.marginRightDp}",
     ) {
-        LabeledStepper(stringResource(R.string.settings_margin_top), s.marginTopDp, 0..72) { v ->
+        LabeledStepper(
+            stringResource(R.string.settings_margin_top),
+            s.marginTopDp,
+            0..72,
+            icon = Icons.Outlined.ArrowUpward,
+        ) { v ->
             onUpdateSettings { it.copy(marginTopDp = v) }
         }
-        LabeledStepper(stringResource(R.string.settings_margin_bottom), s.marginBottomDp, 0..72) { v ->
+        LabeledStepper(
+            stringResource(R.string.settings_margin_bottom),
+            s.marginBottomDp,
+            0..72,
+            icon = Icons.Outlined.ArrowDownward,
+        ) { v ->
             onUpdateSettings { it.copy(marginBottomDp = v) }
         }
-        LabeledStepper(stringResource(R.string.settings_margin_left), s.marginLeftDp, 8..72) { v ->
+        LabeledStepper(
+            stringResource(R.string.settings_margin_left),
+            s.marginLeftDp,
+            8..72,
+            icon = Icons.Outlined.ArrowBack,
+        ) { v ->
             onUpdateSettings { it.copy(marginLeftDp = v) }
         }
-        LabeledStepper(stringResource(R.string.settings_margin_right), s.marginRightDp, 8..72) { v ->
+        LabeledStepper(
+            stringResource(R.string.settings_margin_right),
+            s.marginRightDp,
+            8..72,
+            icon = Icons.Outlined.ArrowForward,
+        ) { v ->
             onUpdateSettings { it.copy(marginRightDp = v) }
         }
     }
@@ -324,6 +383,7 @@ private fun ReadingTab(
     CollapsibleSection(
         title = stringResource(R.string.settings_more_spacing),
         initiallyExpanded = s.textAlignment != "justify" || s.textIndentEm != 2,
+        summary = String.format(Locale.US, "%.2f", s.lineHeight),
     ) {
         LabeledDecimalStepper(
             label = stringResource(R.string.settings_line_height),
@@ -332,6 +392,7 @@ private fun ReadingTab(
             step = 0.05f,
             decimals = 2,
             suffix = "",
+            icon = Icons.Outlined.FormatLineSpacing,
         ) { v -> onUpdateSettings { it.copy(lineHeight = v) } }
         LabeledDecimalStepper(
             label = stringResource(R.string.settings_para_spacing),
@@ -340,6 +401,7 @@ private fun ReadingTab(
             step = 0.1f,
             decimals = 1,
             suffix = " em",
+            icon = Icons.Outlined.FormatAlignLeft,
         ) { v -> onUpdateSettings { it.copy(paragraphSpacingEm = v) } }
         LabeledDecimalStepper(
             label = stringResource(R.string.settings_letter_spacing),
@@ -348,6 +410,7 @@ private fun ReadingTab(
             step = 0.1f,
             decimals = 1,
             suffix = " px",
+            icon = Icons.Outlined.FormatClear,
         ) { v -> onUpdateSettings { it.copy(letterSpacingPx = v) } }
         LabeledStepper(
             label = stringResource(R.string.settings_first_indent),
@@ -355,6 +418,7 @@ private fun ReadingTab(
             range = 0..3,
             step = 1,
             suffix = "em",
+            icon = Icons.Outlined.FormatIndentIncrease,
         ) { v -> onUpdateSettings { it.copy(textIndentEm = v) } }
         Text(
             stringResource(R.string.settings_alignment),
@@ -373,12 +437,19 @@ private fun ReadingTab(
                 label = { Text(stringResource(R.string.settings_align_left)) },
             )
         }
-        SwitchRow(stringResource(R.string.settings_hyphenation), s.hyphenation) { c -> onUpdateSettings { it.copy(hyphenation = c) } }
+        SwitchRow(stringResource(R.string.settings_hyphenation), s.hyphenation, icon = Icons.Outlined.FormatClear) { c -> onUpdateSettings { it.copy(hyphenation = c) } }
     }
 
     CollapsibleSection(
         title = stringResource(R.string.settings_zh_conv),
         initiallyExpanded = s.chineseConversion != "none",
+        summary = stringResource(
+            when (s.chineseConversion) {
+                "t2s" -> R.string.settings_zh_t2s
+                "s2t" -> R.string.settings_zh_s2t
+                else -> R.string.settings_zh_none
+            },
+        ),
     ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
@@ -398,9 +469,15 @@ private fun ReadingTab(
     CollapsibleSection(
         title = stringResource(R.string.settings_page_numbering),
         initiallyExpanded = false,
+        summary = when {
+            s.showHeader && s.showFooter -> stringResource(R.string.settings_summary_header_footer)
+            s.showHeader -> stringResource(R.string.settings_summary_header_only)
+            s.showFooter -> stringResource(R.string.settings_summary_footer_only)
+            else -> stringResource(R.string.settings_summary_off)
+        },
     ) {
-        SwitchRow(stringResource(R.string.settings_show_header), s.showHeader) { c -> onUpdateSettings { it.copy(showHeader = c) } }
-        SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter) { c -> onUpdateSettings { it.copy(showFooter = c) } }
+        SwitchRow(stringResource(R.string.settings_show_header), s.showHeader, icon = Icons.Outlined.VerticalAlignTop) { c -> onUpdateSettings { it.copy(showHeader = c) } }
+        SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter, icon = Icons.Outlined.VerticalAlignBottom) { c -> onUpdateSettings { it.copy(showFooter = c) } }
         LabeledStepper(
             label = stringResource(R.string.settings_hf_font_size),
             value = s.headerFooterFontSizeSp.roundToInt(),
@@ -413,6 +490,13 @@ private fun ReadingTab(
     CollapsibleSection(
         title = stringResource(R.string.settings_columns_writing),
         initiallyExpanded = s.columnMode == "double",
+        summary = stringResource(
+            when (s.columnMode) {
+                "single" -> R.string.settings_col_single
+                "double" -> R.string.settings_col_double
+                else -> R.string.settings_col_auto
+            },
+        ),
     ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
@@ -435,6 +519,10 @@ private fun ReadingTab(
         CollapsibleSection(
             title = stringResource(R.string.settings_txt_chapter_split),
             initiallyExpanded = !txtCustomRegex.isNullOrBlank(),
+            summary = stringResource(
+                if (txtCustomRegex.isNullOrBlank()) R.string.settings_summary_default
+                else R.string.settings_summary_custom,
+            ),
         ) {
             var regexInput by remember(txtCustomRegex) { mutableStateOf(txtCustomRegex.orEmpty()) }
             OutlinedTextField(
@@ -452,24 +540,30 @@ private fun ReadingTab(
 
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ColorModeRow(
     settings: ViewSettingsState,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
 ) {
     SectionHeading(stringResource(R.string.settings_color_mode))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "system" to R.string.settings_color_system,
-            "light" to R.string.settings_color_light,
-            "dark" to R.string.settings_color_dark,
-        ).forEach { (k, labelRes) ->
-            FilterChip(
-                selected = settings.colorMode == k,
-                onClick = { onUpdateSettings { it.copy(colorMode = k) } },
-                label = { Text(stringResource(labelRes)) },
+    SettingsCard {
+        // A segmented button, matching the Apple panel: one mutually-exclusive choice with
+        // three options reads better as a single control than as three loose chips.
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            val modes = listOf(
+                "system" to R.string.settings_color_system,
+                "light" to R.string.settings_color_light,
+                "dark" to R.string.settings_color_dark,
             )
+            modes.forEachIndexed { index, (key, labelRes) ->
+                SegmentedButton(
+                    selected = settings.colorMode == key,
+                    onClick = { onUpdateSettings { it.copy(colorMode = key) } },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+                    label = { Text(stringResource(labelRes)) },
+                )
+            }
         }
     }
 }
@@ -557,26 +651,40 @@ private fun ThemeTab(
 private fun CollapsibleSection(
     title: String,
     initiallyExpanded: Boolean = false,
+    summary: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var expanded by rememberSaveable(title, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
-    Column {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f)),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f))
                 .clickable { expanded = !expanded }
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
             )
+            // The current value, so a folded row still says what is inside it.
+            if (!expanded && !summary.isNullOrBlank()) {
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Icon(
                 imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                 contentDescription = null,
@@ -586,8 +694,8 @@ private fun CollapsibleSection(
         }
         if (expanded) {
             Column(
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 content()
             }
@@ -622,11 +730,13 @@ private fun LabeledStepper(
     range: IntRange,
     step: Int = 4,
     suffix: String = "dp",
+    icon: ImageVector? = null,
     onChange: (Int) -> Unit,
 ) {
     FloatingStepper(
         label = label,
         valueText = "$value $suffix",
+        icon = icon,
         canDec = value > range.first,
         canInc = value < range.last,
         onDec = { onChange(snapToStep(value - step, range, step)) },
@@ -653,6 +763,7 @@ private fun LabeledDecimalStepper(
     step: Float,
     decimals: Int,
     suffix: String,
+    icon: ImageVector? = null,
     onChange: (Float) -> Unit,
 ) {
     val factor = if (decimals == 1) 10f else 100f
@@ -661,6 +772,7 @@ private fun LabeledDecimalStepper(
     FloatingStepper(
         label = label,
         valueText = String.format(Locale.US, fmt, snapped) + suffix,
+        icon = icon,
         canDec = snapped > range.start,
         canInc = snapped < range.endInclusive,
         onDec = {
@@ -680,30 +792,20 @@ private fun FloatingStepper(
     valueText: String,
     canDec: Boolean,
     canInc: Boolean,
+    icon: ImageVector? = null,
     onDec: () -> Unit,
     onInc: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    SettingsRow(title = label, icon = icon) {
+        StepperButton(symbol = "\u2212", enabled = canDec, onClick = onDec)
         Text(
-            label,
+            valueText,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(min = 64.dp),
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            StepperButton(symbol = "\u2212", enabled = canDec, onClick = onDec)
-            Text(
-                valueText,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.widthIn(min = 64.dp),
-            )
-            StepperButton(symbol = "+", enabled = canInc, onClick = onInc)
-        }
+        StepperButton(symbol = "+", enabled = canInc, onClick = onInc)
     }
 }
 
@@ -730,14 +832,10 @@ private fun StepperButton(symbol: String, enabled: Boolean, onClick: () -> Unit)
 private fun SwitchRow(
     label: String,
     checked: Boolean,
+    icon: ImageVector? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    SettingsRow(title = label, icon = icon) {
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
