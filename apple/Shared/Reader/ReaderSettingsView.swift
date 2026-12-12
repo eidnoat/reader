@@ -414,16 +414,22 @@ struct ViewSettingsEditor: View {
                 ) {
                     // Inline radio list rather than a menu: three short options are
                     // clearer all at once, and this matches how the columns choice reads.
+                    // Each option carries a glyph and is indented to the same column as
+                    // the rows above, so the list does not start left of everything else.
                     Picker(L10n.string("settings_zh_conv"), selection: Binding(
                         get: { settings.chineseConversion },
                         set: { k in onUpdateSettings { $0.chineseConversion = k } }
                     )) {
-                        Text(L10n.string("settings_zh_none")).tag("none")
-                        Text(L10n.string("settings_zh_t2s")).tag("t2s")
-                        Text(L10n.string("settings_zh_s2t")).tag("s2t")
+                        Label(L10n.string("settings_zh_none"), systemImage: "textformat")
+                            .tag("none")
+                        Label(L10n.string("settings_zh_t2s"), systemImage: "arrow.right.to.line")
+                            .tag("t2s")
+                        Label(L10n.string("settings_zh_s2t"), systemImage: "arrow.left.to.line")
+                            .tag("s2t")
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
+                    .padding(.leading, 26)
                 }
 
                 DisclosureRow(
@@ -462,12 +468,16 @@ struct ViewSettingsEditor: View {
                         get: { settings.columnMode },
                         set: { k in onUpdateSettings { $0.columnMode = k } }
                     )) {
-                        Text(L10n.string("settings_col_auto")).tag("auto")
-                        Text(L10n.string("settings_col_single")).tag("single")
-                        Text(L10n.string("settings_col_double")).tag("double")
+                        Label(L10n.string("settings_col_auto"), systemImage: "wand.and.stars")
+                            .tag("auto")
+                        Label(L10n.string("settings_col_single"), systemImage: "rectangle")
+                            .tag("single")
+                        Label(L10n.string("settings_col_double"), systemImage: "rectangle.split.2x1")
+                            .tag("double")
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
+                    .padding(.leading, 26)
                 }
 
                 if isTxt {
