@@ -79,14 +79,10 @@ struct TtsPanelView: View {
 
     /// The playback status card, shared by both layouts so the two cannot drift.
     private var statusCard: some View {
-        // iOS shows this inside a Form row, which already supplies the surface, so a
-        // SectionCard there drew a second rounded box within the first. macOS has no
-        // such row, so the card is what gives it a surface.
-        #if os(iOS)
-        statusCardBody
-        #else
+        // Both layouts now place this on a plain surface of their own, so it keeps its
+        // own rounded card. It used to be bare on iOS because a Form row supplied the
+        // background; the compact cards here do not.
         SectionCard { statusCardBody }
-        #endif
     }
 
     private var statusCardBody: some View {
@@ -225,11 +221,9 @@ struct TtsPanelView: View {
                 }
             }
         }
-        // macOS: the card supplies its own padding. iOS: the Form row already insets its
-        // content, so adding 12 on top would double it.
-        #if os(macOS)
+        // The SectionCard around this supplies the surface, not the inset, so the padding
+        // belongs here on both platforms.
         .padding(12)
-        #endif
     }
 
     /// The language filter above the voice list, shared by both layouts.
@@ -311,79 +305,74 @@ struct TtsPanelView: View {
         .opacity(enabled ? 1 : 0.32)
     }
 
-    /// iOS layout: native grouped Form, matching the reading-settings sheet.
+    /// iOS layout: the same compact cards the reading settings use.
     private var iosFormContent: some View {
-        Form {
-            // The status card is its own section. Sharing one with the rate row merged
-            // two unrelated things into a single rounded block: the card carried no
-            // surface of its own while the row did, so the seam between them read as a
-            // layout bug rather than a boundary.
-            Section(L10n.string("tts_playback_section")) {
-                statusCard
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                CompactSection(L10n.string("tts_playback_section")) {
+                    statusCard
 
-            Section {
-                labeledRateRow
-            }
-
-            Section(L10n.string("tts_sleep_timer")) {
-                // Kept inside the row's normal insets: zeroing them let the chips run to
-                // the section edge, and the first one was clipped by the rounded corner.
-                WrappingSegmentedControl(
-                    options: SLEEP_TIMER_OPTIONS.map(\.key),
-                    label: { key in
-                        let item = SLEEP_TIMER_OPTIONS.first { $0.key == key }
-                        let base = L10n.string(item?.l10nKey ?? "tts_sleep_off")
-                        if tts.state.sleepMode == key, let rem = tts.state.sleepRemainingSec {
-                            return "\(base) (\(formatRemainingTimer(seconds: rem)))"
-                        }
-                        return base
-                    },
-                    selection: Binding(
-                        get: { tts.state.sleepMode },
-                        set: { tts.setSleepTimer($0) }
+                    // Speech rate as a slider with its value beside the label, matching
+                    // the other numeric rows instead of a stepper.
+                    IconSliderRow(
+                        systemImage: "gauge.medium",
+                        title: L10n.string("tts_rate"),
+                        valueText: String(format: "%.2fx", settings.rate),
+                        value: Binding(
+                            get: { settings.rate },
+                            set: { setRate($0) }
+                        ),
+                        range: MIN_TTS_RATE...MAX_TTS_RATE,
+                        step: 0.05
                     )
-                )
-                .padding(.vertical, 4)
-            }
+                }
 
-            Section(L10n.string("tts_voice_section")) {
-                DisclosureGroup(isExpanded: $showVoices) {
-                    voiceGroupPicker
-                        .padding(.vertical, 4)
+                CompactSection(L10n.string("tts_sleep_timer")) {
+                    WrappingSegmentedControl(
+                        options: SLEEP_TIMER_OPTIONS.map(\.key),
+                        label: { key in
+                            let item = SLEEP_TIMER_OPTIONS.first { $0.key == key }
+                            let base = L10n.string(item?.l10nKey ?? "tts_sleep_off")
+                            if tts.state.sleepMode == key, let rem = tts.state.sleepRemainingSec {
+                                return "\(base) (\(formatRemainingTimer(seconds: rem)))"
+                            }
+                            return base
+                        },
+                        selection: Binding(
+                            get: { tts.state.sleepMode },
+                            set: { tts.setSleepTimer($0) }
+                        )
+                    )
+                }
 
-                    ForEach(filteredVoices, id: \.id) { voice in
-                        voiceRow(voice)
-                    }
-                } label: {
-                    LabeledContent(L10n.string("tts_voices")) {
-                        Text(currentVoiceName).foregroundColor(.secondary)
+                CompactSection(L10n.string("tts_voice_section")) {
+                    DisclosureGroup(isExpanded: $showVoices) {
+                        voiceGroupPicker
+                            .padding(.vertical, 6)
+
+                        ForEach(filteredVoices, id: \.id) { voice in
+                            voiceRow(voice)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "waveform")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .frame(width: 16)
+                            Text(L10n.string("tts_voices"))
+                                .font(.subheadline)
+                            Spacer(minLength: 8)
+                            Text(currentVoiceName)
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                        }
                     }
                 }
             }
-        }
-        // Both Form layouts are iOS-only, but Swift still type-checks the whole body for
-        // every platform, and .insetGrouped does not exist on macOS.
-        #if os(iOS)
-        .listStyle(.insetGrouped)
-        #endif
-    }
-
-    /// Speech rate as a plain row, for the Form layout.
-    private var labeledRateRow: some View {
-        HStack {
-            Text(L10n.string("tts_rate"))
-            Spacer()
-            ttsStepperButton("minus", enabled: settings.rate > MIN_TTS_RATE) {
-                setRate(settings.rate - 0.05)
-            }
-            Text(String(format: "%.2fx", settings.rate))
-                .monospacedDigit()
-                .frame(minWidth: 58)
-                .multilineTextAlignment(.center)
-            ttsStepperButton("plus", enabled: settings.rate < MAX_TTS_RATE) {
-                setRate(settings.rate + 0.05)
-            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
     }
 
