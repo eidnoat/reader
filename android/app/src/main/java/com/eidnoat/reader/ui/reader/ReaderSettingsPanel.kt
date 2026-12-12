@@ -458,7 +458,7 @@ private fun ReadingTab(
                 )
             }
         }
-        SwitchRow(stringResource(R.string.settings_hyphenation), s.hyphenation, icon = Icons.Outlined.FormatClear) { c -> onUpdateSettings { it.copy(hyphenation = c) } }
+        SwitchRow(stringResource(R.string.settings_hyphenation), s.hyphenation, icon = Icons.Outlined.FormatClear, inset = false) { c -> onUpdateSettings { it.copy(hyphenation = c) } }
     }
 
     CollapsibleSection(
@@ -499,8 +499,8 @@ private fun ReadingTab(
             else -> stringResource(R.string.settings_summary_off)
         },
     ) {
-        SwitchRow(stringResource(R.string.settings_show_header), s.showHeader, icon = Icons.Outlined.VerticalAlignTop) { c -> onUpdateSettings { it.copy(showHeader = c) } }
-        SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter, icon = Icons.Outlined.VerticalAlignBottom) { c -> onUpdateSettings { it.copy(showFooter = c) } }
+        SwitchRow(stringResource(R.string.settings_show_header), s.showHeader, icon = Icons.Outlined.VerticalAlignTop, inset = false) { c -> onUpdateSettings { it.copy(showHeader = c) } }
+        SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter, icon = Icons.Outlined.VerticalAlignBottom, inset = false) { c -> onUpdateSettings { it.copy(showFooter = c) } }
         LabeledStepper(
             label = stringResource(R.string.settings_hf_font_size),
             value = s.headerFooterFontSizeSp.roundToInt(),

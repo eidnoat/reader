@@ -265,11 +265,9 @@ fun TtsPanel(
 
                         // One card for every control here, matching the Apple panel. The
                         // status block used to be the only thing inside a Surface, so the
-                        // rows below it sat on the bare sheet with no grouping at all.
-                        // No card behind the status block: it is one live object,
-                        // not a group of settings, so tinting it made it look like
-                        // the first row of the card below.
-                        Box {
+                        // One card for the whole block. Leaving the status row on the bare
+                        // sheet made the panel look like two unrelated halves.
+                        SettingsCard {
                             if (st.active) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
@@ -299,6 +297,13 @@ fun TtsPanel(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
+                                        // The actions get their own spaced group; sitting as
+                                        // siblings of the status text they were pushed against
+                                        // each other with no gap at all.
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
                                         // Icon-only: a labelled button here squeezed the status
                                         // text, which then ellipsised away to almost nothing.
                                         if (st.bookId == bookId) {
@@ -343,6 +348,7 @@ fun TtsPanel(
                                                 modifier = Modifier.size(18.dp),
                                             )
                                         }
+                                        }
                                     }
                                 }
                             } else {
@@ -385,7 +391,6 @@ fun TtsPanel(
                                 }
                             }
                         }
-                        SettingsCard {
                         LabeledTtsStepper(
                             label = stringResource(R.string.tts_rate),
                             valueText = String.format(Locale.US, "%.2fx", settings.rate),
@@ -470,7 +475,6 @@ fun TtsPanel(
                                     }
                                 }
                             }
-                        }
                         }
                     }
                 }
