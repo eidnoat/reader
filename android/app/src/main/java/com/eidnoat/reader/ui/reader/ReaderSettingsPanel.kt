@@ -319,6 +319,7 @@ private fun ReadingTab(
             }
         }
 
+        SettingsDivider()
         LabeledStepper(
             label = stringResource(R.string.settings_font_size),
             value = s.fontSizeSp.roundToInt(),
@@ -328,6 +329,7 @@ private fun ReadingTab(
             icon = Icons.Outlined.FormatSize,
         ) { v -> onUpdateSettings { it.copy(fontSizeSp = v.toFloat()) } }
 
+        SettingsDivider()
         LabeledStepper(
             label = stringResource(R.string.settings_font_weight),
             value = s.fontWeight,

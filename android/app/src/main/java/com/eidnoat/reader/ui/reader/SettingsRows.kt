@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +53,16 @@ internal fun SettingsCard(
             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f)),
         verticalArrangement = Arrangement.spacedBy(RowGap),
         content = content,
+    )
+}
+
+/** A hairline between rows of a SettingsCard, matching the Apple grouped list. */
+@Composable
+internal fun SettingsDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = RowHorizontalPadding),
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
     )
 }
 

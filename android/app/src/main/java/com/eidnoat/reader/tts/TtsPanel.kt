@@ -76,6 +76,7 @@ import uniffi.reader_ffi.TtsVoiceDto
 import kotlin.math.roundToInt
 import com.eidnoat.reader.ui.reader.SettingsRow
 import com.eidnoat.reader.ui.reader.SettingsCard
+import com.eidnoat.reader.ui.reader.SettingsDivider
 import java.util.Locale
 
 // No "All" option: an ungrouped list duplicated entries and hid which language a
@@ -251,15 +252,13 @@ fun TtsPanel(
                             onDismiss()
                         }
 
-                        TtsSectionLabel(stringResource(R.string.tts_playback_section))
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
+                        // One card for every control here, matching the Apple panel. The
+                        // status block used to be the only thing inside a Surface, so the
+                        // rows below it sat on the bare sheet with no grouping at all.
+                        SettingsCard {
                             if (st.active) {
                                 Column(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Row(
@@ -382,6 +381,7 @@ fun TtsPanel(
                                 }
                             }
                         }
+                        SettingsDivider()
                         LabeledTtsStepper(
                             label = stringResource(R.string.tts_rate),
                             valueText = String.format(Locale.US, "%.2fx", settings.rate),
@@ -401,6 +401,7 @@ fun TtsPanel(
 
                         // Menus rather than chips and a fold: each holds one value, so
                         // both show their current choice in the row itself.
+                        SettingsDivider()
                         SettingsRow(
                             title = stringResource(R.string.tts_sleep_timer),
                             icon = Icons.Outlined.Bedtime,
@@ -427,6 +428,7 @@ fun TtsPanel(
                             }
                         }
 
+                        SettingsDivider()
                         SettingsRow(
                             title = stringResource(R.string.tts_voices),
                             icon = Icons.Outlined.RecordVoiceOver,
