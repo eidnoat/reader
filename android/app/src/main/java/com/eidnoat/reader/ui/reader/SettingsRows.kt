@@ -2,7 +2,6 @@ package com.eidnoat.reader.ui.reader
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -125,8 +124,8 @@ internal fun SettingsStackedRow(
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
-        Box(modifier = Modifier.fillMaxWidth()) {
-            content()
-        }
+        // Called directly on this Column, not inside a Box: the content lambda is a
+        // ColumnScope receiver, and wrapping it in Box loses that receiver.
+        content()
     }
 }
