@@ -73,7 +73,7 @@ struct SettingsRow<Content: View>: View {
                     Image(systemName: systemImage)
                         .font(.system(size: 13))
                         .foregroundColor(.secondary)
-                        .frame(width: 18)
+                        .frame(width: RowLayout.glyph)
                 }
                 Text(title)
                     .font(.body)
@@ -89,12 +89,23 @@ struct SettingsRow<Content: View>: View {
         // below them did not share one width.
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, carded ? 8 : 0)
-        .padding(.horizontal, carded ? 12 : 2)
+        .padding(.horizontal, carded ? 12 : RowLayout.inset)
         .background(
             RoundedRectangle(cornerRadius: SettingsSurface.corner, style: .continuous)
                 .fill(Color.secondary.opacity(carded ? 0.10 : 0))
         )
     }
+}
+
+/// Shared row metrics.
+enum RowLayout {
+    /// Leading inset inside a Form row, shared by SettingsRow and DisclosureRow so a
+    /// fold title and a stepper label start on the same x.
+    static let inset = 2.0
+    /// Width of the glyph slot in front of every label, including the fold chevron.
+    static let glyph = 18.0
+    /// Gap between a glyph and its label.
+    static let gap = 8.0
 }
 
 /// Shared surface metrics, so headers, rows and folds line up on the same radius.

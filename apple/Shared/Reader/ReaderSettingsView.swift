@@ -414,8 +414,8 @@ struct ViewSettingsEditor: View {
                 ) {
                     // Inline radio list rather than a menu: three short options are
                     // clearer all at once, and this matches how the columns choice reads.
-                    // Each option carries a glyph and is indented to the same column as
-                    // the rows above, so the list does not start left of everything else.
+                    // Each option carries a glyph, so the list lines up with the rows
+                    // above without an extra indent of its own.
                     Picker(L10n.string("settings_zh_conv"), selection: Binding(
                         get: { settings.chineseConversion },
                         set: { k in onUpdateSettings { $0.chineseConversion = k } }
@@ -429,7 +429,6 @@ struct ViewSettingsEditor: View {
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
-                    .padding(.leading, 26)
                 }
 
                 DisclosureRow(
@@ -477,7 +476,6 @@ struct ViewSettingsEditor: View {
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
-                    .padding(.leading, 26)
                 }
 
                 if isTxt {

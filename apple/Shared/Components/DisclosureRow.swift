@@ -35,7 +35,7 @@ struct DisclosureRow<Content: View>: View {
                     isExpanded.toggle()
                 }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: RowLayout.gap) {
                     // The chevron occupies the same 18pt slot as the glyphs on the other
                     // rows, so every label in the panel starts at the same x. A narrower
                     // slot pulled fold titles left of their neighbours.
@@ -43,7 +43,7 @@ struct DisclosureRow<Content: View>: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(.secondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: 18)
+                        .frame(width: RowLayout.glyph)
 
                     Text(title)
                         .font(.body)
@@ -61,7 +61,7 @@ struct DisclosureRow<Content: View>: View {
                 }
                 // The whole row is the hit target, not just the chevron.
                 .contentShape(Rectangle())
-                .padding(.horizontal, 12)
+                .padding(.horizontal, RowLayout.inset)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -71,7 +71,7 @@ struct DisclosureRow<Content: View>: View {
                 VStack(alignment: .leading, spacing: 10) {
                     content()
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, RowLayout.inset)
                 .padding(.bottom, 10)
                 .transition(.opacity)
             }
