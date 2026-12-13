@@ -6,26 +6,52 @@ final class KeychainCredentialStore {
     static let shared = KeychainCredentialStore()
 
     private let service = "com.eidnoat.reader.webdav"
-    /// Single Keychain item holding all cloud sync secrets as one JSON object.
+    /// Single Keychain item holding all cloud sync & translation secrets as one JSON object.
     private let credentialsAccount = "sync_credentials"
-    /// Separate Keychain item for translation secrets & derived sync key.
-    private let translationSecretsAccount = "translation_secrets"
     // Legacy per-field items, migrated into `credentialsAccount` on first load.
+    private let legacyTranslationSecretsAccount = "translation_secrets"
     private let legacyWebdavAccount = "webdav_password"
     private let legacyS3SecretAccount = "s3_secret_key"
 
     private struct Credentials: Codable {
         var webdavPassword: String = ""
         var s3SecretKey: String = ""
+        var translationSecrets: TranslationSecretsData? = nil
     }
 
     private init() {}
 
-    func loadCredentials() -> (password: String, s3SecretKey: String) {
+    private func loadUnifiedBlob() -> Credentials? {
         let json = loadSecret(account: credentialsAccount)
-        if !json.isEmpty,
-           let data = json.data(using: .utf8),
-           let creds = try? JSONDecoder().decode(Credentials.self, from: data) {
+        guard !json.isEmpty,
+              let data = json.data(using: .utf8),
+              let creds = try? JSONDecoder().decode(Credentials.self, from: data)
+        else { return nil }
+        return creds
+    }
+
+    private func saveUnifiedBlob(_ creds: Credentials) {
+        let hasTranslation = creds.translationSecrets.map { !isEmptyTranslationSecrets($0) } ?? false
+        if creds.webdavPassword.isEmpty && creds.s3SecretKey.isEmpty && !hasTranslation {
+            clearSecret(account: credentialsAccount)
+            return
+        }
+        var normalized = creds
+        if !hasTranslation {
+            normalized.translationSecrets = nil
+        }
+        guard let data = try? JSONEncoder().encode(normalized),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+        saveSecret(json, account: credentialsAccount)
+    }
+
+    private func isEmptyTranslationSecrets(_ s: TranslationSecretsData) -> Bool {
+        s.apiKey.isEmpty && s.extraHeaders.isEmpty && s.syncKeyB64.isEmpty && s.syncSaltB64.isEmpty
+    }
+
+    func loadCredentials() -> (password: String, s3SecretKey: String) {
+        if let creds = loadUnifiedBlob() {
             return (creds.webdavPassword, creds.s3SecretKey)
         }
         // Migrate legacy two-item layout.
@@ -42,21 +68,19 @@ final class KeychainCredentialStore {
     func saveCredentials(password: String, s3SecretKey: String) {
         clearSecret(account: legacyWebdavAccount)
         clearSecret(account: legacyS3SecretAccount)
-        let creds = Credentials(webdavPassword: password, s3SecretKey: s3SecretKey)
-        guard !(password.isEmpty && s3SecretKey.isEmpty),
-              let data = try? JSONEncoder().encode(creds),
-              let json = String(data: data, encoding: .utf8)
-        else {
-            clearSecret(account: credentialsAccount)
-            return
-        }
-        saveSecret(json, account: credentialsAccount)
+        var blob = loadUnifiedBlob() ?? Credentials()
+        blob.webdavPassword = password
+        blob.s3SecretKey = s3SecretKey
+        saveUnifiedBlob(blob)
     }
 
     func clear() {
-        clearSecret(account: credentialsAccount)
         clearSecret(account: legacyWebdavAccount)
         clearSecret(account: legacyS3SecretAccount)
+        var blob = loadUnifiedBlob() ?? Credentials()
+        blob.webdavPassword = ""
+        blob.s3SecretKey = ""
+        saveUnifiedBlob(blob)
     }
 
     struct TranslationHeaderSecret: Codable, Equatable {
@@ -72,33 +96,44 @@ final class KeychainCredentialStore {
     }
 
     func loadTranslationSecrets() -> TranslationSecretsData {
-        let json = loadSecret(account: translationSecretsAccount)
-        guard !json.isEmpty,
-              let data = json.data(using: .utf8),
+        if let existing = loadUnifiedBlob()?.translationSecrets {
+            return existing
+        }
+        // Migrate legacy separate translation_secrets Keychain item into unified JSON.
+        let legacyJson = loadSecret(account: legacyTranslationSecretsAccount)
+        guard !legacyJson.isEmpty,
+              let data = legacyJson.data(using: .utf8),
               let decoded = try? JSONDecoder().decode(TranslationSecretsData.self, from: data)
         else {
             return TranslationSecretsData()
         }
+        saveTranslationSecrets(decoded)
+        clearSecret(account: legacyTranslationSecretsAccount)
         return decoded
     }
 
     func saveTranslationSecrets(_ secrets: TranslationSecretsData) {
-        if secrets.apiKey.isEmpty
-            && secrets.extraHeaders.isEmpty
-            && secrets.syncKeyB64.isEmpty
-            && secrets.syncSaltB64.isEmpty
-        {
-            clearSecret(account: translationSecretsAccount)
-            return
+        clearSecret(account: legacyTranslationSecretsAccount)
+        var blob = loadUnifiedBlob() ?? Credentials()
+        if blob.webdavPassword.isEmpty && blob.s3SecretKey.isEmpty {
+            let legacyPwd = loadSecret(account: legacyWebdavAccount)
+            let legacyS3 = loadSecret(account: legacyS3SecretAccount)
+            if !legacyPwd.isEmpty || !legacyS3.isEmpty {
+                blob.webdavPassword = legacyPwd
+                blob.s3SecretKey = legacyS3
+                clearSecret(account: legacyWebdavAccount)
+                clearSecret(account: legacyS3SecretAccount)
+            }
         }
-        guard let data = try? JSONEncoder().encode(secrets),
-              let json = String(data: data, encoding: .utf8)
-        else { return }
-        saveSecret(json, account: translationSecretsAccount)
+        blob.translationSecrets = isEmptyTranslationSecrets(secrets) ? nil : secrets
+        saveUnifiedBlob(blob)
     }
 
     func clearTranslationSecrets() {
-        clearSecret(account: translationSecretsAccount)
+        clearSecret(account: legacyTranslationSecretsAccount)
+        guard var blob = loadUnifiedBlob() else { return }
+        blob.translationSecrets = nil
+        saveUnifiedBlob(blob)
     }
 
     private func saveSecret(_ secret: String, account: String) {

@@ -36,13 +36,26 @@ class SecureCredentialStore(context: Context) {
 
     data class Credentials(val password: String, val s3SecretKey: String)
 
-    fun loadCredentials(): Credentials {
+    private fun loadUnifiedJson(): JSONObject? {
         val json = loadSecret(PREF_CREDENTIALS)
-        if (json.isNotEmpty()) {
-            runCatching {
-                val o = JSONObject(json)
-                return Credentials(o.optString("webdavPassword"), o.optString("s3SecretKey"))
-            }
+        if (json.isEmpty()) return null
+        return runCatching { JSONObject(json) }.getOrNull()
+    }
+
+    private fun saveUnifiedJson(obj: JSONObject) {
+        val pwd = obj.optString("webdavPassword")
+        val s3 = obj.optString("s3SecretKey")
+        val tr = obj.optJSONObject("translationSecrets")
+        if (pwd.isEmpty() && s3.isEmpty() && tr == null) {
+            prefs.edit().remove(PREF_CREDENTIALS).apply()
+            return
+        }
+        saveSecret(PREF_CREDENTIALS, obj.toString())
+    }
+
+    fun loadCredentials(): Credentials {
+        loadUnifiedJson()?.let { o ->
+            return Credentials(o.optString("webdavPassword"), o.optString("s3SecretKey"))
         }
         // Migrate legacy two-entry layout.
         val legacy = Credentials(loadSecret(PREF_PASSWORD), loadSecret(PREF_S3_SECRET))
@@ -54,15 +67,10 @@ class SecureCredentialStore(context: Context) {
 
     fun saveCredentials(password: String, s3SecretKey: String) {
         prefs.edit().remove(PREF_PASSWORD).remove(PREF_S3_SECRET).apply()
-        if (password.isEmpty() && s3SecretKey.isEmpty()) {
-            prefs.edit().remove(PREF_CREDENTIALS).apply()
-            return
-        }
-        val json = JSONObject()
-            .put("webdavPassword", password)
-            .put("s3SecretKey", s3SecretKey)
-            .toString()
-        saveSecret(PREF_CREDENTIALS, json)
+        val obj = loadUnifiedJson() ?: JSONObject()
+        obj.put("webdavPassword", password)
+        obj.put("s3SecretKey", s3SecretKey)
+        saveUnifiedJson(obj)
     }
 
     data class TranslationHeaderData(val name: String, val value: String)
@@ -74,57 +82,79 @@ class SecureCredentialStore(context: Context) {
         val syncSaltB64: String = "",
     )
 
-    fun loadTranslationSecrets(): TranslationSecretsData {
-        val json = loadSecret(PREF_TRANSLATION_SECRETS)
-        if (json.isEmpty()) return TranslationSecretsData()
-        return runCatching {
-            val o = JSONObject(json)
-            val arr = o.optJSONArray("extraHeaders")
-            val headers = buildList {
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val item = arr.optJSONObject(i) ?: continue
-                        val name = item.optString("name")
-                        val value = item.optString("value")
-                        if (name.isNotEmpty()) {
-                            add(TranslationHeaderData(name, value))
-                        }
+    private fun parseTranslationSecrets(o: JSONObject): TranslationSecretsData {
+        val arr = o.optJSONArray("extraHeaders")
+        val headers = buildList {
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val name = item.optString("name")
+                    val value = item.optString("value")
+                    if (name.isNotEmpty()) {
+                        add(TranslationHeaderData(name, value))
                     }
                 }
             }
-            TranslationSecretsData(
-                apiKey = o.optString("apiKey"),
-                extraHeaders = headers,
-                syncKeyB64 = o.optString("syncKeyB64"),
-                syncSaltB64 = o.optString("syncSaltB64"),
-            )
-        }.getOrDefault(TranslationSecretsData())
+        }
+        return TranslationSecretsData(
+            apiKey = o.optString("apiKey"),
+            extraHeaders = headers,
+            syncKeyB64 = o.optString("syncKeyB64"),
+            syncSaltB64 = o.optString("syncSaltB64"),
+        )
+    }
+
+    fun loadTranslationSecrets(): TranslationSecretsData {
+        loadUnifiedJson()?.optJSONObject("translationSecrets")?.let { trObj ->
+            return parseTranslationSecrets(trObj)
+        }
+        // Migrate legacy separate translation_secrets entry into unified JSON.
+        val legacyJson = loadSecret(PREF_TRANSLATION_SECRETS)
+        if (legacyJson.isEmpty()) return TranslationSecretsData()
+        val decoded = runCatching { parseTranslationSecrets(JSONObject(legacyJson)) }
+            .getOrDefault(TranslationSecretsData())
+        saveTranslationSecrets(decoded)
+        prefs.edit().remove(PREF_TRANSLATION_SECRETS).apply()
+        return decoded
     }
 
     fun saveTranslationSecrets(secrets: TranslationSecretsData) {
-        if (secrets.apiKey.isEmpty() &&
+        prefs.edit().remove(PREF_TRANSLATION_SECRETS).apply()
+        val obj = loadUnifiedJson() ?: JSONObject().apply {
+            val legacyPwd = loadSecret(PREF_PASSWORD)
+            val legacyS3 = loadSecret(PREF_S3_SECRET)
+            if (legacyPwd.isNotEmpty() || legacyS3.isNotEmpty()) {
+                put("webdavPassword", legacyPwd)
+                put("s3SecretKey", legacyS3)
+                prefs.edit().remove(PREF_PASSWORD).remove(PREF_S3_SECRET).apply()
+            }
+        }
+        val isEmpty = secrets.apiKey.isEmpty() &&
             secrets.extraHeaders.isEmpty() &&
             secrets.syncKeyB64.isEmpty() &&
             secrets.syncSaltB64.isEmpty()
-        ) {
-            prefs.edit().remove(PREF_TRANSLATION_SECRETS).apply()
-            return
+        if (isEmpty) {
+            obj.remove("translationSecrets")
+        } else {
+            val headersArr = JSONArray()
+            for (h in secrets.extraHeaders) {
+                headersArr.put(JSONObject().put("name", h.name).put("value", h.value))
+            }
+            val trObj = JSONObject()
+                .put("apiKey", secrets.apiKey)
+                .put("extraHeaders", headersArr)
+                .put("syncKeyB64", secrets.syncKeyB64)
+                .put("syncSaltB64", secrets.syncSaltB64)
+            obj.put("translationSecrets", trObj)
         }
-        val headersArr = JSONArray()
-        for (h in secrets.extraHeaders) {
-            headersArr.put(JSONObject().put("name", h.name).put("value", h.value))
-        }
-        val json = JSONObject()
-            .put("apiKey", secrets.apiKey)
-            .put("extraHeaders", headersArr)
-            .put("syncKeyB64", secrets.syncKeyB64)
-            .put("syncSaltB64", secrets.syncSaltB64)
-            .toString()
-        saveSecret(PREF_TRANSLATION_SECRETS, json)
+        saveUnifiedJson(obj)
     }
 
     fun clearTranslationSecrets() {
         prefs.edit().remove(PREF_TRANSLATION_SECRETS).apply()
+        val obj = loadUnifiedJson() ?: return
+        obj.remove("translationSecrets")
+        saveUnifiedJson(obj)
     }
 
     private fun saveSecret(prefKey: String, value: String) {
