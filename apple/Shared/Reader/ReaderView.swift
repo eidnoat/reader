@@ -468,7 +468,7 @@ struct ReaderView: View {
                                     }
                                 }
                                 #else
-                                #if os(iOS)
+                                #else
                                 if vm.translationCard == nil {
                                     let selectionPill = SelectionActionPillView(
                                         containerColor: surfaceHighColor,

@@ -880,10 +880,10 @@ struct TranslationCardView: View {
         let headerOverhead: CGFloat = 64
 
         let cardWidth: CGFloat = min(380, max(240, viewportW - margin * 2))
-        let anchorX = CGFloat(min(1, max(0, card.anchorNormX))) * viewportW
+        let anchorX = CGFloat(min(1, max(0, card.anchorX))) * viewportW
         let startX = min(max(margin, anchorX - cardWidth / 2), max(margin, viewportW - cardWidth - margin))
-        let anchorTop = CGFloat(min(1, max(0, card.anchorNormTop))) * viewportH
-        let anchorBottom = CGFloat(min(1, max(0, card.anchorNormBottom))) * viewportH
+        let anchorTop = CGFloat(min(1, max(0, card.anchorTopY))) * viewportH
+        let anchorBottom = CGFloat(min(1, max(0, card.anchorBottomY))) * viewportH
         let spaceBelow = viewportH - margin - (anchorBottom + gap)
         let spaceAbove = (anchorTop - gap) - margin
 

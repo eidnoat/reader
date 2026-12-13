@@ -990,36 +990,15 @@ fun TranslationCard(
     val headerOverheadDp = 64.dp
 
     val cardW = minOf(380.dp, (viewportWDp - marginDp * 2).coerceAtLeast(240.dp))
-    val anchorXDp = viewportWDp * card.anchorNormX.coerceIn(0f, 1f)
+    val anchorXDp = viewportWDp * card.anchorX.coerceIn(0f, 1f)
     val startXDp = (anchorXDp - cardW / 2).coerceIn(marginDp, (viewportWDp - cardW - marginDp).coerceAtLeast(marginDp))
-    val anchorTopDp = viewportHDp * card.anchorNormTop.coerceIn(0f, 1f)
-    val anchorBottomDp = viewportHDp * card.anchorNormBottom.coerceIn(0f, 1f)
+    val anchorTopDp = viewportHDp * card.anchorTopY.coerceIn(0f, 1f)
+    val anchorBottomDp = viewportHDp * card.anchorBottomY.coerceIn(0f, 1f)
     val spaceBelow = viewportHDp - marginDp - (anchorBottomDp + gapDp)
     val spaceAbove = (anchorTopDp - gapDp) - marginDp
 
     val placeBelow = spaceBelow >= minPreferredDp || (spaceBelow >= minViableDp && spaceBelow >= spaceAbove)
     val placeAbove = !placeBelow && spaceAbove >= minViableDp
-
-    val placementModifier = when {
-        placeBelow -> {
-            val topPad = (anchorBottomDp + gapDp).coerceIn(
-                marginDp,
-                (viewportHDp - marginDp - minViableDp).coerceAtLeast(marginDp),
-            )
-            Modifier.align(Alignment.TopStart).padding(start = startXDp, top = topPad)
-        }
-        placeAbove -> {
-            val bottomEdge = (anchorTopDp - gapDp).coerceIn(
-                marginDp + minViableDp,
-                (viewportHDp - marginDp).coerceAtLeast(marginDp + minViableDp),
-            )
-            val bottomPad = (viewportHDp - bottomEdge).coerceAtLeast(marginDp)
-            Modifier.align(Alignment.BottomStart).padding(start = startXDp, bottom = bottomPad)
-        }
-        else -> {
-            Modifier.align(Alignment.BottomStart).padding(start = startXDp, bottom = 20.dp)
-        }
-    }
     val maxBodyH = when {
         placeBelow -> (spaceBelow - headerOverheadDp).coerceIn(72.dp, 220.dp)
         placeAbove -> (spaceAbove - headerOverheadDp).coerceIn(72.dp, 220.dp)
@@ -1028,6 +1007,26 @@ fun TranslationCard(
 
     // Non-modal & edge-anchored near the source text: the edge facing the selection never jumps across states.
     Box(modifier = Modifier.fillMaxSize()) {
+        val placementModifier = when {
+            placeBelow -> {
+                val topPad = (anchorBottomDp + gapDp).coerceIn(
+                    marginDp,
+                    (viewportHDp - marginDp - minViableDp).coerceAtLeast(marginDp),
+                )
+                Modifier.align(Alignment.TopStart).padding(start = startXDp, top = topPad)
+            }
+            placeAbove -> {
+                val bottomEdge = (anchorTopDp - gapDp).coerceIn(
+                    marginDp + minViableDp,
+                    (viewportHDp - marginDp).coerceAtLeast(marginDp + minViableDp),
+                )
+                val bottomPad = (viewportHDp - bottomEdge).coerceAtLeast(marginDp)
+                Modifier.align(Alignment.BottomStart).padding(start = startXDp, bottom = bottomPad)
+            }
+            else -> {
+                Modifier.align(Alignment.BottomStart).padding(start = startXDp, bottom = 20.dp)
+            }
+        }
         Surface(
             modifier = placementModifier
                 .width(cardW)
