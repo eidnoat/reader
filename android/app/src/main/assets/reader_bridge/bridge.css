@@ -135,9 +135,6 @@ body.mode-paginated #reader-content {
   box-sizing: border-box !important;
   column-fill: auto !important;
   -webkit-column-fill: auto !important;
-  will-change: transform;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
 }
 
 body.mode-scrolled {
@@ -200,6 +197,10 @@ body.writing-vertical-rl #reader-clip {
 #reader-content * {
   -webkit-user-select: text !important;
   user-select: text !important;
+}
+
+#reader-content a,
+#reader-content img {
   -webkit-touch-callout: none !important;
 }
 

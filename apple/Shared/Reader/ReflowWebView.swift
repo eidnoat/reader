@@ -678,18 +678,29 @@ private func platformThemeColor(hex: String) -> UIColor {
 
 private final class ReaderPlatformWebView: WKWebView {
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        // Suppress system floating Callout menu so custom SelectionActionPill handles highlight/note/copy.
+        if #available(iOS 16.0, *) {
+            // On iOS 16+, buildMenu(with:) removes system edit menu items while keeping
+            // UITextInteraction selection capabilities intact.
+            return super.canPerformAction(action, withSender: sender)
+        }
+        // Suppress system floating Callout menu on iOS 15 so custom SelectionActionPill handles highlight/note/copy.
         return false
     }
 
     override func buildMenu(with builder: UIMenuBuilder) {
         super.buildMenu(with: builder)
+        guard builder.system == .context else { return }
         // Remove system edit menus (including "Speak" / "朗读") on iOS 16+ UIEditMenuInteraction.
         builder.remove(menu: .speech)
         builder.remove(menu: .lookup)
         builder.remove(menu: .share)
         builder.remove(menu: .replace)
         builder.remove(menu: .standardEdit)
+        builder.remove(menu: .format)
+        builder.remove(menu: .find)
+        if #available(iOS 17.0, *) {
+            builder.remove(menu: .autoFill)
+        }
     }
 }
 
