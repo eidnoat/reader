@@ -313,8 +313,13 @@ fun TranslationSettingsScreen(
                                 onClick = {
                                     if (preset != id) {
                                         preset = id
-                                        if (id == "azure" && (baseUrl.isBlank() || baseUrl.trim() == TranslationHelpers.OPENAI_DEFAULT_BASE_URL)) {
-                                            baseUrl = TranslationHelpers.AZURE_DEFAULT_BASE_URL
+                                        if (id == "azure") {
+                                            if (baseUrl.isBlank() || baseUrl.trim() == TranslationHelpers.OPENAI_DEFAULT_BASE_URL) {
+                                                baseUrl = TranslationHelpers.AZURE_DEFAULT_BASE_URL
+                                            }
+                                            if (region.isBlank()) {
+                                                region = "eastasia"
+                                            }
                                         } else if (id == "openai" && baseUrl.trim() == TranslationHelpers.AZURE_DEFAULT_BASE_URL) {
                                             baseUrl = ""
                                         }

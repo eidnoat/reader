@@ -126,8 +126,13 @@ struct TranslationSettingsView: View {
                         set: { next in
                             guard next != preset else { return }
                             preset = next
-                            if next == "azure" && (baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || baseUrl.trimmingCharacters(in: .whitespacesAndNewlines) == TranslationHelpers.openAiDefaultBaseUrl) {
-                                baseUrl = TranslationHelpers.azureDefaultBaseUrl
+                            if next == "azure" {
+                                if baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || baseUrl.trimmingCharacters(in: .whitespacesAndNewlines) == TranslationHelpers.openAiDefaultBaseUrl {
+                                    baseUrl = TranslationHelpers.azureDefaultBaseUrl
+                                }
+                                if region.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    region = "eastasia"
+                                }
                             } else if next == "openai" && baseUrl.trimmingCharacters(in: .whitespacesAndNewlines) == TranslationHelpers.azureDefaultBaseUrl {
                                 baseUrl = ""
                             }

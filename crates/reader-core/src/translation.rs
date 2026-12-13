@@ -142,7 +142,11 @@ impl AppCore {
         };
         cfg.base_url = cfg.base_url.trim().to_string();
         cfg.model = cfg.model.trim().to_string();
-        cfg.region = cfg.region.trim().to_string();
+        cfg.region = if cfg.preset == "azure" && cfg.region.trim().is_empty() {
+            "eastasia".into()
+        } else {
+            cfg.region.trim().to_string()
+        };
         cfg.default_target_lang = normalize_target_lang(&cfg.default_target_lang).to_string();
         if cfg.updated_at <= 0 {
             cfg.updated_at = now_epoch_ms();

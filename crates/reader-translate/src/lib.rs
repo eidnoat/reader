@@ -297,13 +297,17 @@ impl OpenAiCompatibleTranslator {
                 key_val,
             );
             let region = req.region.trim();
-            if !region.is_empty() {
-                let reg_val = HeaderValue::from_str(region).map_err(|_| TranslateError::Auth)?;
-                headers.insert(
-                    HeaderName::from_static("ocp-apim-subscription-region"),
-                    reg_val,
-                );
-            }
+            let effective_region = if region.is_empty() {
+                "eastasia"
+            } else {
+                region
+            };
+            let reg_val =
+                HeaderValue::from_str(effective_region).map_err(|_| TranslateError::Auth)?;
+            headers.insert(
+                HeaderName::from_static("ocp-apim-subscription-region"),
+                reg_val,
+            );
             apply_extra_headers(&mut headers, req.extra_headers);
 
             let body = [AzureTextItem { text: req.text }];
