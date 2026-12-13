@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,9 +38,8 @@ import androidx.compose.ui.unit.dp
 
 /** Shared row metrics, so labels line up across carded rows and steppers alike. */
 private val RowHorizontalPadding = 12.dp
-private val RowVerticalPadding = 10.dp
-/** Minimum row height, so a row with 32dp controls is the same height as a text-only one. */
-internal val RowMinHeight = 48.dp
+/** Every row is exactly this tall, whatever controls it holds. */
+internal val RowHeight = 52.dp
 private val GlyphSlot = 18.dp
 private val GlyphGap = 8.dp
 private val RowGap = 2.dp
@@ -79,12 +78,13 @@ internal fun SettingsRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = RowMinHeight)
+            // A fixed height, not a minimum. Material's FilledIconButton keeps a 48dp
+            // touch target even when sized smaller, so a row holding buttons measured
+            // taller than a text-only row and the spacing between rows differed.
+            .height(RowHeight)
             .padding(
                 start = if (inset) RowHorizontalPadding else 0.dp,
                 end = if (inset) RowHorizontalPadding else 0.dp,
-                top = RowVerticalPadding,
-                bottom = RowVerticalPadding,
             ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(GlyphGap),
@@ -104,50 +104,6 @@ internal fun SettingsRow(
             modifier = Modifier.weight(1f),
         )
         trailing()
-    }
-}
-
-/** A row whose label sits above its control, for controls that need the full width. */
-@Composable
-internal fun SettingsStackedRow(
-    title: String,
-    modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
-    inset: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(
-                start = if (inset) RowHorizontalPadding else 0.dp,
-                end = if (inset) RowHorizontalPadding else 0.dp,
-                top = RowVerticalPadding,
-                bottom = RowVerticalPadding,
-            ),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(GlyphGap),
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(GlyphSlot),
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                )
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        // Called directly on this Column, not inside a Box: the content lambda is a
-        // ColumnScope receiver, and wrapping it in Box loses that receiver.
-        content()
     }
 }
 
