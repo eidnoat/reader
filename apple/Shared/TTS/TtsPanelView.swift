@@ -221,7 +221,7 @@ struct TtsPanelView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .bold))
-                .frame(width: 26, height: 26)
+                .frame(width: 34, height: 34)
                 .background(Circle().fill(Color.secondary.opacity(0.14)))
                 .contentShape(Circle())
         }
@@ -290,46 +290,41 @@ struct TtsPanelView: View {
     /// A fold here hid the voice list behind a chevron even though picking a voice is a
     /// single choice; two menus say the same thing in two rows.
     private var voiceMenuRow: some View {
-        // A single HStack, not wrapped in a Group: inside a Form a Group makes each child
-        // its own row, which put the label and the menu on separate lines.
+        // The same shape as sleepTimerRow: an HStack whose right-hand control is a menu
+        // Picker. A bare `Menu` here is treated as its own Form row by macOS, which is
+        // why its label kept dropping to a line of its own.
         HStack(spacing: 8) {
             Image(systemName: "waveform")
                 .font(.system(size: 13))
                 .foregroundColor(.secondary)
                 .frame(width: 18)
             Text(L10n.string("tts_voices"))
+                .font(.body)
             Spacer(minLength: 8)
-            // A Menu, not a menu-style Picker: with this many entries the Picker drew its
-            // options inline, below the row, instead of opening beside it.
-            Menu {
-                ForEach(selectedVoices, id: \.id) { voice in
-                    Button {
-                        guard settings.voiceId != voice.id else { return }
-                        settings.voiceId = voice.id
-                        settings.lang = voice.lang
-                        settings.save()
-                        tts.changeVoice(voiceId: voice.id, lang: voice.lang)
-                    } label: {
-                        Text("\(voice.name) · \(voiceLanguageLabel(voice.lang))")
-                    }
+            Picker("", selection: Binding(
+                get: { settings.voiceId },
+                set: { id in
+                    guard let voice = voices.first(where: { $0.id == id }) else { return }
+                    settings.voiceId = voice.id
+                    settings.lang = voice.lang
+                    settings.save()
+                    tts.changeVoice(voiceId: voice.id, lang: voice.lang)
                 }
-            } label: {
-                HStack(spacing: 2) {
-                    Text(currentVoiceName).foregroundColor(.secondary)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundColor(.secondary)
+            )) {
+                ForEach(selectedVoices, id: \.id) { voice in
+                    Text("\(voice.name) · \(voiceLanguageLabel(voice.lang))").tag(voice.id)
                 }
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .disabled(selectedVoices.isEmpty)
+            .pickerStyle(.menu)
+            .labelsHidden()
         }
     }
 
     /// Speech rate as a plain row, for the Form layout.
     private var labeledRateRow: some View {
-        HStack(spacing: 12) {
+        // Same spacing and control size as the action row above it, so the two rows read
+        // as one group rather than two different toolbars.
+        HStack(spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "gauge.medium")
                     .font(.system(size: 13))
@@ -344,7 +339,7 @@ struct TtsPanelView: View {
             }
             Text(String(format: "%.2fx", settings.rate))
                 .monospacedDigit()
-                .frame(minWidth: 58)
+                .frame(minWidth: 52)
                 .multilineTextAlignment(.center)
             ttsStepperButton("plus", enabled: settings.rate < MAX_TTS_RATE) {
                 setRate(settings.rate + 0.05)
