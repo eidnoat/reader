@@ -1015,7 +1015,12 @@ struct TranslationCardView: View {
             } else if let translated = card.translatedText {
                 ScrollView {
                     Text(translated)
+                        #if os(macOS)
+                        .font(.system(size: 14.5))
+                        .lineSpacing(4)
+                        #else
                         .font(.subheadline)
+                        #endif
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
