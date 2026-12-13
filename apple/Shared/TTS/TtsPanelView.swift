@@ -74,12 +74,15 @@ struct TtsPanelView: View {
                 // Status + Locate row
                 HStack(spacing: 8) {
                     Image(systemName: tts.state.playing ? "waveform" : "pause.circle.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .font(.system(size: 13))
+                        .foregroundColor(.accentColor)
+                        .frame(width: 18)
 
+                    // Body size like the other rows; the differentiated weight made the
+                    // live status look unrelated to the controls below it.
                     Text(statusBadgeTitle)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
+                        .font(.body)
+                        .foregroundColor(.primary)
                         .monospacedDigit()
                         .lineLimit(1)
 
@@ -126,15 +129,18 @@ struct TtsPanelView: View {
                     }
                 }
             } else {
-                // Idle compact row: status on left, Start Reading pill on right
+                // Same metrics as every other row: a 13pt glyph in the shared column and
+                // a body-size label. The larger, semibold speaker glyph made this row read
+                // as a different kind of thing from the four beneath it.
                 HStack(spacing: 12) {
                     HStack(spacing: 8) {
                         Image(systemName: "speaker.wave.2")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                            .frame(width: 18)
                         Text(statusBadgeTitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .font(.body)
+                            .foregroundColor(.primary)
                             .lineLimit(1)
                     }
 
@@ -192,6 +198,18 @@ struct TtsPanelView: View {
         .buttonStyle(TtsControlPressStyle())
         .accessibilityLabel(label)
         .help(label)
+    }
+
+    /// Chinese and English voices only; the other locales were a long tail that made
+    /// the menu scroll past the ones a reader actually uses.
+    private var selectedVoices: [TtsVoiceDto] {
+        voices.filter { isChineseOrEnglish($0.lang) }
+    }
+
+    /// Whether a voice speaks Chinese or English, the only two offered.
+    private func isChineseOrEnglish(_ lang: String) -> Bool {
+        let low = lang.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return low.hasPrefix("zh") || low.hasPrefix("en")
     }
 
     /// The language a voice speaks, shown beside its name in the picker.
@@ -292,22 +310,31 @@ struct TtsPanelView: View {
                     .frame(width: 18)
                 Text(L10n.string("tts_voices"))
                 Spacer(minLength: 8)
-                Picker("", selection: Binding(
-                    get: { settings.voiceId },
-                    set: { id in
-                        guard let voice = voices.first(where: { $0.id == id }) else { return }
-                        settings.voiceId = voice.id
-                        settings.lang = voice.lang
-                        settings.save()
-                        tts.changeVoice(voiceId: voice.id, lang: voice.lang)
+                // A Menu, not a Picker: with this many entries a menu-style Picker
+                // renders its options inline, which spilled them under the row.
+                Menu {
+                    ForEach(selectedVoices, id: \.id) { voice in
+                        Button {
+                            guard settings.voiceId != voice.id else { return }
+                            settings.voiceId = voice.id
+                            settings.lang = voice.lang
+                            settings.save()
+                            tts.changeVoice(voiceId: voice.id, lang: voice.lang)
+                        } label: {
+                            Text("\(voice.name) · \(voiceLanguageLabel(voice.lang))")
+                        }
                     }
-                )) {
-                    ForEach(voices, id: \.id) { voice in
-                        Text("\(voice.name) · \(voiceLanguageLabel(voice.lang))").tag(voice.id)
+                } label: {
+                    HStack(spacing: 2) {
+                        Text(currentVoiceName).foregroundColor(.secondary)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(.secondary)
                     }
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(selectedVoices.isEmpty)
             }
             .disabled(voices.isEmpty)
         }

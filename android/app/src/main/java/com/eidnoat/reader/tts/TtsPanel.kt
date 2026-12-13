@@ -142,6 +142,12 @@ private fun TtsStepperButton(symbol: String, enabled: Boolean, onClick: () -> Un
     }
 }
 
+/** Whether a voice speaks Chinese or English, the only two offered. */
+private fun isChineseOrEnglish(lang: String): Boolean {
+    val low = lang.trim().lowercase(Locale.US)
+    return low.startsWith("zh") || low.startsWith("en")
+}
+
 /** The language a voice speaks, shown beside its name in the picker. */
 @Composable
 private fun voiceLanguageLabel(lang: String): String {
@@ -284,13 +290,16 @@ fun TtsPanel(
                                             Icon(
                                                 imageVector = Icons.Rounded.VolumeUp,
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
+                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                                                 modifier = Modifier.size(18.dp),
                                             )
+                                            // Same style as every other row's label; the
+                                            // medium weight made the live status look like
+                                            // a different kind of element.
                                             Text(
                                                 text = status,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
@@ -365,13 +374,13 @@ fun TtsPanel(
                                         Icon(
                                             imageVector = Icons.Rounded.VolumeUp,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Text(
                                             text = status,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (st.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = if (st.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -453,7 +462,10 @@ fun TtsPanel(
                                     // Every voice, each labelled with its language. The
                                     // separate language filter made the reader choose twice
                                     // for one thing and hid the rest of the list.
-                                    voices.forEach { v ->
+                                    // Chinese and English only, matching the other platform:
+                                    // the remaining locales are a long tail that made the
+                                    // menu scroll past the voices a reader actually uses.
+                                    voices.filter { isChineseOrEnglish(it.lang) }.forEach { v ->
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
