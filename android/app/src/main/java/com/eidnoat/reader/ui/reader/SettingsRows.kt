@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -146,5 +148,32 @@ internal fun SettingsStackedRow(
         // Called directly on this Column, not inside a Box: the content lambda is a
         // ColumnScope receiver, and wrapping it in Box loses that receiver.
         content()
+    }
+}
+
+/**
+ * The current value of a row's menu, with a caret.
+ *
+ * A bare value reads as static text; the caret is what says the row opens a list.
+ * Every selectable value in these panels uses this, so the affordance is the same
+ * everywhere.
+ */
+@Composable
+internal fun MenuValueLabel(text: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+        )
+        Icon(
+            imageVector = Icons.Outlined.ArrowDropDown,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+        )
     }
 }

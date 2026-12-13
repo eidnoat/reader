@@ -328,7 +328,7 @@ private fun ReadingTab(
             var fontMenuOpen by remember { mutableStateOf(false) }
             Box {
                 TextButton(onClick = { fontMenuOpen = true }) {
-                    Text(
+                    MenuValueLabel(
                         stringResource(
                             fontOptions.firstOrNull { it.first == s.fontFamily }?.second
                                 ?: R.string.settings_font_wenkai,

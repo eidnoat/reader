@@ -79,6 +79,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.TtsVoiceDto
 import kotlin.math.roundToInt
+import com.eidnoat.reader.ui.reader.MenuValueLabel
 import com.eidnoat.reader.ui.reader.SettingsRow
 import java.util.Locale
 
@@ -365,7 +366,7 @@ fun TtsPanel(
                             var sleepMenuOpen by remember { mutableStateOf(false) }
                             Box {
                                 TextButton(onClick = { sleepMenuOpen = true }) {
-                                    Text(sleepTimerLabel(st.sleepMode))
+                                    MenuValueLabel(sleepTimerLabel(st.sleepMode))
                                 }
                                 DropdownMenu(
                                     expanded = sleepMenuOpen,
@@ -390,7 +391,7 @@ fun TtsPanel(
                             var voiceMenuOpen by remember { mutableStateOf(false) }
                             Box {
                                 TextButton(onClick = { voiceMenuOpen = true }) {
-                                    Text(
+                                    MenuValueLabel(
                                         voices.firstOrNull { it.id == settings.voiceId }?.name
                                             ?: stringResource(R.string.tts_voices),
                                     )
