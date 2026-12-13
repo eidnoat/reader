@@ -871,15 +871,9 @@ struct TranslationCardView: View {
     var onDismiss: () -> Void
 
     var body: some View {
-        let cardWidth: CGFloat = min(360, max(240, viewportSize.width - 28))
-        let anchorX = CGFloat(min(1, max(0, card.anchorX))) * max(1, viewportSize.width)
-        let topY = CGFloat(min(1, max(0, card.anchorTopY))) * max(1, viewportSize.height)
-        let bottomY = CGFloat(min(1, max(0, card.anchorBottomY))) * max(1, viewportSize.height)
-        let x = min(max(14, anchorX - cardWidth / 2), max(14, viewportSize.width - cardWidth - 14))
-        let showBelow = bottomY + 220 <= viewportSize.height - 14 || topY < 160
-        let y = showBelow ? min(max(14, bottomY + 10), max(14, viewportSize.height - 210)) : max(14, topY - 200)
+        let cardWidth: CGFloat = min(420, max(260, viewportSize.width - 32))
 
-        // Non-modal: no full-screen tap-capture overlay so page turns and scrolling remain uninterrupted.
+        // Non-modal & fixed position at bottom center: never jumps across loading/result states or selections.
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Menu {
@@ -972,8 +966,8 @@ struct TranslationCardView: View {
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(contentColor.opacity(0.16), lineWidth: 1))
                 .shadow(color: Color.black.opacity(0.24), radius: 10, y: 4)
         )
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .offset(x: x, y: y)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .padding(.bottom, 20)
     }
 }
 

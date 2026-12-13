@@ -202,9 +202,6 @@ impl AppCore {
         if cfg.base_url.trim().is_empty() || cfg.model.trim().is_empty() {
             return Err(TranslateError::NotConfigured);
         }
-        if cfg.preset != "custom" && secrets.api_key.trim().is_empty() {
-            return Err(TranslateError::Auth);
-        }
         let target = normalize_target_lang(&cfg.default_target_lang);
         let req = TranslateRequest {
             base_url: &cfg.base_url,

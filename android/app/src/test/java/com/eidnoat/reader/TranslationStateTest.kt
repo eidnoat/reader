@@ -32,9 +32,7 @@ class TranslationStateTest {
         assertTrue(TranslationHelpers.isTranslationAvailable(baseConfig(), "sk-123"))
         assertFalse(TranslationHelpers.isTranslationAvailable(baseConfig(enabled = false), "sk-123"))
         assertFalse(TranslationHelpers.isTranslationAvailable(baseConfig(lastTestOk = false), "sk-123"))
-        assertFalse(TranslationHelpers.isTranslationAvailable(baseConfig(), ""))
-        // custom preset allows empty key
-        assertTrue(TranslationHelpers.isTranslationAvailable(baseConfig(preset = "custom"), ""))
+        assertTrue(TranslationHelpers.isTranslationAvailable(baseConfig(), ""))
         // needsPassphraseUnlock hides entry
         assertFalse(
             TranslationHelpers.isTranslationAvailable(
@@ -52,7 +50,6 @@ class TranslationStateTest {
                 saved = saved,
                 savedApiKey = "sk-1",
                 savedHeadersSignature = "",
-                draftPreset = "openai",
                 draftBaseUrl = "https://api.openai.com/v1",
                 draftModel = "gpt-4o-mini",
                 draftApiKey = "sk-1",
@@ -64,7 +61,6 @@ class TranslationStateTest {
                 saved = saved,
                 savedApiKey = "sk-1",
                 savedHeadersSignature = "",
-                draftPreset = "openai",
                 draftBaseUrl = "https://api.openai.com/v1",
                 draftModel = "gpt-4o",
                 draftApiKey = "sk-1",
@@ -74,19 +70,15 @@ class TranslationStateTest {
 
         assertFalse(
             TranslationHelpers.canSaveDraft(
-                draftPreset = "openai",
                 draftBaseUrl = "https://api.openai.com/v1",
                 draftModel = "gpt-4o-mini",
-                draftApiKey = "sk-1",
                 testedOkForCurrentDraft = false,
             ),
         )
         assertTrue(
             TranslationHelpers.canSaveDraft(
-                draftPreset = "openai",
                 draftBaseUrl = "https://api.openai.com/v1",
                 draftModel = "gpt-4o-mini",
-                draftApiKey = "sk-1",
                 testedOkForCurrentDraft = true,
             ),
         )

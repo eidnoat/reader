@@ -14,7 +14,6 @@ object TranslationHelpers {
     fun isTranslationAvailable(cfg: TranslationConfigDto?, apiKey: String): Boolean {
         if (cfg == null || !cfg.enabled || !cfg.lastTestOk) return false
         if (cfg.baseUrl.isBlank() || cfg.model.isBlank()) return false
-        if (cfg.preset != "custom" && apiKey.isBlank()) return false
         if (cfg.syncState == "needsPassphraseUnlock") return false
         return true
     }
@@ -23,28 +22,23 @@ object TranslationHelpers {
         saved: TranslationConfigDto,
         savedApiKey: String,
         savedHeadersSignature: String,
-        draftPreset: String,
         draftBaseUrl: String,
         draftModel: String,
         draftApiKey: String,
         draftHeadersSignature: String,
     ): Boolean {
-        return saved.preset != draftPreset ||
-            saved.baseUrl.trim() != draftBaseUrl.trim() ||
+        return saved.baseUrl.trim() != draftBaseUrl.trim() ||
             saved.model.trim() != draftModel.trim() ||
             savedApiKey != draftApiKey ||
             savedHeadersSignature != draftHeadersSignature
     }
 
     fun canSaveDraft(
-        draftPreset: String,
         draftBaseUrl: String,
         draftModel: String,
-        draftApiKey: String,
         testedOkForCurrentDraft: Boolean,
     ): Boolean {
         if (draftBaseUrl.isBlank() || draftModel.isBlank()) return false
-        if (draftPreset != "custom" && draftApiKey.isBlank()) return false
         return testedOkForCurrentDraft
     }
 

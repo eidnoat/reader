@@ -979,32 +979,16 @@ fun TranslationCard(
     onDismiss: () -> Unit,
 ) {
     val isZh = java.util.Locale.getDefault().language.startsWith("zh")
-    var cardSize by remember { mutableStateOf(IntSize.Zero) }
     var showLangMenu by remember { mutableStateOf(false) }
-    val density = LocalDensity.current
-    val gapPx = with(density) { 8.dp.roundToPx() }
-    val marginPx = with(density) { 14.dp.roundToPx() }
-    val (offsetX, offsetY) = remember(card.anchorX, card.anchorTopY, card.anchorBottomY, viewportSize, cardSize, gapPx, marginPx) {
-        computeFootnotePopoverOffset(
-            viewportW = viewportSize.width,
-            viewportH = viewportSize.height,
-            cardW = cardSize.width,
-            cardH = cardSize.height,
-            anchorNormX = card.anchorX,
-            anchorTopNormY = card.anchorTopY,
-            anchorBottomNormY = card.anchorBottomY,
-            gapPx = gapPx,
-            marginPx = marginPx,
-        )
-    }
 
-    // Non-modal: no full-screen tap-capture scrim so page turns and scrolling remain uninterrupted.
+    // Non-modal & fixed position at bottom center: never jumps across loading/result states or selections.
     Box(modifier = Modifier.fillMaxSize()) {
         Surface(
             modifier = Modifier
-                .offset { IntOffset(offsetX, offsetY) }
-                .widthIn(min = 240.dp, max = 360.dp)
-                .onSizeChanged { cardSize = it }
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .fillMaxWidth()
+                .widthIn(max = 420.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,

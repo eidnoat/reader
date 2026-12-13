@@ -7,7 +7,6 @@ struct TranslationSettingsView: View {
     @State private var savedSecrets = KeychainCredentialStore.TranslationSecretsData()
 
     @State private var enabled = false
-    @State private var preset = "openai"
     @State private var baseUrl = ""
     @State private var model = ""
     @State private var apiKey = ""
@@ -51,7 +50,6 @@ struct TranslationSettingsView: View {
             saved: saved,
             savedApiKey: savedSecrets.apiKey,
             savedHeadersSignature: headerSig(savedSecrets.extraHeaders),
-            draftPreset: preset,
             draftBaseUrl: baseUrl,
             draftModel: model,
             draftApiKey: apiKey,
@@ -105,28 +103,6 @@ struct TranslationSettingsView: View {
             }
 
             Section(L10n.string("translation_service_section")) {
-                Picker(
-                    L10n.string("translation_preset_title"),
-                    selection: Binding(
-                        get: { preset },
-                        set: { next in
-                            preset = next
-                            if next == "openai" && baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                baseUrl = TranslationHelpers.openAiDefaultBaseUrl
-                            }
-                            if next == "openai" && model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                model = TranslationHelpers.openAiDefaultModel
-                            }
-                            testedOkForDraft = false
-                            testFeedback = nil
-                        }
-                    )
-                ) {
-                    Text(L10n.string("translation_preset_openai")).tag("openai")
-                    Text(L10n.string("translation_preset_custom")).tag("custom")
-                }
-                .pickerStyle(.segmented)
-
                 TextField(
                     L10n.string("translation_base_url_label"),
                     text: Binding(
@@ -163,7 +139,7 @@ struct TranslationSettingsView: View {
                 .autocorrectionDisabled()
 
                 SecureField(
-                    L10n.string(preset == "custom" ? "translation_api_key_optional_label" : "translation_api_key_label"),
+                    L10n.string("translation_api_key_optional_label"),
                     text: Binding(
                         get: { apiKey },
                         set: {
@@ -233,16 +209,13 @@ struct TranslationSettingsView: View {
                     Spacer()
 
                     let saveAllowed = !busy && TranslationHelpers.canSaveDraft(
-                        draftPreset: preset,
                         draftBaseUrl: baseUrl,
                         draftModel: model,
-                        draftApiKey: apiKey,
                         testedOkForCurrentDraft: testedOkForDraft || !connectionChanged
                     )
                     Button(L10n.string("action_save")) {
                         let hasSecrets = !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             || headers.contains { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                            || preset != "custom"
                         if cloudSyncEnabled && hasSecrets && savedSecrets.syncKeyB64.isEmpty {
                             passphraseInput = ""
                             passphraseConfirm = ""
@@ -413,13 +386,14 @@ struct TranslationSettingsView: View {
         savedSecrets = sec
         cloudSyncEnabled = cloudOn
         enabled = cfg?.enabled ?? false
-        preset = (cfg?.preset.isEmpty == false ? cfg?.preset : nil) ?? "openai"
         baseUrl = cfg?.baseUrl ?? ""
         model = cfg?.model ?? ""
         apiKey = sec.apiKey
         headers = sec.extraHeaders
         defaultTargetLang = (cfg?.defaultTargetLang.isEmpty == false ? cfg?.defaultTargetLang : nil) ?? "zh-Hans"
         testedOkForDraft = cfg?.lastTestOk ?? false
+        testFeedback = nil
+        testFeedbackIsError = false
     }
 
     private func runConnectionTest() async {
@@ -430,7 +404,7 @@ struct TranslationSettingsView: View {
             let engine = try ReaderEngineHolder.shared.engine()
             let cfg = TranslationConfigDto(
                 enabled: true,
-                preset: preset,
+                preset: "openai",
                 baseUrl: baseUrl.trimmingCharacters(in: .whitespacesAndNewlines),
                 model: model.trimmingCharacters(in: .whitespacesAndNewlines),
                 defaultTargetLang: defaultTargetLang,
@@ -465,7 +439,7 @@ struct TranslationSettingsView: View {
             let nextEnable = (savedConfig?.lastTestOk != true) ? true : enabled
             let dto = TranslationConfigDto(
                 enabled: nextEnable,
-                preset: preset,
+                preset: "openai",
                 baseUrl: baseUrl.trimmingCharacters(in: .whitespacesAndNewlines),
                 model: model.trimmingCharacters(in: .whitespacesAndNewlines),
                 defaultTargetLang: defaultTargetLang,
@@ -494,7 +468,7 @@ struct TranslationSettingsView: View {
                     syncSaltB64: syncSaltB64.isEmpty ? nil : syncSaltB64
                 )
             }
-            testFeedback = L10n.string("translation_saved_toast")
+            testFeedback = nil
             testFeedbackIsError = false
             await reload()
         } catch {

@@ -94,12 +94,11 @@ impl Default for TranslationConfig {
 
 impl TranslationConfig {
     /// 决定划词操作栏/右键菜单是否展示「翻译」入口。
-    pub fn is_available(&self, secrets: &TranslationSecrets) -> bool {
+    pub fn is_available(&self, _secrets: &TranslationSecrets) -> bool {
         self.enabled
             && self.last_test_ok
             && !self.base_url.trim().is_empty()
             && !self.model.trim().is_empty()
-            && (self.preset == "custom" || !secrets.api_key.trim().is_empty())
             && self.sync_state != TranslationSyncState::NeedsPassphraseUnlock
     }
 }
@@ -155,17 +154,13 @@ mod tests {
         cfg.last_test_ok = true;
         cfg.base_url = "https://api.openai.com/v1".into();
         cfg.model = "gpt-4o-mini".into();
-        assert!(!cfg.is_available(&empty));
+        assert!(cfg.is_available(&empty));
 
         let with_key = TranslationSecrets {
             api_key: "sk-test".into(),
             extra_headers: vec![],
         };
         assert!(cfg.is_available(&with_key));
-
-        // custom preset allows empty API key
-        cfg.preset = "custom".into();
-        assert!(cfg.is_available(&empty));
 
         // NeedsPassphraseUnlock blocks availability even if enabled
         cfg.sync_state = TranslationSyncState::NeedsPassphraseUnlock;

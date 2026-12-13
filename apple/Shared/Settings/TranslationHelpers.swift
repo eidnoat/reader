@@ -13,9 +13,6 @@ enum TranslationHelpers {
         let url = cfg.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = cfg.model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !url.isEmpty, !model.isEmpty else { return false }
-        if cfg.preset != "custom", apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return false
-        }
         if cfg.syncState == "needsPassphraseUnlock" {
             return false
         }
@@ -26,36 +23,27 @@ enum TranslationHelpers {
         saved: TranslationConfigDto,
         savedApiKey: String,
         savedHeadersSignature: String,
-        draftPreset: String,
         draftBaseUrl: String,
         draftModel: String,
         draftApiKey: String,
         draftHeadersSignature: String
     ) -> Bool {
-        saved.preset != draftPreset
-            || saved.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-                != draftBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        saved.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            != draftBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
             || saved.model.trimmingCharacters(in: .whitespacesAndNewlines)
-                != draftModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            != draftModel.trimmingCharacters(in: .whitespacesAndNewlines)
             || savedApiKey != draftApiKey
             || savedHeadersSignature != draftHeadersSignature
     }
 
     static func canSaveDraft(
-        draftPreset: String,
         draftBaseUrl: String,
         draftModel: String,
-        draftApiKey: String,
         testedOkForCurrentDraft: Bool
     ) -> Bool {
         let urlOk = !draftBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let modelOk = !draftModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard urlOk, modelOk else { return false }
-        if draftPreset != "custom",
-           draftApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        {
-            return false
-        }
         return testedOkForCurrentDraft
     }
 

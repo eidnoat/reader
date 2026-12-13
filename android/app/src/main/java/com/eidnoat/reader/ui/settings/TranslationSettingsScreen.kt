@@ -84,13 +84,13 @@ fun TranslationSettingsScreen(
     var savedSecrets by remember { mutableStateOf(SecureCredentialStore.TranslationSecretsData()) }
 
     var enabled by remember { mutableStateOf(false) }
-    var preset by remember { mutableStateOf("openai") }
     var baseUrl by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
     var headers by remember { mutableStateOf<List<SecureCredentialStore.TranslationHeaderData>>(emptyList()) }
     var defaultTargetLang by remember { mutableStateOf("zh-Hans") }
     var testedOkForDraft by remember { mutableStateOf(false) }
+    var showTestPassedBanner by remember { mutableStateOf(false) }
     var testErrorText by remember { mutableStateOf<String?>(null) }
 
     var showHeaders by remember { mutableStateOf(false) }
@@ -119,13 +119,13 @@ fun TranslationSettingsScreen(
         savedSecrets = sec
         cloudSyncEnabled = cloudOn
         enabled = cfg.enabled
-        preset = cfg.preset.ifBlank { "openai" }
         baseUrl = cfg.baseUrl
         model = cfg.model
         apiKey = sec.apiKey
         headers = sec.extraHeaders
         defaultTargetLang = cfg.defaultTargetLang.ifBlank { "zh-Hans" }
         testedOkForDraft = cfg.lastTestOk
+        showTestPassedBanner = false
         testErrorText = null
     }
 
@@ -136,7 +136,6 @@ fun TranslationSettingsScreen(
             saved = saved,
             savedApiKey = savedSecrets.apiKey,
             savedHeadersSignature = headerSig(savedSecrets.extraHeaders),
-            draftPreset = preset,
             draftBaseUrl = baseUrl,
             draftModel = model,
             draftApiKey = apiKey,
@@ -169,7 +168,7 @@ fun TranslationSettingsScreen(
                 val nextEnable = if (savedConfig == null || !(savedConfig!!.lastTestOk)) true else enabled
                 val dto = TranslationConfigDto(
                     enabled = nextEnable,
-                    preset = preset,
+                    preset = "openai",
                     baseUrl = baseUrl.trim(),
                     model = model.trim(),
                     defaultTargetLang = defaultTargetLang,
@@ -204,6 +203,7 @@ fun TranslationSettingsScreen(
                     }
                 }
                 Toast.makeText(ctx, ctx.getString(R.string.translation_saved_toast), Toast.LENGTH_SHORT).show()
+                showTestPassedBanner = false
                 reload()
             } catch (t: Throwable) {
                 Toast.makeText(ctx, mapErrorText(t), Toast.LENGTH_SHORT).show()
@@ -319,37 +319,12 @@ fun TranslationSettingsScreen(
                         .alpha(if (formEnabled) 1f else 0.45f),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(stringResource(R.string.translation_preset_title), style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            "openai" to R.string.translation_preset_openai,
-                            "custom" to R.string.translation_preset_custom,
-                        ).forEach { (id, labelRes) ->
-                            val selected = preset == id
-                            FilterChip(
-                                selected = selected,
-                                enabled = formEnabled,
-                                onClick = {
-                                    preset = id
-                                    if (id == "openai" && baseUrl.isBlank()) {
-                                        baseUrl = TranslationHelpers.OPENAI_DEFAULT_BASE_URL
-                                    }
-                                    if (id == "openai" && model.isBlank()) {
-                                        model = TranslationHelpers.OPENAI_DEFAULT_MODEL
-                                    }
-                                    testedOkForDraft = false
-                                    testErrorText = null
-                                },
-                                label = { Text(stringResource(labelRes)) },
-                            )
-                        }
-                    }
-
                     OutlinedTextField(
                         value = baseUrl,
                         onValueChange = {
                             baseUrl = it
                             testedOkForDraft = false
+                            showTestPassedBanner = false
                             testErrorText = null
                         },
                         enabled = formEnabled,
@@ -364,6 +339,7 @@ fun TranslationSettingsScreen(
                         onValueChange = {
                             model = it
                             testedOkForDraft = false
+                            showTestPassedBanner = false
                             testErrorText = null
                         },
                         enabled = formEnabled,
@@ -377,16 +353,12 @@ fun TranslationSettingsScreen(
                         onValueChange = {
                             apiKey = it
                             testedOkForDraft = false
+                            showTestPassedBanner = false
                             testErrorText = null
                         },
                         enabled = formEnabled,
                         label = {
-                            Text(
-                                stringResource(
-                                    if (preset == "custom") R.string.translation_api_key_optional_label
-                                    else R.string.translation_api_key_label,
-                                ),
-                            )
+                            Text(stringResource(R.string.translation_api_key_optional_label))
                         },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
@@ -424,6 +396,7 @@ fun TranslationSettingsScreen(
                                         onValueChange = { v ->
                                             headers = headers.toMutableList().also { it[idx] = h.copy(name = v) }
                                             testedOkForDraft = false
+                                            showTestPassedBanner = false
                                         },
                                         enabled = formEnabled,
                                         label = { Text(stringResource(R.string.translation_header_name)) },
@@ -435,6 +408,7 @@ fun TranslationSettingsScreen(
                                         onValueChange = { v ->
                                             headers = headers.toMutableList().also { it[idx] = h.copy(value = v) }
                                             testedOkForDraft = false
+                                            showTestPassedBanner = false
                                         },
                                         enabled = formEnabled,
                                         label = { Text(stringResource(R.string.translation_header_value)) },
@@ -446,6 +420,7 @@ fun TranslationSettingsScreen(
                                         onClick = {
                                             headers = headers.toMutableList().also { it.removeAt(idx) }
                                             testedOkForDraft = false
+                                            showTestPassedBanner = false
                                         },
                                     ) {
                                         Icon(Icons.Outlined.Delete, contentDescription = null)
@@ -471,7 +446,7 @@ fun TranslationSettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
-                    } else if (testedOkForDraft) {
+                    } else if (showTestPassedBanner) {
                         Text(
                             text = stringResource(R.string.translation_test_passed),
                             style = MaterialTheme.typography.bodySmall,
@@ -489,7 +464,7 @@ fun TranslationSettingsScreen(
                                     try {
                                         val testCfg = TranslationConfigDto(
                                             enabled = true,
-                                            preset = preset,
+                                            preset = "openai",
                                             baseUrl = baseUrl.trim(),
                                             model = model.trim(),
                                             defaultTargetLang = defaultTargetLang,
@@ -508,9 +483,11 @@ fun TranslationSettingsScreen(
                                             ReaderCoreHolder.engine().translationTest(testCfg, secDto)
                                         }
                                         testedOkForDraft = true
+                                        showTestPassedBanner = true
                                         Toast.makeText(ctx, ctx.getString(R.string.translation_test_passed), Toast.LENGTH_SHORT).show()
                                     } catch (t: Throwable) {
                                         testedOkForDraft = false
+                                        showTestPassedBanner = false
                                         testErrorText = mapErrorText(t)
                                     } finally {
                                         busy = false
@@ -522,16 +499,14 @@ fun TranslationSettingsScreen(
                         }
 
                         val saveAllowed = !busy && formEnabled && TranslationHelpers.canSaveDraft(
-                            draftPreset = preset,
                             draftBaseUrl = baseUrl,
                             draftModel = model,
-                            draftApiKey = apiKey,
                             testedOkForCurrentDraft = testedOkForDraft || !connectionChanged,
                         )
                         Button(
                             enabled = saveAllowed,
                             onClick = {
-                                val hasSecrets = apiKey.isNotBlank() || headers.any { it.name.isNotBlank() } || preset != "custom"
+                                val hasSecrets = apiKey.isNotBlank() || headers.any { it.name.isNotBlank() }
                                 if (cloudSyncEnabled && hasSecrets && savedSecrets.syncKeyB64.isEmpty()) {
                                     passphraseInput = ""
                                     passphraseConfirm = ""

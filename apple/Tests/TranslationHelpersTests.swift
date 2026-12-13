@@ -27,8 +27,7 @@ final class TranslationHelpersTests: XCTestCase {
         XCTAssertTrue(TranslationHelpers.isTranslationAvailable(makeConfig(), apiKey: "sk-1"))
         XCTAssertFalse(TranslationHelpers.isTranslationAvailable(makeConfig(enabled: false), apiKey: "sk-1"))
         XCTAssertFalse(TranslationHelpers.isTranslationAvailable(makeConfig(lastTestOk: false), apiKey: "sk-1"))
-        XCTAssertFalse(TranslationHelpers.isTranslationAvailable(makeConfig(), apiKey: ""))
-        XCTAssertTrue(TranslationHelpers.isTranslationAvailable(makeConfig(preset: "custom"), apiKey: ""))
+        XCTAssertTrue(TranslationHelpers.isTranslationAvailable(makeConfig(), apiKey: ""))
         XCTAssertFalse(
             TranslationHelpers.isTranslationAvailable(
                 makeConfig(syncState: "needsPassphraseUnlock"),
