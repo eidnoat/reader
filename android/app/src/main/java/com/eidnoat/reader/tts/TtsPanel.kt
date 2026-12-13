@@ -79,7 +79,6 @@ import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.TtsVoiceDto
 import kotlin.math.roundToInt
 import com.eidnoat.reader.ui.reader.SettingsRow
-import com.eidnoat.reader.ui.reader.SettingsCard
 import java.util.Locale
 
 // No "All" option: an ungrouped list duplicated entries and hid which language a
@@ -143,6 +142,17 @@ private fun TtsStepperButton(symbol: String, enabled: Boolean, onClick: () -> Un
     }
 }
 
+/** The language a voice speaks, shown beside its name in the picker. */
+@Composable
+private fun voiceLanguageLabel(lang: String): String {
+    val low = lang.trim().lowercase(Locale.US)
+    return when {
+        low.startsWith("zh") -> stringResource(R.string.tts_voice_group_zh)
+        low.startsWith("en") -> stringResource(R.string.tts_voice_group_en)
+        else -> lang
+    }
+}
+
 @Composable
 private fun sleepTimerLabel(key: String): String = when (key) {
     "15m" -> stringResource(R.string.tts_sleep_15m)
@@ -168,7 +178,6 @@ fun TtsPanel(
     val st by TtsPlayer.state.collectAsState()
     var settings by remember { mutableStateOf(TtsPlayer.loadSettings(ctx)) }
     var voices by remember { mutableStateOf<List<TtsVoiceDto>>(emptyList()) }
-    var selectedGroup by remember { mutableStateOf("") }
     var promptedNotificationPerm by remember { mutableStateOf(false) }
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -184,19 +193,6 @@ fun TtsPanel(
         val activeForBook = st.active && st.bookId == bookId
         settings = if (activeForBook) loaded.first.copy(rate = st.rate) else loaded.first
         voices = loaded.second
-        // Open on the current voice's language. A group outside the two offered falls
-        // back to Chinese, or the chips would show nothing selected.
-        if (selectedGroup.isEmpty()) {
-            voices.firstOrNull { it.id == settings.voiceId }?.let {
-                val group = voiceLocaleGroup(it.lang)
-                selectedGroup = if (VOICE_GROUP_KEYS.any { k -> k.first == group }) group else "中文"
-            }
-        }
-    }
-
-    val filteredVoices = remember(voices, selectedGroup) {
-        if (selectedGroup.isEmpty()) voices
-        else voices.filter { voiceLocaleGroup(it.lang) == selectedGroup }
     }
 
     val status = when {
@@ -267,7 +263,9 @@ fun TtsPanel(
                         // status block used to be the only thing inside a Surface, so the
                         // One card for the whole block. Leaving the status row on the bare
                         // sheet made the panel look like two unrelated halves.
-                        SettingsCard {
+                        // No card: every row sits directly on the sheet, so nothing in
+                        // the panel is raised above anything else.
+                        Column {
                             if (st.active) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
@@ -452,9 +450,17 @@ fun TtsPanel(
                                     expanded = voiceMenuOpen,
                                     onDismissRequest = { voiceMenuOpen = false },
                                 ) {
-                                    filteredVoices.forEach { v ->
+                                    // Every voice, each labelled with its language. The
+                                    // separate language filter made the reader choose twice
+                                    // for one thing and hid the rest of the list.
+                                    voices.forEach { v ->
                                         DropdownMenuItem(
-                                            text = { Text(v.name) },
+                                            text = {
+                                                Text(
+                                                    "${v.name} · ${voiceLanguageLabel(v.lang)}",
+                                                    fontWeight = if (v.id == settings.voiceId) FontWeight.SemiBold else FontWeight.Normal,
+                                                )
+                                            },
                                             onClick = {
                                                 settings = settings.copy(voiceId = v.id, lang = v.lang)
                                                 TtsPlayer.saveSettings(ctx, settings)

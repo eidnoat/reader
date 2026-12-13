@@ -66,6 +66,8 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -311,22 +313,46 @@ private fun ReadingTab(
     // group reads as a section rather than three unrelated controls.
     SectionHeading(stringResource(R.string.settings_font_section))
     SettingsCard {
-        SettingsStackedRow(
+        // A menu rather than a chip row: the family is one choice out of four, and the
+        // chips made a wide block that pushed the two numeric rows apart.
+        val fontOptions = listOf(
+            "lxgw-wenkai" to R.string.settings_font_wenkai,
+            "serif" to R.string.settings_font_serif,
+            "sans-serif" to R.string.settings_font_sans,
+            "monospace" to R.string.settings_font_mono,
+        )
+        SettingsRow(
             title = stringResource(R.string.settings_font_section),
             icon = Icons.Outlined.TextFields,
         ) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    "lxgw-wenkai" to R.string.settings_font_wenkai,
-                    "serif" to R.string.settings_font_serif,
-                    "sans-serif" to R.string.settings_font_sans,
-                    "monospace" to R.string.settings_font_mono,
-                ).forEach { (id, lblRes) ->
-                    FilterChip(
-                        selected = s.fontFamily == id,
-                        onClick = { onUpdateSettings { it.copy(customFontId = null, fontFamily = id) } },
-                        label = { Text(stringResource(lblRes)) },
+            var fontMenuOpen by remember { mutableStateOf(false) }
+            Box {
+                TextButton(onClick = { fontMenuOpen = true }) {
+                    Text(
+                        stringResource(
+                            fontOptions.firstOrNull { it.first == s.fontFamily }?.second
+                                ?: R.string.settings_font_wenkai,
+                        ),
                     )
+                }
+                DropdownMenu(
+                    expanded = fontMenuOpen,
+                    onDismissRequest = { fontMenuOpen = false },
+                ) {
+                    fontOptions.forEach { (id, lblRes) ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(lblRes),
+                                    fontWeight = if (s.fontFamily == id) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                            onClick = {
+                                onUpdateSettings { it.copy(customFontId = null, fontFamily = id) }
+                                fontMenuOpen = false
+                            },
+                        )
+                    }
                 }
             }
         }
