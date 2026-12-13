@@ -405,6 +405,7 @@ struct MacSelectionContextMenuView: View {
     var onAddNote: () -> Void
     var onReadFromHere: (() -> Void)? = nil
     var onCopy: () -> Void
+    var onTranslate: (() -> Void)? = nil
     var onDeleteHighlight: () -> Void = {}
 
     @State private var hoveredId: String? = nil
@@ -448,10 +449,6 @@ struct MacSelectionContextMenuView: View {
                 }
             }
 
-            Divider()
-                .padding(.vertical, 3)
-                .padding(.horizontal, 6)
-
             menuRow(id: "copy", action: onCopy) {
                 Image(systemName: "doc.on.doc")
                     .font(.system(size: 12))
@@ -459,6 +456,17 @@ struct MacSelectionContextMenuView: View {
                 Text(L10n.string("selection_copy"))
                     .font(.system(size: 13))
                 Spacer(minLength: 0)
+            }
+
+            if let onTranslate {
+                menuRow(id: "translate", action: onTranslate) {
+                    Image(systemName: "character.bubble")
+                        .font(.system(size: 12))
+                        .frame(width: 16, alignment: .center)
+                    Text(L10n.string("selection_translate"))
+                        .font(.system(size: 13))
+                    Spacer(minLength: 0)
+                }
             }
 
             if let onReadFromHere {
@@ -518,40 +526,103 @@ struct MacSelectionContextMenuView: View {
 }
 #endif
 
+private struct SelectionPillAction: Identifiable {
+    let id: String
+    let icon: String
+    let title: String
+    var isDestructive: Bool = false
+    let action: () -> Void
+}
+
 struct SelectionActionPillView: View {
     let containerColor: Color
     let contentColor: Color
     var hasOverlappingHighlight: Bool = false
+    var translationAvailable: Bool = false
     var onQuickHighlight: () -> Void
     var onAddNote: () -> Void
     var onReadFromHere: (() -> Void)? = nil
     var onCopy: () -> Void
+    var onTranslate: () -> Void = {}
     var onDeleteHighlight: () -> Void = {}
     var onDismiss: () -> Void
 
+    private var orderedActions: [SelectionPillAction] {
+        var list: [SelectionPillAction] = [
+            SelectionPillAction(id: "highlight", icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight),
+            SelectionPillAction(id: "copy", icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy),
+        ]
+        if translationAvailable {
+            list.append(SelectionPillAction(id: "translate", icon: "character.bubble", title: L10n.string("selection_translate"), action: onTranslate))
+        }
+        list.append(SelectionPillAction(id: "note", icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote))
+        if let onReadFromHere {
+            list.append(SelectionPillAction(id: "tts", icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere))
+        }
+        if hasOverlappingHighlight {
+            list.append(SelectionPillAction(id: "delete", icon: "trash", title: L10n.string("selection_delete_highlight"), isDestructive: true, action: onDeleteHighlight))
+        }
+        return list
+    }
+
     var body: some View {
+        let actions = orderedActions
+        let hasOverflow = actions.count > 4
+        let primaryActions = hasOverflow ? Array(actions.prefix(3)) : actions
+        let overflowActions = hasOverflow ? Array(actions.dropFirst(3)) : []
+
         HStack(spacing: 0) {
-            pillActionButton(icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight)
-            pillDivider
-            pillActionButton(icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote)
-            pillDivider
-            pillActionButton(icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy)
-            if let onReadFromHere {
-                pillDivider
-                pillActionButton(icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere)
-            }
-            if hasOverlappingHighlight {
-                pillDivider
-                Button(role: .destructive, action: onDeleteHighlight) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 13, weight: .medium))
+            ForEach(Array(primaryActions.enumerated()), id: \.element.id) { index, item in
+                if index > 0 {
+                    pillDivider
+                }
+                if item.isDestructive {
+                    Button(role: .destructive, action: item.action) {
+                        HStack(spacing: 4) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 12, weight: .medium))
+                            Text(item.title)
+                                .font(.system(size: 13, weight: .medium))
+                                .lineLimit(1)
+                        }
                         .foregroundColor(.red)
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 9.5)
                         .padding(.vertical, 10)
                         .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    pillActionButton(icon: item.icon, title: item.title, action: item.action)
+                }
+            }
+            if !overflowActions.isEmpty {
+                pillDivider
+                Menu {
+                    ForEach(overflowActions) { item in
+                        if item.isDestructive {
+                            Button(role: .destructive, action: item.action) {
+                                Label(item.title, systemImage: item.icon)
+                            }
+                        } else {
+                            Button(action: item.action) {
+                                Label(item.title, systemImage: item.icon)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.system(size: 12, weight: .medium))
+                        Text(L10n.string("selection_more"))
+                            .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(contentColor)
+                    .padding(.horizontal, 9.5)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(L10n.string("selection_delete_highlight"))
             }
         }
         .background(
@@ -820,6 +891,192 @@ struct NoteEditorSheet: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         #endif
+    }
+}
+
+struct TranslationCardView: View {
+    let card: TranslationCardState
+    let isOffline: Bool
+    let viewportSize: CGSize
+    let containerColor: Color
+    let contentColor: Color
+    var onSelectTargetLang: (String) -> Void
+    var onCopy: (String) -> Void
+    var onRetry: () -> Void
+    var onDismiss: () -> Void
+
+    var body: some View {
+        let viewportW = max(1, viewportSize.width)
+        let viewportH = max(1, viewportSize.height)
+        let margin: CGFloat = 16
+        let gap: CGFloat = 12
+        let minPreferred: CGFloat = 180
+        let minViable: CGFloat = 120
+        let headerOverhead: CGFloat = 64
+
+        let cardWidth: CGFloat = min(380, max(240, viewportW - margin * 2))
+        let anchorX = CGFloat(min(1, max(0, card.anchorX))) * viewportW
+        let startX = min(max(margin, anchorX - cardWidth / 2), max(margin, viewportW - cardWidth - margin))
+        let anchorTop = CGFloat(min(1, max(0, card.anchorTopY))) * viewportH
+        let anchorBottom = CGFloat(min(1, max(0, card.anchorBottomY))) * viewportH
+        let spaceBelow = viewportH - margin - (anchorBottom + gap)
+        let spaceAbove = (anchorTop - gap) - margin
+
+        let placeBelow = spaceBelow >= minPreferred || (spaceBelow >= minViable && spaceBelow >= spaceAbove)
+        let placeAbove = !placeBelow && spaceAbove >= minViable
+        let maxBodyH: CGFloat = {
+            if placeBelow {
+                return min(220, max(72, spaceBelow - headerOverhead))
+            } else if placeAbove {
+                return min(220, max(72, spaceAbove - headerOverhead))
+            } else {
+                return min(200, max(80, viewportH - 40 - headerOverhead))
+            }
+        }()
+
+        // Non-modal & edge-anchored near the source text: the edge facing the selection never jumps across states.
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
+                        Button {
+                            if code != card.targetLang {
+                                onSelectTargetLang(code)
+                            }
+                        } label: {
+                            HStack {
+                                Text(TranslationHelpers.targetLangDisplayName(code))
+                                if code == card.targetLang {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(TranslationHelpers.targetLangDisplayName(card.targetLang))
+                            .font(.subheadline.weight(.semibold))
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundColor(.accentColor)
+                }
+                .disabled(card.isLoading)
+                #if os(macOS)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                #endif
+
+                Spacer()
+
+                if let text = card.translatedText {
+                    Button {
+                        onCopy(text)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(contentColor.opacity(0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.string("selection_copy"))
+                }
+
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(contentColor.opacity(0.72))
+                }
+                .buttonStyle(.plain)
+                #if os(macOS)
+                .keyboardShortcut(.cancelAction)
+                #endif
+                .accessibilityLabel(L10n.string("action_close"))
+            }
+
+            Divider()
+
+            if card.isLoading {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 18)
+            } else if let errorMsg = card.errorMessage {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(isOffline ? L10n.string("translation_offline_msg") : errorMsg)
+                        .font(.footnote)
+                        .foregroundColor(.red)
+                    Button(L10n.string("translation_retry_btn"), action: onRetry)
+                        .font(.footnote.weight(.semibold))
+                        .disabled(isOffline)
+                }
+            } else if let translated = card.translatedText {
+                ScrollView {
+                    Text(translated)
+                        #if os(macOS)
+                        .font(.system(size: 14.5))
+                        .lineSpacing(4)
+                        #else
+                        .font(.subheadline)
+                        #endif
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: maxBodyH)
+            }
+        }
+        .foregroundColor(contentColor)
+        .padding(14)
+        .frame(width: cardWidth)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(containerColor)
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(contentColor.opacity(0.16), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.24), radius: 10, y: 4)
+        )
+        .modifier(TranslationCardPlacementModifier(
+            placeBelow: placeBelow,
+            placeAbove: placeAbove,
+            startX: startX,
+            viewportH: viewportH,
+            margin: margin,
+            gap: gap,
+            minViable: minViable,
+            anchorTop: anchorTop,
+            anchorBottom: anchorBottom
+        ))
+    }
+}
+
+private struct TranslationCardPlacementModifier: ViewModifier {
+    let placeBelow: Bool
+    let placeAbove: Bool
+    let startX: CGFloat
+    let viewportH: CGFloat
+    let margin: CGFloat
+    let gap: CGFloat
+    let minViable: CGFloat
+    let anchorTop: CGFloat
+    let anchorBottom: CGFloat
+
+    func body(content: Content) -> some View {
+        if placeBelow {
+            let topPad = min(max(margin, anchorBottom + gap), max(margin, viewportH - margin - minViable))
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.leading, startX)
+                .padding(.top, topPad)
+        } else if placeAbove {
+            let bottomEdge = min(max(margin + minViable, anchorTop - gap), max(margin + minViable, viewportH - margin))
+            let bottomPad = max(margin, viewportH - bottomEdge)
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .padding(.leading, startX)
+                .padding(.bottom, bottomPad)
+        } else {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .padding(.leading, startX)
+                .padding(.bottom, 20)
+        }
     }
 }
 

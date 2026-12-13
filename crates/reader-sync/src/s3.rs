@@ -130,30 +130,6 @@ impl S3Client {
         }
     }
 
-    fn send_signed_stream(
-        &self,
-        method: Method,
-        key: &str,
-        query: &[(&str, &str)],
-        payload_hash: &str,
-        body: reqwest::blocking::Body,
-        extra_headers: &[(&str, &str)],
-    ) -> ReaderResult<reqwest::blocking::Response> {
-        let now_secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(net)?
-            .as_secs();
-        self.send_signed_at_inner(
-            method,
-            key,
-            query,
-            payload_hash,
-            body,
-            extra_headers,
-            now_secs,
-        )
-    }
-
     fn send_signed(
         &self,
         method: Method,
@@ -362,14 +338,28 @@ impl S3Client {
         if let Some(tag) = etag.filter(|s| !s.trim().is_empty()) {
             extra.push(("If-None-Match", tag));
         }
-        let resp = self.send_signed_stream(
-            Method::GET,
-            key,
-            &[],
-            EMPTY_SHA256_HEX,
-            reqwest::blocking::Body::from(Vec::new()),
-            &extra,
-        )?;
+        let resp = match crate::retry::send_with_retry_fallible(|| {
+            let now_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|e| crate::retry::RetryAttemptError::Other(net(e)))?
+                .as_secs();
+            self.build_signed_request(
+                Method::GET,
+                key,
+                &[],
+                EMPTY_SHA256_HEX,
+                reqwest::blocking::Body::from(Vec::new()),
+                &extra,
+                now_secs,
+            )
+            .timeout(Duration::from_secs(30))
+            .send()
+            .map_err(crate::retry::RetryAttemptError::Http)
+        }) {
+            Ok(r) => r,
+            Err(crate::retry::RetryAttemptError::Http(e)) => return Err(net(e)),
+            Err(crate::retry::RetryAttemptError::Other(e)) => return Err(e),
+        };
         if resp.status() == StatusCode::NOT_MODIFIED {
             return Ok(crate::ConditionalGet::NotModified);
         }
@@ -482,15 +472,29 @@ impl S3Client {
     pub fn put_file(&self, path: &str, file_path: &std::path::Path) -> ReaderResult<()> {
         let key = path.trim_start_matches('/');
         let payload_hash = file_payload_hash_for_scheme(&self.scheme, file_path)?;
-        let stream_file = std::fs::File::open(file_path)?;
-        let resp = self.send_signed_stream(
-            Method::PUT,
-            key,
-            &[],
-            &payload_hash,
-            reqwest::blocking::Body::from(stream_file),
-            &[],
-        )?;
+        let resp = match crate::retry::send_with_retry_fallible(|| {
+            let stream_file = std::fs::File::open(file_path)
+                .map_err(|e| crate::retry::RetryAttemptError::Other(ReaderError::from(e)))?;
+            let now_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|e| crate::retry::RetryAttemptError::Other(net(e)))?
+                .as_secs();
+            self.build_signed_request(
+                Method::PUT,
+                key,
+                &[],
+                &payload_hash,
+                reqwest::blocking::Body::from(stream_file),
+                &[],
+                now_secs,
+            )
+            .send()
+            .map_err(crate::retry::RetryAttemptError::Http)
+        }) {
+            Ok(r) => r,
+            Err(crate::retry::RetryAttemptError::Http(e)) => return Err(net(e)),
+            Err(crate::retry::RetryAttemptError::Other(e)) => return Err(e),
+        };
         Self::check(resp.status(), &format!("S3 PUT {key}"))
     }
 
@@ -508,16 +512,36 @@ impl S3Client {
     }
 
     pub fn list(&self, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
+        const MAX_LIST_PAGES: usize = 200;
         let prefix = normalize_key_prefix(path);
-        let query: Vec<(&str, &str)> = if prefix.is_empty() {
-            vec![("delimiter", "/"), ("list-type", "2")]
-        } else {
-            vec![("delimiter", "/"), ("list-type", "2"), ("prefix", &prefix)]
-        };
-        let resp = self.send_signed(Method::GET, "", &query, Vec::new())?;
-        Self::check(resp.status(), &format!("S3 LIST {path}"))?;
-        let xml = resp.text().map_err(net)?;
-        parse_list_objects_v2(&xml, &prefix)
+        let mut all_entries = Vec::new();
+        let mut continuation: Option<String> = None;
+
+        for _ in 0..MAX_LIST_PAGES {
+            let mut query: Vec<(&str, &str)> = vec![("delimiter", "/"), ("list-type", "2")];
+            if !prefix.is_empty() {
+                query.push(("prefix", &prefix));
+            }
+            if let Some(ref token) = continuation {
+                query.push(("continuation-token", token.as_str()));
+            }
+            let resp = self.send_signed(Method::GET, "", &query, Vec::new())?;
+            Self::check(resp.status(), &format!("S3 LIST {path}"))?;
+            let xml = resp.text().map_err(net)?;
+            let (entries, next_token) = parse_list_objects_v2_page(&xml, &prefix)?;
+            all_entries.extend(entries);
+            match next_token {
+                Some(tok) if !tok.is_empty() => continuation = Some(tok),
+                _ => break,
+            }
+        }
+
+        all_entries.sort_by(|a, b| {
+            b.is_directory
+                .cmp(&a.is_directory)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        Ok(all_entries)
     }
 
     /// List `<book_id> -> Option<etag>` for all `state.json` objects under `books_dir_path`
@@ -665,7 +689,21 @@ fn format_amz_datetime(unix_secs: u64) -> (String, String) {
     (amz_date, date_stamp)
 }
 
+#[cfg(test)]
 fn parse_list_objects_v2(xml: &str, prefix: &str) -> ReaderResult<Vec<WebDavEntry>> {
+    let (mut out, _) = parse_list_objects_v2_page(xml, prefix)?;
+    out.sort_by(|a, b| {
+        b.is_directory
+            .cmp(&a.is_directory)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(out)
+}
+
+fn parse_list_objects_v2_page(
+    xml: &str,
+    prefix: &str,
+) -> ReaderResult<(Vec<WebDavEntry>, Option<String>)> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
     let mut out = Vec::new();
@@ -675,6 +713,8 @@ fn parse_list_objects_v2(xml: &str, prefix: &str) -> ReaderResult<Vec<WebDavEntr
     let mut key = String::new();
     let mut size: Option<u64> = None;
     let mut modified: Option<String> = None;
+    let mut is_truncated = false;
+    let mut next_token = String::new();
 
     loop {
         match reader.read_event() {
@@ -699,13 +739,22 @@ fn parse_list_objects_v2(xml: &str, prefix: &str) -> ReaderResult<Vec<WebDavEntr
                 let value = t.unescape().map_err(net)?.to_string();
                 if in_contents {
                     match field.as_str() {
-                        "key" => key = value,
+                        "key" => key.push_str(&value),
                         "size" => size = value.trim().parse().ok(),
-                        "lastmodified" => modified = Some(value),
+                        "lastmodified" => match modified.as_mut() {
+                            Some(m) => m.push_str(&value),
+                            None => modified = Some(value),
+                        },
                         _ => {}
                     }
                 } else if in_common_prefixes && field == "prefix" {
-                    key = value;
+                    key.push_str(&value);
+                } else {
+                    match field.as_str() {
+                        "istruncated" => is_truncated = value.trim().eq_ignore_ascii_case("true"),
+                        "nextcontinuationtoken" => next_token.push_str(&value),
+                        _ => {}
+                    }
                 }
             }
             Ok(Event::End(e)) => {
@@ -749,12 +798,12 @@ fn parse_list_objects_v2(xml: &str, prefix: &str) -> ReaderResult<Vec<WebDavEntr
         }
     }
 
-    out.sort_by(|a, b| {
-        b.is_directory
-            .cmp(&a.is_directory)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-    Ok(out)
+    let token = if is_truncated && !next_token.is_empty() {
+        Some(next_token)
+    } else {
+        None
+    };
+    Ok((out, token))
 }
 
 #[allow(clippy::type_complexity)]

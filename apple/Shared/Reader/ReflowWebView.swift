@@ -311,6 +311,8 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
     private let lock = NSLock()
     private var activeTasks = Set<ObjectIdentifier>()
     private var bootPayloadsByUrl: [String: SlotBootPayload] = [:]
+    private var bootPayloadOrder: [String] = []
+    private let maxCachedBootPayloads = 12
     private var isCancelled = false
 
     func cancelAll() {
@@ -318,12 +320,19 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
         isCancelled = true
         activeTasks.removeAll()
         bootPayloadsByUrl.removeAll()
+        bootPayloadOrder.removeAll()
         lock.unlock()
     }
 
     fileprivate func setBootPayload(_ payload: SlotBootPayload, for urlString: String) {
         lock.lock()
         bootPayloadsByUrl[urlString] = payload
+        bootPayloadOrder.removeAll { $0 == urlString }
+        bootPayloadOrder.append(urlString)
+        while bootPayloadOrder.count > maxCachedBootPayloads {
+            let evicted = bootPayloadOrder.removeFirst()
+            bootPayloadsByUrl.removeValue(forKey: evicted)
+        }
         lock.unlock()
     }
 

@@ -28,6 +28,7 @@ final class WebDavViewModel: ObservableObject {
         syncBooks: true,
         conflictPolicy: "silent"
     )
+    @Published var persistedConfig: WebDavConfigDto? = nil
     @Published var loaded = false
     @Published var activeAction: WebDavAction? = nil
     @Published var toastMessage: String?
@@ -38,8 +39,24 @@ final class WebDavViewModel: ObservableObject {
         Task {
             if let cfg = try? await WebDavActions.loadConfig() {
                 self.config = cfg
+                self.persistedConfig = cfg
             }
             self.loaded = true
+        }
+    }
+
+    func setCloudSyncEnabled(_ enabled: Bool) {
+        if enabled {
+            config.enabled = true
+            return
+        }
+        config.enabled = false
+        if var persisted = persistedConfig, persisted.enabled {
+            persisted.enabled = false
+            persistedConfig = persisted
+            Task {
+                try? await WebDavActions.saveConfig(persisted)
+            }
         }
     }
 
@@ -51,23 +68,14 @@ final class WebDavViewModel: ObservableObject {
         }
     }
 
-    func save() {
-        runAction(.save, labelKey: "sync_label_save") {
-            try await WebDavActions.saveConfig(self.config)
-            return L10n.string("sync_saved")
-        }
-    }
-
-    func testConnection() {
-        runAction(.test, labelKey: "sync_label_test") {
-            try await ReaderEngineHolder.shared.engine().testWebdavConnection(cfg: self.config)
-            return L10n.string("sync_test_ok")
-        }
-    }
-
-    func syncNow(onSynced: @escaping () -> Void = {}) {
-        runAction(.sync, labelKey: "sync_label_sync", onSuccess: onSynced) {
-            try await WebDavActions.saveConfig(self.config)
+    func save(onSynced: @escaping () -> Void = {}) {
+        runAction(.save, labelKey: "sync_label_save", onSuccess: onSynced) {
+            var draft = self.config
+            draft.enabled = true
+            try await ReaderEngineHolder.shared.engine().testWebdavConnection(cfg: draft)
+            try await WebDavActions.saveConfig(draft)
+            self.config = draft
+            self.persistedConfig = draft
             let outcome = try await WebDavActions.syncNow()
             var msg = L10n.format(
                 "sync_done_fmt",

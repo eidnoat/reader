@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, Weak};
 use reader_model::{
     compute_file_sha256, Book, BookFormat, BookNote, BookProgress, ChineseConversionMode,
     ConflictPolicy, NoteType, PdfCropInsets, ReaderError, ReaderResult, ReadingStatus, ShelfState,
-    SyncResult, WebDavConfig, WebDavEntry,
+    SyncResult, TranslationSecrets, WebDavConfig, WebDavEntry,
 };
 use reader_storage::{LibraryQuery, Storage};
 use serde::{Deserialize, Serialize};
@@ -82,6 +82,10 @@ pub struct RemoteState {
     pub pdf_crop_scrolled: Option<PdfCropInsets>,
     #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub pdf_crop_scrolled_updated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_lang: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub translation_lang_updated_at: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -96,6 +100,27 @@ pub struct ProgressConflict {
 pub struct SyncOutcome {
     pub result: SyncResult,
     pub conflicts: Vec<ProgressConflict>,
+    pub translation_config_synced: bool,
+    pub translation_needs_unlock: bool,
+    pub translation_cleared_from_remote: bool,
+    pub translation_unlocked_secrets: Option<TranslationSecrets>,
+}
+
+/// Derives the automatic E2EE passphrase for translation secrets from the active cloud sync credential.
+pub fn cloud_sync_passphrase(cfg: &WebDavConfig) -> Option<String> {
+    let secret = if cfg.backend.trim().eq_ignore_ascii_case("s3") {
+        cfg.s3_secret_key.trim()
+    } else {
+        cfg.password.trim()
+    };
+    if !secret.is_empty() {
+        return Some(secret.to_string());
+    }
+    let server = cfg.server_url.trim();
+    if !server.is_empty() {
+        return Some(format!("{server}::{}", cfg.username.trim()));
+    }
+    None
 }
 
 fn entry_from_book(b: &Book, has_file: bool, cover_sha256: Option<String>) -> IndexEntry {
@@ -327,6 +352,7 @@ fn has_local_syncable_state(
 ) -> ReaderResult<bool> {
     if storage.get_book_tts_rate(book_id)?.is_some()
         || storage.get_book_chinese_conversion(book_id)?.is_some()
+        || storage.get_book_translation_lang(book_id)?.is_some()
     {
         return Ok(true);
     }
@@ -438,6 +464,13 @@ fn compute_local_state_sig(
         fnv1a_step(&mut h, mode.as_str().as_bytes());
     } else {
         fnv1a_step(&mut h, b"no-zh-conv");
+    }
+    if let Some((lang, updated_at)) = storage.get_book_translation_lang(book_id)? {
+        fnv1a_step(&mut h, b"trans-lang");
+        fnv1a_step(&mut h, &updated_at.to_le_bytes());
+        fnv1a_step(&mut h, lang.as_bytes());
+    } else {
+        fnv1a_step(&mut h, b"no-trans-lang");
     }
     let (crop_paginated, crop_scrolled) = storage.get_book_pdf_crops(book_id)?;
     if let Some((crop, updated_at)) = crop_paginated {
@@ -1031,7 +1064,7 @@ pub fn sync_all_with_client(
     client: &RemoteClient,
     data_dir: &Path,
 ) -> ReaderResult<SyncOutcome> {
-    sync_with_options(storage, cfg, client, data_dir, true, None)
+    sync_with_options(storage, cfg, client, data_dir, true, None, None)
 }
 
 pub fn sync_all_with_locks(
@@ -1041,7 +1074,34 @@ pub fn sync_all_with_locks(
     data_dir: &Path,
     state_locks: &BookStateLocks,
 ) -> ReaderResult<SyncOutcome> {
-    sync_with_options(storage, cfg, client, data_dir, true, Some(state_locks))
+    sync_with_options(
+        storage,
+        cfg,
+        client,
+        data_dir,
+        true,
+        Some(state_locks),
+        None,
+    )
+}
+
+pub fn sync_all_with_translation(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    data_dir: &Path,
+    state_locks: &BookStateLocks,
+    translation_ctx: Option<(&TranslationSecrets, &str, &str)>,
+) -> ReaderResult<SyncOutcome> {
+    sync_with_options(
+        storage,
+        cfg,
+        client,
+        data_dir,
+        true,
+        Some(state_locks),
+        translation_ctx,
+    )
 }
 
 pub fn sync_library_changes_with_client(
@@ -1050,7 +1110,7 @@ pub fn sync_library_changes_with_client(
     client: &RemoteClient,
     data_dir: &Path,
 ) -> ReaderResult<SyncOutcome> {
-    sync_with_options(storage, cfg, client, data_dir, false, None)
+    sync_with_options(storage, cfg, client, data_dir, false, None, None)
 }
 
 pub fn sync_library_changes_with_locks(
@@ -1060,7 +1120,75 @@ pub fn sync_library_changes_with_locks(
     data_dir: &Path,
     state_locks: &BookStateLocks,
 ) -> ReaderResult<SyncOutcome> {
-    sync_with_options(storage, cfg, client, data_dir, false, Some(state_locks))
+    sync_with_options(
+        storage,
+        cfg,
+        client,
+        data_dir,
+        false,
+        Some(state_locks),
+        None,
+    )
+}
+
+pub fn sync_library_changes_with_translation(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    data_dir: &Path,
+    state_locks: &BookStateLocks,
+    translation_ctx: Option<(&TranslationSecrets, &str, &str)>,
+) -> ReaderResult<SyncOutcome> {
+    sync_with_options(
+        storage,
+        cfg,
+        client,
+        data_dir,
+        false,
+        Some(state_locks),
+        translation_ctx,
+    )
+}
+
+pub fn sync_translation_config(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    secrets: Option<&TranslationSecrets>,
+    sync_key_b64: Option<&str>,
+    sync_salt_b64: Option<&str>,
+) -> ReaderResult<SyncOutcome> {
+    let client = RemoteClient::new(cfg)?;
+    sync_translation_config_with_client(storage, cfg, &client, secrets, sync_key_b64, sync_salt_b64)
+}
+
+pub fn sync_translation_config_with_client(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+    secrets: Option<&TranslationSecrets>,
+    sync_key_b64: Option<&str>,
+    sync_salt_b64: Option<&str>,
+) -> ReaderResult<SyncOutcome> {
+    let mut out = SyncOutcome::default();
+    if !cfg.enabled || !is_backend_configured(cfg) {
+        return Ok(out);
+    }
+    let base = build_sync_base_path(cfg);
+    let cloud_pass = cloud_sync_passphrase(cfg);
+    let res = crate::translation::sync_translation_config_with_client(
+        storage,
+        client,
+        &base,
+        secrets,
+        sync_key_b64,
+        sync_salt_b64,
+        cloud_pass.as_deref(),
+    )?;
+    out.translation_config_synced = res.synced;
+    out.translation_needs_unlock = res.needs_unlock;
+    out.translation_cleared_from_remote = res.cleared_from_remote;
+    out.translation_unlocked_secrets = res.auto_decrypted.map(|(s, _, _)| s);
+    Ok(out)
 }
 
 fn sync_with_options(
@@ -1070,6 +1198,7 @@ fn sync_with_options(
     data_dir: &Path,
     include_states: bool,
     state_locks: Option<&BookStateLocks>,
+    translation_ctx: Option<(&TranslationSecrets, &str, &str)>,
 ) -> ReaderResult<SyncOutcome> {
     let base = build_sync_base_path(cfg);
     let scope = cache_scope_id(cfg, &base);
@@ -1097,6 +1226,7 @@ fn sync_with_options(
     let mut index_dirty = !had_remote_index;
     let mut pending_deletes: HashSet<String> =
         list_pending_cloud_deletes(storage)?.into_iter().collect();
+    let mut completed_cloud_deletes: Vec<String> = Vec::new();
     let pending_state_resets: HashSet<String> = list_pending_cloud_state_resets(storage)?
         .into_iter()
         .collect();
@@ -1162,7 +1292,7 @@ fn sync_with_options(
                                 index_dirty = true;
                                 out.result.metadata_updated += 1;
                                 pending_deletes.remove(id);
-                                let _ = remove_pending_cloud_delete(storage, id);
+                                completed_cloud_deletes.push(id.clone());
                                 if pending_state_resets.contains(id) {
                                     let _ = remove_pending_cloud_state_reset(storage, id);
                                 }
@@ -1570,8 +1700,9 @@ fn sync_with_options(
                             )?;
                             let mut uploaded_sha = None;
                             if let Some(cp) = cover_path {
-                                client.put_file(&format!("{dir}/cover.jpg"), cp)?;
-                                uploaded_sha = cover_sha256.clone();
+                                if client.put_file(&format!("{dir}/cover.jpg"), cp).is_ok() {
+                                    uploaded_sha = cover_sha256.clone();
+                                }
                             }
                             Ok(uploaded_sha)
                         })();
@@ -1645,11 +1776,39 @@ fn sync_with_options(
     // Active bookshelf view selection (selected group / sort mode / layout) is kept device-local
     // rather than synced across devices.
 
+    let (t_secrets, t_key, t_salt) = match translation_ctx {
+        Some((s, k, salt)) => (Some(s), Some(k), Some(salt)),
+        None => (None, None, None),
+    };
+    let cloud_pass = cloud_sync_passphrase(cfg);
+    match crate::translation::sync_translation_config_with_client(
+        storage,
+        client,
+        &base,
+        t_secrets,
+        t_key,
+        t_salt,
+        cloud_pass.as_deref(),
+    ) {
+        Ok(tres) => {
+            out.translation_config_synced = tres.synced;
+            out.translation_needs_unlock = tres.needs_unlock;
+            out.translation_cleared_from_remote = tres.cleared_from_remote;
+            out.translation_unlocked_secrets = tres.auto_decrypted.map(|(s, _, _)| s);
+        }
+        Err(err) => {
+            out.result.failures.push(format!("translation sync: {err}"));
+        }
+    }
+
     if index_dirty {
         index_etag = client.put_with_etag(&index_path, serde_json::to_vec(&index)?)?;
         save_index_cache(storage, &scope, index_etag, &index);
     } else if !index_was_not_modified && (!had_cached_index || index_etag.is_some()) {
         save_index_cache(storage, &scope, index_etag, &index);
+    }
+    for id in completed_cloud_deletes {
+        let _ = remove_pending_cloud_delete(storage, &id);
     }
     out.result.total_books = local_map
         .values()
@@ -1803,6 +1962,8 @@ struct SyncedBookPrefs {
     pdf_crop_paginated_updated_at: i64,
     pdf_crop_scrolled: Option<PdfCropInsets>,
     pdf_crop_scrolled_updated_at: i64,
+    translation_lang: Option<String>,
+    translation_lang_updated_at: i64,
 }
 
 impl SyncedBookPrefs {
@@ -1811,6 +1972,7 @@ impl SyncedBookPrefs {
             || self.chinese_conversion.is_some()
             || self.pdf_crop_paginated.is_some()
             || self.pdf_crop_scrolled.is_some()
+            || self.translation_lang.is_some()
     }
 }
 
@@ -2049,6 +2211,48 @@ fn sync_state_cached(
         &mut downloaded,
     )?;
 
+    // per-book translation target language
+    let mut translation_lang_for_remote = remote.translation_lang.clone();
+    let mut translation_lang_updated_at_for_remote = remote.translation_lang_updated_at;
+    let local_trans_lang = storage.get_book_translation_lang(&book.book_id)?;
+    match (local_trans_lang, translation_lang_for_remote.clone()) {
+        (Some((ll, lts)), Some(rl)) => {
+            let rts = remote.translation_lang_updated_at;
+            if ll != rl {
+                let remote_wins = match cfg.conflict_policy {
+                    ConflictPolicy::Send => false,
+                    ConflictPolicy::Receive => true,
+                    ConflictPolicy::Silent | ConflictPolicy::Prompt => rts > lts,
+                };
+                if remote_wins {
+                    storage.save_book_translation_lang(&book.book_id, &rl, rts)?;
+                    downloaded = true;
+                } else {
+                    translation_lang_for_remote = Some(ll);
+                    translation_lang_updated_at_for_remote = lts;
+                    upload = true;
+                }
+            } else if lts > rts {
+                translation_lang_for_remote = Some(ll);
+                translation_lang_updated_at_for_remote = lts;
+            }
+        }
+        (Some((ll, lts)), None) => {
+            translation_lang_for_remote = Some(ll);
+            translation_lang_updated_at_for_remote = lts;
+            upload = true;
+        }
+        (None, Some(rl)) => {
+            storage.save_book_translation_lang(
+                &book.book_id,
+                &rl,
+                remote.translation_lang_updated_at,
+            )?;
+            downloaded = true;
+        }
+        (None, None) => {}
+    }
+
     let synced_prefs = SyncedBookPrefs {
         tts_rate: tts_rate_for_remote,
         tts_rate_updated_at: tts_rate_updated_at_for_remote,
@@ -2058,6 +2262,8 @@ fn sync_state_cached(
         pdf_crop_paginated_updated_at: pdf_crop_paginated_updated_at_for_remote,
         pdf_crop_scrolled: pdf_crop_scrolled_for_remote,
         pdf_crop_scrolled_updated_at: pdf_crop_scrolled_updated_at_for_remote,
+        translation_lang: translation_lang_for_remote,
+        translation_lang_updated_at: translation_lang_updated_at_for_remote,
     };
 
     // progress
@@ -2312,6 +2518,8 @@ fn finish_notes(
             pdf_crop_paginated_updated_at: prefs.pdf_crop_paginated_updated_at,
             pdf_crop_scrolled: prefs.pdf_crop_scrolled,
             pdf_crop_scrolled_updated_at: prefs.pdf_crop_scrolled_updated_at,
+            translation_lang: prefs.translation_lang,
+            translation_lang_updated_at: prefs.translation_lang_updated_at,
         };
         uploaded_etag = client.put_with_etag(path, serde_json::to_vec(&state)?)?;
         uploaded_state = Some(state);
@@ -2822,9 +3030,49 @@ mod tests {
         assert!(parsed.chinese_conversion.is_none());
         assert!(parsed.pdf_crop_paginated.is_none());
         assert!(parsed.pdf_crop_scrolled.is_none());
+        assert!(parsed.translation_lang.is_none());
         assert_eq!(parsed.chinese_conversion_updated_at, 0);
         assert_eq!(parsed.pdf_crop_paginated_updated_at, 0);
         assert_eq!(parsed.pdf_crop_scrolled_updated_at, 0);
+        assert_eq!(parsed.translation_lang_updated_at, 0);
+    }
+
+    #[test]
+    fn sync_book_state_syncs_per_book_translation_lang_lww() {
+        let (url, _log) = start_state_mock_server(RemoteState::default(), true);
+        let cfg = sample_cfg(&url);
+
+        let storage_a = Storage::open_in_memory().unwrap();
+        storage_a.upsert_book(&sample_book("bk_tr")).unwrap();
+        storage_a
+            .save_book_translation_lang("bk_tr", "ja", 1000)
+            .unwrap();
+
+        let up = sync_book_state(&storage_a, &cfg, "bk_tr").unwrap();
+        assert_eq!(up.result.states_uploaded, 1);
+
+        let storage_b = Storage::open_in_memory().unwrap();
+        storage_b.upsert_book(&sample_book("bk_tr")).unwrap();
+        let down = sync_book_state(&storage_b, &cfg, "bk_tr").unwrap();
+        assert_eq!(down.result.states_downloaded, 1);
+        assert_eq!(
+            storage_b.get_book_translation_lang("bk_tr").unwrap(),
+            Some(("ja".to_string(), 1000))
+        );
+
+        // Newer update on B wins on A
+        storage_b
+            .save_book_translation_lang("bk_tr", "ko", 2000)
+            .unwrap();
+        let up_b = sync_book_state(&storage_b, &cfg, "bk_tr").unwrap();
+        assert_eq!(up_b.result.states_uploaded, 1);
+
+        let down_a = sync_book_state(&storage_a, &cfg, "bk_tr").unwrap();
+        assert_eq!(down_a.result.states_downloaded, 1);
+        assert_eq!(
+            storage_a.get_book_translation_lang("bk_tr").unwrap(),
+            Some(("ko".to_string(), 2000))
+        );
     }
 
     #[test]

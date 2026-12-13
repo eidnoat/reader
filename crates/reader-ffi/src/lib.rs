@@ -1,10 +1,11 @@
 use reader_core::{
-    AppCore, CorePdfNormalizedRect, CorePdfTextSelection, LibraryQuery, LibrarySort,
+    AppCore, CorePdfNormalizedRect, CorePdfTextSelection, LibraryQuery, LibrarySort, TranslateError,
 };
 use reader_model::{
     AssetKind, Book, BookFormat, BookNote, BookProgress, ChineseConversionMode, CustomAsset,
     DeviceFormFactor, HighlightStyle, NoteType, PdfCropInsets, ReaderError, ReaderResult,
-    ReadingStatus, ViewSettings,
+    ReadingStatus, TranslationConfig, TranslationHeader, TranslationSecrets, TranslationSyncState,
+    ViewSettings,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1074,6 +1075,10 @@ pub struct SyncOutcomeDto {
     pub covers_synced: u32,
     pub failures: Vec<String>,
     pub conflicts: Vec<ProgressConflictDto>,
+    pub translation_config_synced: bool,
+    pub translation_needs_unlock: bool,
+    pub translation_cleared_from_remote: bool,
+    pub translation_unlocked_secrets: Option<TranslationSecretsDto>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -1328,5 +1333,410 @@ fn sync_outcome_to_dto(o: reader_core::SyncOutcome) -> SyncOutcomeDto {
                 remote: c.remote.into(),
             })
             .collect(),
+        translation_config_synced: o.translation_config_synced,
+        translation_needs_unlock: o.translation_needs_unlock,
+        translation_cleared_from_remote: o.translation_cleared_from_remote,
+        translation_unlocked_secrets: o.translation_unlocked_secrets.map(Into::into),
+    }
+}
+
+#[derive(Debug, Error, uniffi::Error)]
+pub enum TranslationFfiError {
+    #[error("{reason}")]
+    NotConfigured { reason: String },
+    #[error("{reason}")]
+    InvalidInput { reason: String },
+    #[error("{reason}")]
+    Network { reason: String },
+    #[error("{reason}")]
+    Auth { reason: String },
+    #[error("{reason}")]
+    Quota { reason: String },
+    #[error("{reason}")]
+    ModelNotFound { reason: String },
+    #[error("{reason}")]
+    BadResponse { reason: String },
+    #[error("{reason}")]
+    Timeout { reason: String },
+    #[error("{reason}")]
+    Cancelled { reason: String },
+    #[error("{reason}")]
+    BadPassphrase { reason: String },
+    #[error("{reason}")]
+    Storage { reason: String },
+}
+
+impl From<TranslateError> for TranslationFfiError {
+    fn from(err: TranslateError) -> Self {
+        let reason = err.to_string();
+        match err {
+            TranslateError::NotConfigured => Self::NotConfigured { reason },
+            TranslateError::InvalidInput(_) => Self::InvalidInput { reason },
+            TranslateError::Network(_) => Self::Network { reason },
+            TranslateError::Auth => Self::Auth { reason },
+            TranslateError::Quota => Self::Quota { reason },
+            TranslateError::ModelNotFound => Self::ModelNotFound { reason },
+            TranslateError::BadResponse => Self::BadResponse { reason },
+            TranslateError::Timeout => Self::Timeout { reason },
+            TranslateError::Cancelled => Self::Cancelled { reason },
+            TranslateError::BadPassphrase => Self::BadPassphrase { reason },
+        }
+    }
+}
+
+impl From<ReaderError> for TranslationFfiError {
+    fn from(err: ReaderError) -> Self {
+        let reason = err.to_string();
+        match err {
+            ReaderError::Auth(_) => Self::Auth { reason },
+            ReaderError::Storage(_) => Self::Storage { reason },
+            ReaderError::Translation { code, .. } => match code.as_str() {
+                "badPassphrase" => Self::BadPassphrase { reason },
+                "auth" => Self::Auth { reason },
+                "quota" => Self::Quota { reason },
+                "timeout" => Self::Timeout { reason },
+                "modelNotFound" => Self::ModelNotFound { reason },
+                "badResponse" => Self::BadResponse { reason },
+                "cancelled" => Self::Cancelled { reason },
+                "invalidInput" => Self::InvalidInput { reason },
+                "notConfigured" => Self::NotConfigured { reason },
+                _ => Self::Network { reason },
+            },
+            _ => Self::Network { reason },
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TranslationHeaderDto {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TranslationSecretsDto {
+    pub api_key: String,
+    pub extra_headers: Vec<TranslationHeaderDto>,
+}
+
+impl From<TranslationSecretsDto> for TranslationSecrets {
+    fn from(s: TranslationSecretsDto) -> Self {
+        Self {
+            api_key: s.api_key,
+            extra_headers: s
+                .extra_headers
+                .into_iter()
+                .map(|h| TranslationHeader {
+                    name: h.name,
+                    value: h.value,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<TranslationSecrets> for TranslationSecretsDto {
+    fn from(s: TranslationSecrets) -> Self {
+        Self {
+            api_key: s.api_key,
+            extra_headers: s
+                .extra_headers
+                .into_iter()
+                .map(|h| TranslationHeaderDto {
+                    name: h.name,
+                    value: h.value,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TranslationConfigDto {
+    pub enabled: bool,
+    pub preset: String,
+    pub base_url: String,
+    pub model: String,
+    pub region: String,
+    pub default_target_lang: String,
+    pub last_test_ok: bool,
+    pub sync_state: String,
+    pub updated_at: i64,
+    pub cleared_at: i64,
+}
+
+impl From<TranslationConfig> for TranslationConfigDto {
+    fn from(c: TranslationConfig) -> Self {
+        Self {
+            enabled: c.enabled,
+            preset: c.preset,
+            base_url: c.base_url,
+            model: c.model,
+            region: c.region,
+            default_target_lang: c.default_target_lang,
+            last_test_ok: c.last_test_ok,
+            sync_state: c.sync_state.as_str().to_string(),
+            updated_at: c.updated_at,
+            cleared_at: c.cleared_at,
+        }
+    }
+}
+
+impl From<TranslationConfigDto> for TranslationConfig {
+    fn from(c: TranslationConfigDto) -> Self {
+        Self {
+            enabled: c.enabled,
+            preset: c.preset,
+            base_url: c.base_url,
+            model: c.model,
+            region: c.region,
+            default_target_lang: c.default_target_lang,
+            last_test_ok: c.last_test_ok,
+            updated_at: c.updated_at,
+            cleared_at: c.cleared_at,
+            sync_state: TranslationSyncState::from_str_lossy(&c.sync_state),
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TranslationResultDto {
+    pub text: String,
+    pub target_lang: String,
+    pub from_cache: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TranslationCacheStatsDto {
+    pub total_bytes: u64,
+    pub entry_count: u32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DerivedSyncKeyDto {
+    pub sync_key_b64: String,
+    pub sync_salt_b64: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct UnlockedTranslationDto {
+    pub config: TranslationConfigDto,
+    pub secrets: TranslationSecretsDto,
+    pub sync_key_b64: String,
+    pub sync_salt_b64: String,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl ReaderEngine {
+    pub async fn translation_load_config(&self) -> Result<TranslationConfigDto, FfiError> {
+        let cfg = self.blocking(|core| core.load_translation_config()).await?;
+        Ok(cfg.into())
+    }
+
+    pub async fn translation_save_config(
+        &self,
+        cfg: TranslationConfigDto,
+    ) -> Result<TranslationConfigDto, FfiError> {
+        let saved = self
+            .blocking(move |core| core.save_translation_config(cfg.into()))
+            .await?;
+        Ok(saved.into())
+    }
+
+    pub async fn translation_clear_config(&self, clear_cloud: bool) -> Result<(), FfiError> {
+        self.blocking(move |core| core.clear_translation_config(clear_cloud))
+            .await
+    }
+
+    pub async fn translation_test(
+        &self,
+        cfg: TranslationConfigDto,
+        secrets: TranslationSecretsDto,
+    ) -> Result<(), TranslationFfiError> {
+        self.core
+            .translation_test(cfg.into(), secrets.into())
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn translate_selection(
+        &self,
+        request_id: String,
+        book_id: String,
+        text: String,
+        is_pdf: bool,
+        secrets: TranslationSecretsDto,
+    ) -> Result<TranslationResultDto, TranslationFfiError> {
+        let res = self
+            .core
+            .translate_selection(&request_id, &book_id, &text, is_pdf, secrets.into())
+            .await?;
+        Ok(TranslationResultDto {
+            text: res.text,
+            target_lang: res.target_lang,
+            from_cache: res.from_cache,
+        })
+    }
+
+    pub async fn translate_and_set_book_lang(
+        &self,
+        request_id: String,
+        book_id: String,
+        text: String,
+        is_pdf: bool,
+        target_lang: String,
+        secrets: TranslationSecretsDto,
+    ) -> Result<TranslationResultDto, TranslationFfiError> {
+        let res = self
+            .core
+            .translate_and_set_book_lang(
+                &request_id,
+                &book_id,
+                &text,
+                is_pdf,
+                &target_lang,
+                secrets.into(),
+            )
+            .await?;
+        Ok(TranslationResultDto {
+            text: res.text,
+            target_lang: res.target_lang,
+            from_cache: res.from_cache,
+        })
+    }
+
+    pub fn cancel_translation(&self, request_id: String) {
+        self.core.cancel_translation(&request_id);
+    }
+
+    pub async fn translation_get_book_lang(
+        &self,
+        book_id: String,
+    ) -> Result<Option<String>, FfiError> {
+        self.blocking(move |core| core.get_book_translation_lang(&book_id))
+            .await
+    }
+
+    pub async fn translation_set_book_lang(
+        &self,
+        book_id: String,
+        target: String,
+    ) -> Result<(), FfiError> {
+        self.blocking(move |core| core.set_book_translation_lang(&book_id, &target))
+            .await
+    }
+
+    pub async fn get_translation_cache_stats(&self) -> Result<TranslationCacheStatsDto, FfiError> {
+        let (total_bytes, entry_count) =
+            self.blocking(|core| core.translation_cache_stats()).await?;
+        Ok(TranslationCacheStatsDto {
+            total_bytes,
+            entry_count,
+        })
+    }
+
+    pub async fn clear_translation_cache(&self) -> Result<u32, FfiError> {
+        self.blocking(|core| core.clear_translation_cache()).await
+    }
+
+    pub async fn translation_derive_sync_key(
+        &self,
+        passphrase: String,
+    ) -> Result<DerivedSyncKeyDto, TranslationFfiError> {
+        let (sync_key_b64, sync_salt_b64) =
+            tokio::task::spawn_blocking(move || AppCore::translation_derive_sync_key(&passphrase))
+                .await
+                .map_err(|e| TranslationFfiError::Storage {
+                    reason: e.to_string(),
+                })??;
+        Ok(DerivedSyncKeyDto {
+            sync_key_b64,
+            sync_salt_b64,
+        })
+    }
+
+    pub async fn translation_unlock_remote(
+        &self,
+        passphrase: String,
+    ) -> Result<UnlockedTranslationDto, TranslationFfiError> {
+        let core = Arc::clone(&self.core);
+        let unlocked =
+            tokio::task::spawn_blocking(move || core.translation_unlock_remote(&passphrase))
+                .await
+                .map_err(|e| TranslationFfiError::Storage {
+                    reason: e.to_string(),
+                })??;
+        Ok(UnlockedTranslationDto {
+            config: unlocked.config.into(),
+            secrets: unlocked.secrets.into(),
+            sync_key_b64: unlocked.sync_key_b64,
+            sync_salt_b64: unlocked.sync_salt_b64,
+        })
+    }
+
+    pub async fn translation_sync_config(
+        &self,
+        webdav_cfg: WebDavConfigDto,
+        secrets: Option<TranslationSecretsDto>,
+        sync_key_b64: Option<String>,
+        sync_salt_b64: Option<String>,
+    ) -> Result<SyncOutcomeDto, TranslationFfiError> {
+        let core = Arc::clone(&self.core);
+        let outcome = tokio::task::spawn_blocking(move || {
+            let s = secrets.map(Into::into);
+            core.webdav_sync_translation_config(
+                webdav_cfg.into(),
+                s.as_ref(),
+                sync_key_b64.as_deref(),
+                sync_salt_b64.as_deref(),
+            )
+        })
+        .await
+        .map_err(|e| TranslationFfiError::Storage {
+            reason: e.to_string(),
+        })??;
+        Ok(sync_outcome_to_dto(outcome))
+    }
+
+    pub async fn sync_webdav_with_translation(
+        &self,
+        cfg: WebDavConfigDto,
+        secrets: Option<TranslationSecretsDto>,
+        sync_key_b64: Option<String>,
+        sync_salt_b64: Option<String>,
+    ) -> Result<SyncOutcomeDto, FfiError> {
+        let o = self
+            .blocking(move |core| {
+                let s = secrets.map(Into::into);
+                core.webdav_sync_with_translation(
+                    cfg.into(),
+                    s.as_ref(),
+                    sync_key_b64.as_deref(),
+                    sync_salt_b64.as_deref(),
+                )
+            })
+            .await?;
+        Ok(sync_outcome_to_dto(o))
+    }
+
+    pub async fn sync_webdav_library_with_translation(
+        &self,
+        cfg: WebDavConfigDto,
+        secrets: Option<TranslationSecretsDto>,
+        sync_key_b64: Option<String>,
+        sync_salt_b64: Option<String>,
+    ) -> Result<SyncOutcomeDto, FfiError> {
+        let o = self
+            .blocking(move |core| {
+                let s = secrets.map(Into::into);
+                core.webdav_sync_library_with_translation(
+                    cfg.into(),
+                    s.as_ref(),
+                    sync_key_b64.as_deref(),
+                    sync_salt_b64.as_deref(),
+                )
+            })
+            .await?;
+        Ok(sync_outcome_to_dto(o))
     }
 }

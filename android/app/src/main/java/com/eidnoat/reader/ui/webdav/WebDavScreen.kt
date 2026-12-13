@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -89,8 +90,36 @@ fun WebDavScreen(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SwitchRow(stringResource(R.string.sync_enable_cloud), cfg.enabled) { v ->
-                    vm.updateAndPersistConfig { it.copy(enabled = v) }
+                    vm.setCloudSyncEnabled(v)
                 }
+                val persisted = st.persistedConfig
+                val activeCfg = persisted ?: cfg
+                val backendName = stringResource(
+                    if (activeCfg.backend == "s3") R.string.sync_provider_s3 else R.string.sync_provider_webdav,
+                )
+                val endpointHint = if (activeCfg.backend == "s3") {
+                    listOf(activeCfg.s3Endpoint.trim(), activeCfg.s3Bucket.trim()).filter { it.isNotEmpty() }.joinToString(" / ")
+                } else {
+                    activeCfg.serverUrl.trim()
+                }
+                val hasConfiguredBackend = if (activeCfg.backend == "s3") {
+                    activeCfg.s3Endpoint.trim().isNotEmpty() || activeCfg.s3AccessKey.trim().isNotEmpty()
+                } else {
+                    activeCfg.serverUrl.trim().isNotEmpty()
+                }
+                val backendDetail = if (endpointHint.isNotEmpty()) "$backendName · $endpointHint" else backendName
+                val isPersistedEnabled = persisted?.enabled == true
+                val statusText = when {
+                    isPersistedEnabled -> "● " + stringResource(R.string.sync_active_backend_fmt, backendDetail)
+                    hasConfiguredBackend -> "● " + stringResource(R.string.translation_paused_service_fmt, backendName)
+                    else -> "● " + stringResource(R.string.translation_unconfigured_status)
+                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isPersistedEnabled) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium,
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -110,7 +139,7 @@ fun WebDavScreen(
                             FilterChip(
                                 selected = selected,
                                 enabled = cfg.enabled,
-                                onClick = { vm.updateAndPersistConfig { it.copy(backend = key) } },
+                                onClick = { vm.updateConfig { it.copy(backend = key) } },
                                 label = {
                                     Text(
                                         text = stringResource(labelRes),
@@ -235,7 +264,7 @@ fun WebDavScreen(
                                         )
                                         SwitchRow(stringResource(R.string.sync_s3_path_style_label), cfg.s3PathStyle) { v ->
                                             if (cfg.enabled) {
-                                                vm.updateAndPersistConfig { it.copy(s3PathStyle = v) }
+                                                vm.updateConfig { it.copy(s3PathStyle = v) }
                                             }
                                         }
                                     }
@@ -285,17 +314,11 @@ fun WebDavScreen(
                             .fillMaxWidth()
                             .padding(top = 4.dp),
                     ) {
-                        OutlinedButton(onClick = vm::save, enabled = cfg.enabled && !st.busy) {
-                            Text(stringResource(R.string.action_save))
-                        }
-                        OutlinedButton(onClick = vm::testConnection, enabled = cfg.enabled && !st.busy) {
-                            Text(stringResource(R.string.sync_test_btn))
-                        }
                         Button(
-                            onClick = { vm.syncNow(onSynced = onLibraryChanged) },
+                            onClick = { vm.save(onSynced = onLibraryChanged) },
                             enabled = cfg.enabled && !st.busy,
                         ) {
-                            Text(stringResource(R.string.sync_now_btn))
+                            Text(stringResource(R.string.action_save))
                         }
                     }
                 }

@@ -19,6 +19,9 @@ struct SettingsRowIcon: View {
 
 private struct SettingsMainSnapshot {
     var ttsStats: TtsCacheStatsDto? = nil
+    var translationStats: TranslationCacheStatsDto? = nil
+    var translationConfig: TranslationConfigDto? = nil
+    var translationApiKey: String = ""
     var webdav: WebDavConfigDto? = nil
     var defaultSettings: ViewSettingsState? = nil
 }
@@ -50,6 +53,9 @@ struct SettingsView: View {
     var onLibraryChanged: () -> Void
 
     @State private var ttsStats: TtsCacheStatsDto?
+    @State private var translationStats: TranslationCacheStatsDto?
+    @State private var translationConfig: TranslationConfigDto?
+    @State private var translationApiKey: String = ""
     @State private var webdav: WebDavConfigDto?
     @State private var defaultSettings: ViewSettingsState?
     @State private var statusMessage: String? = nil
@@ -58,6 +64,9 @@ struct SettingsView: View {
         self.onLibraryChanged = onLibraryChanged
         let cached = SettingsViewCache.shared.main
         self._ttsStats = State(initialValue: cached?.ttsStats)
+        self._translationStats = State(initialValue: cached?.translationStats)
+        self._translationConfig = State(initialValue: cached?.translationConfig)
+        self._translationApiKey = State(initialValue: cached?.translationApiKey ?? "")
         self._webdav = State(initialValue: cached?.webdav)
         self._defaultSettings = State(initialValue: cached?.defaultSettings)
     }
@@ -141,14 +150,51 @@ struct SettingsView: View {
                 }
             }
 
+            Section(L10n.string("settings_translation_title")) {
+                NavigationLink {
+                    TranslationSettingsView()
+                } label: {
+                    let tr = translationConfig
+                    let summary: String = {
+                        if tr == nil || (tr!.baseUrl.isEmpty && tr!.syncState != "needsPassphraseUnlock") {
+                            return L10n.string("settings_translation_unconfigured")
+                        } else if tr!.syncState == "needsPassphraseUnlock" {
+                            return L10n.string("settings_translation_needs_unlock")
+                        } else if tr!.enabled && tr!.lastTestOk && tr!.syncState == "needsPassphraseSetup" {
+                            return L10n.string("settings_translation_needs_passphrase")
+                        } else if let tr, TranslationHelpers.isTranslationAvailable(tr, apiKey: translationApiKey) {
+                            return L10n.format(
+                                "settings_translation_enabled_fmt",
+                                tr.preset == "azure" ? L10n.string("translation_preset_azure") : tr.model,
+                                TranslationHelpers.targetLangDisplayName(tr.defaultTargetLang)
+                            )
+                        } else {
+                            return L10n.string("settings_translation_saved_disabled")
+                        }
+                    }()
+                    HStack(spacing: 12) {
+                        SettingsRowIcon(systemName: "character.bubble.fill", color: .indigo)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.string("settings_translation_btn"))
+                            Text(summary)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
             Section(L10n.string("settings_section_storage")) {
+                let totalEntries = Int(ttsStats?.entryCount ?? 0) + Int(translationStats?.entryCount ?? 0)
+                let totalBytes = Int64(ttsStats?.totalBytes ?? 0) + Int64(translationStats?.totalBytes ?? 0)
                 HStack(spacing: 12) {
-                    SettingsRowIcon(systemName: "waveform", color: .purple)
-                    LabeledContent(L10n.string("settings_tts_cache_title")) {
+                    SettingsRowIcon(systemName: "internaldrive", color: .purple)
+                    LabeledContent(L10n.string("settings_cache_title")) {
                         Text(
-                            ttsStats.map {
-                                L10n.format("settings_tts_cache_stats_fmt", formatFileSize(Int64($0.totalBytes)), Int($0.entryCount))
-                            } ?? L10n.string("settings_tts_cache_loading")
+                            (ttsStats != nil || translationStats != nil)
+                                ? L10n.format("settings_cache_stats_fmt", formatFileSize(totalBytes), totalEntries)
+                                : L10n.string("settings_cache_loading")
                         )
                         .font(.caption)
                         .foregroundColor(.secondary)
@@ -157,15 +203,17 @@ struct SettingsView: View {
 
                 Button(role: .destructive) {
                     Task {
-                        let removed = (try? await ReaderEngineHolder.shared.engine().clearTtsCache()) ?? 0
-                        statusMessage = L10n.format("settings_tts_cache_cleared_fmt", Int(removed))
+                        let engine = try? ReaderEngineHolder.shared.engine()
+                        let ttsRemoved = (try? await engine?.clearTtsCache()) ?? 0
+                        let transRemoved = (try? await engine?.clearTranslationCache()) ?? 0
+                        statusMessage = L10n.format("settings_cache_cleared_fmt", Int(ttsRemoved) + Int(transRemoved))
                         await reload()
                     }
                 } label: {
-                    Text(L10n.string("settings_tts_cache_clear"))
+                    Text(L10n.string("settings_cache_clear"))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .disabled((ttsStats?.entryCount ?? 0) == 0)
+                .disabled(totalEntries == 0)
             }
         }
         #if os(macOS)
@@ -201,14 +249,29 @@ struct SettingsView: View {
         let loaded = await Task.detached(priority: .userInitiated) { () -> SettingsMainSnapshot? in
             guard let engine = try? ReaderEngineHolder.shared.engine() else { return nil }
             let stats = try? await engine.getTtsCacheStats()
+            let tStats = try? await engine.getTranslationCacheStats()
+            let trCfg = try? await engine.translationLoadConfig()
+            let trKey = (trCfg?.enabled == true && trCfg?.lastTestOk == true)
+                ? KeychainCredentialStore.shared.loadTranslationSecrets().apiKey
+                : ""
             let wd = try? await WebDavActions.loadConfig()
             let ds: ViewSettingsState? = (try? engine.getViewSettingsJson(isTablet: isTablet, bookId: nil))
                 .map { ViewSettingsState.fromJson($0) }
-            return SettingsMainSnapshot(ttsStats: stats, webdav: wd, defaultSettings: ds)
+            return SettingsMainSnapshot(
+                ttsStats: stats,
+                translationStats: tStats,
+                translationConfig: trCfg,
+                translationApiKey: trKey,
+                webdav: wd,
+                defaultSettings: ds
+            )
         }.value
         guard let loaded else { return }
         SettingsViewCache.shared.main = loaded
         ttsStats = loaded.ttsStats
+        translationStats = loaded.translationStats
+        translationConfig = loaded.translationConfig
+        translationApiKey = loaded.translationApiKey
         webdav = loaded.webdav
         defaultSettings = loaded.defaultSettings
     }

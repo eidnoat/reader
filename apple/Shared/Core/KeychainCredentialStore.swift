@@ -5,56 +5,105 @@ import Security
 final class KeychainCredentialStore {
     static let shared = KeychainCredentialStore()
 
-    private let service = "com.eidnoat.reader.webdav"
-    /// Single Keychain item holding all cloud sync secrets as one JSON object.
+    private let lock = NSLock()
+    private let service = "com.eidnoat.reader.credentials"
+    /// Single Keychain item holding all cloud sync & translation secrets as one JSON object.
     private let credentialsAccount = "sync_credentials"
-    // Legacy per-field items, migrated into `credentialsAccount` on first load.
-    private let legacyWebdavAccount = "webdav_password"
-    private let legacyS3SecretAccount = "s3_secret_key"
 
     private struct Credentials: Codable {
         var webdavPassword: String = ""
         var s3SecretKey: String = ""
+        var translationSecrets: TranslationSecretsData? = nil
     }
 
     private init() {}
 
-    func loadCredentials() -> (password: String, s3SecretKey: String) {
+    private func loadUnifiedBlob() -> Credentials? {
         let json = loadSecret(account: credentialsAccount)
-        if !json.isEmpty,
-           let data = json.data(using: .utf8),
-           let creds = try? JSONDecoder().decode(Credentials.self, from: data) {
-            return (creds.webdavPassword, creds.s3SecretKey)
-        }
-        // Migrate legacy two-item layout.
-        let legacy = Credentials(
-            webdavPassword: loadSecret(account: legacyWebdavAccount),
-            s3SecretKey: loadSecret(account: legacyS3SecretAccount)
-        )
-        if !legacy.webdavPassword.isEmpty || !legacy.s3SecretKey.isEmpty {
-            saveCredentials(password: legacy.webdavPassword, s3SecretKey: legacy.s3SecretKey)
-        }
-        return (legacy.webdavPassword, legacy.s3SecretKey)
+        guard !json.isEmpty,
+              let data = json.data(using: .utf8),
+              let creds = try? JSONDecoder().decode(Credentials.self, from: data)
+        else { return nil }
+        return creds
     }
 
-    func saveCredentials(password: String, s3SecretKey: String) {
-        clearSecret(account: legacyWebdavAccount)
-        clearSecret(account: legacyS3SecretAccount)
-        let creds = Credentials(webdavPassword: password, s3SecretKey: s3SecretKey)
-        guard !(password.isEmpty && s3SecretKey.isEmpty),
-              let data = try? JSONEncoder().encode(creds),
-              let json = String(data: data, encoding: .utf8)
-        else {
+    private func saveUnifiedBlob(_ creds: Credentials) {
+        let hasTranslation = creds.translationSecrets.map { !isEmptyTranslationSecrets($0) } ?? false
+        if creds.webdavPassword.isEmpty && creds.s3SecretKey.isEmpty && !hasTranslation {
             clearSecret(account: credentialsAccount)
             return
         }
+        var normalized = creds
+        if !hasTranslation {
+            normalized.translationSecrets = nil
+        }
+        guard let data = try? JSONEncoder().encode(normalized),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
         saveSecret(json, account: credentialsAccount)
     }
 
+    private func isEmptyTranslationSecrets(_ s: TranslationSecretsData) -> Bool {
+        s.apiKey.isEmpty && s.extraHeaders.isEmpty && s.syncKeyB64.isEmpty && s.syncSaltB64.isEmpty
+    }
+
+    func loadCredentials() -> (password: String, s3SecretKey: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let creds = loadUnifiedBlob() else { return ("", "") }
+        return (creds.webdavPassword, creds.s3SecretKey)
+    }
+
+    func saveCredentials(password: String, s3SecretKey: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var blob = loadUnifiedBlob() ?? Credentials()
+        blob.webdavPassword = password
+        blob.s3SecretKey = s3SecretKey
+        saveUnifiedBlob(blob)
+    }
+
     func clear() {
-        clearSecret(account: credentialsAccount)
-        clearSecret(account: legacyWebdavAccount)
-        clearSecret(account: legacyS3SecretAccount)
+        lock.lock()
+        defer { lock.unlock() }
+        var blob = loadUnifiedBlob() ?? Credentials()
+        blob.webdavPassword = ""
+        blob.s3SecretKey = ""
+        saveUnifiedBlob(blob)
+    }
+
+    struct TranslationHeaderSecret: Codable, Equatable {
+        var name: String
+        var value: String
+    }
+
+    struct TranslationSecretsData: Codable, Equatable {
+        var apiKey: String = ""
+        var extraHeaders: [TranslationHeaderSecret] = []
+        var syncKeyB64: String = ""
+        var syncSaltB64: String = ""
+    }
+
+    func loadTranslationSecrets() -> TranslationSecretsData {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadUnifiedBlob()?.translationSecrets ?? TranslationSecretsData()
+    }
+
+    func saveTranslationSecrets(_ secrets: TranslationSecretsData) {
+        lock.lock()
+        defer { lock.unlock() }
+        var blob = loadUnifiedBlob() ?? Credentials()
+        blob.translationSecrets = isEmptyTranslationSecrets(secrets) ? nil : secrets
+        saveUnifiedBlob(blob)
+    }
+
+    func clearTranslationSecrets() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var blob = loadUnifiedBlob() else { return }
+        blob.translationSecrets = nil
+        saveUnifiedBlob(blob)
     }
 
     private func saveSecret(_ secret: String, account: String) {
@@ -75,11 +124,19 @@ final class KeychainCredentialStore {
         ]
 
         let status = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
+        if status != errSecSuccess {
+            // Delete any stale item (including items whose ACL was bound to an earlier ad-hoc build)
+            // before re-adding so the current binary owns the Keychain item.
+            SecItemDelete(baseQuery as CFDictionary)
             var addQuery = baseQuery
             addQuery[kSecValueData as String] = data
             addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            SecItemAdd(addQuery as CFDictionary, nil)
+            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+            if addStatus != errSecSuccess {
+                var fallbackQuery = baseQuery
+                fallbackQuery[kSecValueData as String] = data
+                SecItemAdd(fallbackQuery as CFDictionary, nil)
+            }
         }
     }
 

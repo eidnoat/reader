@@ -28,11 +28,14 @@ use reader_model::{
 use reader_storage::Storage;
 pub use reader_storage::{LibraryQuery, LibrarySort};
 pub use reader_sync::SyncOutcome;
+pub use reader_translate::TranslateError;
+pub mod translation;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Once};
+pub use translation::{TranslationResult, UnlockedTranslation};
 
 static CRYPTO_INIT: Once = Once::new();
 
@@ -117,6 +120,9 @@ pub struct AppCore {
         std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
     cached_sync_client:
         std::sync::Mutex<Option<(SyncClientCacheKey, Arc<reader_sync::RemoteClient>)>>,
+    translator: reader_translate::OpenAiCompatibleTranslator,
+    translation_cancellations:
+        std::sync::Mutex<std::collections::HashMap<String, tokio::sync::watch::Sender<bool>>>,
 }
 
 fn now_epoch_ms() -> i64 {
@@ -369,6 +375,8 @@ impl AppCore {
             download_progress: std::sync::Mutex::new(std::collections::HashMap::new()),
             download_cancellations: std::sync::Mutex::new(std::collections::HashMap::new()),
             cached_sync_client: std::sync::Mutex::new(None),
+            translator: reader_translate::OpenAiCompatibleTranslator::new()?,
+            translation_cancellations: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -915,8 +923,10 @@ impl AppCore {
                 source_image_path.display()
             )));
         }
-        let bytes = std::fs::read(source_image_path)?;
-        let (cover_path, cover_sha256) = self.save_cover_jpeg(book_id, &bytes)?;
+        let raw_bytes = std::fs::read(source_image_path)?;
+        let normalized = reader_formats::normalize_cover_jpeg_bytes(&raw_bytes);
+        let bytes_to_save = normalized.as_deref().unwrap_or(&raw_bytes);
+        let (cover_path, cover_sha256) = self.save_cover_jpeg(book_id, bytes_to_save)?;
         self.storage
             .update_book_cover(book_id, &cover_path, &cover_sha256, now_epoch_ms())
     }
@@ -2243,7 +2253,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
         let health = core.health_check().unwrap();
-        assert_eq!(health.schema_version, 3);
+        assert_eq!(health.schema_version, 4);
         assert_eq!(health.active_books, 0);
         assert!(root.join("data/reader.db").exists());
         assert!(root.join("data/books").exists());

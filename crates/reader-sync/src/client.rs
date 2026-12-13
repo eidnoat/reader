@@ -262,19 +262,18 @@ impl WebDavClient {
                 self.mkcol_all(parent)?;
             }
         }
-        let _ = std::fs::File::open(file_path)?;
-        let mut open_err: Option<std::io::Error> = None;
-        let resp = crate::retry::send_with_retry(|| match std::fs::File::open(file_path) {
-            Ok(file) => self.req("PUT", path).body(Body::from(file)).send(),
-            Err(err) => {
-                open_err = Some(err);
-                self.req("PUT", path).body(Vec::new()).send()
-            }
-        });
-        if let Some(err) = open_err {
-            return Err(err.into());
-        }
-        let resp = resp.map_err(net)?;
+        let resp = match crate::retry::send_with_retry_fallible(|| {
+            let file =
+                std::fs::File::open(file_path).map_err(crate::retry::RetryAttemptError::Other)?;
+            self.req("PUT", path)
+                .body(Body::from(file))
+                .send()
+                .map_err(crate::retry::RetryAttemptError::Http)
+        }) {
+            Ok(r) => r,
+            Err(crate::retry::RetryAttemptError::Http(e)) => return Err(net(e)),
+            Err(crate::retry::RetryAttemptError::Other(e)) => return Err(e.into()),
+        };
         Self::check(resp.status(), &format!("PUT {path}"))?;
         self.mark_ancestors_ensured(path);
         Ok(())
@@ -354,7 +353,9 @@ impl WebDavClient {
             }
         }
 
-        let leaf_resp = self.req("MKCOL", &normalized).send().map_err(net)?;
+        let leaf_resp =
+            crate::retry::send_with_retry(|| self.meta_req("MKCOL", &normalized).send())
+                .map_err(net)?;
         let leaf_st = leaf_resp.status();
         // 405 / 301 = already exists on most servers.
         if leaf_st.is_success()
@@ -380,7 +381,8 @@ impl WebDavClient {
             if already {
                 continue;
             }
-            let resp = self.req("MKCOL", &acc).send().map_err(net)?;
+            let resp = crate::retry::send_with_retry(|| self.meta_req("MKCOL", &acc).send())
+                .map_err(net)?;
             let st = resp.status();
             if st.is_success() || st == StatusCode::METHOD_NOT_ALLOWED || st.is_redirection() {
                 if let Ok(mut g) = self.ensured_dirs.lock() {
@@ -632,9 +634,12 @@ impl WebDavClient {
                     let value = t.unescape().map_err(net)?.to_string();
                     if let Some(c) = cur.as_mut() {
                         match field.as_str() {
-                            "href" => c.0 = value,
+                            "href" => c.0.push_str(&value),
                             "getcontentlength" => c.2 = value.trim().parse().ok(),
-                            "getlastmodified" => c.3 = Some(value),
+                            "getlastmodified" => match c.3.as_mut() {
+                                Some(m) => m.push_str(&value),
+                                None => c.3 = Some(value),
+                            },
                             _ => {}
                         }
                     }

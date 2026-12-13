@@ -26,6 +26,9 @@ pub enum ReaderError {
     #[error("TTS error: {0}")]
     Tts(String),
 
+    #[error("Translation error ({code}): {message}")]
+    Translation { code: String, message: String },
+
     #[error("Sync error: {0}")]
     Sync(String),
 

@@ -4,6 +4,7 @@ members = [
     "crates/reader-storage",
     "crates/reader-formats",
     "crates/reader-tts",
+    "crates/reader-translate",
     "crates/reader-sync",
     "crates/reader-core",
     "crates/reader-ffi",
@@ -26,6 +27,7 @@ percent-encoding = "2"
 quick-xml = "0.37"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "json", "stream", "blocking", "gzip"] }
+ring = "0.17"
 rusqlite = { version = "0.34", features = ["bundled", "modern_sqlite"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }

@@ -38,11 +38,19 @@ fn retry_delay(attempt: usize, resp: Option<&Response>) -> Duration {
     Duration::from_millis(BACKOFF_MS[attempt.min(BACKOFF_MS.len() - 1)])
 }
 
+pub(crate) enum RetryAttemptError<E> {
+    Http(reqwest::Error),
+    Other(E),
+}
+
 /// Execute an idempotent HTTP request with up to 2 exponential-backoff retries on
 /// 429/502/503/504 or transient connection/timeout errors, respecting `Retry-After`.
-pub(crate) fn send_with_retry<F>(mut attempt_fn: F) -> Result<Response, reqwest::Error>
+/// Local setup errors (`RetryAttemptError::Other`) are returned immediately without sending.
+pub(crate) fn send_with_retry_fallible<E, F>(
+    mut attempt_fn: F,
+) -> Result<Response, RetryAttemptError<E>>
 where
-    F: FnMut() -> Result<Response, reqwest::Error>,
+    F: FnMut() -> Result<Response, RetryAttemptError<E>>,
 {
     for attempt in 0..=MAX_RETRIES {
         match attempt_fn() {
@@ -55,17 +63,33 @@ where
                 }
                 return Ok(resp);
             }
-            Err(err) => {
+            Err(RetryAttemptError::Http(err)) => {
                 if attempt < MAX_RETRIES && is_retryable_error(&err) {
                     let delay = retry_delay(attempt, None);
                     std::thread::sleep(delay);
                     continue;
                 }
-                return Err(err);
+                return Err(RetryAttemptError::Http(err));
             }
+            Err(RetryAttemptError::Other(err)) => return Err(RetryAttemptError::Other(err)),
         }
     }
     unreachable!()
+}
+
+/// Execute an idempotent HTTP request with up to 2 exponential-backoff retries on
+/// 429/502/503/504 or transient connection/timeout errors, respecting `Retry-After`.
+pub(crate) fn send_with_retry<F>(mut attempt_fn: F) -> Result<Response, reqwest::Error>
+where
+    F: FnMut() -> Result<Response, reqwest::Error>,
+{
+    match send_with_retry_fallible::<std::convert::Infallible, _>(|| {
+        attempt_fn().map_err(RetryAttemptError::Http)
+    }) {
+        Ok(resp) => Ok(resp),
+        Err(RetryAttemptError::Http(err)) => Err(err),
+        Err(RetryAttemptError::Other(infallible)) => match infallible {},
+    }
 }
 
 #[cfg(test)]

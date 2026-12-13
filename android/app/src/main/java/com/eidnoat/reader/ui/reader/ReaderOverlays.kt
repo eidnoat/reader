@@ -43,16 +43,21 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -73,6 +78,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -557,18 +563,83 @@ fun ReaderNotesSheet(
     }
 }
 
+private data class SelectionPillAction(
+    val icon: ImageVector,
+    val label: String,
+    val isDestructive: Boolean = false,
+    val onClick: () -> Unit,
+)
+
 @Composable
 fun SelectionActionPill(
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     hasOverlappingHighlight: Boolean = false,
+    translationAvailable: Boolean = false,
     onQuickHighlight: () -> Unit,
     onAddNote: () -> Unit,
     onReadFromHere: (() -> Unit)? = null,
     onCopy: () -> Unit,
+    onTranslate: () -> Unit = {},
     onDeleteHighlight: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    var showMoreMenu by remember { mutableStateOf(false) }
+    val actions = buildList {
+        add(
+            SelectionPillAction(
+                icon = Icons.Outlined.BorderColor,
+                label = stringResource(R.string.selection_highlight),
+                onClick = onQuickHighlight,
+            ),
+        )
+        add(
+            SelectionPillAction(
+                icon = Icons.Outlined.ContentCopy,
+                label = stringResource(R.string.selection_copy),
+                onClick = onCopy,
+            ),
+        )
+        if (translationAvailable) {
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.Translate,
+                    label = stringResource(R.string.selection_translate),
+                    onClick = onTranslate,
+                ),
+            )
+        }
+        add(
+            SelectionPillAction(
+                icon = Icons.Outlined.EditNote,
+                label = stringResource(R.string.selection_add_note),
+                onClick = onAddNote,
+            ),
+        )
+        if (onReadFromHere != null) {
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.RecordVoiceOver,
+                    label = stringResource(R.string.selection_read_from_here),
+                    onClick = onReadFromHere,
+                ),
+            )
+        }
+        if (hasOverlappingHighlight) {
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.Delete,
+                    label = stringResource(R.string.selection_delete_highlight),
+                    isDestructive = true,
+                    onClick = onDeleteHighlight,
+                ),
+            )
+        }
+    }
+    val hasOverflow = actions.size > 4
+    val primaryActions = if (hasOverflow) actions.take(3) else actions
+    val overflowActions = if (hasOverflow) actions.drop(3) else emptyList()
+
     Surface(
         shape = CircleShape,
         color = containerColor,
@@ -580,49 +651,57 @@ fun SelectionActionPill(
         Row(
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SelectionPillActionItem(
-                icon = Icons.Outlined.BorderColor,
-                label = stringResource(R.string.selection_highlight),
-                contentColor = contentColor,
-                onClick = onQuickHighlight,
-            )
-            SelectionPillDivider(contentColor)
-            SelectionPillActionItem(
-                icon = Icons.Outlined.EditNote,
-                label = stringResource(R.string.selection_add_note),
-                contentColor = contentColor,
-                onClick = onAddNote,
-            )
-            SelectionPillDivider(contentColor)
-            SelectionPillActionItem(
-                icon = Icons.Outlined.ContentCopy,
-                label = stringResource(R.string.selection_copy),
-                contentColor = contentColor,
-                onClick = onCopy,
-            )
-            if (onReadFromHere != null) {
-                SelectionPillDivider(contentColor)
+            primaryActions.forEachIndexed { index, action ->
+                if (index > 0) {
+                    SelectionPillDivider(contentColor)
+                }
                 SelectionPillActionItem(
-                    icon = Icons.Outlined.RecordVoiceOver,
-                    label = stringResource(R.string.selection_read_from_here),
-                    contentColor = contentColor,
-                    onClick = onReadFromHere,
+                    icon = action.icon,
+                    label = action.label,
+                    contentColor = if (action.isDestructive) MaterialTheme.colorScheme.error else contentColor,
+                    onClick = action.onClick,
                 )
             }
-            if (hasOverlappingHighlight) {
+            if (overflowActions.isNotEmpty()) {
                 SelectionPillDivider(contentColor)
-                Box(
-                    modifier = Modifier
-                        .clickable(onClick = onDeleteHighlight)
-                        .padding(horizontal = 9.dp, vertical = 9.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = stringResource(R.string.selection_delete_highlight),
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(17.dp),
+                Box {
+                    SelectionPillActionItem(
+                        icon = Icons.Outlined.MoreHoriz,
+                        label = stringResource(R.string.selection_more),
+                        contentColor = contentColor,
+                        onClick = { showMoreMenu = true },
                     )
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false },
+                    ) {
+                        overflowActions.forEach { action ->
+                            val itemColor = if (action.isDestructive) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                LocalContentColor.current
+                            }
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = action.icon,
+                                        contentDescription = null,
+                                        tint = itemColor,
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = action.label,
+                                        color = itemColor,
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    action.onClick()
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -935,6 +1014,188 @@ private fun NoteColorPickerRow(
 }
 
 @Composable
+fun TranslationCard(
+    card: TranslationCardState,
+    isOffline: Boolean,
+    viewportSize: IntSize,
+    containerColor: Color,
+    contentColor: Color,
+    onSelectTargetLang: (String) -> Unit,
+    onCopy: (String) -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val isZh = java.util.Locale.getDefault().language.startsWith("zh")
+    var showLangMenu by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val viewportWDp = with(density) { viewportSize.width.coerceAtLeast(1).toDp() }
+    val viewportHDp = with(density) { viewportSize.height.coerceAtLeast(1).toDp() }
+    val marginDp = 16.dp
+    val gapDp = 12.dp
+    val minPreferredDp = 180.dp
+    val minViableDp = 120.dp
+    val headerOverheadDp = 64.dp
+
+    val cardW = minOf(380.dp, (viewportWDp - marginDp * 2).coerceAtLeast(240.dp))
+    val anchorXDp = viewportWDp * card.anchorX.coerceIn(0f, 1f)
+    val startXDp = (anchorXDp - cardW / 2).coerceIn(marginDp, (viewportWDp - cardW - marginDp).coerceAtLeast(marginDp))
+    val anchorTopDp = viewportHDp * card.anchorTopY.coerceIn(0f, 1f)
+    val anchorBottomDp = viewportHDp * card.anchorBottomY.coerceIn(0f, 1f)
+    val spaceBelow = viewportHDp - marginDp - (anchorBottomDp + gapDp)
+    val spaceAbove = (anchorTopDp - gapDp) - marginDp
+
+    val placeBelow = spaceBelow >= minPreferredDp || (spaceBelow >= minViableDp && spaceBelow >= spaceAbove)
+    val placeAbove = !placeBelow && spaceAbove >= minViableDp
+    val maxBodyH = when {
+        placeBelow -> (spaceBelow - headerOverheadDp).coerceIn(72.dp, 220.dp)
+        placeAbove -> (spaceAbove - headerOverheadDp).coerceIn(72.dp, 220.dp)
+        else -> (viewportHDp - 40.dp - headerOverheadDp).coerceIn(80.dp, 200.dp)
+    }
+
+    // Non-modal & edge-anchored near the source text: the edge facing the selection never jumps across states.
+    Box(modifier = Modifier.fillMaxSize()) {
+        val placementModifier = when {
+            placeBelow -> {
+                val topPad = (anchorBottomDp + gapDp).coerceIn(
+                    marginDp,
+                    (viewportHDp - marginDp - minViableDp).coerceAtLeast(marginDp),
+                )
+                Modifier.align(Alignment.TopStart).padding(start = startXDp, top = topPad)
+            }
+            placeAbove -> {
+                val bottomEdge = (anchorTopDp - gapDp).coerceIn(
+                    marginDp + minViableDp,
+                    (viewportHDp - marginDp).coerceAtLeast(marginDp + minViableDp),
+                )
+                val bottomPad = (viewportHDp - bottomEdge).coerceAtLeast(marginDp)
+                Modifier.align(Alignment.BottomStart).padding(start = startXDp, bottom = bottomPad)
+            }
+            else -> {
+                Modifier.align(Alignment.BottomStart).padding(start = startXDp, bottom = 20.dp)
+            }
+        }
+        Surface(
+            modifier = placementModifier
+                .width(cardW)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+            shape = RoundedCornerShape(14.dp),
+            color = containerColor,
+            contentColor = contentColor,
+            shadowElevation = 10.dp,
+            tonalElevation = 2.dp,
+            border = BorderStroke(1.dp, contentColor.copy(alpha = 0.14f)),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box {
+                        Text(
+                            text = com.eidnoat.reader.ui.settings.TranslationHelpers.targetLangDisplayName(card.targetLang, isZh) + " ▾",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable(enabled = !card.isLoading) { showLangMenu = true }
+                                .padding(vertical = 2.dp, horizontal = 2.dp),
+                        )
+                        DropdownMenu(
+                            expanded = showLangMenu,
+                            onDismissRequest = { showLangMenu = false },
+                        ) {
+                            com.eidnoat.reader.ui.settings.TranslationHelpers.COMMON_TARGET_LANGS.forEach { code ->
+                                DropdownMenuItem(
+                                    text = { Text(com.eidnoat.reader.ui.settings.TranslationHelpers.targetLangDisplayName(code, isZh)) },
+                                    onClick = {
+                                        showLangMenu = false
+                                        if (code != card.targetLang) {
+                                            onSelectTargetLang(code)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (card.translatedText != null) {
+                        IconButton(
+                            onClick = { onCopy(card.translatedText) },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ContentCopy,
+                                contentDescription = stringResource(R.string.selection_copy),
+                                tint = contentColor.copy(alpha = 0.8f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = contentColor.copy(alpha = 0.72f),
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = contentColor.copy(alpha = 0.12f),
+                )
+                when {
+                    card.isLoading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                        }
+                    }
+                    card.errorMessage != null -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = if (isOffline) stringResource(R.string.translation_offline_msg) else card.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            TextButton(
+                                enabled = !isOffline,
+                                onClick = onRetry,
+                            ) {
+                                Text(stringResource(R.string.translation_retry_btn))
+                            }
+                        }
+                    }
+                    card.translatedText != null -> {
+                        SelectionContainer {
+                            Text(
+                                text = card.translatedText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = contentColor,
+                                modifier = Modifier
+                                    .heightIn(max = maxBodyH)
+                                    .verticalScroll(rememberScrollState()),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun InlineFootnotePopover(
     popup: FootnotePopupState,
     viewportSize: IntSize,
@@ -1052,7 +1313,7 @@ fun EpubImageLightboxDialog(
                 if (path.startsWith(prefix)) {
                     val href = Uri.decode(path.removePrefix(prefix))
                     val res = ReaderCoreHolder.engine().readEpubResource(bookId, href)
-                    BitmapFactory.decodeByteArray(res.bytes, 0, res.bytes.size)
+                    decodeSampledBitmap(res.bytes, maxDim = 2048)
                 } else {
                     null
                 }
@@ -1103,4 +1364,19 @@ fun EpubImageLightboxDialog(
             }
         }
     }
+}
+
+private fun decodeSampledBitmap(bytes: ByteArray, maxDim: Int): android.graphics.Bitmap? {
+    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+    val srcW = boundsOpts.outWidth
+    val srcH = boundsOpts.outHeight
+    var sampleSize = 1
+    if (srcW > maxDim || srcH > maxDim) {
+        while ((srcW / sampleSize) > maxDim || (srcH / sampleSize) > maxDim) {
+            sampleSize *= 2
+        }
+    }
+    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
 }

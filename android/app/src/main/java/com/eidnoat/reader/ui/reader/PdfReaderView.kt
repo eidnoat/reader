@@ -45,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -450,6 +451,11 @@ fun PdfReaderView(
         object : LruCache<String, Bitmap>(maxKb) {
             override fun sizeOf(key: String, value: Bitmap): Int =
                 (value.allocationByteCount / 1024).coerceAtLeast(1)
+        }
+    }
+    DisposableEffect(bookId) {
+        onDispose {
+            bitmapCache.evictAll()
         }
     }
 

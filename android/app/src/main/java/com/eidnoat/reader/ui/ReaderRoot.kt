@@ -75,6 +75,7 @@ import com.eidnoat.reader.ui.reader.parseHexColor
 import com.eidnoat.reader.ui.reader.resolveReaderPalette
 import com.eidnoat.reader.ui.settings.DefaultReadingLayoutScreen
 import com.eidnoat.reader.ui.settings.SettingsScreen
+import com.eidnoat.reader.ui.settings.TranslationSettingsScreen
 import com.eidnoat.reader.ui.webdav.WebDavActions
 import com.eidnoat.reader.ui.webdav.WebDavScreen
 import kotlinx.coroutines.Job
@@ -86,6 +87,7 @@ enum class SettingsSubPage {
     Main,
     CloudSync,
     DefaultReadingSettings,
+    Translation,
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -450,6 +452,7 @@ fun ReaderRoot(
                             layoutClass = layoutClass,
                             onOpenCloudSync = { settingsSubPage = SettingsSubPage.CloudSync },
                             onOpenDefaultReadingLayout = { settingsSubPage = SettingsSubPage.DefaultReadingSettings },
+                            onOpenTranslation = { settingsSubPage = SettingsSubPage.Translation },
                         )
                     }
                 }
@@ -479,6 +482,7 @@ fun ReaderRoot(
                         val subTitleRes = when (activeSub) {
                             SettingsSubPage.CloudSync -> R.string.cloud_sync_title
                             SettingsSubPage.DefaultReadingSettings -> R.string.default_reading_settings_title
+                            SettingsSubPage.Translation -> R.string.translation_settings_title
                             SettingsSubPage.Main -> R.string.nav_settings
                         }
                         Scaffold(
@@ -511,6 +515,10 @@ fun ReaderRoot(
                                     onLibraryChanged = { libraryRefreshSignal += 1 },
                                 )
                                 SettingsSubPage.DefaultReadingSettings -> DefaultReadingLayoutScreen(
+                                    modifier = subMod,
+                                    layoutClass = layoutClass,
+                                )
+                                SettingsSubPage.Translation -> TranslationSettingsScreen(
                                     modifier = subMod,
                                     layoutClass = layoutClass,
                                 )

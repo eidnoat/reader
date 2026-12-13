@@ -16,6 +16,7 @@ struct MacSettingsView: View {
         case general
         case layout
         case sync
+        case translation
         case storage
     }
 
@@ -39,13 +40,19 @@ struct MacSettingsView: View {
                 }
                 .tag(SettingsTab.sync)
 
+            TranslationSettingsView()
+                .tabItem {
+                    Label(L10n.string("mac_settings_tab_translation"), systemImage: "character.bubble")
+                }
+                .tag(SettingsTab.translation)
+
             MacStorageSettingsTab()
                 .tabItem {
                     Label(L10n.string("mac_settings_tab_storage"), systemImage: "internaldrive")
                 }
                 .tag(SettingsTab.storage)
         }
-        .frame(width: 580, height: 520)
+        .frame(width: 620, height: 540)
         .toggleStyle(.switch)
         .tint(.accentColor)
         .id(langManager.language.rawValue)
@@ -81,6 +88,7 @@ private struct MacGeneralSettingsTab: View {
 
 private struct MacStorageSettingsTab: View {
     @State private var ttsStats: TtsCacheStatsDto? = nil
+    @State private var translationStats: TranslationCacheStatsDto? = nil
     @State private var statusMessage: String? = nil
 
     var body: some View {
@@ -94,13 +102,15 @@ private struct MacStorageSettingsTab: View {
             }
 
             Section(L10n.string("settings_section_storage")) {
+                let totalEntries = Int(ttsStats?.entryCount ?? 0) + Int(translationStats?.entryCount ?? 0)
+                let totalBytes = Int64(ttsStats?.totalBytes ?? 0) + Int64(translationStats?.totalBytes ?? 0)
                 HStack(spacing: 12) {
-                    SettingsRowIcon(systemName: "waveform", color: .purple)
-                    LabeledContent(L10n.string("settings_tts_cache_title")) {
+                    SettingsRowIcon(systemName: "internaldrive", color: .purple)
+                    LabeledContent(L10n.string("settings_cache_title")) {
                         Text(
-                            ttsStats.map {
-                                L10n.format("settings_tts_cache_stats_fmt", formatFileSize(Int64($0.totalBytes)), Int($0.entryCount))
-                            } ?? L10n.string("settings_tts_cache_loading")
+                            (ttsStats != nil || translationStats != nil)
+                                ? L10n.format("settings_cache_stats_fmt", formatFileSize(totalBytes), totalEntries)
+                                : L10n.string("settings_cache_loading")
                         )
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -109,14 +119,16 @@ private struct MacStorageSettingsTab: View {
 
                 Button(role: .destructive) {
                     Task {
-                        let removed = (try? await ReaderEngineHolder.shared.engine().clearTtsCache()) ?? 0
-                        statusMessage = L10n.format("settings_tts_cache_cleared_fmt", Int(removed))
+                        let engine = try? ReaderEngineHolder.shared.engine()
+                        let ttsRemoved = (try? await engine?.clearTtsCache()) ?? 0
+                        let transRemoved = (try? await engine?.clearTranslationCache()) ?? 0
+                        statusMessage = L10n.format("settings_cache_cleared_fmt", Int(ttsRemoved) + Int(transRemoved))
                         await reload()
                     }
                 } label: {
-                    Text(L10n.string("settings_tts_cache_clear"))
+                    Text(L10n.string("settings_cache_clear"))
                 }
-                .disabled((ttsStats?.entryCount ?? 0) == 0)
+                .disabled(totalEntries == 0)
             }
         }
         .formStyle(.grouped)
@@ -136,5 +148,6 @@ private struct MacStorageSettingsTab: View {
     private func reload() async {
         guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
         ttsStats = try? await engine.getTtsCacheStats()
+        translationStats = try? await engine.getTranslationCacheStats()
     }
 }
