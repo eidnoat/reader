@@ -74,7 +74,6 @@
   let selectionTimer = null;
   let selectionMenuTimer = null;
   let wasSelectionActive = false;
-  let selectionCreatedAt = 0;
   let lastSelectionSig = "";
   let touchStartedInsideSelection = false;
   let savedRetapRange = null;
@@ -1201,6 +1200,16 @@
     }
     const anchor = getSelectionAnchor(sel);
     callNative("onSelectionMenuRequested", anchor.cx, anchor.topY, anchor.bottomY);
+  }
+
+  function scheduleSelectionMenu() {
+    if (selectionMenuTimer) clearTimeout(selectionMenuTimer);
+    selectionMenuTimer = setTimeout(() => {
+      selectionMenuTimer = null;
+      if (hasNonEmptySelection()) {
+        requestSelectionMenu();
+      }
+    }, 220);
   }
 
   function notifySelectionState() {
@@ -2472,6 +2481,13 @@
           window.ReaderBridge.clearSelection();
         } else {
           notifySelectionState();
+          if (!hadSelAtStart) {
+            if (selectionMenuTimer) {
+              clearTimeout(selectionMenuTimer);
+              selectionMenuTimer = null;
+            }
+            requestSelectionMenu();
+          }
           return;
         }
       }
@@ -2708,23 +2724,11 @@
           return;
         }
         const sig = getSelectionSignature(sel);
-        if (!wasSelectionActive) {
+        if (!wasSelectionActive || sig !== lastSelectionSig) {
           wasSelectionActive = true;
-          selectionCreatedAt = Date.now();
           lastSelectionSig = sig;
           notifySelectionState();
-        } else if (sig !== lastSelectionSig) {
-          lastSelectionSig = sig;
-          notifySelectionState();
-          if (Date.now() - selectionCreatedAt >= 320) {
-            if (selectionMenuTimer) clearTimeout(selectionMenuTimer);
-            selectionMenuTimer = setTimeout(() => {
-              selectionMenuTimer = null;
-              if (hasNonEmptySelection()) {
-                requestSelectionMenu();
-              }
-            }, 220);
-          }
+          scheduleSelectionMenu();
         }
       }, 90);
     });

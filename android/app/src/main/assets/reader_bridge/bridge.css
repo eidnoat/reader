@@ -196,6 +196,19 @@ body.writing-vertical-rl #reader-clip {
   word-break: break-word;
 }
 
+#reader-content,
+#reader-content * {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  -webkit-touch-callout: none !important;
+}
+
+#reader-content img,
+#reader-content svg {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
 #reader-content p,
 #reader-content li,
 #reader-content div,

@@ -999,6 +999,8 @@ private fun PdfSinglePageCanvas(
     val latestOnSelectionMenuRequested by rememberUpdatedState(onSelectionMenuRequested)
     val pageSel = activeSelection?.takeIf { it.pageIndex == pageIndex }
     val latestPageSel by rememberUpdatedState(pageSel)
+    var didPublishSelectionInCurrentGesture by remember(bookId, pageIndex) { mutableStateOf(false) }
+    var pendingMenuOnSelectionPublish by remember(bookId, pageIndex) { mutableStateOf(false) }
 
     LaunchedEffect(pageBoundsInRoot, viewportBounds, cropInsets, zoomScale, panOffset) {
         fun syncBoundsAndAnchor() {
@@ -1071,6 +1073,11 @@ private fun PdfSinglePageCanvas(
                 bottomNormY = botY,
             ),
         )
+        didPublishSelectionInCurrentGesture = true
+        if (pendingMenuOnSelectionPublish) {
+            pendingMenuOnSelectionPublish = false
+            latestOnSelectionMenuRequested(ax, topY, botY)
+        }
     }
 
     suspend fun startWordSelection(pointInPage: Offset, sizePx: IntSize, gen: Int) {
@@ -1178,10 +1185,10 @@ private fun PdfSinglePageCanvas(
                     }
                     .pointerInput(bookId, pageIndex, cropInsets, isInteractive) {
                         if (!isInteractive) return@pointerInput
-                        var didDragExtend = false
                         detectDragGesturesAfterLongPress(
                             onDragStart = { startOffset ->
-                                didDragExtend = false
+                                didPublishSelectionInCurrentGesture = false
+                                pendingMenuOnSelectionPublish = false
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onSelectingStateChanged(true)
                                 dragAnchorRange = null
@@ -1192,7 +1199,6 @@ private fun PdfSinglePageCanvas(
                                 }
                             },
                             onDrag = { change, _ ->
-                                didDragExtend = true
                                 change.consume()
                                 val pos = change.position
                                 val sz = latestPageSize
@@ -1201,19 +1207,20 @@ private fun PdfSinglePageCanvas(
                                 }
                             },
                             onDragEnd = {
-                                val extended = didDragExtend
-                                didDragExtend = false
                                 onSelectingStateChanged(false)
                                 onSelectionGestureFinished()
                                 dragAnchorRange = null
-                                if (extended) {
-                                    latestPageSel?.let { sel ->
-                                        latestOnSelectionMenuRequested(sel.anchorNormX, sel.topNormY, sel.bottomNormY)
-                                    }
+                                val sel = latestPageSel
+                                if (didPublishSelectionInCurrentGesture && sel != null) {
+                                    pendingMenuOnSelectionPublish = false
+                                    latestOnSelectionMenuRequested(sel.anchorNormX, sel.topNormY, sel.bottomNormY)
+                                } else {
+                                    pendingMenuOnSelectionPublish = true
                                 }
                             },
                             onDragCancel = {
-                                didDragExtend = false
+                                didPublishSelectionInCurrentGesture = false
+                                pendingMenuOnSelectionPublish = false
                                 onSelectingStateChanged(false)
                                 onSelectionGestureFinished()
                                 dragAnchorRange = null
