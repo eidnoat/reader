@@ -276,6 +276,8 @@
 "sync_provider_webdav" = "WebDAV";
 "sync_provider_s3" = "Object Storage (S3)";
 "sync_backend_title" = "Sync Backend";
+"sync_active_backend_fmt" = "Active: %1$@";
+"sync_inactive_backend_fmt" = "Disabled (%1$@)";
 "sync_enable_cloud" = "Enable Cloud Sync";
 "sync_enable_webdav" = "Enable Cloud Sync (WebDAV)";
 "sync_server_url_label" = "Server URL (https://host/dav)";
@@ -384,6 +386,9 @@
 "selection_translate" = "Translate";
 "translation_settings_title" = "Translation";
 "translation_enable_switch" = "Enable Selection Translation";
+"translation_active_service_fmt" = "Active: %1$@";
+"translation_paused_service_fmt" = "Paused (%1$@)";
+"translation_unconfigured_status" = "Not configured";
 "translation_service_section" = "Service Configuration";
 "translation_preset_title" = "Service Preset";
 "translation_preset_openai" = "OpenAI Compatible";

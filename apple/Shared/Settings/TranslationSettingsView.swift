@@ -88,6 +88,34 @@ struct TranslationSettingsView: View {
                     }
                 }
                 .disabled(!canEnableSwitch || busy)
+
+                let activeProviderLabel: String = {
+                    guard let sc = savedConfig else { return "" }
+                    if sc.preset == "azure" {
+                        let baseName = L10n.string("translation_preset_azure")
+                        let reg = sc.region.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return reg.isEmpty ? baseName : "\(baseName) (\(reg))"
+                    } else {
+                        let baseName = L10n.string("translation_preset_openai")
+                        let mod = sc.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return mod.isEmpty ? baseName : "\(baseName) · \(mod)"
+                    }
+                }()
+                let isActive = savedConfig.map { TranslationHelpers.isTranslationAvailable($0, apiKey: savedSecrets.apiKey) } ?? false
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(isActive ? Color.green : Color.secondary.opacity(0.55))
+                        .frame(width: 8, height: 8)
+                    Text(
+                        isActive
+                            ? L10n.format("translation_active_service_fmt", activeProviderLabel)
+                            : (savedConfig?.lastTestOk == true
+                                ? L10n.format("translation_paused_service_fmt", activeProviderLabel)
+                                : L10n.string("translation_unconfigured_status"))
+                    )
+                    .font(.footnote.weight(.medium))
+                    .foregroundColor(isActive ? .primary : .secondary)
+                }
             }
 
             Section(L10n.string("translation_service_section")) {
@@ -280,19 +308,7 @@ struct TranslationSettingsView: View {
                 }
             }
 
-            if cloudSyncEnabled && savedConfig?.lastTestOk == true {
-                Section(L10n.string("settings_cloud_sync_title")) {
-                    Text(L10n.string("translation_sync_auto_note"))
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                }
-            }
-
             Section {
-                Text(L10n.string("translation_privacy_note"))
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-
                 Button(L10n.string("translation_clear_config_btn"), role: .destructive) {
                     clearCloudAlso = false
                     showClearAlert = true

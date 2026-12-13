@@ -91,6 +91,25 @@ fun WebDavScreen(
                 SwitchRow(stringResource(R.string.sync_enable_cloud), cfg.enabled) { v ->
                     vm.updateAndPersistConfig { it.copy(enabled = v) }
                 }
+                val backendName = stringResource(
+                    if (cfg.backend == "s3") R.string.sync_provider_s3 else R.string.sync_provider_webdav,
+                )
+                val endpointHint = if (cfg.backend == "s3") {
+                    listOf(cfg.s3Endpoint.trim(), cfg.s3Bucket.trim()).filter { it.isNotEmpty() }.joinToString(" / ")
+                } else {
+                    cfg.serverUrl.trim()
+                }
+                val backendDetail = if (endpointHint.isNotEmpty()) "$backendName · $endpointHint" else backendName
+                Text(
+                    text = if (cfg.enabled) {
+                        "● " + stringResource(R.string.sync_active_backend_fmt, backendDetail)
+                    } else {
+                        "● " + stringResource(R.string.sync_inactive_backend_fmt, backendName)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (cfg.enabled) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium,
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

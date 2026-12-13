@@ -283,6 +283,8 @@
     <string name="sync_provider_webdav">WebDAV</string>
     <string name="sync_provider_s3">Object Storage (S3)</string>
     <string name="sync_backend_title">Sync Backend</string>
+    <string name="sync_active_backend_fmt">Active: %1$s</string>
+    <string name="sync_inactive_backend_fmt">Disabled (%1$s)</string>
     <string name="sync_enable_cloud">Enable Cloud Sync</string>
     <string name="sync_enable_webdav">Enable Cloud Sync (WebDAV)</string>
     <string name="sync_server_url_label">Server URL (https://host/dav)</string>
@@ -372,6 +374,9 @@
     <string name="selection_translate">Translate</string>
     <string name="translation_settings_title">Translation</string>
     <string name="translation_enable_switch">Enable Selection Translation</string>
+    <string name="translation_active_service_fmt">Active: %1$s</string>
+    <string name="translation_paused_service_fmt">Paused (%1$s)</string>
+    <string name="translation_unconfigured_status">Not configured</string>
     <string name="translation_preset_title">Service Preset</string>
     <string name="translation_preset_openai">OpenAI Compatible</string>
     <string name="translation_preset_azure">Microsoft Azure</string>

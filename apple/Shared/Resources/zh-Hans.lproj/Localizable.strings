@@ -276,6 +276,8 @@
 "sync_provider_webdav" = "WebDAV";
 "sync_provider_s3" = "对象存储 (S3)";
 "sync_backend_title" = "云同步后端";
+"sync_active_backend_fmt" = "当前生效：%1$@";
+"sync_inactive_backend_fmt" = "已关闭（%1$@）";
 "sync_enable_cloud" = "启用云同步";
 "sync_enable_webdav" = "启用 WebDAV 云同步";
 "sync_server_url_label" = "服务器地址 (https://host/dav)";
@@ -384,6 +386,9 @@
 "selection_translate" = "翻译";
 "translation_settings_title" = "翻译";
 "translation_enable_switch" = "启用划词翻译";
+"translation_active_service_fmt" = "当前生效：%1$@";
+"translation_paused_service_fmt" = "已暂停（%1$@）";
+"translation_unconfigured_status" = "尚未配置生效";
 "translation_service_section" = "服务配置";
 "translation_preset_title" = "服务预设";
 "translation_preset_openai" = "OpenAI 兼容";

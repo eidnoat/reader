@@ -14,6 +14,29 @@ struct WebDavSyncView: View {
                         Text(L10n.string("sync_enable_cloud"))
                     }
                 }
+
+                let backendName = L10n.string(vm.config.backend == "s3" ? "sync_provider_s3" : "sync_provider_webdav")
+                let endpointHint: String = {
+                    if vm.config.backend == "s3" {
+                        let ep = vm.config.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let bk = vm.config.s3Bucket.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return [ep, bk].filter { !$0.isEmpty }.joined(separator: " / ")
+                    }
+                    return vm.config.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                }()
+                let backendDetail = endpointHint.isEmpty ? backendName : "\(backendName) · \(endpointHint)"
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(vm.config.enabled ? Color.green : Color.secondary.opacity(0.55))
+                        .frame(width: 8, height: 8)
+                    Text(
+                        vm.config.enabled
+                            ? L10n.format("sync_active_backend_fmt", backendDetail)
+                            : L10n.format("sync_inactive_backend_fmt", backendName)
+                    )
+                    .font(.footnote.weight(.medium))
+                    .foregroundColor(vm.config.enabled ? .primary : .secondary)
+                }
             }
 
             Section(L10n.string("sync_backend_title")) {

@@ -264,6 +264,32 @@ fun TranslationSettingsScreen(
                     )
                 }
 
+                val activeProviderName = savedConfig?.let { sc ->
+                    if (sc.preset == "azure") {
+                        val reg = sc.region.trim()
+                        val baseName = stringResource(R.string.translation_preset_azure)
+                        if (reg.isNotEmpty()) "$baseName ($reg)" else baseName
+                    } else {
+                        val mod = sc.model.trim()
+                        val baseName = stringResource(R.string.translation_preset_openai)
+                        if (mod.isNotEmpty()) "$baseName · $mod" else baseName
+                    }
+                }
+                val (statusDotColor, statusLabel) = when {
+                    savedConfig?.let { TranslationHelpers.isTranslationAvailable(it, savedSecrets.apiKey) } == true ->
+                        Color(0xFF2E7D32) to stringResource(R.string.translation_active_service_fmt, activeProviderName.orEmpty())
+                    savedConfig?.lastTestOk == true ->
+                        MaterialTheme.colorScheme.onSurfaceVariant to stringResource(R.string.translation_paused_service_fmt, activeProviderName.orEmpty())
+                    else ->
+                        MaterialTheme.colorScheme.onSurfaceVariant to stringResource(R.string.translation_unconfigured_status)
+                }
+                Text(
+                    text = "● $statusLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = statusDotColor,
+                    fontWeight = FontWeight.Medium,
+                )
+
                 val formEnabled = enabled || savedConfig?.lastTestOk != true
                 Column(
                     modifier = Modifier
@@ -565,41 +591,16 @@ fun TranslationSettingsScreen(
             }
         }
 
-        if (cloudSyncEnabled && savedConfig?.lastTestOk == true) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        stringResource(R.string.settings_cloud_sync_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        stringResource(R.string.translation_sync_auto_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    stringResource(R.string.translation_privacy_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedButton(
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    enabled = !busy && (savedConfig?.lastTestOk == true || savedConfig?.baseUrl?.isNotBlank() == true),
-                    onClick = {
-                        clearCloudAlso = false
-                        showClearDialog = true
-                    },
-                ) {
-                    Text(stringResource(R.string.translation_clear_config_btn))
-                }
-            }
+        OutlinedButton(
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            enabled = !busy && (savedConfig?.lastTestOk == true || savedConfig?.baseUrl?.isNotBlank() == true),
+            onClick = {
+                clearCloudAlso = false
+                showClearDialog = true
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.translation_clear_config_btn))
         }
     }
 

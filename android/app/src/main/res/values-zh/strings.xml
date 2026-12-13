@@ -283,6 +283,8 @@
     <string name="sync_provider_webdav">WebDAV</string>
     <string name="sync_provider_s3">对象存储 (S3)</string>
     <string name="sync_backend_title">云同步后端</string>
+    <string name="sync_active_backend_fmt">当前生效：%1$s</string>
+    <string name="sync_inactive_backend_fmt">已关闭（%1$s）</string>
     <string name="sync_enable_cloud">启用云同步</string>
     <string name="sync_enable_webdav">启用 WebDAV 云同步</string>
     <string name="sync_server_url_label">服务器地址 (https://host/dav)</string>
@@ -372,6 +374,9 @@
     <string name="selection_translate">翻译</string>
     <string name="translation_settings_title">翻译</string>
     <string name="translation_enable_switch">启用划词翻译</string>
+    <string name="translation_active_service_fmt">当前生效：%1$s</string>
+    <string name="translation_paused_service_fmt">已暂停（%1$s）</string>
+    <string name="translation_unconfigured_status">尚未配置生效</string>
     <string name="translation_preset_title">服务预设</string>
     <string name="translation_preset_openai">OpenAI 兼容</string>
     <string name="translation_preset_azure">微软翻译 (Azure)</string>
