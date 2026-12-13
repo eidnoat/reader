@@ -1078,6 +1078,7 @@ pub struct SyncOutcomeDto {
     pub translation_config_synced: bool,
     pub translation_needs_unlock: bool,
     pub translation_cleared_from_remote: bool,
+    pub translation_unlocked_secrets: Option<TranslationSecretsDto>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -1335,6 +1336,7 @@ fn sync_outcome_to_dto(o: reader_core::SyncOutcome) -> SyncOutcomeDto {
         translation_config_synced: o.translation_config_synced,
         translation_needs_unlock: o.translation_needs_unlock,
         translation_cleared_from_remote: o.translation_cleared_from_remote,
+        translation_unlocked_secrets: o.translation_unlocked_secrets.map(Into::into),
     }
 }
 

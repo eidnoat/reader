@@ -27,10 +27,16 @@ pub struct EncryptedSecretsBlob {
     pub ct_b64: String,
 }
 
+fn default_enabled_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteTranslationConfig {
     pub v: u32,
+    #[serde(default = "default_enabled_true")]
+    pub enabled: bool,
     pub preset: String,
     pub base_url: String,
     pub model: String,
@@ -201,6 +207,7 @@ pub fn sync_translation_config_with_client(
     local_secrets: Option<&TranslationSecrets>,
     local_sync_key_b64: Option<&str>,
     local_sync_salt_b64: Option<&str>,
+    cloud_passphrase: Option<&str>,
 ) -> ReaderResult<TranslationSyncResult> {
     let mut out = TranslationSyncResult::default();
     let mut local = load_local_translation_config(storage)?;
@@ -236,7 +243,7 @@ pub fn sync_translation_config_with_client(
         }
 
         let next_base = TranslationConfig {
-            enabled: local.enabled,
+            enabled: remote.enabled,
             preset: if remote.preset.trim().is_empty() {
                 "openai".into()
             } else {
@@ -265,11 +272,19 @@ pub fn sync_translation_config_with_client(
                 return Ok(out);
             }
             Some(blob) => {
-                let can_auto = local_sync_salt_b64
+                let explicit_key = local_sync_salt_b64
                     .filter(|s| *s == blob.salt_b64)
                     .and(local_sync_key_b64)
                     .and_then(|k| B64.decode(k.trim()).ok());
-                if let Some(key_bytes) = can_auto {
+                let derived_key = if explicit_key.is_none() {
+                    cloud_passphrase
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty())
+                        .and_then(|p| derive_sync_key_with_salt(p, &blob.salt_b64).ok())
+                } else {
+                    None
+                };
+                if let Some(key_bytes) = explicit_key.or(derived_key) {
                     if let Ok(decrypted) =
                         decrypt_translation_secrets(blob, &remote.base_url, &key_bytes)
                     {
@@ -279,13 +294,24 @@ pub fn sync_translation_config_with_client(
                         save_local_translation_config(storage, &ready)?;
                         let _ = storage.set_sync_kv(TRANSLATION_PENDING_REMOTE_KV_KEY, "");
                         out.synced = true;
-                        out.auto_decrypted = Some((
-                            decrypted,
-                            local_sync_key_b64.unwrap_or("").to_string(),
-                            blob.salt_b64.clone(),
-                        ));
+                        out.auto_decrypted =
+                            Some((decrypted, B64.encode(key_bytes), blob.salt_b64.clone()));
                         return Ok(out);
                     }
+                }
+                if cloud_passphrase.is_some_and(|p| !p.trim().is_empty()) {
+                    // Decryption with current cloud credential failed (e.g. legacy manual passphrase
+                    // or rotated cloud secret): keep remote endpoint/model/toggle, clear local key state
+                    // so the user can re-save without getting stuck in an unlock prompt.
+                    let mut fallback = next_base;
+                    fallback.enabled = false;
+                    fallback.last_test_ok = false;
+                    fallback.sync_state = TranslationSyncState::LocalOnly;
+                    save_local_translation_config(storage, &fallback)?;
+                    let _ = storage.set_sync_kv(TRANSLATION_PENDING_REMOTE_KV_KEY, "");
+                    out.synced = true;
+                    out.cleared_from_remote = true;
+                    return Ok(out);
                 }
                 let mut locked = next_base;
                 locked.enabled = false;
@@ -314,6 +340,7 @@ pub fn sync_translation_config_with_client(
     if local.cleared_at > local.updated_at {
         let payload = RemoteTranslationConfig {
             v: 1,
+            enabled: false,
             preset: "openai".into(),
             base_url: String::new(),
             model: String::new(),
@@ -333,10 +360,22 @@ pub fn sync_translation_config_with_client(
     let need_enc = secrets_require_encryption(&local, secrets);
 
     let secrets_enc = if need_enc {
-        let (Some(k), Some(s)) = (
+        let explicit = match (
             local_sync_key_b64.filter(|x| !x.trim().is_empty()),
             local_sync_salt_b64.filter(|x| !x.trim().is_empty()),
-        ) else {
+        ) {
+            (Some(k), Some(s)) => Some((k.to_string(), s.to_string())),
+            _ => None,
+        };
+        let derived = if explicit.is_none() {
+            match cloud_passphrase.map(str::trim).filter(|p| !p.is_empty()) {
+                Some(p) => Some(derive_sync_key_from_passphrase(p)?),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let Some((k, s)) = explicit.or(derived) else {
             // Configured locally before enabling cloud sync: mark NeedsPassphraseSetup without blocking sync.
             if local.sync_state != TranslationSyncState::NeedsPassphraseSetup {
                 local.sync_state = TranslationSyncState::NeedsPassphraseSetup;
@@ -344,13 +383,19 @@ pub fn sync_translation_config_with_client(
             }
             return Ok(out);
         };
-        Some(encrypt_translation_secrets(secrets, &local.base_url, k, s)?)
+        Some(encrypt_translation_secrets(
+            secrets,
+            &local.base_url,
+            &k,
+            &s,
+        )?)
     } else {
         None
     };
 
     let payload = RemoteTranslationConfig {
         v: 1,
+        enabled: local.enabled,
         preset: local.preset.clone(),
         base_url: local.base_url.clone(),
         model: local.model.clone(),

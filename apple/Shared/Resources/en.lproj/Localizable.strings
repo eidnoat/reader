@@ -400,6 +400,7 @@
 "translation_test_passed" = "Connection test passed";
 "translation_saved_toast" = "Translation settings saved";
 "translation_default_lang_title" = "Default Target Language";
+"translation_sync_auto_note" = "Encrypted with your cloud sync credential and synced automatically across devices.";
 "translation_sync_section_title" = "Cloud Sync & Passphrase";
 "translation_sync_status_synced" = "Encrypted key synced with cloud";
 "translation_sync_status_needs_setup" = "Key not synced yet; set a sync passphrase to sync across devices";

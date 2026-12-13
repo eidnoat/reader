@@ -94,13 +94,6 @@ fun TranslationSettingsScreen(
     var testErrorText by remember { mutableStateOf<String?>(null) }
 
     var showHeaders by remember { mutableStateOf(false) }
-    var showPassphraseSetupDialog by remember { mutableStateOf(false) }
-    var passphraseInput by remember { mutableStateOf("") }
-    var passphraseConfirm by remember { mutableStateOf("") }
-    var pendingSaveAfterPassphrase by remember { mutableStateOf(false) }
-
-    var unlockPassphrase by remember { mutableStateOf("") }
-    var showForgotConfirm by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
     var clearCloudAlso by remember { mutableStateOf(false) }
 
@@ -143,8 +136,7 @@ fun TranslationSettingsScreen(
         )
     } ?: true
 
-    val isNeedsUnlock = savedConfig?.syncState == "needsPassphraseUnlock"
-    val canEnableSwitch = !isNeedsUnlock && (savedConfig?.lastTestOk == true || testedOkForDraft)
+    val canEnableSwitch = savedConfig?.lastTestOk == true || testedOkForDraft
 
     fun mapErrorText(err: Throwable): String {
         val code = TranslationHelpers.mapErrorCode(err)
@@ -223,69 +215,6 @@ fun TranslationSettingsScreen(
     ) {
         if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
 
-        if (isNeedsUnlock) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        stringResource(R.string.translation_unlock_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        stringResource(R.string.translation_unlock_desc, savedConfig?.model.orEmpty(), savedConfig?.baseUrl.orEmpty()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = unlockPassphrase,
-                        onValueChange = { unlockPassphrase = it },
-                        label = { Text(stringResource(R.string.translation_passphrase_label)) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            enabled = !busy && unlockPassphrase.isNotBlank(),
-                            onClick = {
-                                scope.launch {
-                                    busy = true
-                                    try {
-                                        val unlocked = withContext(Dispatchers.IO) {
-                                            val res = ReaderCoreHolder.engine().translationUnlockRemote(unlockPassphrase)
-                                            SecureCredentialStore(ctx).saveTranslationSecrets(
-                                                SecureCredentialStore.TranslationSecretsData(
-                                                    apiKey = res.secrets.apiKey,
-                                                    extraHeaders = res.secrets.extraHeaders.map {
-                                                        SecureCredentialStore.TranslationHeaderData(it.name, it.value)
-                                                    },
-                                                    syncKeyB64 = res.syncKeyB64,
-                                                    syncSaltB64 = res.syncSaltB64,
-                                                ),
-                                            )
-                                            res
-                                        }
-                                        unlockPassphrase = ""
-                                        Toast.makeText(ctx, ctx.getString(R.string.translation_unlocked_toast), Toast.LENGTH_SHORT).show()
-                                        reload()
-                                    } catch (t: Throwable) {
-                                        Toast.makeText(ctx, mapErrorText(t), Toast.LENGTH_SHORT).show()
-                                    } finally {
-                                        busy = false
-                                    }
-                                }
-                            },
-                        ) {
-                            Text(stringResource(R.string.translation_unlock_btn))
-                        }
-                        TextButton(onClick = { showForgotConfirm = true }) {
-                            Text(stringResource(R.string.translation_forgot_passphrase_btn))
-                        }
-                    }
-                }
-            }
-        }
-
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -303,7 +232,23 @@ fun TranslationSettingsScreen(
                             if (cur.lastTestOk) {
                                 scope.launch {
                                     withContext(Dispatchers.IO) {
-                                        ReaderCoreHolder.engine().translationSaveConfig(cur.copy(enabled = next))
+                                        val updated = cur.copy(
+                                            enabled = next,
+                                            updatedAt = System.currentTimeMillis(),
+                                        )
+                                        ReaderCoreHolder.engine().translationSaveConfig(updated)
+                                        if (cloudSyncEnabled) {
+                                            val wd = WebDavActions.loadConfig(ctx)
+                                            val secDto = TranslationSecretsDto(
+                                                apiKey = savedSecrets.apiKey,
+                                                extraHeaders = savedSecrets.extraHeaders.map {
+                                                    TranslationHeaderDto(it.name, it.value)
+                                                },
+                                            )
+                                            runCatching {
+                                                ReaderCoreHolder.engine().translationSyncConfig(wd, secDto, null, null)
+                                            }
+                                        }
                                     }
                                     reload()
                                 }
@@ -312,7 +257,7 @@ fun TranslationSettingsScreen(
                     )
                 }
 
-                val formEnabled = !isNeedsUnlock && (enabled || savedConfig?.lastTestOk != true)
+                val formEnabled = enabled || savedConfig?.lastTestOk != true
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -506,15 +451,7 @@ fun TranslationSettingsScreen(
                         Button(
                             enabled = saveAllowed,
                             onClick = {
-                                val hasSecrets = apiKey.isNotBlank() || headers.any { it.name.isNotBlank() }
-                                if (cloudSyncEnabled && hasSecrets && savedSecrets.syncKeyB64.isEmpty()) {
-                                    passphraseInput = ""
-                                    passphraseConfirm = ""
-                                    pendingSaveAfterPassphrase = true
-                                    showPassphraseSetupDialog = true
-                                } else {
-                                    performSave(savedSecrets.syncKeyB64, savedSecrets.syncSaltB64)
-                                }
+                                performSave("", "")
                             },
                         ) {
                             Text(stringResource(R.string.action_save))
@@ -559,39 +496,19 @@ fun TranslationSettingsScreen(
             }
         }
 
-        if (cloudSyncEnabled && !isNeedsUnlock && savedConfig?.lastTestOk == true) {
+        if (cloudSyncEnabled && savedConfig?.lastTestOk == true) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        stringResource(R.string.translation_sync_section_title),
+                        stringResource(R.string.settings_cloud_sync_title),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    val syncStatus = when (savedConfig?.syncState) {
-                        "synced" -> stringResource(R.string.translation_sync_status_synced)
-                        "needsPassphraseSetup" -> stringResource(R.string.translation_sync_status_needs_setup)
-                        else -> stringResource(R.string.translation_sync_status_local)
-                    }
                     Text(
-                        syncStatus,
+                        stringResource(R.string.translation_sync_auto_note),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedButton(
-                        onClick = {
-                            passphraseInput = ""
-                            passphraseConfirm = ""
-                            pendingSaveAfterPassphrase = false
-                            showPassphraseSetupDialog = true
-                        },
-                    ) {
-                        Text(
-                            stringResource(
-                                if (savedSecrets.syncKeyB64.isEmpty()) R.string.translation_set_passphrase_btn
-                                else R.string.translation_change_passphrase_btn,
-                            ),
-                        )
-                    }
                 }
             }
         }
@@ -605,7 +522,7 @@ fun TranslationSettingsScreen(
                 )
                 OutlinedButton(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    enabled = !busy && (savedConfig?.lastTestOk == true || isNeedsUnlock || savedConfig?.baseUrl?.isNotBlank() == true),
+                    enabled = !busy && (savedConfig?.lastTestOk == true || savedConfig?.baseUrl?.isNotBlank() == true),
                     onClick = {
                         clearCloudAlso = false
                         showClearDialog = true
@@ -615,120 +532,6 @@ fun TranslationSettingsScreen(
                 }
             }
         }
-    }
-
-    if (showPassphraseSetupDialog) {
-        val mismatch = passphraseInput.isNotEmpty() && passphraseConfirm.isNotEmpty() && passphraseInput != passphraseConfirm
-        AlertDialog(
-            onDismissRequest = { showPassphraseSetupDialog = false },
-            title = { Text(stringResource(R.string.translation_passphrase_dialog_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.translation_passphrase_dialog_desc), style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(
-                        value = passphraseInput,
-                        onValueChange = { passphraseInput = it },
-                        label = { Text(stringResource(R.string.translation_passphrase_label)) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = passphraseConfirm,
-                        onValueChange = { passphraseConfirm = it },
-                        label = { Text(stringResource(R.string.translation_passphrase_confirm_label)) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        isError = mismatch,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = passphraseInput.isNotBlank() && passphraseInput == passphraseConfirm,
-                    onClick = {
-                        showPassphraseSetupDialog = false
-                        scope.launch {
-                            busy = true
-                            try {
-                                val derived = withContext(Dispatchers.IO) {
-                                    ReaderCoreHolder.engine().translationDeriveSyncKey(passphraseInput)
-                                }
-                                if (pendingSaveAfterPassphrase) {
-                                    performSave(derived.syncKeyB64, derived.syncSaltB64)
-                                } else {
-                                    val updatedSecrets = savedSecrets.copy(
-                                        syncKeyB64 = derived.syncKeyB64,
-                                        syncSaltB64 = derived.syncSaltB64,
-                                    )
-                                    withContext(Dispatchers.IO) {
-                                        SecureCredentialStore(ctx).saveTranslationSecrets(updatedSecrets)
-                                        savedConfig?.let { cur ->
-                                            ReaderCoreHolder.engine().translationSaveConfig(
-                                                cur.copy(updatedAt = System.currentTimeMillis()),
-                                            )
-                                        }
-                                        val wd = WebDavActions.loadConfig(ctx)
-                                        val secDto = TranslationSecretsDto(
-                                            apiKey = updatedSecrets.apiKey,
-                                            extraHeaders = updatedSecrets.extraHeaders.map { TranslationHeaderDto(it.name, it.value) },
-                                        )
-                                        ReaderCoreHolder.engine().translationSyncConfig(
-                                            wd,
-                                            secDto,
-                                            derived.syncKeyB64,
-                                            derived.syncSaltB64,
-                                        )
-                                    }
-                                    reload()
-                                }
-                            } catch (t: Throwable) {
-                                Toast.makeText(ctx, mapErrorText(t), Toast.LENGTH_SHORT).show()
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.action_save))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPassphraseSetupDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
-        )
-    }
-
-    if (showForgotConfirm) {
-        AlertDialog(
-            onDismissRequest = { showForgotConfirm = false },
-            title = { Text(stringResource(R.string.translation_forgot_passphrase_btn)) },
-            text = { Text(stringResource(R.string.translation_forgot_passphrase_confirm)) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showForgotConfirm = false
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                SecureCredentialStore(ctx).clearTranslationSecrets()
-                                ReaderCoreHolder.engine().translationClearConfig(false)
-                            }
-                            reload()
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.translation_forgot_reset_btn))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showForgotConfirm = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
-        )
     }
 
     if (showClearDialog) {

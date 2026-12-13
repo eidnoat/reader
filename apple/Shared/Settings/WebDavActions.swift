@@ -334,6 +334,17 @@ enum WebDavActions {
     private static func handleTranslationSyncOutcome(_ outcome: SyncOutcomeDto) {
         if outcome.translationClearedFromRemote {
             KeychainCredentialStore.shared.clearTranslationSecrets()
+            return
+        }
+        if let unlocked = outcome.translationUnlockedSecrets {
+            KeychainCredentialStore.shared.saveTranslationSecrets(
+                KeychainCredentialStore.TranslationSecretsData(
+                    apiKey: unlocked.apiKey,
+                    extraHeaders: unlocked.extraHeaders.map {
+                        KeychainCredentialStore.TranslationHeaderSecret(name: $0.name, value: $0.value)
+                    }
+                )
+            )
         }
     }
 

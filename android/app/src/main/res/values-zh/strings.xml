@@ -387,6 +387,7 @@
     <string name="translation_test_passed">连接测试通过</string>
     <string name="translation_saved_toast">翻译设置已保存</string>
     <string name="translation_default_lang_title">默认目标语言</string>
+    <string name="translation_sync_auto_note">已使用云同步凭证端到端加密，并自动跨端同步配置与开关状态。</string>
     <string name="translation_sync_section_title">云同步与口令</string>
     <string name="translation_sync_status_synced">加密密钥已随云同步</string>
     <string name="translation_sync_status_needs_setup">密钥尚未同步，设置同步口令后即可跨设备同步</string>

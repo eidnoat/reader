@@ -299,6 +299,17 @@ object WebDavActions {
     private fun handleTranslationSyncOutcome(ctx: Context, outcome: SyncOutcomeDto) {
         if (outcome.translationClearedFromRemote) {
             SecureCredentialStore(ctx).clearTranslationSecrets()
+            return
+        }
+        outcome.translationUnlockedSecrets?.let { unlocked ->
+            SecureCredentialStore(ctx).saveTranslationSecrets(
+                SecureCredentialStore.TranslationSecretsData(
+                    apiKey = unlocked.apiKey,
+                    extraHeaders = unlocked.extraHeaders.map {
+                        SecureCredentialStore.TranslationHeaderSecret(it.name, it.value)
+                    },
+                ),
+            )
         }
     }
 

@@ -103,6 +103,24 @@ pub struct SyncOutcome {
     pub translation_config_synced: bool,
     pub translation_needs_unlock: bool,
     pub translation_cleared_from_remote: bool,
+    pub translation_unlocked_secrets: Option<TranslationSecrets>,
+}
+
+/// Derives the automatic E2EE passphrase for translation secrets from the active cloud sync credential.
+pub fn cloud_sync_passphrase(cfg: &WebDavConfig) -> Option<String> {
+    let secret = if cfg.backend.trim().eq_ignore_ascii_case("s3") {
+        cfg.s3_secret_key.trim()
+    } else {
+        cfg.password.trim()
+    };
+    if !secret.is_empty() {
+        return Some(secret.to_string());
+    }
+    let server = cfg.server_url.trim();
+    if !server.is_empty() {
+        return Some(format!("{server}::{}", cfg.username.trim()));
+    }
+    None
 }
 
 fn entry_from_book(b: &Book, has_file: bool, cover_sha256: Option<String>) -> IndexEntry {
@@ -1156,6 +1174,7 @@ pub fn sync_translation_config_with_client(
         return Ok(out);
     }
     let base = build_sync_base_path(cfg);
+    let cloud_pass = cloud_sync_passphrase(cfg);
     let res = crate::translation::sync_translation_config_with_client(
         storage,
         client,
@@ -1163,10 +1182,12 @@ pub fn sync_translation_config_with_client(
         secrets,
         sync_key_b64,
         sync_salt_b64,
+        cloud_pass.as_deref(),
     )?;
     out.translation_config_synced = res.synced;
     out.translation_needs_unlock = res.needs_unlock;
     out.translation_cleared_from_remote = res.cleared_from_remote;
+    out.translation_unlocked_secrets = res.auto_decrypted.map(|(s, _, _)| s);
     Ok(out)
 }
 
@@ -1757,13 +1778,21 @@ fn sync_with_options(
         Some((s, k, salt)) => (Some(s), Some(k), Some(salt)),
         None => (None, None, None),
     };
+    let cloud_pass = cloud_sync_passphrase(cfg);
     match crate::translation::sync_translation_config_with_client(
-        storage, client, &base, t_secrets, t_key, t_salt,
+        storage,
+        client,
+        &base,
+        t_secrets,
+        t_key,
+        t_salt,
+        cloud_pass.as_deref(),
     ) {
         Ok(tres) => {
             out.translation_config_synced = tres.synced;
             out.translation_needs_unlock = tres.needs_unlock;
             out.translation_cleared_from_remote = tres.cleared_from_remote;
+            out.translation_unlocked_secrets = tres.auto_decrypted.map(|(s, _, _)| s);
         }
         Err(err) => {
             out.result.failures.push(format!("translation sync: {err}"));
