@@ -390,7 +390,6 @@ fun TtsPanel(
                                     }
                                 }
                             }
-                        }
                         LabeledTtsStepper(
                             label = stringResource(R.string.tts_rate),
                             valueText = String.format(Locale.US, "%.2fx", settings.rate),
@@ -440,6 +439,7 @@ fun TtsPanel(
                             title = stringResource(R.string.tts_voices),
                             icon = Icons.Outlined.RecordVoiceOver,
                         ) {
+                        }
                             var voiceMenuOpen by remember { mutableStateOf(false) }
                             Box {
                                 TextButton(onClick = { voiceMenuOpen = true }) {
