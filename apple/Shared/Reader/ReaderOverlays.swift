@@ -530,6 +530,14 @@ struct MacSelectionContextMenuView: View {
 }
 #endif
 
+private struct SelectionPillAction: Identifiable {
+    let id: String
+    let icon: String
+    let title: String
+    var isDestructive: Bool = false
+    let action: () -> Void
+}
+
 struct SelectionActionPillView: View {
     let containerColor: Color
     let contentColor: Color
@@ -543,51 +551,82 @@ struct SelectionActionPillView: View {
     var onDeleteHighlight: () -> Void = {}
     var onDismiss: () -> Void
 
+    private var orderedActions: [SelectionPillAction] {
+        var list: [SelectionPillAction] = [
+            SelectionPillAction(id: "highlight", icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight),
+            SelectionPillAction(id: "copy", icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy),
+        ]
+        if translationAvailable {
+            list.append(SelectionPillAction(id: "translate", icon: "character.bubble", title: L10n.string("selection_translate"), action: onTranslate))
+        }
+        list.append(SelectionPillAction(id: "note", icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote))
+        if let onReadFromHere {
+            list.append(SelectionPillAction(id: "tts", icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere))
+        }
+        if hasOverlappingHighlight {
+            list.append(SelectionPillAction(id: "delete", icon: "trash", title: L10n.string("selection_delete_highlight"), isDestructive: true, action: onDeleteHighlight))
+        }
+        return list
+    }
+
     var body: some View {
+        let actions = orderedActions
+        let hasOverflow = actions.count > 4
+        let primaryActions = hasOverflow ? Array(actions.prefix(3)) : actions
+        let overflowActions = hasOverflow ? Array(actions.dropFirst(3)) : []
+
         HStack(spacing: 0) {
-            pillActionButton(icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight)
-            pillDivider
-            pillActionButton(icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy)
-            if translationAvailable {
-                pillDivider
-                pillActionButton(icon: "character.bubble", title: L10n.string("selection_translate"), action: onTranslate)
-            }
-            pillDivider
-            Menu {
-                Button(action: onAddNote) {
-                    Label(L10n.string("selection_add_note"), systemImage: "square.and.pencil")
+            ForEach(Array(primaryActions.enumerated()), id: \.element.id) { index, item in
+                if index > 0 {
+                    pillDivider
                 }
-                if let onReadFromHere {
-                    Button(action: onReadFromHere) {
-                        Label(L10n.string("selection_read_from_here"), systemImage: "speaker.wave.2")
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 12, weight: .medium))
-                    Text(L10n.string("selection_more"))
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                }
-                .foregroundColor(contentColor)
-                .padding(.horizontal, 9.5)
-                .padding(.vertical, 10)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if hasOverlappingHighlight {
-                pillDivider
-                Button(role: .destructive, action: onDeleteHighlight) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 13, weight: .medium))
+                if item.isDestructive {
+                    Button(role: .destructive, action: item.action) {
+                        HStack(spacing: 4) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 12, weight: .medium))
+                            Text(item.title)
+                                .font(.system(size: 13, weight: .medium))
+                                .lineLimit(1)
+                        }
                         .foregroundColor(.red)
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 9.5)
                         .padding(.vertical, 10)
                         .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    pillActionButton(icon: item.icon, title: item.title, action: item.action)
+                }
+            }
+            if !overflowActions.isEmpty {
+                pillDivider
+                Menu {
+                    ForEach(overflowActions) { item in
+                        if item.isDestructive {
+                            Button(role: .destructive, action: item.action) {
+                                Label(item.title, systemImage: item.icon)
+                            }
+                        } else {
+                            Button(action: item.action) {
+                                Label(item.title, systemImage: item.icon)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.system(size: 12, weight: .medium))
+                        Text(L10n.string("selection_more"))
+                            .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(contentColor)
+                    .padding(.horizontal, 9.5)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(L10n.string("selection_delete_highlight"))
             }
         }
         .background(

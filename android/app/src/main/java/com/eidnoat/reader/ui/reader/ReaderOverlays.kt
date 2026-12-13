@@ -561,6 +561,13 @@ fun ReaderNotesSheet(
     }
 }
 
+private data class SelectionPillAction(
+    val icon: ImageVector,
+    val label: String,
+    val isDestructive: Boolean = false,
+    val onClick: () -> Unit,
+)
+
 @Composable
 fun SelectionActionPill(
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -576,6 +583,61 @@ fun SelectionActionPill(
     onDismiss: () -> Unit,
 ) {
     var showMoreMenu by remember { mutableStateOf(false) }
+    val actions = buildList {
+        add(
+            SelectionPillAction(
+                icon = Icons.Outlined.BorderColor,
+                label = stringResource(R.string.selection_highlight),
+                onClick = onQuickHighlight,
+            ),
+        )
+        add(
+            SelectionPillAction(
+                icon = Icons.Outlined.ContentCopy,
+                label = stringResource(R.string.selection_copy),
+                onClick = onCopy,
+            ),
+        )
+        if (translationAvailable) {
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.Translate,
+                    label = stringResource(R.string.selection_translate),
+                    onClick = onTranslate,
+                ),
+            )
+        }
+        add(
+            SelectionPillAction(
+                icon = Icons.Outlined.EditNote,
+                label = stringResource(R.string.selection_add_note),
+                onClick = onAddNote,
+            ),
+        )
+        if (onReadFromHere != null) {
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.RecordVoiceOver,
+                    label = stringResource(R.string.selection_read_from_here),
+                    onClick = onReadFromHere,
+                ),
+            )
+        }
+        if (hasOverlappingHighlight) {
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.Delete,
+                    label = stringResource(R.string.selection_delete_highlight),
+                    isDestructive = true,
+                    onClick = onDeleteHighlight,
+                ),
+            )
+        }
+    }
+    val hasOverflow = actions.size > 4
+    val primaryActions = if (hasOverflow) actions.take(3) else actions
+    val overflowActions = if (hasOverflow) actions.drop(3) else emptyList()
+
     Surface(
         shape = CircleShape,
         color = containerColor,
@@ -587,74 +649,57 @@ fun SelectionActionPill(
         Row(
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SelectionPillActionItem(
-                icon = Icons.Outlined.BorderColor,
-                label = stringResource(R.string.selection_highlight),
-                contentColor = contentColor,
-                onClick = onQuickHighlight,
-            )
-            SelectionPillDivider(contentColor)
-            SelectionPillActionItem(
-                icon = Icons.Outlined.ContentCopy,
-                label = stringResource(R.string.selection_copy),
-                contentColor = contentColor,
-                onClick = onCopy,
-            )
-            if (translationAvailable) {
-                SelectionPillDivider(contentColor)
-                SelectionPillActionItem(
-                    icon = Icons.Outlined.Translate,
-                    label = stringResource(R.string.selection_translate),
-                    contentColor = contentColor,
-                    onClick = onTranslate,
-                )
-            }
-            SelectionPillDivider(contentColor)
-            Box {
-                SelectionPillActionItem(
-                    icon = Icons.Outlined.MoreHoriz,
-                    label = stringResource(R.string.selection_more),
-                    contentColor = contentColor,
-                    onClick = { showMoreMenu = true },
-                )
-                DropdownMenu(
-                    expanded = showMoreMenu,
-                    onDismissRequest = { showMoreMenu = false },
-                ) {
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Outlined.EditNote, contentDescription = null) },
-                        text = { Text(stringResource(R.string.selection_add_note)) },
-                        onClick = {
-                            showMoreMenu = false
-                            onAddNote()
-                        },
-                    )
-                    if (onReadFromHere != null) {
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Outlined.RecordVoiceOver, contentDescription = null) },
-                            text = { Text(stringResource(R.string.selection_read_from_here)) },
-                            onClick = {
-                                showMoreMenu = false
-                                onReadFromHere()
-                            },
-                        )
-                    }
+            primaryActions.forEachIndexed { index, action ->
+                if (index > 0) {
+                    SelectionPillDivider(contentColor)
                 }
+                SelectionPillActionItem(
+                    icon = action.icon,
+                    label = action.label,
+                    contentColor = if (action.isDestructive) MaterialTheme.colorScheme.error else contentColor,
+                    onClick = action.onClick,
+                )
             }
-            if (hasOverlappingHighlight) {
+            if (overflowActions.isNotEmpty()) {
                 SelectionPillDivider(contentColor)
-                Box(
-                    modifier = Modifier
-                        .clickable(onClick = onDeleteHighlight)
-                        .padding(horizontal = 9.dp, vertical = 9.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = stringResource(R.string.selection_delete_highlight),
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(17.dp),
+                Box {
+                    SelectionPillActionItem(
+                        icon = Icons.Outlined.MoreHoriz,
+                        label = stringResource(R.string.selection_more),
+                        contentColor = contentColor,
+                        onClick = { showMoreMenu = true },
                     )
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false },
+                    ) {
+                        overflowActions.forEach { action ->
+                            val itemColor = if (action.isDestructive) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                LocalContentColor.current
+                            }
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = action.icon,
+                                        contentDescription = null,
+                                        tint = itemColor,
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = action.label,
+                                        color = itemColor,
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    action.onClick()
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
