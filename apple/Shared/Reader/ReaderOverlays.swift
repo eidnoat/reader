@@ -449,10 +449,6 @@ struct MacSelectionContextMenuView: View {
                 }
             }
 
-            Divider()
-                .padding(.vertical, 3)
-                .padding(.horizontal, 6)
-
             menuRow(id: "copy", action: onCopy) {
                 Image(systemName: "doc.on.doc")
                     .font(.system(size: 12))
