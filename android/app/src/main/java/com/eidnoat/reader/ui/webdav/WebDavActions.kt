@@ -270,11 +270,13 @@ object WebDavActions {
         }
 
     suspend fun loadConfig(ctx: Context): WebDavConfigDto = withContext(Dispatchers.IO) {
-        val store = SecureCredentialStore(ctx)
         val cfg = ReaderCoreHolder.engine().loadWebdavSettings()
-        val creds = store.loadCredentials()
         val hasWebDavAccount = cfg.serverUrl.isNotBlank() || cfg.username.isNotBlank()
         val hasS3Account = cfg.s3Endpoint.isNotBlank() || cfg.s3AccessKey.isNotBlank()
+        if (!cfg.enabled && !hasWebDavAccount && !hasS3Account) {
+            return@withContext cfg.copy(password = "", s3SecretKey = "")
+        }
+        val creds = SecureCredentialStore(ctx).loadCredentials()
         cfg.copy(
             password = if (hasWebDavAccount) creds.password else "",
             s3SecretKey = if (hasS3Account) creds.s3SecretKey else "",
@@ -434,9 +436,10 @@ object WebDavActions {
         }
     }
 
-    suspend fun isCloudSyncEnabled(ctx: Context): Boolean {
-        val cfg = runCatching { loadConfig(ctx) }.getOrNull() ?: return false
-        return cfg.enabled && isSyncConfigured(cfg)
+    suspend fun isCloudSyncEnabled(ctx: Context): Boolean = withContext(Dispatchers.IO) {
+        val cfg = runCatching { ReaderCoreHolder.engine().loadWebdavSettings() }.getOrNull()
+            ?: return@withContext false
+        cfg.enabled && isSyncConfigured(cfg)
     }
 
     suspend fun downloadBook(ctx: Context, bookId: String): BookSummaryDto {

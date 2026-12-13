@@ -115,11 +115,16 @@ fun SettingsScreen(
     suspend fun reload() {
         val fresh = withContext(Dispatchers.IO) {
             val engine = ReaderCoreHolder.engine()
-            val sec = SecureCredentialStore(ctx).loadTranslationSecrets()
+            val trCfg = runCatching { engine.translationLoadConfig() }.getOrNull()
+            val sec = if (trCfg?.enabled == true && trCfg.lastTestOk) {
+                SecureCredentialStore(ctx).loadTranslationSecrets()
+            } else {
+                SecureCredentialStore.TranslationSecretsData()
+            }
             SettingsMainSnapshot(
                 ttsStats = runCatching { engine.getTtsCacheStats() }.getOrNull(),
                 translationStats = runCatching { engine.getTranslationCacheStats() }.getOrNull(),
-                translationConfig = runCatching { engine.translationLoadConfig() }.getOrNull(),
+                translationConfig = trCfg,
                 translationApiKey = sec.apiKey,
                 webdav = runCatching { WebDavActions.loadConfig(ctx) }.getOrNull(),
                 defaultSettings = runCatching {

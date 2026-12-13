@@ -1601,7 +1601,9 @@ final class ReaderViewModel: ObservableObject {
         Task {
             let available: Bool = await Task.detached(priority: .userInitiated) {
                 guard let engine = try? ReaderEngineHolder.shared.engine(),
-                      let cfg = try? await engine.translationLoadConfig()
+                      let cfg = try? await engine.translationLoadConfig(),
+                      cfg.enabled,
+                      cfg.lastTestOk
                 else { return false }
                 let sec = KeychainCredentialStore.shared.loadTranslationSecrets()
                 return TranslationHelpers.isTranslationAvailable(cfg, apiKey: sec.apiKey)

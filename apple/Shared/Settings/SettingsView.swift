@@ -251,7 +251,9 @@ struct SettingsView: View {
             let stats = try? await engine.getTtsCacheStats()
             let tStats = try? await engine.getTranslationCacheStats()
             let trCfg = try? await engine.translationLoadConfig()
-            let trKey = KeychainCredentialStore.shared.loadTranslationSecrets().apiKey
+            let trKey = (trCfg?.enabled == true && trCfg?.lastTestOk == true)
+                ? KeychainCredentialStore.shared.loadTranslationSecrets().apiKey
+                : ""
             let wd = try? await WebDavActions.loadConfig()
             let ds: ViewSettingsState? = (try? engine.getViewSettingsJson(isTablet: isTablet, bookId: nil))
                 .map { ViewSettingsState.fromJson($0) }

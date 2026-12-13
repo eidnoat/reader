@@ -2077,6 +2077,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             val available = withContext(Dispatchers.IO) {
                 runCatching {
                     val cfg = ReaderCoreHolder.engine().translationLoadConfig()
+                    if (!cfg.enabled || !cfg.lastTestOk) return@runCatching false
                     val sec = SecureCredentialStore(getApplication()).loadTranslationSecrets()
                     TranslationHelpers.isTranslationAvailable(cfg, sec.apiKey)
                 }.getOrDefault(false)

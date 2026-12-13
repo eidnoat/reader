@@ -290,13 +290,18 @@ enum WebDavActions {
 
     static func loadConfig() async throws -> WebDavConfigDto {
         var cfg = try await ReaderEngineHolder.shared.engine().loadWebdavSettings()
-        let creds = KeychainCredentialStore.shared.loadCredentials()
         let hasWebDavAccount = !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !cfg.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasS3Account = !cfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !cfg.s3AccessKey.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines).isEmpty
-        cfg.password = hasWebDavAccount ? creds.password : ""
-        cfg.s3SecretKey = hasS3Account ? creds.s3SecretKey : ""
+        if cfg.enabled || hasWebDavAccount || hasS3Account {
+            let creds = KeychainCredentialStore.shared.loadCredentials()
+            cfg.password = hasWebDavAccount ? creds.password : ""
+            cfg.s3SecretKey = hasS3Account ? creds.s3SecretKey : ""
+        } else {
+            cfg.password = ""
+            cfg.s3SecretKey = ""
+        }
         return cfg
     }
 
@@ -494,7 +499,7 @@ enum WebDavActions {
     }
 
     static func isCloudSyncEnabled() async -> Bool {
-        guard let cfg = try? await loadConfig() else { return false }
+        guard let cfg = try? await ReaderEngineHolder.shared.engine().loadWebdavSettings() else { return false }
         return cfg.enabled && isSyncConfigured(cfg)
     }
 

@@ -105,7 +105,12 @@ fun TranslationSettingsScreen(
         val (cfg, sec, cloudOn) = withContext(Dispatchers.IO) {
             val engine = ReaderCoreHolder.engine()
             val c = engine.translationLoadConfig()
-            val s = SecureCredentialStore(ctx).loadTranslationSecrets()
+            val shouldLoadSecrets = c.enabled || (c.lastTestOk && c.baseUrl.isNotBlank())
+            val s = if (shouldLoadSecrets) {
+                SecureCredentialStore(ctx).loadTranslationSecrets()
+            } else {
+                SecureCredentialStore.TranslationSecretsData()
+            }
             val cloud = WebDavActions.isCloudSyncEnabled(ctx)
             Triple(c, s, cloud)
         }

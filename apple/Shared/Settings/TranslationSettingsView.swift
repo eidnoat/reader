@@ -320,7 +320,11 @@ struct TranslationSettingsView: View {
     private func reload() async {
         guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
         let cfg = try? await engine.translationLoadConfig()
-        let sec = KeychainCredentialStore.shared.loadTranslationSecrets()
+        let hasEndpoint = !(cfg?.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let shouldLoadSecrets = (cfg?.enabled == true) || (cfg?.lastTestOk == true && hasEndpoint)
+        let sec = shouldLoadSecrets
+            ? KeychainCredentialStore.shared.loadTranslationSecrets()
+            : KeychainCredentialStore.TranslationSecretsData()
         let cloudOn = await WebDavActions.isCloudSyncEnabled()
 
         savedConfig = cfg
@@ -331,7 +335,6 @@ struct TranslationSettingsView: View {
         baseUrl = cfg?.baseUrl ?? ""
         model = cfg?.model ?? ""
         region = cfg?.region ?? ""
-        let hasEndpoint = !(cfg?.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         apiKey = hasEndpoint ? sec.apiKey : ""
         headers = hasEndpoint ? sec.extraHeaders : []
         defaultTargetLang = (cfg?.defaultTargetLang.isEmpty == false ? cfg?.defaultTargetLang : nil) ?? "zh-Hans"
