@@ -387,7 +387,6 @@
 "settings_translation_cache_clear" = "Clear Translation Cache";
 "settings_translation_cache_cleared_fmt" = "Removed %1$ld cached translation(s)";
 "selection_translate" = "Translate";
-"selection_more" = "More";
 "translation_settings_title" = "Translation";
 "translation_enable_switch" = "Enable Selection Translation";
 "translation_service_section" = "Service Configuration";

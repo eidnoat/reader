@@ -375,7 +375,6 @@
     <string name="settings_translation_cache_clear">Clear Translation Cache</string>
     <string name="settings_translation_cache_cleared_fmt">Removed %1$d cached translation(s)</string>
     <string name="selection_translate">Translate</string>
-    <string name="selection_more">More</string>
     <string name="translation_settings_title">Translation</string>
     <string name="translation_enable_switch">Enable Selection Translation</string>
     <string name="translation_preset_title">Service Preset</string>

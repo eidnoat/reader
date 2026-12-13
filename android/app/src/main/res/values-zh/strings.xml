@@ -375,7 +375,6 @@
     <string name="settings_translation_cache_clear">清理翻译缓存</string>
     <string name="settings_translation_cache_cleared_fmt">已清理 %1$d 条翻译缓存</string>
     <string name="selection_translate">翻译</string>
-    <string name="selection_more">更多</string>
     <string name="translation_settings_title">翻译</string>
     <string name="translation_enable_switch">启用划词翻译</string>
     <string name="translation_preset_title">服务预设</string>

@@ -387,7 +387,6 @@
 "settings_translation_cache_clear" = "清理翻译缓存";
 "settings_translation_cache_cleared_fmt" = "已清理 %1$ld 条翻译缓存";
 "selection_translate" = "翻译";
-"selection_more" = "更多";
 "translation_settings_title" = "翻译";
 "translation_enable_switch" = "启用划词翻译";
 "translation_service_section" = "服务配置";
