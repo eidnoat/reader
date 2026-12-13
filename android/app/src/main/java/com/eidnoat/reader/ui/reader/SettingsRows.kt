@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 
@@ -67,6 +68,7 @@ internal fun SettingsRow(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     inset: Boolean = true,
+    titleColor: Color = Color.Unspecified,
     trailing: @Composable RowScope.() -> Unit,
 ) {
     Row(
@@ -92,7 +94,7 @@ internal fun SettingsRow(
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (titleColor == Color.Unspecified) MaterialTheme.colorScheme.onSurface else titleColor,
             modifier = Modifier.weight(1f),
         )
         trailing()

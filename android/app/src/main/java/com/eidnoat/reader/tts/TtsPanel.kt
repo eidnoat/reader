@@ -265,85 +265,43 @@ fun TtsPanel(
                             onDismiss()
                         }
 
-                        // One card for every control here, matching the Apple panel. The
-                        // status block used to be the only thing inside a Surface, so the
-                        // One card for the whole block. Leaving the status row on the bare
-                        // sheet made the panel look like two unrelated halves.
-                        // No card: every row sits directly on the sheet, so nothing in
-                        // the panel is raised above anything else.
+                        // No card: every row sits directly on the sheet. The status row is a
+                        // SettingsRow like the rest, so padding, label style and control size
+                        // are shared instead of being re-specified per row.
                         Column {
                             if (st.active) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
+                                SettingsRow(title = status, icon = Icons.Rounded.VolumeUp) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Row(
-                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.VolumeUp,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                            // Same style as every other row's label; the
-                                            // medium weight made the live status look like
-                                            // a different kind of element.
-                                            Text(
-                                                text = status,
-                                                style = MaterialTheme.typography.bodyLarge,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        // The actions get their own spaced group; sitting as
-                                        // siblings of the status text they were pushed against
-                                        // each other with no gap at all.
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                        // Icon-only: a labelled button here squeezed the status
-                                        // text, which then ellipsised away to almost nothing.
                                         if (st.bookId == bookId) {
                                             FilledTonalIconButton(
                                                 onClick = onLocateReadingPosition,
-                                                modifier = Modifier.size(36.dp),
+                                                modifier = Modifier.size(32.dp),
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Outlined.MyLocation,
                                                     contentDescription = stringResource(R.string.tts_locate_reading),
-                                                    modifier = Modifier.size(18.dp),
+                                                    modifier = Modifier.size(16.dp),
                                                 )
                                             }
                                         }
-
-                                        // Controls share the status line. On their own
-                                        // row they left a wide empty band under a short
-                                        // label, which is what looked wrong.
                                         FilledIconButton(
                                             onClick = TtsPlayer::togglePause,
-                                            modifier = Modifier.size(36.dp),
+                                            modifier = Modifier.size(32.dp),
                                         ) {
                                             Icon(
                                                 imageVector = if (st.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                                 contentDescription = stringResource(
                                                     if (st.playing) R.string.tts_pause else R.string.tts_resume,
                                                 ),
-                                                modifier = Modifier.size(18.dp),
+                                                modifier = Modifier.size(16.dp),
                                             )
                                         }
                                         FilledTonalIconButton(
                                             onClick = { TtsPlayer.stop(ctx) },
-                                            modifier = Modifier.size(36.dp),
+                                            modifier = Modifier.size(32.dp),
                                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                                 containerColor = MaterialTheme.colorScheme.errorContainer,
                                                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -352,47 +310,25 @@ fun TtsPanel(
                                             Icon(
                                                 imageVector = Icons.Rounded.Stop,
                                                 contentDescription = stringResource(R.string.tts_stop),
-                                                modifier = Modifier.size(18.dp),
+                                                modifier = Modifier.size(16.dp),
                                             )
-                                        }
                                         }
                                     }
                                 }
                             } else {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                SettingsRow(
+                                    title = status,
+                                    icon = Icons.Rounded.VolumeUp,
+                                    titleColor = if (st.error != null) MaterialTheme.colorScheme.error else Color.Unspecified,
                                 ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f).padding(end = 10.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.VolumeUp,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Text(
-                                            text = status,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = if (st.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
                                     FilledIconButton(
                                         onClick = triggerStartOrRestart,
-                                        modifier = Modifier.size(36.dp),
+                                        modifier = Modifier.size(32.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.PlayArrow,
                                             contentDescription = stringResource(R.string.tts_start),
-                                            modifier = Modifier.size(18.dp),
+                                            modifier = Modifier.size(16.dp),
                                         )
                                     }
                                 }
@@ -446,7 +382,6 @@ fun TtsPanel(
                             title = stringResource(R.string.tts_voices),
                             icon = Icons.Outlined.RecordVoiceOver,
                         ) {
-                        }
                             var voiceMenuOpen by remember { mutableStateOf(false) }
                             Box {
                                 TextButton(onClick = { voiceMenuOpen = true }) {
@@ -491,6 +426,7 @@ fun TtsPanel(
                                             },
                                         )
                                     }
+                                }
                                 }
                             }
                         }
