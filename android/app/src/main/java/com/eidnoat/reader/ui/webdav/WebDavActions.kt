@@ -306,7 +306,7 @@ object WebDavActions {
                 SecureCredentialStore.TranslationSecretsData(
                     apiKey = unlocked.apiKey,
                     extraHeaders = unlocked.extraHeaders.map {
-                        SecureCredentialStore.TranslationHeaderSecret(it.name, it.value)
+                        SecureCredentialStore.TranslationHeaderData(it.name, it.value)
                     },
                 ),
             )
