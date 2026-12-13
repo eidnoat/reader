@@ -167,13 +167,16 @@ fun ReaderScreen(
     var pdfSelection by remember(book.bookId, book.createdAt) { mutableStateOf<PdfActiveSelection?>(null) }
     val density = LocalDensity.current
 
+    val initialOpenReadySeq = remember(book.bookId, book.createdAt) { viewModel.uiState.value.openReadySeq }
+    val isSessionReady = !state.isLoading && state.openReadySeq != initialOpenReadySeq
+
     val isTablet = layoutClass.isTabletLike()
     val initialSettings = remember(book.bookId, book.createdAt, isTablet) {
         runCatching {
             ViewSettingsState.fromJson(ReaderCoreHolder.engine().getViewSettingsJson(isTablet, book.bookId))
         }.getOrNull()
     }
-    val effectiveSettings = if (state.isLoading && initialSettings != null) initialSettings else state.settings
+    val effectiveSettings = if (!isSessionReady && initialSettings != null) initialSettings else state.settings
 
     val palette = resolveReaderPalette(effectiveSettings, isSystemDark)
     val bgColor = parseHexColor(palette.bgHex)
@@ -275,7 +278,7 @@ fun ReaderScreen(
     var didNotifyContentReady by remember(book.bookId, book.createdAt) { mutableStateOf(false) }
     val latestOnContentReady by rememberUpdatedState(onContentReady)
     LaunchedEffect(
-        state.isLoading,
+        isSessionReady,
         state.book?.bookId,
         state.errorMessage,
         isPdf,
@@ -283,7 +286,7 @@ fun ReaderScreen(
     ) {
         if (didNotifyContentReady) return@LaunchedEffect
         val ready = state.errorMessage != null ||
-            (!state.isLoading && state.book != null && (isPdf || webController.hasPaintedActiveSlot))
+            (isSessionReady && state.book != null && (isPdf || webController.hasPaintedActiveSlot))
         if (ready) {
             didNotifyContentReady = true
             viewModel.notifyFirstPaintReady()
@@ -292,7 +295,7 @@ fun ReaderScreen(
     }
 
     LaunchedEffect(
-        state.isLoading,
+        isSessionReady,
         webController.bridgeReadyTick,
         ttsState.active,
         ttsState.bookId,
@@ -303,7 +306,7 @@ fun ReaderScreen(
         state.sectionIndex,
         state.pdfPageIndex,
     ) {
-        if (state.isLoading || isPdf) return@LaunchedEffect
+        if (!isSessionReady || isPdf) return@LaunchedEffect
         if (ttsState.active && ttsState.bookId == book.bookId) {
             if (ttsState.autoFollow && ttsState.section != state.sectionIndex) {
                 viewModel.jumpToSection(ttsState.section, pendingAnchor = null)
@@ -323,17 +326,24 @@ fun ReaderScreen(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    val latestIsLoading by rememberUpdatedState(state.isLoading)
+    val latestIsSessionReady by rememberUpdatedState(isSessionReady)
     val latestSectionIdx by rememberUpdatedState(if (isPdf) state.pdfPageIndex else state.sectionIndex)
     val latestOnLibraryRefreshNeeded by rememberUpdatedState(onLibraryRefreshNeeded)
     DisposableEffect(lifecycleOwner, book.bookId, book.createdAt, isPdf) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                webController.commitPendingTransitionIfNeeded()
+                viewModel.flushProgressOnPause(
+                    onSaved = latestOnLibraryRefreshNeeded,
+                    onSynced = latestOnLibraryRefreshNeeded,
+                )
+            } else if (event == Lifecycle.Event.ON_STOP) {
+                webController.commitPendingTransitionIfNeeded()
                 viewModel.flushProgress(
                     onSaved = latestOnLibraryRefreshNeeded,
                     onSynced = latestOnLibraryRefreshNeeded,
                 )
-            } else if (event == Lifecycle.Event.ON_RESUME && !latestIsLoading) {
+            } else if (event == Lifecycle.Event.ON_RESUME && latestIsSessionReady) {
                 viewModel.resumeBookStateSync()
                 if (!isPdf && webController.bridgeReady) {
                     webController.recoverFromScreenshot(forcePauseResume = false)
@@ -390,21 +400,6 @@ fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(state.exportedMarkdown) {
-        val md = state.exportedMarkdown ?: return@LaunchedEffect
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.reader_notes_export_subject_fmt, book.title))
-            putExtra(Intent.EXTRA_TEXT, md)
-        }
-        runCatching {
-            context.startActivity(
-                Intent.createChooser(shareIntent, context.getString(R.string.reader_notes_export_chooser)),
-            )
-        }
-        viewModel.clearExportedMarkdown()
-    }
-
     // Keep system status and navigation bars always visible, matching the reading theme's icon contrast.
     LaunchedEffect(palette.isDark, effectiveSettings.orientationLock) {
         val activity = context.findActivity() ?: return@LaunchedEffect
@@ -428,6 +423,7 @@ fun ReaderScreen(
     DisposableEffect(book.bookId, book.createdAt) {
         val activity = context.findActivity()
         onDispose {
+            webController.commitPendingTransitionIfNeeded()
             viewModel.flushProgress(
                 onSaved = latestOnLibraryRefreshNeeded,
                 onSynced = latestOnLibraryRefreshNeeded,
@@ -511,6 +507,7 @@ fun ReaderScreen(
             showTtsExitConfirm = true
         } else {
             viewModel.hideHud()
+            webController.commitPendingTransitionIfNeeded()
             viewModel.flushProgress(
                 onSaved = latestOnLibraryRefreshNeeded,
                 onSynced = latestOnLibraryRefreshNeeded,
@@ -623,9 +620,7 @@ fun ReaderScreen(
                 .fillMaxSize()
                 .background(bgColor),
         ) {
-            if (state.isLoading) {
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-            } else if (state.errorMessage != null) {
+            if (state.errorMessage != null) {
                 Column(
                     modifier = Modifier.align(Alignment.Center).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -634,6 +629,8 @@ fun ReaderScreen(
                     Text(state.errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
                     AssistChip(onClick = onBack, label = { Text(stringResource(R.string.reader_back_to_library)) })
                 }
+            } else if (!isSessionReady) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             } else {
                 // Strict 3-row layout padded by permanent system safeDrawing insets.
                 Column(
@@ -1045,7 +1042,6 @@ fun ReaderScreen(
                                 containerColor = barBgColor,
                                 contentColor = fgColor,
                                 onUpdateSettings = viewModel::updateSettings,
-                                onResetToDefaults = viewModel::resetToGlobalDefaults,
                                 onTxtEncodingChange = viewModel::setTxtEncoding,
                                 onTxtReindexRegex = viewModel::reindexTxtWithRegex,
                                 onTogglePdfFitWidth = viewModel::togglePdfFitWidth,
@@ -1127,7 +1123,6 @@ fun ReaderScreen(
                 containerColor = barBgColor,
                 contentColor = fgColor,
                 onUpdateSettings = viewModel::updateSettings,
-                onResetToDefaults = viewModel::resetToGlobalDefaults,
                 onTxtEncodingChange = viewModel::setTxtEncoding,
                 onTxtReindexRegex = viewModel::reindexTxtWithRegex,
                 onTogglePdfFitWidth = viewModel::togglePdfFitWidth,
@@ -1190,7 +1185,6 @@ fun ReaderScreen(
                 },
                 onDelete = viewModel::deleteNote,
                 onAddPageNote = null,
-                onExportMarkdown = viewModel::exportNotesMarkdown,
                 onDismiss = { viewModel.setShowNotes(false) },
             )
         }
@@ -1260,6 +1254,7 @@ fun ReaderScreen(
                         onClick = {
                             showTtsExitConfirm = false
                             TtsPlayer.stop(context)
+                            webController.commitPendingTransitionIfNeeded()
                             viewModel.flushProgress(
                                 onSaved = latestOnLibraryRefreshNeeded,
                                 onSynced = latestOnLibraryRefreshNeeded,

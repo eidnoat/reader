@@ -43,7 +43,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
@@ -80,6 +79,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.offset
@@ -138,10 +138,19 @@ fun ReaderTocSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp),
         ) {
+            // Same heading as the appearance and read-aloud panels: centred, with a rule
+            // beneath. The count moved out of the title to match the other platforms.
             Text(
-                text = stringResource(R.string.toc_title_count_fmt, toc.size),
-                style = MaterialTheme.typography.titleMedium,
+                text = stringResource(R.string.panel_title_toc),
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
             )
             Spacer(Modifier.height(10.dp))
             if (toc.isEmpty()) {
@@ -255,7 +264,7 @@ fun ReaderSearchSheet(
         ) {
             Text(
                 text = stringResource(R.string.search_in_book_title),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
             OutlinedTextField(
@@ -361,20 +370,19 @@ fun ReaderNotesSheet(
     onEdit: (BookNoteDto) -> Unit = {},
     onDelete: (BookNoteDto) -> Unit,
     onAddPageNote: (() -> Unit)? = null,
-    onExportMarkdown: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    var filterTab by remember { mutableStateOf("all") }
+    // No "all" tab: the three real filters cover every kind of entry.
+    var filterTab by remember { mutableStateOf("highlights") }
     val highlightCount = remember(notes) { notes.count { it.noteType != "bookmark" } }
     val noteCount = remember(notes) { notes.count { !it.noteText.isNullOrBlank() } }
     val bookmarkCount = remember(notes) { notes.count { it.noteType == "bookmark" } }
     val filteredNotes = remember(notes, filterTab) {
         when (filterTab) {
-            "highlights" -> notes.filter { it.noteType != "bookmark" }
             "notes" -> notes.filter { !it.noteText.isNullOrBlank() }
             "bookmarks" -> notes.filter { it.noteType == "bookmark" }
-            else -> notes
+            else -> notes.filter { it.noteType != "bookmark" }
         }
     }
     ModalBottomSheet(
@@ -393,33 +401,25 @@ fun ReaderNotesSheet(
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
+            Text(
+                text = stringResource(R.string.panel_title_notes),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.notes_title_count_fmt, notes.size),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                TextButton(onClick = onExportMarkdown, enabled = notes.isNotEmpty()) {
-                    Icon(Icons.Outlined.IosShare, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.notes_export_markdown))
-                }
-            }
+            )
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+            )
+            Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChip(
-                    selected = filterTab == "all",
-                    onClick = { filterTab = "all" },
-                    label = { Text(stringResource(R.string.notes_filter_all_fmt, notes.size)) },
-                )
                 FilterChip(
                     selected = filterTab == "highlights",
                     onClick = { filterTab = "highlights" },
@@ -783,7 +783,7 @@ fun NoteEditorDialog(
                     ) {
                         Text(
                             text = stringResource(if (existingNote == null) R.string.note_editor_new else R.string.note_editor_edit),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
                         if (isTablet) {

@@ -25,7 +25,6 @@ struct MacReaderTopBarOverlay: View {
     var onMiniaturizeWindow: () -> Void
     var onZoomWindow: () -> Void
     var onEditNote: (BookNoteDto) -> Void
-    var onCopyExported: (String) -> Void
     var onStartTtsFromCurrentPage: (TtsUserSettings) -> Void
     var onLocateTtsReading: () -> Void
     var onUserNavigate: () -> Void
@@ -141,7 +140,6 @@ struct MacReaderTopBarOverlay: View {
                                 showAnnotationsPopover = false
                                 onEditNote(note)
                             },
-                            onCopyExported: onCopyExported,
                             onUserNavigate: onUserNavigate,
                             onDismiss: { showAnnotationsPopover = false }
                         )
@@ -182,7 +180,10 @@ struct MacReaderTopBarOverlay: View {
                                 },
                                 onDismiss: { showTts = false }
                             )
-                            .frame(width: 440, height: 520)
+                            // Width only. A fixed 520pt height left most of the panel
+                            // empty: the content is a short list of rows whose height
+                            // changes with what is playing.
+                            .frame(width: 400)
                         }
                     }
 
@@ -241,7 +242,6 @@ struct MacReaderTopBarOverlay: View {
                             settings: vm.settings,
                             isGlobalDefaultMode: false,
                             isTablet: vm.isTablet,
-                            hasBookOverride: vm.hasBookOverride,
                             isTxt: book.format.caseInsensitiveCompare("TXT") == .orderedSame,
                             isPdf: isPdf,
                             txtEncoding: vm.txtEncoding,
@@ -250,14 +250,13 @@ struct MacReaderTopBarOverlay: View {
                             pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
                             showInlineHeader: true,
                             onUpdateSettings: { vm.updateSettings($0) },
-                            onResetToDefaults: { vm.resetToGlobalDefaults() },
                             onTxtEncodingChange: { vm.setTxtEncoding($0) },
                             onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
                             onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
                             onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
                             onDismiss: { vm.showSettings = false }
                         )
-                        .frame(width: 380, height: 520)
+                        .frame(width: 440, height: 560)
                         .toggleStyle(.switch)
                         .tint(.accentColor)
                     }
@@ -525,11 +524,11 @@ private struct MacReaderAnnotationsPopover: View {
     let isPdf: Bool
     let isDarkPalette: Bool
     var onEditNote: (BookNoteDto) -> Void
-    var onCopyExported: (String) -> Void
     var onUserNavigate: () -> Void
     var onDismiss: () -> Void
 
-    @State private var annotationFilter: String = "all"
+    // No "All" filter: the three real ones cover every kind of entry.
+    @State private var annotationFilter: String = "highlights"
     @State private var localToast: String? = nil
 
     private var highlightCount: Int {
@@ -546,14 +545,12 @@ private struct MacReaderAnnotationsPopover: View {
 
     private var filteredNotes: [BookNoteDto] {
         switch annotationFilter {
-        case "highlights":
-            return vm.notes.filter { $0.noteType != "bookmark" }
         case "notes":
             return vm.notes.filter { ($0.noteText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) }
         case "bookmarks":
             return vm.notes.filter { $0.noteType == "bookmark" }
         default:
-            return vm.notes
+            return vm.notes.filter { $0.noteType != "bookmark" }
         }
     }
 
@@ -569,7 +566,6 @@ private struct MacReaderAnnotationsPopover: View {
 
             HStack(spacing: 6) {
                 Picker("", selection: $annotationFilter) {
-                    Text(L10n.format("notes_filter_all_fmt", vm.notes.count)).tag("all")
                     Text(L10n.format("notes_filter_highlights_fmt", highlightCount)).tag("highlights")
                     Text(L10n.format("notes_filter_notes_fmt", noteCount)).tag("notes")
                     Text(L10n.format("notes_filter_bookmarks_fmt", bookmarkCount)).tag("bookmarks")
@@ -578,20 +574,6 @@ private struct MacReaderAnnotationsPopover: View {
                 .labelsHidden()
                 .controlSize(.small)
 
-                Spacer()
-
-                Button {
-                    if vm.notes.isEmpty {
-                        localToast = L10n.string("notes_export_empty")
-                    } else {
-                        vm.exportNotesMarkdown()
-                    }
-                } label: {
-                    Label(L10n.string("notes_export_markdown"), systemImage: "square.and.arrow.up")
-                        .font(.caption)
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(vm.notes.isEmpty ? Color.secondary : Color.accentColor)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -634,39 +616,6 @@ private struct MacReaderAnnotationsPopover: View {
         .frame(width: 340, height: 520)
         .preferredColorScheme(isDarkPalette ? .dark : .light)
         .readerToast(message: $localToast, duration: 2.0, bottomPadding: 14)
-        .sheet(item: Binding(
-            get: { vm.exportedMarkdown.map { MacExportedMarkdownItem($0) } },
-            set: { if $0 == nil { vm.exportedMarkdown = nil } }
-        )) { wrap in
-            NavigationStack {
-                ScrollView {
-                    Text(wrap.value)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                }
-                .navigationTitle(L10n.string("notes_export_markdown"))
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(L10n.string("selection_copy")) {
-                            onCopyExported(wrap.value)
-                            vm.exportedMarkdown = nil
-                            localToast = L10n.string("notes_export_copied")
-                        }
-                    }
-                    ToolbarItemGroup(placement: .confirmationAction) {
-                        ShareLink(item: wrap.value) {
-                            Image(systemName: "square.and.arrow.up")
-                        }
-                        Button(L10n.string("action_close")) {
-                            vm.exportedMarkdown = nil
-                        }
-                    }
-                }
-            }
-            .frame(minWidth: 460, minHeight: 500)
-        }
     }
 
     private func sectionTitle(for sectionIndex: UInt32) -> String {
@@ -933,10 +882,4 @@ struct MacReaderUndoPill: View {
         .shadow(color: Color.black.opacity(isDarkPalette ? 0.30 : 0.14), radius: 8, y: 2)
         .preferredColorScheme(isDarkPalette ? .dark : .light)
     }
-}
-
-private struct MacExportedMarkdownItem: Identifiable {
-    let value: String
-    var id: String { value }
-    init(_ value: String) { self.value = value }
 }

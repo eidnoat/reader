@@ -5,12 +5,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,29 +19,40 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,13 +60,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
@@ -64,14 +79,87 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.TtsVoiceDto
 import kotlin.math.roundToInt
+import com.eidnoat.reader.ui.reader.MenuValueLabel
+import com.eidnoat.reader.ui.reader.SettingsRow
+import java.util.Locale
 
+// No "All" option: an ungrouped list duplicated entries and hid which language a
+// voice belonged to, which the group chips already say.
 private val VOICE_GROUP_KEYS = listOf(
-    "all" to R.string.tts_voice_group_all,
     "中文" to R.string.tts_voice_group_zh,
     "English" to R.string.tts_voice_group_en,
-    "日韩" to R.string.tts_voice_group_jk,
-    "其他" to R.string.tts_voice_group_other,
 )
+
+/** Section heading, matching the settings sheet's SectionHeading. */
+@Composable
+private fun TtsSectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+        modifier = Modifier.padding(top = 6.dp),
+    )
+}
+
+/** Stepper row, matching the settings sheet's numeric controls. */
+@Composable
+private fun LabeledTtsStepper(
+    label: String,
+    valueText: String,
+    canDec: Boolean,
+    canInc: Boolean,
+    icon: ImageVector? = null,
+    onDec: () -> Unit,
+    onInc: () -> Unit,
+) {
+    SettingsRow(title = label, icon = icon) {
+        TtsStepperButton("\u2212", canDec, onDec)
+        Text(
+            valueText,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(min = 64.dp),
+        )
+        TtsStepperButton("+", canInc, onInc)
+    }
+}
+
+@Composable
+private fun TtsStepperButton(symbol: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = symbol,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.3f),
+        )
+    }
+}
+
+/** Whether a voice speaks Chinese or English, the only two offered. */
+private fun isChineseOrEnglish(lang: String): Boolean {
+    val low = lang.trim().lowercase(Locale.US)
+    return low.startsWith("zh") || low.startsWith("en")
+}
+
+/** The language a voice speaks, shown beside its name in the picker. */
+@Composable
+private fun voiceLanguageLabel(lang: String): String {
+    val low = lang.trim().lowercase(Locale.US)
+    return when {
+        low.startsWith("zh") -> stringResource(R.string.tts_voice_group_zh)
+        low.startsWith("en") -> stringResource(R.string.tts_voice_group_en)
+        else -> lang
+    }
+}
 
 @Composable
 private fun sleepTimerLabel(key: String): String = when (key) {
@@ -82,7 +170,7 @@ private fun sleepTimerLabel(key: String): String = when (key) {
     else -> stringResource(R.string.tts_sleep_off)
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TtsPanel(
     bookId: String,
@@ -98,7 +186,6 @@ fun TtsPanel(
     val st by TtsPlayer.state.collectAsState()
     var settings by remember { mutableStateOf(TtsPlayer.loadSettings(ctx)) }
     var voices by remember { mutableStateOf<List<TtsVoiceDto>>(emptyList()) }
-    var selectedGroup by remember { mutableStateOf("all") }
     var promptedNotificationPerm by remember { mutableStateOf(false) }
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -114,11 +201,6 @@ fun TtsPanel(
         val activeForBook = st.active && st.bookId == bookId
         settings = if (activeForBook) loaded.first.copy(rate = st.rate) else loaded.first
         voices = loaded.second
-    }
-
-    val filteredVoices = remember(voices, selectedGroup) {
-        if (selectedGroup == "all") voices
-        else voices.filter { voiceLocaleGroup(it.lang) == selectedGroup }
     }
 
     val status = when {
@@ -143,18 +225,22 @@ fun TtsPanel(
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.tts_panel_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
-            }
+            // No close button: the sheet is dismissed by swiping down, and the only
+            // explicit exit is starting playback, which closes it for you.
+            // Centred with a rule beneath, matching the appearance panel.
+            Text(
+                stringResource(R.string.tts_panel_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+            )
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+            )
 
             LazyColumn(
                 modifier = Modifier
@@ -181,220 +267,174 @@ fun TtsPanel(
                             onDismiss()
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
+                        // No card: every row sits directly on the sheet. The status row is a
+                        // SettingsRow like the rest, so padding, label style and control size
+                        // are shared instead of being re-specified per row.
+                        Column {
                             if (st.active) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
+                                SettingsRow(title = status, icon = Icons.Rounded.VolumeUp) {
+                                    // Same total width as the rate row beneath it
+                                    // (32 + 8 + 64 + 8 + 32 = 144dp), so the two rows'
+                                    // controls end at the same edge.
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.width(144.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Row(
-                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.VolumeUp,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                            Text(
-                                                text = status,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
                                         if (st.bookId == bookId) {
-                                            FilledTonalButton(
+                                            FilledTonalIconButton(
                                                 onClick = onLocateReadingPosition,
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.size(32.dp),
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Outlined.MyLocation,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(15.dp),
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                                Text(
-                                                    stringResource(R.string.tts_locate_reading),
-                                                    style = MaterialTheme.typography.labelMedium,
+                                                    contentDescription = stringResource(R.string.tts_locate_reading),
+                                                    modifier = Modifier.size(16.dp),
                                                 )
                                             }
                                         }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Button(
+                                        FilledIconButton(
                                             onClick = TtsPlayer::togglePause,
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier.size(32.dp),
                                         ) {
                                             Icon(
                                                 imageVector = if (st.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp),
+                                                contentDescription = stringResource(
+                                                    if (st.playing) R.string.tts_pause else R.string.tts_resume,
+                                                ),
+                                                modifier = Modifier.size(16.dp),
                                             )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(stringResource(if (st.playing) R.string.tts_pause else R.string.tts_resume))
                                         }
-                                        FilledTonalButton(
+                                        FilledTonalIconButton(
                                             onClick = { TtsPlayer.stop(ctx) },
-                                            modifier = Modifier.weight(1f),
-                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                            modifier = Modifier.size(32.dp),
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
                                                 containerColor = MaterialTheme.colorScheme.errorContainer,
                                                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                             ),
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Stop,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp),
+                                                contentDescription = stringResource(R.string.tts_stop),
+                                                modifier = Modifier.size(16.dp),
                                             )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(stringResource(R.string.tts_stop))
                                         }
                                     }
                                 }
                             } else {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                SettingsRow(
+                                    title = status,
+                                    icon = Icons.Rounded.VolumeUp,
+                                    titleColor = if (st.error != null) MaterialTheme.colorScheme.error else Color.Unspecified,
                                 ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f).padding(end = 10.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.VolumeUp,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Text(
-                                            text = status,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (st.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Button(
+                                    FilledIconButton(
                                         onClick = triggerStartOrRestart,
-                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                        modifier = Modifier.size(32.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
+                                            contentDescription = stringResource(R.string.tts_start),
+                                            modifier = Modifier.size(16.dp),
                                         )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(stringResource(R.string.tts_start))
+                                    }
+                                }
+                            }
+                        LabeledTtsStepper(
+                            label = stringResource(R.string.tts_rate),
+                            valueText = String.format(Locale.US, "%.2fx", settings.rate),
+                            canDec = settings.rate > MIN_TTS_RATE,
+                            canInc = settings.rate < MAX_TTS_RATE,
+                            icon = Icons.Outlined.Speed,
+                            onDec = {
+                                settings = settings.copy(rate = clampTtsRate(((settings.rate - 0.05) * 20).roundToInt() / 20.0))
+                                TtsPlayer.setPlaybackSpeed(ctx, settings.rate)
+                                TtsPlayer.saveBookRate(ctx, bookId, settings.rate)
+                            },
+                            onInc = {
+                                settings = settings.copy(rate = clampTtsRate(((settings.rate + 0.05) * 20).roundToInt() / 20.0))
+                                TtsPlayer.setPlaybackSpeed(ctx, settings.rate)
+                                TtsPlayer.saveBookRate(ctx, bookId, settings.rate)
+                            },
+                        )
+
+                        // Menus rather than chips and a fold: each holds one value, so
+                        // both show their current choice in the row itself.
+                        SettingsRow(
+                            title = stringResource(R.string.tts_sleep_timer),
+                            icon = Icons.Outlined.Bedtime,
+                        ) {
+                            var sleepMenuOpen by remember { mutableStateOf(false) }
+                            Box {
+                                TextButton(onClick = { sleepMenuOpen = true }) {
+                                    MenuValueLabel(sleepTimerLabel(st.sleepMode))
+                                }
+                                DropdownMenu(
+                                    expanded = sleepMenuOpen,
+                                    onDismissRequest = { sleepMenuOpen = false },
+                                ) {
+                                    SLEEP_TIMER_OPTIONS.forEach { (key, _) ->
+                                        DropdownMenuItem(
+                                            text = { Text(sleepTimerLabel(key)) },
+                                            onClick = {
+                                                TtsPlayer.setSleepTimer(key)
+                                                sleepMenuOpen = false
+                                            },
+                                        )
                                     }
                                 }
                             }
                         }
-                        val rateDisplay = ((settings.rate * 100.0).roundToInt() / 100.0).toString()
-                        Text(stringResource(R.string.tts_rate_fmt, rateDisplay), style = MaterialTheme.typography.labelLarge)
-                        Slider(
-                            value = settings.rate.toFloat(),
-                            onValueChange = { v ->
-                                val stepped = ((v * 20).roundToInt() / 20.0)
-                                settings = settings.copy(rate = clampTtsRate(stepped))
-                                TtsPlayer.setPlaybackSpeed(ctx, settings.rate)
-                            },
-                            valueRange = MIN_TTS_RATE.toFloat()..MAX_TTS_RATE.toFloat(),
-                            onValueChangeFinished = { TtsPlayer.saveBookRate(ctx, bookId, settings.rate) },
-                        )
-
-                        Text(stringResource(R.string.tts_sleep_timer), style = MaterialTheme.typography.labelLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SLEEP_TIMER_OPTIONS.forEach { (key, _) ->
-                                val base = sleepTimerLabel(key)
-                                val chipLabel = if (key == st.sleepMode && st.sleepRemainingMs != null) {
-                                    "$base (${formatRemainingTimer(st.sleepRemainingMs ?: 0L)})"
-                                } else {
-                                    base
-                                }
-                                FilterChip(
-                                    selected = st.sleepMode == key,
-                                    onClick = { TtsPlayer.setSleepTimer(key) },
-                                    label = { Text(chipLabel) },
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        SettingsRow(
+                            title = stringResource(R.string.tts_voices),
+                            icon = Icons.Outlined.RecordVoiceOver,
                         ) {
-                            Text(stringResource(R.string.tts_voices), style = MaterialTheme.typography.labelLarge)
-                            TextButton(
-                                enabled = !st.active && !st.previewing,
-                                onClick = { TtsPlayer.previewVoice(ctx, settings.voiceId, settings.lang) },
-                            ) {
-                                Text(stringResource(if (st.previewing) R.string.tts_previewing_btn else R.string.tts_preview_btn))
-                            }
-                        }
-
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            VOICE_GROUP_KEYS.forEach { (key, labelRes) ->
-                                FilterChip(
-                                    selected = selectedGroup == key,
-                                    onClick = { selectedGroup = key },
-                                    label = { Text(stringResource(labelRes)) },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                items(filteredVoices, key = { it.id }) { v ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                settings = settings.copy(voiceId = v.id, lang = v.lang)
-                                TtsPlayer.saveSettings(ctx, settings)
-                                val activeBook = st.bookId
-                                if (st.active && activeBook != null) {
-                                    TtsPlayer.start(
-                                        ctx = ctx,
-                                        bookId = activeBook,
-                                        bookTitle = st.bookTitle,
-                                        section = st.section,
-                                        settings = settings,
-                                        startSnippet = st.currentText.ifBlank { null },
+                            var voiceMenuOpen by remember { mutableStateOf(false) }
+                            Box {
+                                TextButton(onClick = { voiceMenuOpen = true }) {
+                                    MenuValueLabel(
+                                        voices.firstOrNull { it.id == settings.voiceId }?.name
+                                            ?: stringResource(R.string.tts_voices),
                                     )
                                 }
+                                DropdownMenu(
+                                    expanded = voiceMenuOpen,
+                                    onDismissRequest = { voiceMenuOpen = false },
+                                    // Capped height with scrolling: the full list ran well
+                                    // past the sheet, so most of it was unusable.
+                                    modifier = Modifier.heightIn(max = 320.dp),
+                                ) {
+                                    // Chinese and English only; the other locales were a long
+                                    // tail that pushed the useful voices off the menu.
+                                    voices.filter { isChineseOrEnglish(it.lang) }.forEach { v ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    "${v.name} · ${voiceLanguageLabel(v.lang)}",
+                                                    fontWeight = if (v.id == settings.voiceId) FontWeight.SemiBold else FontWeight.Normal,
+                                                )
+                                            },
+                                            onClick = {
+                                                settings = settings.copy(voiceId = v.id, lang = v.lang)
+                                                TtsPlayer.saveSettings(ctx, settings)
+                                                val activeBook = st.bookId
+                                                if (st.active && activeBook != null) {
+                                                    TtsPlayer.start(
+                                                        ctx = ctx,
+                                                        bookId = activeBook,
+                                                        bookTitle = st.bookTitle,
+                                                        section = st.section,
+                                                        settings = settings,
+                                                        startSnippet = st.currentText.ifBlank { null },
+                                                    )
+                                                }
+                                                voiceMenuOpen = false
+                                            },
+                                        )
+                                    }
+                                }
+                                }
                             }
-                            .padding(vertical = 4.dp),
-                    ) {
-                        RadioButton(selected = settings.voiceId == v.id, onClick = null)
-                        Text(
-                            "${v.name} · ${v.localeDisplay} · ${v.gender}",
-                            modifier = Modifier.padding(start = 8.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                        }
                     }
                 }
             }

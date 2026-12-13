@@ -1,15 +1,11 @@
 import SwiftUI
 
-private let voiceGroupOptions: [(key: String, l10nKey: String)] = [
-    ("all", "tts_voice_group_all"),
-    ("中文", "tts_voice_group_zh"),
-    ("English", "tts_voice_group_en"),
-    ("日韩", "tts_voice_group_jk"),
-    ("其他", "tts_voice_group_other"),
-]
-
 struct TtsPanelView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var tts = AppleTtsPlayer.shared
+
+    private let controlTrackWidth: CGFloat = 136
+    private let controlButtonSize: CGFloat = 34
 
     let bookId: String
     let bookTitle: String
@@ -20,11 +16,14 @@ struct TtsPanelView: View {
 
     @State private var settings = TtsUserSettings.load()
     @State private var voices: [TtsVoiceDto] = []
-    @State private var selectedGroup: String = "all"
+    /// Starts on the language group of the current voice, so the list opens showing
+    /// the row that is actually selected.
 
-    private var filteredVoices: [TtsVoiceDto] {
-        if selectedGroup == "all" { return voices }
-        return voices.filter { voiceLocaleGroup($0.lang) == selectedGroup }
+    /// Shown on the collapsed voices row, so the current choice stays visible.
+    private var currentVoiceName: String {
+        // Never fall back to the raw id: "zh-CN-YunJianNeural" is not a name a reader
+        // recognises, and it showed whenever the list had not loaded yet.
+        voices.first { $0.id == settings.voiceId }?.name ?? ""
     }
 
     private var statusBadgeTitle: String {
@@ -50,267 +49,315 @@ struct TtsPanelView: View {
     }
 
     var body: some View {
-        #if os(macOS)
-        formContent
-            .formStyle(.grouped)
-            .frame(minWidth: 460, minHeight: 540)
-        #else
-        NavigationStack {
-            formContent
-                .navigationTitle(L10n.string("tts_panel_title"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(L10n.string("action_done"), action: onDismiss)
+        VStack(spacing: 0) {
+            PanelTitle(L10n.string("tts_panel_title"), background: PanelSurface.grouped)
+            panelFormContent
+                .noTopScrollBleed()
+        }
+        .task { await loadVoicesAndRate() }
+    }
+
+    /// The playback status row.
+    ///
+    /// It sits in a Form row like the controls below it, and the row supplies the surface;
+    /// wrapping it in a card would draw a box inside a box.
+    private var statusCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if tts.state.active {
+                // Status + Locate/Transport row, aligned on the exact same leading glyph column
+                // and trailing control track width as the speech rate row underneath.
+                HStack(spacing: RowLayout.gap) {
+                    Image(systemName: tts.state.playing ? "waveform" : "pause.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .frame(width: RowLayout.glyph)
+
+                    Text(statusBadgeTitle)
+                        .font(.body)
+                        .foregroundColor(.primary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 0) {
+                        if tts.state.bookId == bookId {
+                            ttsCircleIconButton(
+                                systemName: "scope",
+                                label: L10n.string("tts_locate_reading"),
+                                foreground: .primary,
+                                background: Color.secondary.opacity(0.14)
+                            ) {
+                                onLocateReadingPosition()
+                            }
+                        } else {
+                            Color.clear
+                                .frame(width: controlButtonSize, height: controlButtonSize)
+                        }
+
+                        Spacer(minLength: 0)
+
+                        ttsCircleIconButton(
+                            systemName: tts.state.playing ? "pause.fill" : "play.fill",
+                            label: L10n.string(tts.state.playing ? "tts_pause" : "tts_resume"),
+                            foreground: colorScheme == .dark ? .black : .white,
+                            background: .primary
+                        ) {
+                            tts.togglePause()
+                        }
+
+                        Spacer(minLength: 0)
+
+                        ttsCircleIconButton(
+                            systemName: "stop.fill",
+                            label: L10n.string("tts_stop"),
+                            foreground: .red,
+                            background: Color.red.opacity(0.14)
+                        ) {
+                            tts.stop()
+                        }
+                    }
+                    .frame(width: controlTrackWidth)
+                }
+                .padding(.horizontal, RowLayout.inset)
+            } else {
+                HStack(spacing: RowLayout.gap) {
+                    Image(systemName: "speaker.wave.2")
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .frame(width: RowLayout.glyph)
+
+                    Text(statusBadgeTitle)
+                        .font(.body)
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    ttsCircleIconButton(
+                        systemName: "play.fill",
+                        label: L10n.string("tts_start"),
+                        foreground: colorScheme == .dark ? .black : .white,
+                        background: .primary
+                    ) {
+                        settings.save()
+                        onStartFromCurrentPage(settings)
+                        onDismiss()
                     }
                 }
+                .padding(.horizontal, RowLayout.inset)
+
+                if let err = errorText {
+                    Text(err)
+                        .font(.footnote)
+                        .foregroundStyle(Color.red)
+                        .lineSpacing(2)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.red.opacity(0.08))
+                        )
+                }
+            }
         }
+    }
+
+    /// A round, icon-only control used by the playback row.
+    private func ttsCircleIconButton(
+        systemName: String,
+        label: String,
+        foreground: Color,
+        background: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(foreground)
+                .frame(width: controlButtonSize, height: controlButtonSize)
+                .background(
+                    Circle().fill(background)
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(TtsControlPressStyle())
+        .accessibilityLabel(label)
+        .help(label)
+    }
+
+    /// Chinese and English voices only; the other locales were a long tail that made
+    /// the menu scroll past the ones a reader actually uses.
+    private var selectedVoices: [TtsVoiceDto] {
+        voices.filter { isChineseOrEnglish($0.lang) }
+    }
+
+    /// Whether a voice speaks Chinese or English, the only two offered.
+    private func isChineseOrEnglish(_ lang: String) -> Bool {
+        let low = lang.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return low.hasPrefix("zh") || low.hasPrefix("en")
+    }
+
+    /// The language a voice speaks, shown beside its name in the picker.
+    private func voiceLanguageLabel(_ lang: String) -> String {
+        let low = lang.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if low.hasPrefix("zh") { return L10n.string("tts_voice_group_zh") }
+        if low.hasPrefix("en") { return L10n.string("tts_voice_group_en") }
+        return lang
+    }
+
+    private func setRate(_ value: Double) {
+        settings.rate = clampTtsRate((value * 20).rounded() / 20)
+        tts.setPlaybackSpeed(settings.rate)
+        AppleTtsPlayer.saveBookRate(bookId: bookId, rate: settings.rate)
+    }
+
+    private func ttsStepperButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.primary)
+                .frame(width: controlButtonSize, height: controlButtonSize)
+                .background(Circle().fill(Color.secondary.opacity(0.14)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.32)
+    }
+
+    /// iOS layout: native grouped Form, matching the reading-settings sheet.
+    private var panelFormContent: some View {
+        Form {
+            // One section, no heading: every control here belongs to playback, and a
+            // "Playback" label above the status row only added a level to skip.
+            Section {
+                // A normal row, like the four beneath it. Clearing its background and
+                // insets lifted it onto a bare surface, leaving a visible seam where the
+                // grouped card started under it.
+                statusCard
+
+                labeledRateRow
+
+                // Menus rather than folds: each holds a single value, shown in place.
+                sleepTimerRow
+
+                voiceMenuRow
+            }
+        }
+        // Each platform needs its own grouping style; neither Form defaults to one.
+        #if os(iOS)
+        .listStyle(.insetGrouped)
+        #else
+        .formStyle(.grouped)
+        // A grouped Form stretches to fill whatever height it is given, so the popover
+        // showed a tall card of empty space under four rows. Letting the content decide
+        // the height keeps the panel as short as it actually is, within a bound so a
+        // long element list cannot push it off screen.
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxHeight: 560)
         #endif
     }
 
-    private var formContent: some View {
-        Form {
-                Section {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if tts.state.active {
-                            // Status + Locate row
-                            HStack(spacing: 8) {
-                                Image(systemName: tts.state.playing ? "waveform" : "pause.circle.fill")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Color.accentColor)
-
-                                Text(statusBadgeTitle)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-
-                                Spacer()
-
-                                if tts.state.bookId == bookId {
-                                    Button {
-                                        onLocateReadingPosition()
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Image(systemName: "scope")
-                                                .font(.system(size: 12, weight: .semibold))
-                                            Text(L10n.string("tts_locate_reading"))
-                                                .font(.caption.weight(.medium))
-                                                .lineLimit(1)
-                                        }
-                                        .foregroundStyle(Color.accentColor)
-                                        .padding(.horizontal, 10)
-                                        .frame(height: 28)
-                                        .background(
-                                            Capsule(style: .continuous)
-                                                .fill(Color.accentColor.opacity(0.12))
-                                        )
-                                    }
-                                    .buttonStyle(TtsControlPressStyle())
-                                }
-                            }
-
-                            // Balanced Pause/Resume + Stop actions
-                            HStack(spacing: 10) {
-                                Button {
-                                    tts.togglePause()
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: tts.state.playing ? "pause.fill" : "play.fill")
-                                            .font(.system(size: 12, weight: .bold))
-                                        Text(L10n.string(tts.state.playing ? "tts_pause" : "tts_resume"))
-                                            .font(.subheadline.weight(.semibold))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundStyle(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 34)
-                                    .background(
-                                        Capsule(style: .continuous)
-                                            .fill(Color.accentColor)
-                                    )
-                                }
-                                .buttonStyle(TtsControlPressStyle())
-
-                                Button {
-                                    tts.stop()
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "stop.fill")
-                                            .font(.system(size: 11, weight: .semibold))
-                                        Text(L10n.string("tts_stop"))
-                                            .font(.subheadline.weight(.medium))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundStyle(.red)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 34)
-                                    .background(
-                                        Capsule(style: .continuous)
-                                            .fill(Color.red.opacity(0.12))
-                                    )
-                                }
-                                .buttonStyle(TtsControlPressStyle())
-                            }
-                        } else {
-                            // Idle compact row: status on left, Start Reading pill on right
-                            HStack(spacing: 12) {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "speaker.wave.2")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                    Text(statusBadgeTitle)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-
-                                Spacer()
-
-                                Button {
-                                    settings.save()
-                                    onStartFromCurrentPage(settings)
-                                    onDismiss()
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "play.fill")
-                                            .font(.system(size: 12, weight: .bold))
-                                        Text(L10n.string("tts_start"))
-                                            .font(.subheadline.weight(.semibold))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 16)
-                                    .frame(height: 34)
-                                    .background(
-                                        Capsule(style: .continuous)
-                                            .fill(Color.accentColor)
-                                    )
-                                }
-                                .buttonStyle(TtsControlPressStyle())
-                            }
-
-                            if let err = errorText {
-                                Text(err)
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.red)
-                                    .lineSpacing(2)
-                                    .lineLimit(2)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(Color.red.opacity(0.08))
-                                    )
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                Section {
-                    let rateDisplay = String(format: "%.2g", (settings.rate * 100).rounded() / 100)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(L10n.format("tts_rate_fmt", rateDisplay))
-                            .font(.subheadline)
-                        Slider(
-                            value: Binding(
-                                get: { settings.rate },
-                                set: { v in
-                                    let stepped = (v * 20).rounded() / 20
-                                    settings.rate = clampTtsRate(stepped)
-                                    tts.setPlaybackSpeed(settings.rate)
-                                }
-                            ),
-                            in: MIN_TTS_RATE...MAX_TTS_RATE,
-                            onEditingChanged: { editing in
-                                if !editing {
-                                    AppleTtsPlayer.saveBookRate(bookId: bookId, rate: settings.rate)
-                                }
-                            }
-                        )
-                    }
-                    .padding(.vertical, 2)
-
-                    Picker(
-                        L10n.string("tts_sleep_timer"),
-                        selection: Binding(
-                            get: { tts.state.sleepMode },
-                            set: { tts.setSleepTimer($0) }
-                        )
-                    ) {
-                        ForEach(SLEEP_TIMER_OPTIONS, id: \.key) { item in
-                            let base = L10n.string(item.l10nKey)
-                            let label: String = {
-                                if tts.state.sleepMode == item.key, let rem = tts.state.sleepRemainingSec {
-                                    return "\(base) (\(formatRemainingTimer(seconds: rem)))"
-                                }
-                                return base
-                            }()
-                            Text(label).tag(item.key)
-                        }
-                    }
-                }
-
-                Section {
-                    HStack {
-                        Text(L10n.string("tts_voices"))
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Button(L10n.string(tts.state.previewing ? "tts_previewing_btn" : "tts_preview_btn")) {
-                            tts.previewVoice(voiceId: settings.voiceId, lang: settings.lang)
-                        }
-                        .buttonStyle(.borderless)
-                        .disabled(tts.state.active || tts.state.previewing)
-                    }
-
-                    Picker("", selection: $selectedGroup) {
-                        ForEach(voiceGroupOptions, id: \.key) { grp in
-                            Text(L10n.string(grp.l10nKey)).tag(grp.key)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    ForEach(filteredVoices, id: \.id) { voice in
-                        let selected = settings.voiceId == voice.id
-                        Button {
-                            settings.voiceId = voice.id
-                            settings.lang = voice.lang
-                            settings.save()
-                            tts.changeVoice(voiceId: voice.id, lang: voice.lang)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(voice.name)
-                                        .font(.body)
-                                        .foregroundColor(.primary)
-                                    Text("\(voice.localeDisplay) · \(voice.gender)")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                }
-                                Spacer()
-                                if selected {
-                                    Image(systemName: "checkmark")
-                                        .font(.body.weight(.semibold))
-                                        .foregroundColor(.accentColor)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
+    /// Sleep timer as a menu, showing the current choice in the row.
+    private var sleepTimerRow: some View {
+        SettingsRow(L10n.string("tts_sleep_timer"), systemImage: "moon.zzz", carded: false) {
+            Picker("", selection: Binding(
+                get: { tts.state.sleepMode },
+                set: { tts.setSleepTimer($0) }
+            )) {
+                ForEach(SLEEP_TIMER_OPTIONS, id: \.key) { item in
+                    Text(L10n.string(item.l10nKey)).tag(item.key)
                 }
             }
-            .task {
-                let bookSettings = AppleTtsPlayer.loadBookSettings(bookId: bookId)
-                if tts.state.active && tts.state.bookId == bookId {
-                    settings.rate = tts.state.rate
-                } else {
-                    settings.rate = bookSettings.rate
+            .labelsHidden()
+            #if os(iOS)
+            .tint(.secondary)
+            #else
+            .pickerStyle(.menu)
+            #endif
+        }
+    }
+
+    /// Language filter and voice choice, both as menus.
+    ///
+    /// A fold here hid the voice list behind a chevron even though picking a voice is a
+    /// single choice; two menus say the same thing in two rows.
+    private var voiceMenuRow: some View {
+        SettingsRow(L10n.string("tts_voices"), systemImage: "waveform", carded: false) {
+            Picker("", selection: Binding(
+                get: { settings.voiceId },
+                set: { id in
+                    guard let voice = voices.first(where: { $0.id == id }) else { return }
+                    settings.voiceId = voice.id
+                    settings.lang = voice.lang
+                    settings.save()
+                    tts.changeVoice(voiceId: voice.id, lang: voice.lang)
                 }
-                voices = (try? await ReaderEngineHolder.shared.engine().ttsListVoices()) ?? []
+            )) {
+                ForEach(selectedVoices, id: \.id) { voice in
+                    Text("\(voice.name) · \(voiceLanguageLabel(voice.lang))").tag(voice.id)
+                }
             }
+            .labelsHidden()
+            #if os(iOS)
+            .tint(.secondary)
+            #else
+            .pickerStyle(.menu)
+            #endif
+        }
+    }
+
+    /// Speech rate as a plain row, for the Form layout.
+    private var labeledRateRow: some View {
+        HStack(spacing: RowLayout.gap) {
+            Image(systemName: "gauge.medium")
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .frame(width: RowLayout.glyph)
+
+            Text(L10n.string("tts_rate"))
+                .font(.body)
+                .foregroundColor(.primary)
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 0) {
+                ttsStepperButton("minus", enabled: settings.rate > MIN_TTS_RATE) {
+                    setRate(settings.rate - 0.05)
+                }
+                Spacer(minLength: 0)
+                Text(String(format: "%.2fx", settings.rate))
+                    .font(.body)
+                    .monospacedDigit()
+                    .frame(width: 52)
+                    .multilineTextAlignment(.center)
+                Spacer(minLength: 0)
+                ttsStepperButton("plus", enabled: settings.rate < MAX_TTS_RATE) {
+                    setRate(settings.rate + 0.05)
+                }
+            }
+            .frame(width: controlTrackWidth)
+        }
+        .padding(.horizontal, RowLayout.inset)
+    }
+
+
+    /// Loads the voice list and restores the saved rate.
+    ///
+    /// This used to be attached to the macOS content view only. When iOS moved to its
+    /// own Form, the task stopped running there, so `voices` stayed empty and the voice
+    /// list expanded to nothing.
+    private func loadVoicesAndRate() async {
+        let bookSettings = AppleTtsPlayer.loadBookSettings(bookId: bookId)
+        if tts.state.active && tts.state.bookId == bookId {
+            settings.rate = tts.state.rate
+        } else {
+            settings.rate = bookSettings.rate
+        }
+        voices = (try? await ReaderEngineHolder.shared.engine().ttsListVoices()) ?? []
     }
 }
 

@@ -9,19 +9,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -29,39 +30,70 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FormatBold
+import androidx.compose.material.icons.outlined.FitScreen
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.VerticalAlignTop
+import androidx.compose.material.icons.outlined.VerticalAlignBottom
+import androidx.compose.material.icons.outlined.FormatClear
+import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.FormatLineSpacing
+import androidx.compose.material.icons.outlined.FormatAlignLeft
+import androidx.compose.material.icons.outlined.FormatIndentIncrease
+import androidx.compose.material.icons.outlined.SpaceBar
+import androidx.compose.material.icons.outlined.BorderAll
+import androidx.compose.material.icons.outlined.BorderOuter
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.ViewColumn
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Numbers
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.Segment
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
 import java.util.Locale
@@ -87,7 +119,6 @@ fun ReaderSettingsPanel(
     containerColor: Color = MaterialTheme.colorScheme.surface,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-    onResetToDefaults: () -> Unit,
     onTxtEncodingChange: (String) -> Unit,
     onTxtReindexRegex: (String?) -> Unit,
     onTogglePdfFitWidth: () -> Unit,
@@ -114,7 +145,6 @@ fun ReaderSettingsPanel(
                 settings = state.settings,
                 isGlobalDefaultMode = false,
                 isTablet = state.isTablet,
-                hasBookOverride = state.hasBookOverride,
                 isTxt = isTxt,
                 isPdf = isPdf,
                 txtEncoding = state.txtEncoding,
@@ -124,12 +154,10 @@ fun ReaderSettingsPanel(
                 containerColor = containerColor,
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(),
                 onUpdateSettings = onUpdateSettings,
-                onResetToDefaults = onResetToDefaults,
                 onTxtEncodingChange = onTxtEncodingChange,
                 onTxtReindexRegex = onTxtReindexRegex,
                 onTogglePdfFitWidth = onTogglePdfFitWidth,
                 onTogglePdfKeepCover = onTogglePdfKeepCover,
-                onDismiss = onDismiss,
             )
         }
     } else {
@@ -144,7 +172,6 @@ fun ReaderSettingsPanel(
                 settings = state.settings,
                 isGlobalDefaultMode = false,
                 isTablet = state.isTablet,
-                hasBookOverride = state.hasBookOverride,
                 isTxt = isTxt,
                 isPdf = isPdf,
                 txtEncoding = state.txtEncoding,
@@ -157,12 +184,10 @@ fun ReaderSettingsPanel(
                     .fillMaxHeight(0.88f)
                     .navigationBarsPadding(),
                 onUpdateSettings = onUpdateSettings,
-                onResetToDefaults = onResetToDefaults,
                 onTxtEncodingChange = onTxtEncodingChange,
                 onTxtReindexRegex = onTxtReindexRegex,
                 onTogglePdfFitWidth = onTogglePdfFitWidth,
                 onTogglePdfKeepCover = onTogglePdfKeepCover,
-                onDismiss = null,
             )
         }
     }
@@ -173,7 +198,6 @@ fun ViewSettingsEditor(
     settings: ViewSettingsState,
     isGlobalDefaultMode: Boolean,
     isTablet: Boolean,
-    hasBookOverride: Boolean = false,
     isTxt: Boolean = false,
     isPdf: Boolean = false,
     txtEncoding: String = "UTF-8",
@@ -183,81 +207,41 @@ fun ViewSettingsEditor(
     containerColor: Color = MaterialTheme.colorScheme.surface,
     modifier: Modifier = Modifier,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-    onResetToDefaults: (() -> Unit)? = null,
     onTxtEncodingChange: (String) -> Unit = {},
     onTxtReindexRegex: (String?) -> Unit = {},
     onTogglePdfFitWidth: () -> Unit = {},
     onTogglePdfKeepCover: () -> Unit = {},
-    onDismiss: (() -> Unit)? = null,
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf(
-        R.string.settings_tab_typography,
-        R.string.settings_tab_theme,
-        R.string.settings_tab_layout,
-    )
-
     Column(modifier = modifier) {
-        Row(
+        // Centred with a rule beneath, so the panel's name is clearly its heading rather
+        // than another row in the list. Material keeps its own title style; only the
+        // placement changes.
+        Text(
+            text = stringResource(R.string.settings_sheet_title),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (isGlobalDefaultMode) {
-                Text(
-                    text = stringResource(
-                        if (isTablet) R.string.settings_global_banner_tablet else R.string.settings_global_banner_phone,
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Text(
-                    text = stringResource(
-                        if (hasBookOverride) {
-                            R.string.settings_scope_book_custom
-                        } else {
-                            R.string.settings_scope_book_following_default
-                        },
-                    ),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            if (onDismiss != null) {
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_close))
-                }
-            }
-        }
+                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+        )
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+        )
 
-        TabRow(
-            selectedTabIndex = selectedTab,
-            containerColor = containerColor,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ) {
-            tabs.forEachIndexed { idx, titleRes ->
-                val isSelected = selectedTab == idx
-                Tab(
-                    selected = isSelected,
-                    onClick = { selectedTab = idx },
-                    text = {
-                        Text(
-                            text = stringResource(titleRes),
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-                            },
-                        )
-                    },
-                )
-            }
+        if (isGlobalDefaultMode) {
+            Text(
+                text = stringResource(
+                    if (isTablet) R.string.settings_global_banner_tablet else R.string.settings_global_banner_phone,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
         }
 
         Column(
@@ -269,182 +253,411 @@ fun ViewSettingsEditor(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            when (selectedTab) {
-                0 -> TypographyTab(
-                    settings = settings,
-                    isGlobalDefaultMode = isGlobalDefaultMode,
-                    isTxt = isTxt,
-                    isPdf = isPdf,
-                    txtEncoding = txtEncoding,
-                    txtCustomRegex = txtCustomRegex,
-                    onUpdateSettings = onUpdateSettings,
-                    onTxtEncodingChange = onTxtEncodingChange,
-                    onTxtReindexRegex = onTxtReindexRegex,
-                )
-                1 -> ThemeTab(
-                    settings = settings,
-                    onUpdateSettings = onUpdateSettings,
-                )
-                2 -> LayoutTab(
-                    settings = settings,
-                    isGlobalDefaultMode = isGlobalDefaultMode,
-                    isPdf = isPdf,
-                    pdfFitWidth = pdfFitWidth,
-                    pdfKeepCoverSpread = pdfKeepCoverSpread,
-                    onUpdateSettings = onUpdateSettings,
-                    onTogglePdfFitWidth = onTogglePdfFitWidth,
-                    onTogglePdfKeepCover = onTogglePdfKeepCover,
-                )
-            }
+            ReadingTab(
+                settings = settings,
+                isGlobalDefaultMode = isGlobalDefaultMode,
+                isTxt = isTxt,
+                isPdf = isPdf,
+                txtCustomRegex = txtCustomRegex,
+                pdfFitWidth = pdfFitWidth,
+                pdfKeepCoverSpread = pdfKeepCoverSpread,
+                onUpdateSettings = onUpdateSettings,
+                onTxtReindexRegex = onTxtReindexRegex,
+                onTogglePdfFitWidth = onTogglePdfFitWidth,
+                onTogglePdfKeepCover = onTogglePdfKeepCover,
+            )
         }
     }
 }
 
+/** Small sample paragraph rendered with the live settings, so sliders are not blind. */
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TypographyTab(
+private fun ReadingTab(
     settings: ViewSettingsState,
     isGlobalDefaultMode: Boolean,
     isTxt: Boolean,
     isPdf: Boolean,
-    txtEncoding: String,
     txtCustomRegex: String?,
+    pdfFitWidth: Boolean,
+    pdfKeepCoverSpread: Boolean,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-    onTxtEncodingChange: (String) -> Unit,
     onTxtReindexRegex: (String?) -> Unit,
+    onTogglePdfFitWidth: () -> Unit,
+    onTogglePdfKeepCover: () -> Unit,
 ) {
     val s = settings
 
     if (!isGlobalDefaultMode && isPdf) {
         Text(stringResource(R.string.settings_pdf_fixed_layout_note), style = MaterialTheme.typography.bodySmall)
+        Text(
+            stringResource(R.string.settings_reading_flow),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
+        SwitchRow(stringResource(R.string.settings_pdf_fit_width), pdfFitWidth, icon = Icons.Outlined.FitScreen) { onTogglePdfFitWidth() }
+        SwitchRow(stringResource(R.string.settings_pdf_cover_solo), pdfKeepCoverSpread, icon = Icons.Outlined.MenuBook) { onTogglePdfKeepCover() }
         return
     }
 
-    Text(
-        stringResource(R.string.settings_font_section),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
+    // Colour mode leads: it colours the preview above, so it is the most
+    // immediate control in the sheet.
+    // The theme fold leads the folds: it is the one a reader is most likely to revisit,
+    // and it sits directly under the colour mode it refines.
+    ThemeTab(settings = settings, onUpdateSettings = onUpdateSettings)
+
+    // Type: one card holding the family chips and the two numeric rows, so the
+    // group reads as a section rather than three unrelated controls.
+    SectionHeading(stringResource(R.string.settings_font_section))
+    SettingsCard {
+        // A menu rather than a chip row: the family is one choice out of four, and the
+        // chips made a wide block that pushed the two numeric rows apart.
+        val fontOptions = listOf(
             "lxgw-wenkai" to R.string.settings_font_wenkai,
             "serif" to R.string.settings_font_serif,
             "sans-serif" to R.string.settings_font_sans,
             "monospace" to R.string.settings_font_mono,
-        ).forEach { (id, lblRes) ->
-            FilterChip(
-                selected = s.fontFamily == id,
-                onClick = { onUpdateSettings { it.copy(customFontId = null, fontFamily = id) } },
-                label = { Text(stringResource(lblRes)) },
-            )
+        )
+        SettingsRow(
+            title = stringResource(R.string.settings_font_section),
+            icon = Icons.Outlined.TextFields,
+        ) {
+            var fontMenuOpen by remember { mutableStateOf(false) }
+            Box {
+                TextButton(onClick = { fontMenuOpen = true }) {
+                    MenuValueLabel(
+                        stringResource(
+                            fontOptions.firstOrNull { it.first == s.fontFamily }?.second
+                                ?: R.string.settings_font_wenkai,
+                        ),
+                    )
+                }
+                DropdownMenu(
+                    expanded = fontMenuOpen,
+                    onDismissRequest = { fontMenuOpen = false },
+                ) {
+                    fontOptions.forEach { (id, lblRes) ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(lblRes),
+                                    fontWeight = if (s.fontFamily == id) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                            onClick = {
+                                onUpdateSettings { it.copy(customFontId = null, fontFamily = id) }
+                                fontMenuOpen = false
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        LabeledStepper(
+            label = stringResource(R.string.settings_font_size),
+            value = s.fontSizeSp.roundToInt(),
+            range = 12..40,
+            step = 1,
+            suffix = "sp",
+            icon = Icons.Outlined.FormatSize,
+        ) { v -> onUpdateSettings { it.copy(fontSizeSp = v.toFloat()) } }
+        LabeledStepper(
+            label = stringResource(R.string.settings_font_weight),
+            value = s.fontWeight,
+            range = 300..700,
+            step = 100,
+            suffix = "",
+            icon = Icons.Outlined.FormatBold,
+        ) { v -> onUpdateSettings { it.copy(fontWeight = v) } }
+    }
+
+    // Separates the two always-visible type controls above from the folds below.
+    SectionHeading(stringResource(R.string.settings_more_options))
+    // One card for all the folds beneath the heading, instead of a separate rounded
+    // block per fold.
+    SettingsCard {
+    CollapsibleSection(
+        carded = false,
+        title = stringResource(R.string.settings_page_margins_short),
+        initiallyExpanded = false,
+        icon = Icons.Outlined.BorderOuter,
+        summary = "${s.marginTopDp}/${s.marginBottomDp} · ${s.marginLeftDp}/${s.marginRightDp}",
+    ) {
+        LabeledStepper(
+            stringResource(R.string.settings_margin_top),
+            s.marginTopDp,
+            0..72,
+            icon = Icons.Outlined.ArrowUpward,
+            inset = false,
+        ) { v ->
+            onUpdateSettings { it.copy(marginTopDp = v) }
+        }
+        LabeledStepper(
+            stringResource(R.string.settings_margin_bottom),
+            s.marginBottomDp,
+            0..72,
+            icon = Icons.Outlined.ArrowDownward,
+            inset = false,
+        ) { v ->
+            onUpdateSettings { it.copy(marginBottomDp = v) }
+        }
+        LabeledStepper(
+            stringResource(R.string.settings_margin_left),
+            s.marginLeftDp,
+            8..72,
+            icon = Icons.Outlined.ArrowBack,
+            inset = false,
+        ) { v ->
+            onUpdateSettings { it.copy(marginLeftDp = v) }
+        }
+        LabeledStepper(
+            stringResource(R.string.settings_margin_right),
+            s.marginRightDp,
+            8..72,
+            icon = Icons.Outlined.ArrowForward,
+            inset = false,
+        ) { v ->
+            onUpdateSettings { it.copy(marginRightDp = v) }
         }
     }
 
-    LabeledSlider(stringResource(R.string.settings_font_size), "${s.fontSizeSp.roundToInt()} sp", s.fontSizeSp, 12f..40f) { v ->
-        onUpdateSettings { it.copy(fontSizeSp = v.roundToInt().toFloat()) }
-    }
-    Text(stringResource(R.string.settings_font_weight), style = MaterialTheme.typography.labelMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(300, 400, 500, 600, 700).forEach { w ->
-            FilterChip(
-                selected = s.fontWeight == w,
-                onClick = { onUpdateSettings { it.copy(fontWeight = w) } },
-                label = { Text("$w") },
-            )
-        }
-    }
-    LabeledSlider(stringResource(R.string.settings_line_height), String.format(Locale.US, "%.2f", s.lineHeight), s.lineHeight, 1.1f..2.4f) { v ->
-        onUpdateSettings { it.copy(lineHeight = (v * 20).roundToInt() / 20f) }
-    }
-    LabeledSlider(stringResource(R.string.settings_para_spacing), String.format(Locale.US, "%.1f em", s.paragraphSpacingEm), s.paragraphSpacingEm, 0f..2.0f) { v ->
-        onUpdateSettings { it.copy(paragraphSpacingEm = (v * 10).roundToInt() / 10f) }
-    }
-    LabeledSlider(stringResource(R.string.settings_letter_spacing), String.format(Locale.US, "%.1f px", s.letterSpacingPx), s.letterSpacingPx, -0.5f..4.0f) { v ->
-        onUpdateSettings { it.copy(letterSpacingPx = (v * 10).roundToInt() / 10f) }
-    }
-    Text(stringResource(R.string.settings_first_indent), style = MaterialTheme.typography.labelMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        (0..3).forEach { em ->
-            FilterChip(
-                selected = s.textIndentEm == em,
-                onClick = { onUpdateSettings { it.copy(textIndentEm = em) } },
-                label = { Text("${em}em") },
-            )
-        }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
-            selected = s.textAlignment == "justify",
-            onClick = { onUpdateSettings { it.copy(textAlignment = "justify") } },
-            label = { Text(stringResource(R.string.settings_align_justify)) },
+    CollapsibleSection(
+        carded = false,
+        title = stringResource(R.string.settings_more_spacing),
+        initiallyExpanded = s.textAlignment != "justify" || s.textIndentEm != 2,
+        icon = Icons.Outlined.FormatAlignLeft,
+        summary = String.format(Locale.US, "%.2f", s.lineHeight),
+    ) {
+        LabeledDecimalStepper(
+            label = stringResource(R.string.settings_line_height),
+            value = s.lineHeight,
+            range = 1.1f..2.4f,
+            step = 0.05f,
+            decimals = 2,
+            suffix = "",
+            icon = Icons.Outlined.FormatLineSpacing,
+            inset = false,
+        ) { v -> onUpdateSettings { it.copy(lineHeight = v) } }
+        LabeledDecimalStepper(
+            label = stringResource(R.string.settings_para_spacing),
+            value = s.paragraphSpacingEm,
+            range = 0f..2.0f,
+            step = 0.1f,
+            decimals = 1,
+            suffix = " em",
+            icon = Icons.Outlined.FormatAlignLeft,
+            inset = false,
+        ) { v -> onUpdateSettings { it.copy(paragraphSpacingEm = v) } }
+        LabeledDecimalStepper(
+            label = stringResource(R.string.settings_letter_spacing),
+            value = s.letterSpacingPx,
+            range = -0.5f..4.0f,
+            step = 0.1f,
+            decimals = 1,
+            suffix = " px",
+            icon = Icons.Outlined.FormatClear,
+            inset = false,
+        ) { v -> onUpdateSettings { it.copy(letterSpacingPx = v) } }
+        LabeledStepper(
+            label = stringResource(R.string.settings_first_indent),
+            value = s.textIndentEm,
+            range = 0..3,
+            step = 1,
+            suffix = "em",
+            icon = Icons.Outlined.FormatIndentIncrease,
+            inset = false,
+        ) { v -> onUpdateSettings { it.copy(textIndentEm = v) } }
+        // A menu like the font family, rather than a chip row: alignment is one choice
+        // out of two, and chips made this row taller than every other one.
+        val alignOptions = listOf(
+            "justify" to R.string.settings_align_justify,
+            "left" to R.string.settings_align_left,
         )
-        FilterChip(
-            selected = s.textAlignment == "left",
-            onClick = { onUpdateSettings { it.copy(textAlignment = "left") } },
-            label = { Text(stringResource(R.string.settings_align_left)) },
-        )
+        SettingsRow(
+            title = stringResource(R.string.settings_alignment),
+            icon = Icons.Outlined.FormatAlignLeft,
+            inset = false,
+        ) {
+            var alignMenuOpen by remember { mutableStateOf(false) }
+            Box {
+                TextButton(onClick = { alignMenuOpen = true }) {
+                    MenuValueLabel(
+                        stringResource(
+                            alignOptions.firstOrNull { it.first == s.textAlignment }?.second
+                                ?: R.string.settings_align_justify,
+                        ),
+                    )
+                }
+                DropdownMenu(
+                    expanded = alignMenuOpen,
+                    onDismissRequest = { alignMenuOpen = false },
+                ) {
+                    alignOptions.forEach { (id, lblRes) ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(lblRes),
+                                    fontWeight = if (s.textAlignment == id) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                            onClick = {
+                                onUpdateSettings { it.copy(textAlignment = id) }
+                                alignMenuOpen = false
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        SwitchRow(stringResource(R.string.settings_hyphenation), s.hyphenation, icon = Icons.Outlined.FormatClear, inset = false) { c -> onUpdateSettings { it.copy(hyphenation = c) } }
     }
-    SwitchRow(stringResource(R.string.settings_hyphenation), s.hyphenation) { c -> onUpdateSettings { it.copy(hyphenation = c) } }
 
-    Text(stringResource(R.string.settings_zh_conv), style = MaterialTheme.typography.labelMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "none" to R.string.settings_zh_none,
-            "t2s" to R.string.settings_zh_t2s,
-            "s2t" to R.string.settings_zh_s2t,
-        ).forEach { (k, labelRes) ->
-            FilterChip(
-                selected = s.chineseConversion == k,
-                onClick = { onUpdateSettings { it.copy(chineseConversion = k) } },
-                label = { Text(stringResource(labelRes)) },
-            )
-        }
-    }
-
-    if (isGlobalDefaultMode || !isTxt) {
-        HorizontalDivider()
-        Text(
-            stringResource(R.string.settings_epub_overrides),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        SwitchRow(stringResource(R.string.settings_override_font), s.overrideBookFont) { c ->
-            onUpdateSettings { it.copy(overrideBookFont = c) }
-        }
-        SwitchRow(stringResource(R.string.settings_override_layout), s.overrideBookLayout) { c ->
-            onUpdateSettings { it.copy(overrideBookLayout = c) }
-        }
-        SwitchRow(stringResource(R.string.settings_override_color), s.overrideBookColor) { c ->
-            onUpdateSettings { it.copy(overrideBookColor = c) }
-        }
-    }
-
-    if (!isGlobalDefaultMode && isTxt) {
-        HorizontalDivider()
-        Text(
-            stringResource(R.string.settings_txt_encoding_fmt, txtEncoding),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("UTF-8", "GB18030", "Big5", "Shift_JIS", "UTF-16LE").forEach { enc ->
+    CollapsibleSection(
+        carded = false,
+        title = stringResource(R.string.settings_zh_conv),
+        initiallyExpanded = s.chineseConversion != "none",
+        icon = Icons.Outlined.Translate,
+        summary = stringResource(
+            when (s.chineseConversion) {
+                "t2s" -> R.string.settings_zh_t2s
+                "s2t" -> R.string.settings_zh_s2t
+                else -> R.string.settings_zh_none
+            },
+        ),
+    ) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                "none" to R.string.settings_zh_none,
+                "t2s" to R.string.settings_zh_t2s,
+                "s2t" to R.string.settings_zh_s2t,
+            ).forEach { (k, labelRes) ->
                 FilterChip(
-                    selected = txtEncoding.equals(enc, ignoreCase = true),
-                    onClick = { onTxtEncodingChange(enc) },
-                    label = { Text(enc) },
+                    selected = s.chineseConversion == k,
+                    onClick = { onUpdateSettings { it.copy(chineseConversion = k) } },
+                    label = { Text(stringResource(labelRes)) },
                 )
             }
         }
-        var regexInput by remember(txtCustomRegex) { mutableStateOf(txtCustomRegex.orEmpty()) }
-        OutlinedTextField(
-            value = regexInput,
-            onValueChange = { regexInput = it },
-            label = { Text(stringResource(R.string.settings_txt_regex_label)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+    }
+
+    CollapsibleSection(
+        carded = false,
+        title = stringResource(R.string.settings_page_numbering),
+        initiallyExpanded = false,
+        icon = Icons.Outlined.Numbers,
+        summary = when {
+            s.showHeader && s.showFooter -> stringResource(R.string.settings_summary_header_footer)
+            s.showHeader -> stringResource(R.string.settings_summary_header_only)
+            s.showFooter -> stringResource(R.string.settings_summary_footer_only)
+            else -> stringResource(R.string.settings_summary_off)
+        },
+    ) {
+        SwitchRow(stringResource(R.string.settings_show_header), s.showHeader, icon = Icons.Outlined.VerticalAlignTop, inset = false) { c -> onUpdateSettings { it.copy(showHeader = c) } }
+        SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter, icon = Icons.Outlined.VerticalAlignBottom, inset = false) { c -> onUpdateSettings { it.copy(showFooter = c) } }
+        LabeledStepper(
+            label = stringResource(R.string.settings_hf_font_size),
+            value = s.headerFooterFontSizeSp.roundToInt(),
+            range = 10..18,
+            step = 1,
+            suffix = "sp",
+            icon = Icons.Outlined.FormatSize,
+            inset = false,
+        ) { v -> onUpdateSettings { it.copy(headerFooterFontSizeSp = v.toFloat()) } }
+    }
+
+    CollapsibleSection(
+        carded = false,
+        title = stringResource(R.string.settings_columns_writing),
+        initiallyExpanded = s.columnMode == "double",
+        icon = Icons.Outlined.ViewColumn,
+        summary = stringResource(
+            when (s.columnMode) {
+                "single" -> R.string.settings_col_single
+                "double" -> R.string.settings_col_double
+                else -> R.string.settings_col_auto
+            },
+        ),
+    ) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                "auto" to R.string.settings_col_auto,
+                "single" to R.string.settings_col_single,
+                "double" to R.string.settings_col_double,
+            ).forEach { (k, labelRes) ->
+                FilterChip(
+                    selected = s.columnMode == k,
+                    onClick = { onUpdateSettings { it.copy(columnMode = k) } },
+                    label = { Text(stringResource(labelRes)) },
+                )
+            }
+        }
+    }
+
+    // Chapter splitting is a TXT-only concern; the encoding picker is gone because
+    // the format crate detects encoding per file.
+    if (isTxt) {
+        CollapsibleSection(
+            carded = false,
+            title = stringResource(R.string.settings_txt_chapter_split),
+            initiallyExpanded = !txtCustomRegex.isNullOrBlank(),
+            icon = Icons.Outlined.Segment,
+            summary = stringResource(
+                if (txtCustomRegex.isNullOrBlank()) R.string.settings_summary_default
+                else R.string.settings_summary_custom,
+            ),
+        ) {
+            var regexInput by remember(txtCustomRegex) { mutableStateOf(txtCustomRegex.orEmpty()) }
+            OutlinedTextField(
+                value = regexInput,
+                onValueChange = { regexInput = it },
+                label = { Text(stringResource(R.string.settings_txt_regex_label)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(onClick = { onTxtReindexRegex(regexInput) }) {
+                Text(stringResource(R.string.settings_txt_reindex_btn))
+            }
+        }
+    }
+
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ColorModeRow(
+    settings: ViewSettingsState,
+    onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
+) {
+    // Padding keeps the segmented control off the card's edges; it draws its own outline,
+    // so it needs breathing room rather than a second surface.
+    SingleChoiceSegmentedButtonRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        // Glyphs rather than words: the three choices are a visual preference, and the
+        // icons read faster than the labels did. Each keeps its label as the segment's
+        // accessibility description.
+        val modes = listOf(
+            Triple("system", Icons.Outlined.Contrast, R.string.settings_color_system),
+            Triple("light", Icons.Outlined.LightMode, R.string.settings_color_light),
+            Triple("dark", Icons.Outlined.DarkMode, R.string.settings_color_dark),
         )
-        Button(onClick = { onTxtReindexRegex(regexInput) }) {
-            Text(stringResource(R.string.settings_txt_reindex_btn))
+        modes.forEachIndexed { index, (key, icon, labelRes) ->
+            SegmentedButton(
+                selected = settings.colorMode == key,
+                onClick = { onUpdateSettings { it.copy(colorMode = key) } },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+                label = {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = stringResource(labelRes),
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+            )
         }
     }
 }
@@ -459,61 +672,51 @@ private fun ThemeTab(
     var showCustomThemeDialog by remember { mutableStateOf(false) }
     var customThemeCreatorIsDark by remember { mutableStateOf(false) }
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "system" to R.string.settings_color_system,
-            "light" to R.string.settings_color_light,
-            "dark" to R.string.settings_color_dark,
-        ).forEach { (k, labelRes) ->
-            FilterChip(
-                selected = s.colorMode == k,
-                onClick = { onUpdateSettings { it.copy(colorMode = k) } },
-                label = { Text(stringResource(labelRes)) },
-            )
-        }
-    }
+    // Colour mode and the presets answer one question, so they share one card.
+    SectionHeading(stringResource(R.string.settings_color_mode))
+    SettingsCard {
+    ColorModeRow(settings = s, onUpdateSettings = onUpdateSettings)
+    CollapsibleSection(
+        carded = false,
+        title = stringResource(R.string.settings_themes),
+        initiallyExpanded = s.lightThemePreset != "white" || s.darkThemePreset != "darkgray",
+        icon = Icons.Outlined.Palette,
+    ) {
+        ThemeModeRow(
+            title = stringResource(R.string.settings_light_theme),
+            isDarkMode = false,
+            selectedPresetId = s.lightThemePreset,
+            selectedCustomId = s.lightCustomThemeId,
+            customThemes = s.customThemes,
+            onSelectBuiltin = { presetId ->
+                onUpdateSettings { it.copy(lightThemePreset = presetId, lightCustomThemeId = null) }
+            },
+            onSelectCustom = { customId ->
+                onUpdateSettings { it.copy(lightThemePreset = "custom", lightCustomThemeId = customId) }
+            },
+            onNewTheme = {
+                customThemeCreatorIsDark = false
+                showCustomThemeDialog = true
+            },
+        )
 
-    ThemeModeRow(
-        title = stringResource(R.string.settings_light_theme),
-        isDarkMode = false,
-        selectedPresetId = s.lightThemePreset,
-        selectedCustomId = s.lightCustomThemeId,
-        customThemes = s.customThemes,
-        onSelectBuiltin = { presetId ->
-            onUpdateSettings { it.copy(lightThemePreset = presetId, lightCustomThemeId = null) }
-        },
-        onSelectCustom = { customId ->
-            onUpdateSettings { it.copy(lightThemePreset = "custom", lightCustomThemeId = customId) }
-        },
-        onNewTheme = {
-            customThemeCreatorIsDark = false
-            showCustomThemeDialog = true
-        },
-    )
-
-    ThemeModeRow(
-        title = stringResource(R.string.settings_dark_theme),
-        isDarkMode = true,
-        selectedPresetId = s.darkThemePreset,
-        selectedCustomId = s.darkCustomThemeId,
-        customThemes = s.customThemes,
-        onSelectBuiltin = { presetId ->
-            onUpdateSettings { it.copy(darkThemePreset = presetId, darkCustomThemeId = null) }
-        },
-        onSelectCustom = { customId ->
-            onUpdateSettings { it.copy(darkThemePreset = "custom", darkCustomThemeId = customId) }
-        },
-        onNewTheme = {
-            customThemeCreatorIsDark = true
-            showCustomThemeDialog = true
-        },
-    )
-
-    SwitchRow(stringResource(R.string.settings_dim_images), s.dimImagesInDark) { c ->
-        onUpdateSettings { it.copy(dimImagesInDark = c) }
-    }
-    SwitchRow(stringResource(R.string.settings_invert_transparent), s.invertTransparentImagesInDark) { c ->
-        onUpdateSettings { it.copy(invertTransparentImagesInDark = c) }
+        ThemeModeRow(
+            title = stringResource(R.string.settings_dark_theme),
+            isDarkMode = true,
+            selectedPresetId = s.darkThemePreset,
+            selectedCustomId = s.darkCustomThemeId,
+            customThemes = s.customThemes,
+            onSelectBuiltin = { presetId ->
+                onUpdateSettings { it.copy(darkThemePreset = presetId, darkCustomThemeId = null) }
+            },
+            onSelectCustom = { customId ->
+                onUpdateSettings { it.copy(darkThemePreset = "custom", darkCustomThemeId = customId) }
+            },
+            onNewTheme = {
+                customThemeCreatorIsDark = true
+                showCustomThemeDialog = true
+            },
+        )
     }
 
     if (showCustomThemeDialog) {
@@ -540,113 +743,216 @@ private fun ThemeTab(
             },
         )
     }
+    }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LayoutTab(
-    settings: ViewSettingsState,
-    isGlobalDefaultMode: Boolean,
-    isPdf: Boolean,
-    pdfFitWidth: Boolean,
-    pdfKeepCoverSpread: Boolean,
-    onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
-    onTogglePdfFitWidth: () -> Unit,
-    onTogglePdfKeepCover: () -> Unit,
-) {
-    val s = settings
-    if (!isGlobalDefaultMode && isPdf) {
-        Text(
-            stringResource(R.string.settings_reading_flow),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        SwitchRow(stringResource(R.string.settings_pdf_fit_width), pdfFitWidth) { onTogglePdfFitWidth() }
-        SwitchRow(stringResource(R.string.settings_pdf_cover_solo), pdfKeepCoverSpread) { onTogglePdfKeepCover() }
-    } else {
 
-        Text(stringResource(R.string.settings_columns_writing), style = MaterialTheme.typography.labelMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                "auto" to R.string.settings_col_auto,
-                "single" to R.string.settings_col_single,
-                "double" to R.string.settings_col_double,
-            ).forEach { (k, labelRes) ->
-                FilterChip(
-                    selected = s.columnMode == k,
-                    onClick = { onUpdateSettings { it.copy(columnMode = k) } },
-                    label = { Text(stringResource(labelRes)) },
+@Composable
+private fun CollapsibleSection(
+    title: String,
+    initiallyExpanded: Boolean = false,
+    summary: String? = null,
+    icon: ImageVector? = null,
+    carded: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var expanded by rememberSaveable(title, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (carded) {
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f))
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // The glyph leads the title, as on every other row. Android puts the expand
+            // chevron on the right, so a leading glyph does not repeat it the way it
+            // would next to a leading chevron.
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                 )
             }
-        }
-
-        Text(stringResource(R.string.settings_margins), style = MaterialTheme.typography.labelMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = false,
-                onClick = { onUpdateSettings { it.copy(marginTopDp = 4, marginBottomDp = 8, marginLeftDp = 12, marginRightDp = 12) } },
-                label = { Text(stringResource(R.string.settings_margin_compact)) },
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
             )
-            FilterChip(
-                selected = false,
-                onClick = { onUpdateSettings { it.copy(marginTopDp = 12, marginBottomDp = 14, marginLeftDp = 18, marginRightDp = 18) } },
-                label = { Text(stringResource(R.string.settings_margin_standard)) },
+            // The current value, so a folded row still says what is inside it.
+            if (!expanded && !summary.isNullOrBlank()) {
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
             )
-            FilterChip(
-                selected = false,
-                onClick = { onUpdateSettings { it.copy(marginTopDp = 28, marginBottomDp = 24, marginLeftDp = 32, marginRightDp = 32) } },
-                label = { Text(stringResource(R.string.settings_margin_wide)) },
-            )
         }
-        LabeledSlider(stringResource(R.string.settings_margin_top), "${s.marginTopDp} dp", s.marginTopDp.toFloat(), 0f..72f) { v ->
-            onUpdateSettings { it.copy(marginTopDp = v.roundToInt()) }
-        }
-        LabeledSlider(stringResource(R.string.settings_margin_bottom), "${s.marginBottomDp} dp", s.marginBottomDp.toFloat(), 0f..72f) { v ->
-            onUpdateSettings { it.copy(marginBottomDp = v.roundToInt()) }
-        }
-        LabeledSlider(stringResource(R.string.settings_margin_left), "${s.marginLeftDp} dp", s.marginLeftDp.toFloat(), 8f..72f) { v ->
-            onUpdateSettings { it.copy(marginLeftDp = v.roundToInt()) }
-        }
-        LabeledSlider(stringResource(R.string.settings_margin_right), "${s.marginRightDp} dp", s.marginRightDp.toFloat(), 8f..72f) { v ->
-            onUpdateSettings { it.copy(marginRightDp = v.roundToInt()) }
+        if (expanded) {
+            // The stack supplies the horizontal inset and the rows inside drop theirs, so
+            // chips and other full-width children keep the card's margin while the row
+            // glyphs still line up with the header's.
+            Column(
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                content()
+            }
         }
     }
+}
 
-    HorizontalDivider()
+/**
+ * Second-level heading inside the sheet: colour mode, fonts, layout details.
+ * Body colour and size made these indistinguishable from the controls they
+ * label, so they carry weight, the primary tint and a little top space.
+ */
+@Composable
+private fun SectionHeading(text: String) {
     Text(
-        stringResource(R.string.settings_header_footer),
+        text = text,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+        modifier = Modifier.padding(top = 6.dp),
     )
-    SwitchRow(stringResource(R.string.settings_show_header), s.showHeader) { c -> onUpdateSettings { it.copy(showHeader = c) } }
-    SwitchRow(stringResource(R.string.settings_show_footer), s.showFooter) { c -> onUpdateSettings { it.copy(showFooter = c) } }
-    LabeledSlider(stringResource(R.string.settings_hf_font_size), "${s.headerFooterFontSizeSp.roundToInt()} sp", s.headerFooterFontSizeSp, 10f..18f) { v ->
-        onUpdateSettings { it.copy(headerFooterFontSizeSp = v.roundToInt().toFloat()) }
+}
+
+/**
+ * Discrete dp values deserve a stepper, not a full-width slider: four margins as sliders
+ * were four identical 16dp tracks competing for attention.
+ */
+@Composable
+private fun LabeledStepper(
+    label: String,
+    value: Int,
+    range: IntRange,
+    step: Int = 4,
+    suffix: String = "dp",
+    icon: ImageVector? = null,
+    inset: Boolean = true,
+    onChange: (Int) -> Unit,
+) {
+    FloatingStepper(
+        label = label,
+        valueText = "$value $suffix",
+        icon = icon,
+        inset = inset,
+        canDec = value > range.first,
+        canInc = value < range.last,
+        onDec = { onChange(snapToStep(value - step, range, step)) },
+        onInc = { onChange(snapToStep(value + step, range, step)) },
+    )
+}
+
+/**
+ * Defaults such as 12dp are not multiples of the step, so a plain +/- would walk
+ * 12, 16, 20 or 12, 8, 4 depending on history. Snap to the step grid instead.
+ */
+private fun snapToStep(next: Int, range: IntRange, step: Int): Int =
+    (next / step * step).coerceIn(range.first, range.last)
+
+/**
+ * Stepper for values with decimals. [decimals] drives both rounding and how the
+ * number is printed, so 1.55 and 0.2 never render as 1.6 or 0.20000001.
+ */
+@Composable
+private fun LabeledDecimalStepper(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    step: Float,
+    decimals: Int,
+    suffix: String,
+    icon: ImageVector? = null,
+    inset: Boolean = true,
+    onChange: (Float) -> Unit,
+) {
+    val factor = if (decimals == 1) 10f else 100f
+    val snapped = (value * factor).roundToInt() / factor
+    val fmt = "%.${decimals}f"
+    FloatingStepper(
+        label = label,
+        valueText = String.format(Locale.US, fmt, snapped) + suffix,
+        icon = icon,
+        inset = inset,
+        canDec = snapped > range.start,
+        canInc = snapped < range.endInclusive,
+        onDec = {
+            val next = ((snapped - step) * factor).roundToInt() / factor
+            onChange(next.coerceIn(range.start, range.endInclusive))
+        },
+        onInc = {
+            val next = ((snapped + step) * factor).roundToInt() / factor
+            onChange(next.coerceIn(range.start, range.endInclusive))
+        },
+    )
+}
+
+@Composable
+private fun FloatingStepper(
+    label: String,
+    valueText: String,
+    canDec: Boolean,
+    canInc: Boolean,
+    icon: ImageVector? = null,
+    inset: Boolean = true,
+    onDec: () -> Unit,
+    onInc: () -> Unit,
+) {
+    SettingsRow(title = label, icon = icon, inset = inset) {
+        StepperButton(symbol = "\u2212", enabled = canDec, onClick = onDec)
+        Text(
+            valueText,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(min = 64.dp),
+        )
+        StepperButton(symbol = "+", enabled = canInc, onClick = onInc)
     }
 }
 
 @Composable
-private fun LabeledSlider(
-    label: String,
-    valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onChange: (Float) -> Unit,
-) {
-    Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(label, style = MaterialTheme.typography.labelMedium)
-            Text(
-                valueText,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range)
+private fun StepperButton(symbol: String, enabled: Boolean, onClick: () -> Unit) {
+    val alpha = if (enabled) 1f else 0.3f
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = symbol,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
+        )
     }
 }
 
@@ -654,14 +960,11 @@ private fun LabeledSlider(
 private fun SwitchRow(
     label: String,
     checked: Boolean,
+    icon: ImageVector? = null,
+    inset: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    SettingsRow(title = label, icon = icon, inset = inset) {
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
@@ -695,6 +998,13 @@ private fun ThemeModeRow(
             Spacer(Modifier.width(4.dp))
             Text(stringResource(R.string.settings_theme_new))
         }
+    }
+    if (builtins.isEmpty() && customs.isEmpty()) {
+        Text(
+            stringResource(if (isDarkMode) R.string.settings_theme_none_dark else R.string.settings_theme_none_light),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         builtins.forEach { preset ->
@@ -780,9 +1090,9 @@ private fun CustomThemeCreatorDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.custom_theme_name_label)) }, singleLine = true)
-                OutlinedTextField(value = bgHex, onValueChange = { bgHex = it }, label = { Text(stringResource(R.string.custom_theme_bg_label)) }, singleLine = true)
-                OutlinedTextField(value = fgHex, onValueChange = { fgHex = it }, label = { Text(stringResource(R.string.custom_theme_fg_label)) }, singleLine = true)
-                OutlinedTextField(value = accentHex, onValueChange = { accentHex = it }, label = { Text(stringResource(R.string.custom_theme_accent_label)) }, singleLine = true)
+                ThemeColorRow(stringResource(R.string.custom_theme_bg_label), bgHex) { bgHex = it }
+                ThemeColorRow(stringResource(R.string.custom_theme_fg_label), fgHex) { fgHex = it }
+                ThemeColorRow(stringResource(R.string.custom_theme_accent_label), accentHex) { accentHex = it }
                 SwitchRow(stringResource(R.string.custom_theme_dark_switch), isDark) { isDark = it }
             }
         },
@@ -808,5 +1118,44 @@ private fun CustomThemeCreatorDialog(
     )
 }
 
+/** Color picker row: tapping a swatch is far friendlier than typing `#RRGGBB` by hand. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThemeColorRow(label: String, hex: String, onChange: (String) -> Unit) {
+    Text(label, style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        THEME_SWATCHES.forEach { swatch ->
+            val selected = hex.equals(swatch, ignoreCase = true)
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(parseHexColor(swatch, Color.White))
+                    .border(
+                        width = if (selected) 2.5.dp else 1.dp,
+                        color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Gray.copy(alpha = 0.45f),
+                        shape = CircleShape,
+                    )
+                    .clickable { onChange(swatch) },
+            )
+        }
+        OutlinedTextField(
+            value = hex,
+            onValueChange = onChange,
+            singleLine = true,
+            modifier = Modifier.width(140.dp),
+        )
+    }
+}
+
+private val THEME_SWATCHES = listOf(
+    "#FFFFFF", "#F2EAD8", "#E8F0E4", "#F0F0F0",
+    "#181A1F", "#000000", "#2E261E", "#D6DAE0",
+)
+
 fun parseHexColor(hex: String, fallback: Color = Color(0xFFF6EFE1)): Color =
     runCatching { Color(android.graphics.Color.parseColor(hex.trim())) }.getOrDefault(fallback)
+

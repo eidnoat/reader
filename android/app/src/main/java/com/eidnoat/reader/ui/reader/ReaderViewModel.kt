@@ -54,6 +54,73 @@ private const val DEFAULT_HIGHLIGHT_COLOR_KEY = "default_highlight_color"
 internal fun shouldScheduleProgressSave(userNavigatedSinceOpen: Boolean): Boolean =
     userNavigatedSinceOpen
 
+internal fun shouldRestoreUserNavigationAfterFlush(
+    lastUserNavElapsedMs: Long,
+    nowElapsedMs: Long,
+    windowMs: Long = 1_500L,
+): Boolean {
+    if (lastUserNavElapsedMs < 0L) return false
+    val elapsed = nowElapsedMs - lastUserNavElapsedMs
+    return elapsed in 0L until windowMs
+}
+
+/**
+ * Serializes per-book SQLite progress writes and lets reopen await any in-flight save
+ * so a fast close-and-reopen cannot read stale progress.
+ */
+internal class BookProgressPersistenceCoordinator(
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+) {
+    private data class Entry(
+        val id: Long,
+        val job: Job,
+    )
+
+    private val lock = Any()
+    private var nextId: Long = 0L
+    private val entries = mutableMapOf<String, Entry>()
+
+    fun enqueueSave(
+        bookId: String,
+        operation: suspend () -> Unit,
+    ): Job = synchronized(lock) {
+        val previous = entries[bookId]?.job
+        nextId += 1L
+        val entryId = nextId
+        val job = scope.launch {
+            try {
+                previous?.join()
+            } catch (_: Throwable) {
+            }
+            try {
+                operation()
+            } finally {
+                synchronized(lock) {
+                    if (entries[bookId]?.id == entryId) {
+                        entries.remove(bookId)
+                    }
+                }
+            }
+        }
+        entries[bookId] = Entry(id = entryId, job = job)
+        job
+    }
+
+    suspend fun awaitPendingSaves(bookId: String) {
+        val pending = synchronized(lock) { entries[bookId]?.job }
+        pending?.join()
+    }
+
+    suspend fun awaitAllPendingSaves() {
+        val pending = synchronized(lock) { entries.values.map { it.job } }
+        pending.forEach { it.join() }
+    }
+
+    companion object {
+        val shared = BookProgressPersistenceCoordinator()
+    }
+}
+
 data class FootnotePopupState(
     val title: String,
     val body: String,
@@ -101,6 +168,7 @@ data class ReaderUiState(
     val pdfCropScrolled: PdfCropInsets = PdfCropInsets.Zero,
     val showPdfCropEditor: Boolean = false,
     val contentRevision: Int = 0,
+    val openReadySeq: Int = 0,
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
     val showHud: Boolean = false,
@@ -123,7 +191,6 @@ data class ReaderUiState(
     val searchResults: List<SearchHitDto> = emptyList(),
     val isSearching: Boolean = false,
     val snackbarMessage: String? = null,
-    val exportedMarkdown: String? = null,
 )
 
 class ReaderViewModel(app: Application) : AndroidViewModel(app) {
@@ -145,6 +212,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     private var openSessionToken: Int = 0
     private var isInitialBookSyncInFlight: Boolean = false
     private var userNavigatedSinceOpen: Boolean = false
+    private var lastUserNavElapsedMs: Long = -1L
+    private var lastFlushedSection: Int? = null
+    private var lastFlushedLocator: String? = null
     private var lastBookStateSyncElapsedMs: Long = -1L
     private var chineseConversionEditSeq: Int = 0
     private var pdfCropEditSeq: Int = 0
@@ -209,6 +279,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         // Always start reading cleanly without lingering HUD bars or popups from the previous session.
         _uiState.update {
             it.copy(
+                errorMessage = null,
                 showHud = false,
                 showSettings = false,
                 showToc = false,
@@ -237,8 +308,13 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         bookStateSyncJob = null
         isInitialBookSyncInFlight = false
         userNavigatedSinceOpen = false
+        lastUserNavElapsedMs = -1L
+        lastFlushedSection = null
+        lastFlushedLocator = null
         if (initializedBookId == book.bookId) {
             viewModelScope.launch {
+                BookProgressPersistenceCoordinator.shared.awaitPendingSaves(book.bookId)
+                if (openSessionToken != sessionToken) return@launch
                 val prevConv = _uiState.value.settings.chineseConversion
                 val refreshed = withContext(Dispatchers.IO) {
                     runCatching {
@@ -334,6 +410,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             exactSectionPages = if (isPdf) null else currentExact,
                             isExactPaginationReady = isPdf || secTotal <= 1 || currentExact != null,
                             undoSnapshot = if (progress == null) null else it.undoSnapshot,
+                            openReadySeq = it.openReadySeq + 1,
                         )
                     }
                     if (!isPdf && p.settings.chineseConversion != prevConv) {
@@ -347,6 +424,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         initialPdfPage = nextPdfPage,
                         sessionToken = sessionToken,
                     )
+                }.onFailure {
+                    if (openSessionToken != sessionToken) return@onFailure
+                    _uiState.update { it.copy(openReadySeq = it.openReadySeq + 1) }
                 }
             }
             return
@@ -369,6 +449,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val needCriticalToc = isTxt && ((book.pageCount?.toInt() ?: 0) <= 0)
 
         viewModelScope.launch {
+            BookProgressPersistenceCoordinator.shared.awaitPendingSaves(book.bookId)
+            if (openSessionToken != sessionToken) return@launch
             val critical = withContext(Dispatchers.IO) {
                 runCatching {
                     coroutineScope {
@@ -469,6 +551,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             overallFraction = initialFraction,
                             currentLocator = initialLocator,
                             pendingWebAnchor = if (isPdf || liveTtsSec != null) null else initialLocator,
+                            openReadySeq = it.openReadySeq + 1,
                             isLoading = false,
                         )
                     }
@@ -818,6 +901,15 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 currentLocator = locator,
             )
         }
+        if (!userNavigatedSinceOpen &&
+            shouldRestoreUserNavigationAfterFlush(
+                lastUserNavElapsedMs = lastUserNavElapsedMs,
+                nowElapsedMs = SystemClock.elapsedRealtime(),
+            ) &&
+            (lastFlushedSection != state.sectionIndex || lastFlushedLocator != locator)
+        ) {
+            userNavigatedSinceOpen = true
+        }
         recordPageTurnForUndo("web:${state.sectionIndex}:$safeChapCur")
         scheduleProgressSave()
     }
@@ -831,7 +923,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         val state = _uiState.value
         val book = state.book ?: return
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
         val clampedSec = newSectionIndex.coerceIn(0, (secTotal - 1).coerceAtLeast(0))
         val safeChapTotal = pageTot.coerceAtLeast(1)
@@ -909,7 +1001,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun onChapterBoundary(dir: Int) {
         val state = _uiState.value
         val book = state.book ?: return
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
         val nextSec = state.sectionIndex + dir
         if (nextSec < 0) {
@@ -953,7 +1045,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val state = _uiState.value
         val clamped = pageIdx.coerceIn(0, (state.pdfPageCount - 1).coerceAtLeast(0))
         if (clamped != state.pdfPageIndex) {
-            userNavigatedSinceOpen = true
+            recordUserNavigation()
         }
         val frac = if (state.pdfPageCount <= 1) 1.0 else clamped.toDouble() / (state.pdfPageCount - 1).toDouble()
         _uiState.update {
@@ -1082,7 +1174,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun undoLastJump() {
         val snap = _uiState.value.undoSnapshot ?: return
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         val isPdf = _uiState.value.book?.format.equals("PDF", ignoreCase = true)
         clearUndoSnapshotState()
         if (isPdf) {
@@ -1112,7 +1204,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
         val clamped = targetSection.coerceIn(0, (secTotal - 1).coerceAtLeast(0))
         if (clamped == state.sectionIndex) return
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         val chapPages = state.exactSectionPages?.getOrNull(clamped) ?: state.observedSectionPages[clamped] ?: 1
         val est = estimateWholeBookPagination(
             sectionWeights = state.sectionWeights,
@@ -1143,7 +1235,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun jumpToTocItem(item: TocItemDto) {
         val state = _uiState.value
         val book = state.book ?: return
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
         pushUndoSnapshot(str(R.string.reader_jump_before_toc))
         when (book.format.uppercase()) {
@@ -1189,7 +1281,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val frag = Uri.decode(cleaned.substringAfter('#', "")).ifBlank { "char:0" }
         val idx = state.epubSpine.indexOfFirst { it == basePath || it.endsWith("/$basePath") || basePath.endsWith("/$it") }
         if (idx >= 0) {
-            userNavigatedSinceOpen = true
+            recordUserNavigation()
             pushUndoSnapshot(str(R.string.reader_jump_before_link))
             if (idx == state.sectionIndex && webController != null) {
                 webController.goToAnchor(frag)
@@ -1209,7 +1301,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun jumpToOverallFraction(targetFraction: Double, webController: ReflowWebController) {
         val state = _uiState.value
         val book = state.book ?: return
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         val clamped = targetFraction.coerceIn(0.0, 1.0)
         pushUndoSnapshot(str(R.string.reader_jump_before_slider))
 
@@ -1265,7 +1357,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun jumpToSearchHit(hit: SearchHitDto) {
         val state = _uiState.value
         val book = state.book ?: return
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         val q = state.searchQuery.trim()
         pushUndoSnapshot(str(R.string.reader_jump_before_search))
         _uiState.update { it.copy(showSearch = false) }
@@ -1290,7 +1382,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun jumpToNote(note: BookNoteDto) {
         val state = _uiState.value
         val book = state.book ?: return
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         pushUndoSnapshot(str(R.string.reader_jump_before_note))
         _uiState.update { it.copy(showNotes = false) }
         if (book.format.equals("PDF", ignoreCase = true)) {
@@ -1663,25 +1755,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun exportNotesMarkdown() {
-        val state = _uiState.value
-        val bookId = state.book?.bookId ?: return
-        val chineseMode = state.settings.chineseConversion
-        viewModelScope.launch {
-            val md = withContext(Dispatchers.IO) {
-                runCatching { ReaderCoreHolder.engine().exportNotesMarkdownWithConv(bookId, chineseMode) }
-            }
-            md.onSuccess { text -> _uiState.update { it.copy(exportedMarkdown = text) } }
-                .onFailure { err ->
-                    _uiState.update { it.copy(snackbarMessage = str(R.string.reader_export_failed_fmt, err.message.orEmpty())) }
-                }
-        }
-    }
-
-    fun clearExportedMarkdown() {
-        _uiState.update { it.copy(exportedMarkdown = null) }
-    }
-
     private suspend fun refreshNotes(bookId: String) {
         val notes = withContext(Dispatchers.IO) {
             runCatching { ReaderCoreHolder.engine().listNotes(bookId) }.getOrDefault(emptyList())
@@ -1970,8 +2043,13 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun markUserNavigated() {
+    private fun recordUserNavigation() {
         userNavigatedSinceOpen = true
+        lastUserNavElapsedMs = SystemClock.elapsedRealtime()
+    }
+
+    fun markUserNavigated() {
+        recordUserNavigation()
         _uiState.update { if (it.quickHighlightMenu != null) it.copy(quickHighlightMenu = null) else it }
     }
 
@@ -2232,6 +2310,52 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    private fun enqueueFlushedProgress(
+        book: BookSummaryDto,
+        state: ReaderUiState,
+        onSaved: (() -> Unit)?,
+        onSynced: (() -> Unit)?,
+    ) {
+        userNavigatedSinceOpen = false
+        val isPdf = book.format.equals("PDF", ignoreCase = true)
+        val secIdx = if (isPdf) 0u else state.sectionIndex.toUInt()
+        val loc = state.currentLocator
+        val frac = state.overallFraction
+        val cur = state.pageCurrent.toUInt()
+        val tot = state.pageTotal.toUInt()
+        lastFlushedSection = secIdx.toInt()
+        lastFlushedLocator = loc
+        val appCtx = getApplication<Application>()
+        BookProgressPersistenceCoordinator.shared.enqueueSave(book.bookId) {
+            runCatching {
+                ReaderCoreHolder.engine().saveProgress(book.bookId, secIdx, loc, frac, cur, tot)
+            }
+            if (onSaved != null) {
+                withContext(Dispatchers.Main.immediate) {
+                    onSaved()
+                }
+            }
+            WebDavActions.triggerBookStateSync(appCtx, book.bookId, onSynced = onSynced)
+        }
+    }
+
+    /**
+     * Non-destructive progress save & cloud sync used when the Activity pauses without necessarily closing.
+     */
+    fun flushProgressOnPause(
+        onSaved: (() -> Unit)? = null,
+        onSynced: (() -> Unit)? = null,
+    ) {
+        saveProgressJob?.cancel()
+        periodicProgressSyncJob?.cancel()
+        periodicProgressSyncJob = null
+        if (!userNavigatedSinceOpen) return
+        val state = _uiState.value
+        val book = state.book ?: return
+        lastProgressCloudSyncElapsedMs = SystemClock.elapsedRealtime()
+        enqueueFlushedProgress(book = book, state = state, onSaved = onSaved, onSynced = onSynced)
+    }
+
     fun flushProgress(
         onSaved: (() -> Unit)? = null,
         onSynced: (() -> Unit)? = null,
@@ -2257,25 +2381,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             onSaved?.invoke()
             return
         }
-        userNavigatedSinceOpen = false
-        val isPdf = book.format.equals("PDF", ignoreCase = true)
-        val secIdx = if (isPdf) 0u else state.sectionIndex.toUInt()
-        val loc = state.currentLocator
-        val frac = state.overallFraction
-        val cur = state.pageCurrent.toUInt()
-        val tot = state.pageTotal.toUInt()
-        val appCtx = getApplication<Application>()
-        flushScope.launch {
-            runCatching {
-                ReaderCoreHolder.engine().saveProgress(book.bookId, secIdx, loc, frac, cur, tot)
-            }
-            if (onSaved != null) {
-                withContext(Dispatchers.Main.immediate) {
-                    onSaved()
-                }
-            }
-            WebDavActions.triggerBookStateSync(appCtx, book.bookId, onSynced = onSynced)
-        }
+        enqueueFlushedProgress(book = book, state = state, onSaved = onSaved, onSynced = onSynced)
     }
 
     private suspend fun persistCurrentProgress() {
@@ -2284,18 +2390,23 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val book = state.book ?: return
         val isPdf = book.format.equals("PDF", ignoreCase = true)
         val secIdx = if (isPdf) 0u else state.sectionIndex.toUInt()
-        withContext(Dispatchers.IO) {
+        val loc = state.currentLocator
+        val frac = state.overallFraction
+        val cur = state.pageCurrent.toUInt()
+        val tot = state.pageTotal.toUInt()
+        val saveJob = BookProgressPersistenceCoordinator.shared.enqueueSave(book.bookId) {
             runCatching {
                 ReaderCoreHolder.engine().saveProgress(
                     bookId = book.bookId,
                     sectionIndex = secIdx,
-                    locator = state.currentLocator,
-                    fraction = state.overallFraction,
-                    pageCurrent = state.pageCurrent.toUInt(),
-                    pageTotal = state.pageTotal.toUInt(),
+                    locator = loc,
+                    fraction = frac,
+                    pageCurrent = cur,
+                    pageTotal = tot,
                 )
             }
         }
+        saveJob.join()
     }
 
     private fun resolveFileName(context: Context, uri: Uri): String? {

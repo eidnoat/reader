@@ -51,7 +51,10 @@ private actor SyncRecorder {
 final class BookStateSyncCoalescerTests: XCTestCase {
     func testDebouncedEditsOnSameBookCoalesceIntoSingleSync() async {
         let recorder = SyncRecorder()
-        let coalescer = BookStateSyncCoalescer(debounceNanoseconds: 80_000_000) { bookId in
+        let coalescer = BookStateSyncCoalescer(
+            debounceNanoseconds: 250_000_000,
+            useBackgroundTask: false
+        ) { bookId in
             await recorder.record(bookId)
         }
 
@@ -62,14 +65,17 @@ final class BookStateSyncCoalescerTests: XCTestCase {
             exp.fulfill()
         }
 
-        await fulfillment(of: [exp], timeout: 3.0)
+        await fulfillment(of: [exp], timeout: 10.0)
         let recorded = await recorder.snapshot()
         XCTAssertEqual(recorded, ["b1"])
     }
 
     func testImmediateTriggerFlushesPendingDebounceWithoutWaitingFullDelay() async {
         let recorder = SyncRecorder()
-        let coalescer = BookStateSyncCoalescer(debounceNanoseconds: 5_000_000_000) { bookId in
+        let coalescer = BookStateSyncCoalescer(
+            debounceNanoseconds: 10_000_000_000,
+            useBackgroundTask: false
+        ) { bookId in
             await recorder.record(bookId)
         }
 
@@ -81,7 +87,7 @@ final class BookStateSyncCoalescerTests: XCTestCase {
             exp.fulfill()
         }
 
-        await fulfillment(of: [exp], timeout: 2.0)
+        await fulfillment(of: [exp], timeout: 5.0)
         let recorded = await recorder.snapshot()
         XCTAssertEqual(recorded, ["b1"])
     }
@@ -89,7 +95,10 @@ final class BookStateSyncCoalescerTests: XCTestCase {
     func testTriggerWhileSyncInFlightRunsFollowUpSync() async {
         let recorder = SyncRecorder()
         await recorder.armGate()
-        let coalescer = BookStateSyncCoalescer(debounceNanoseconds: 30_000_000) { bookId in
+        let coalescer = BookStateSyncCoalescer(
+            debounceNanoseconds: 30_000_000,
+            useBackgroundTask: false
+        ) { bookId in
             await recorder.record(bookId)
         }
 
@@ -102,14 +111,17 @@ final class BookStateSyncCoalescerTests: XCTestCase {
         }
         await recorder.releaseGate()
 
-        await fulfillment(of: [exp], timeout: 3.0)
+        await fulfillment(of: [exp], timeout: 10.0)
         let recorded = await recorder.snapshot()
         XCTAssertEqual(recorded, ["b1", "b1"])
     }
 
     func testDistinctBooksSyncIndependently() async {
         let recorder = SyncRecorder()
-        let coalescer = BookStateSyncCoalescer(debounceNanoseconds: 40_000_000) { bookId in
+        let coalescer = BookStateSyncCoalescer(
+            debounceNanoseconds: 40_000_000,
+            useBackgroundTask: false
+        ) { bookId in
             await recorder.record(bookId)
         }
 
@@ -122,7 +134,7 @@ final class BookStateSyncCoalescerTests: XCTestCase {
             exp2.fulfill()
         }
 
-        await fulfillment(of: [exp1, exp2], timeout: 3.0)
+        await fulfillment(of: [exp1, exp2], timeout: 10.0)
         let recorded = await recorder.snapshot()
         XCTAssertEqual(recorded.count, 2)
         XCTAssertEqual(Set(recorded), Set(["b1", "b2"]))

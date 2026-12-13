@@ -16,57 +16,52 @@ struct ReaderTocSheet: View {
     var onDismiss: () -> Void
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if toc.isEmpty {
-                    Text(L10n.string("toc_empty"))
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollViewReader { proxy in
-                        List {
-                            ForEach(Array(toc.enumerated()), id: \.offset) { idx, item in
-                                let isCurrent = idx == currentTocIndex
-                                Button {
-                                    onSelect(item)
-                                } label: {
-                                    HStack {
-                                        Text(item.title)
-                                            .font(.subheadline.weight(isCurrent ? .bold : .regular))
-                                            .lineLimit(1)
-                                            .padding(.leading, CGFloat(Int(item.level) * 14))
-                                        Spacer()
-                                        if let p = item.page {
-                                            Text(isPdf ? "p.\(p + 1)" : "#\(p + 1)")
-                                                .font(.caption2)
-                                                .foregroundColor(.secondary)
-                                        }
+        VStack(spacing: 0) {
+            PanelTitle(L10n.string("panel_title_toc"), background: PanelSurface.plain)
+            if toc.isEmpty {
+                Text(L10n.string("toc_empty"))
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    List {
+                        ForEach(Array(toc.enumerated()), id: \.offset) { idx, item in
+                            let isCurrent = idx == currentTocIndex
+                            Button {
+                                onSelect(item)
+                            } label: {
+                                HStack {
+                                    Text(item.title)
+                                        .font(.subheadline.weight(isCurrent ? .bold : .regular))
+                                        .lineLimit(1)
+                                        .padding(.leading, CGFloat(Int(item.level) * 14))
+                                    Spacer()
+                                    if let p = item.page {
+                                        Text(isPdf ? "p.\(p + 1)" : "#\(p + 1)")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
                                     }
-                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
-                                .id(idx)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .id(idx)
                         }
-                        .onAppear {
-                            if currentTocIndex >= 0 && currentTocIndex < toc.count {
-                                proxy.scrollTo(currentTocIndex, anchor: .center)
-                            }
+                    }
+                    #if os(iOS)
+                    .listStyle(.plain)
+                    .noTopScrollBleed()
+                    #endif
+                    .onAppear {
+                        if currentTocIndex >= 0 && currentTocIndex < toc.count {
+                            proxy.scrollTo(currentTocIndex, anchor: .center)
                         }
                     }
                 }
             }
-            .navigationTitle(L10n.format("toc_title_count_fmt", toc.count))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L10n.string("action_close"), action: onDismiss)
-                }
-            }
         }
+        .background(PanelSurface.plain)
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 500)
         #endif
@@ -114,7 +109,8 @@ struct ReaderSearchSheet: View {
     var onDismiss: () -> Void
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            PanelTitle(L10n.string("search_in_book_title"), background: PanelSurface.plain)
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
@@ -141,7 +137,7 @@ struct ReaderSearchSheet: View {
                         .fill(Color.primary.opacity(0.06))
                 )
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.top, 10)
 
                 if isSearching {
                     ProgressView()
@@ -182,18 +178,14 @@ struct ReaderSearchSheet: View {
                             .buttonStyle(.plain)
                         }
                     }
-                }
-            }
-            .navigationTitle(L10n.string("search_in_book_title"))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L10n.string("action_close"), action: onDismiss)
+                    #if os(iOS)
+                    .listStyle(.plain)
+                    .noTopScrollBleed()
+                    #endif
                 }
             }
         }
+        .background(PanelSurface.plain)
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 520)
         #endif
@@ -220,16 +212,15 @@ struct ReaderNotesSheet: View {
     let isPdf: Bool
     var format: String = "EPUB"
     var epubSpine: [String] = []
-    @Binding var exportedMarkdown: String?
     var onJump: (BookNoteDto) -> Void
     var onEdit: (BookNoteDto) -> Void = { _ in }
     var onDelete: (BookNoteDto) -> Void
     var onAddPageNote: (() -> Void)? = nil
-    var onExportMarkdown: () -> Void
-    var onCopyExported: (String) -> Void = { _ in }
     var onDismiss: () -> Void
 
-    @State private var filterTab: String = "all"
+    // No "All" tab: the three real filters cover every kind of entry, and All only
+    // repeated what the list already showed.
+    @State private var filterTab: String = "highlights"
     @State private var localToast: String? = nil
 
     private var highlightCount: Int {
@@ -246,27 +237,26 @@ struct ReaderNotesSheet: View {
 
     private var filteredNotes: [BookNoteDto] {
         switch filterTab {
-        case "highlights":
-            return notes.filter { $0.noteType != "bookmark" }
         case "notes":
             return notes.filter { ($0.noteText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) }
         case "bookmarks":
             return notes.filter { $0.noteType == "bookmark" }
         default:
-            return notes
+            return notes.filter { $0.noteType != "bookmark" }
         }
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            PanelTitle(L10n.string("panel_title_notes"), background: PanelSurface.plain)
             VStack(spacing: 0) {
                 Picker("", selection: $filterTab) {
-                    Text(L10n.format("notes_filter_all_fmt", notes.count)).tag("all")
                     Text(L10n.format("notes_filter_highlights_fmt", highlightCount)).tag("highlights")
                     Text(L10n.format("notes_filter_notes_fmt", noteCount)).tag("notes")
                     Text(L10n.format("notes_filter_bookmarks_fmt", bookmarkCount)).tag("bookmarks")
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
 
@@ -277,6 +267,7 @@ struct ReaderNotesSheet: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
+                    .tint(.primary)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
                 }
@@ -362,6 +353,7 @@ struct ReaderNotesSheet: View {
                                     } label: {
                                         Image(systemName: "pencil")
                                             .font(.caption)
+                                            .foregroundStyle(.secondary)
                                     }
                                     .buttonStyle(.borderless)
                                     .help(L10n.string("action_edit"))
@@ -378,77 +370,19 @@ struct ReaderNotesSheet: View {
                             }
                         }
                     }
-                }
-            }
-            .navigationTitle(L10n.format("notes_title_count_fmt", notes.count))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L10n.string("notes_export_markdown")) {
-                        if notes.isEmpty {
-                            localToast = L10n.string("notes_export_empty")
-                        } else {
-                            onExportMarkdown()
-                        }
-                    }
-                    .foregroundStyle(notes.isEmpty ? Color.secondary : Color.accentColor)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L10n.string("action_close"), action: onDismiss)
+                    #if os(iOS)
+                    .listStyle(.plain)
+                    .noTopScrollBleed()
+                    #endif
                 }
             }
         }
+        .background(PanelSurface.plain)
         .readerToast(message: $localToast, duration: 2.2, bottomPadding: 18)
-        .sheet(item: Binding(
-            get: { exportedMarkdown.map { ExportedNotesSheetItem($0) } },
-            set: { if $0 == nil { exportedMarkdown = nil } }
-        )) { wrap in
-            NavigationStack {
-                ScrollView {
-                    Text(wrap.value)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                }
-                .navigationTitle(L10n.string("notes_export_markdown"))
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                #endif
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(L10n.string("selection_copy")) {
-                            onCopyExported(wrap.value)
-                            exportedMarkdown = nil
-                            localToast = L10n.string("notes_export_copied")
-                        }
-                    }
-                    ToolbarItemGroup(placement: .confirmationAction) {
-                        ShareLink(item: wrap.value) {
-                            Image(systemName: "square.and.arrow.up")
-                        }
-                        Button(L10n.string("action_close")) {
-                            exportedMarkdown = nil
-                        }
-                    }
-                }
-            }
-            #if os(macOS)
-            .frame(minWidth: 460, minHeight: 500)
-            #endif
-        }
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 500)
         #endif
     }
-}
-
-private struct ExportedNotesSheetItem: Identifiable {
-    let value: String
-    var id: String { value }
-    init(_ value: String) { self.value = value }
 }
 
 private func localizedHighlightColorName(_ colorId: String) -> String {
@@ -856,6 +790,7 @@ struct NoteEditorSheet: View {
             .navigationTitle(L10n.string(existingNote == nil ? "note_editor_new" : "note_editor_edit"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .opaqueNavigationBar(grouped: false)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L10n.string("action_cancel"), action: onDismiss)
@@ -876,6 +811,9 @@ struct NoteEditorSheet: View {
                 style = existingNote?.style ?? "highlight"
             }
         }
+        #if os(iOS)
+        .tint(.primary)
+        #endif
         #if os(macOS)
         .frame(minWidth: 560, idealWidth: 640, minHeight: 480, idealHeight: 540)
         #else

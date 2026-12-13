@@ -92,7 +92,6 @@
     <string name="book_download_and_read">下载并阅读</string>
     <string name="book_preview_unavailable_fmt">内容预览暂不可用：%1$s</string>
     <string name="book_first_page_preview_fmt">%1$s 首页预览</string>
-    <string name="toc_title_count_fmt">目录 (%1$d)</string>
     <string name="cover_cloud_download_cd">云端书籍，点击下载</string>
     <string name="cover_cloud_synced_cd">已同步到云端</string>
 
@@ -131,8 +130,6 @@
     <string name="reader_pdf_crop_summary_fmt">上 %1$d%% · 下 %2$d%% · 左 %3$d%% · 右 %4$d%%</string>
     <string name="reader_pdf_no_pages">无可渲染 PDF 页面</string>
     <string name="reader_pdf_page_cd_fmt">PDF 第 %1$d 页</string>
-    <string name="reader_notes_export_subject_fmt">%1$s - 阅读笔记</string>
-    <string name="reader_notes_export_chooser">导出笔记</string>
     <string name="reader_reset_to_defaults_done">已恢复跟随默认排版配置</string>
     <string name="reader_hud_bookmark_add">添加书签</string>
     <string name="reader_hud_bookmark_remove">取消书签</string>
@@ -160,12 +157,9 @@
     <string name="search_no_results">未找到匹配内容</string>
     <string name="search_page_label_fmt">第 %1$d 页</string>
     <string name="search_section_label_fmt">第 %1$d 节</string>
-    <string name="notes_title_count_fmt">书签与笔记 (%1$d)</string>
-    <string name="notes_export_markdown">导出</string>
     <string name="notes_empty_hint">长按正文可选中划线或记录想法，点击右上角可添加书签。</string>
     <string name="notes_bookmark_prefix_fmt">书签 · %1$s</string>
     <string name="notes_body_prefix_fmt">笔记：%1$s</string>
-    <string name="notes_filter_all_fmt">全部 (%1$d)</string>
     <string name="notes_filter_highlights_fmt">划线 (%1$d)</string>
     <string name="notes_filter_notes_fmt">笔记 (%1$d)</string>
     <string name="notes_filter_bookmarks_fmt">书签 (%1$d)</string>
@@ -198,15 +192,19 @@
     <string name="image_lightbox_close">关闭大图</string>
 
     <!-- 阅读排版设置 -->
-    <string name="settings_scope_book_custom">本书独立排版</string>
-    <string name="settings_scope_book_following_default">当前遵循默认排版</string>
-    <string name="settings_reset_default_btn">恢复默认</string>
     <string name="settings_global_banner_tablet">平板新打开的书籍将默认采用此布局与排版</string>
     <string name="settings_global_banner_phone">手机新打开的书籍将默认采用此布局与排版</string>
-    <string name="settings_tab_typography">排版</string>
-    <string name="settings_tab_theme">主题</string>
-    <string name="settings_tab_layout">版面</string>
-    <string name="settings_tab_interaction">交互</string>
+    <string name="settings_sheet_title">外观</string>
+    <string name="settings_themes">主题</string>
+    <string name="settings_more_typography">更多排版</string>
+    <string name="settings_more_spacing">段落与对齐</string>
+    <string name="settings_txt_regex_label">自定义分章正则（留空使用内置规则）</string>
+    <string name="settings_txt_chapter_split">分章规则</string>
+    <string name="settings_txt_reindex_btn">应用并重新分章</string>
+    <string name="settings_readability">正文排版</string>
+    <string name="settings_page_numbering">页码与页眉</string>
+    <string name="settings_theme_none_light">浅色模式暂无主题。</string>
+    <string name="settings_theme_none_dark">深色模式暂无主题。</string>
     <string name="settings_pdf_fixed_layout_note">PDF 为固定版式文档，字排选项仅适用于 TXT / EPUB。</string>
     <string name="settings_font_section">字体</string>
     <string name="settings_font_wenkai">霞鹜文楷</string>
@@ -219,6 +217,7 @@
     <string name="settings_para_spacing">段间距</string>
     <string name="settings_letter_spacing">字间距</string>
     <string name="settings_first_indent">首行缩进</string>
+    <string name="settings_alignment">对齐方式</string>
     <string name="settings_align_justify">两端对齐</string>
     <string name="settings_align_left">左对齐</string>
     <string name="settings_hyphenation">英文连字符 (Hyphens)</string>
@@ -226,21 +225,12 @@
     <string name="settings_zh_none">原样</string>
     <string name="settings_zh_t2s">繁转简</string>
     <string name="settings_zh_s2t">简转繁</string>
-    <string name="settings_epub_overrides">EPUB 原书样式覆盖</string>
-    <string name="settings_override_font">覆盖原书字体</string>
-    <string name="settings_override_layout">覆盖原书行距/段落排版</string>
-    <string name="settings_override_color">覆盖原书颜色</string>
-    <string name="settings_txt_encoding_fmt">TXT 编码 (%1$s)</string>
-    <string name="settings_txt_regex_label">自定义分章正则（留空使用内置规则）</string>
-    <string name="settings_txt_reindex_btn">应用并重新分章</string>
     <string name="settings_color_mode">色彩模式</string>
-    <string name="settings_color_mode_themes">色彩模式与主题</string>
     <string name="settings_light_theme">浅色主题</string>
     <string name="settings_dark_theme">深色主题</string>
     <string name="settings_color_system">跟随系统</string>
     <string name="settings_color_light">浅色</string>
     <string name="settings_color_dark">深色</string>
-    <string name="settings_theme_presets">精选主题与自定义主题</string>
     <string name="theme_white">纯白</string>
     <string name="theme_sepia">羊皮纸</string>
     <string name="theme_grass">豆沙绿</string>
@@ -248,8 +238,6 @@
     <string name="theme_darkgray">深灰夜间</string>
     <string name="theme_oledblack">OLED 纯黑</string>
     <string name="settings_theme_new">新建主题</string>
-    <string name="settings_dim_images">夜间柔光降低图片亮度</string>
-    <string name="settings_invert_transparent">透明底图夜间反色</string>
     <string name="custom_theme_title">创建自定义主题</string>
     <string name="custom_theme_default_name">护眼自定义</string>
     <string name="custom_theme_name_label">主题名称</string>
@@ -257,43 +245,25 @@
     <string name="custom_theme_fg_label">文字色 Hex</string>
     <string name="custom_theme_accent_label">强调色 Hex</string>
     <string name="custom_theme_dark_switch">属于深色模式</string>
+    <string name="custom_theme_pick">选择颜色</string>
     <string name="settings_reading_flow">阅读流与翻页</string>
     <string name="settings_flow_paginated">左右分页</string>
     <string name="settings_pdf_fit_width">适配屏幕宽度</string>
     <string name="settings_pdf_cover_solo">双页对开保持首页封面单页</string>
-    <string name="settings_page_turn_anim">翻页动画</string>
-    <string name="settings_anim_push">平移</string>
-    <string name="settings_anim_none">无</string>
     <string name="settings_columns_writing">分栏</string>
-    <string name="settings_col_auto">横屏自动双栏</string>
+    <string name="settings_col_auto">自动</string>
     <string name="settings_col_single">单栏</string>
     <string name="settings_col_double">双栏</string>
-    <string name="settings_write_auto">横排自适应</string>
-    <string name="settings_write_htb">强制横排</string>
-    <string name="settings_write_vrl">传统竖排</string>
-    <string name="settings_col_gap">中栏间距</string>
     <string name="settings_margins">页边距 (上/下/左/右)</string>
-    <string name="settings_margin_compact">紧凑</string>
-    <string name="settings_margin_standard">标准</string>
-    <string name="settings_margin_wide">宽松</string>
+    <string name="settings_page_margins_short">页边距</string>
+    <string name="settings_more_options">版式细节</string>
     <string name="settings_margin_top">上边距</string>
     <string name="settings_margin_bottom">下边距</string>
     <string name="settings_margin_left">左边距</string>
     <string name="settings_margin_right">右边距</string>
-    <string name="settings_header_footer">页眉与页脚信息</string>
     <string name="settings_show_header">显示页眉（书名/章节）</string>
     <string name="settings_show_footer">显示页脚（阅读进度）</string>
     <string name="settings_hf_font_size">页眉页脚字号</string>
-    <string name="settings_tap_zones">点击翻页热区</string>
-    <string name="settings_tap_three">左前/中菜单/右后</string>
-    <string name="settings_tap_full_next">全屏点按下一页</string>
-    <string name="settings_tap_swapped">左右互换</string>
-    <string name="settings_volume_flip">音量键上下翻页</string>
-    <string name="settings_keep_screen_on">阅读时保持屏幕常亮</string>
-    <string name="settings_orientation_lock">屏幕方向锁定</string>
-    <string name="settings_orient_auto">跟随系统</string>
-    <string name="settings_orient_portrait">锁定竖屏</string>
-    <string name="settings_orient_landscape">锁定横屏</string>
 
     <!-- 主设置与云同步 -->
     <string name="settings_default_layout_title">默认阅读排版</string>
@@ -338,7 +308,7 @@
     <string name="sync_done_failures_fmt">，失败 %1$d</string>
 
     <!-- 语音朗读 -->
-    <string name="tts_panel_title">语音朗读 (Edge TTS)</string>
+    <string name="tts_panel_title">语音朗读</string>
     <string name="tts_error_fmt">错误: %1$s</string>
     <string name="tts_previewing">正在试听…</string>
     <string name="tts_synthesizing">正在合成语音…</string>
@@ -352,6 +322,9 @@
     <string name="tts_prev_sentence">上一句</string>
     <string name="tts_next_sentence">下一句</string>
     <string name="tts_rate_fmt">语速 %1$sx（本地实时变速）</string>
+    <string name="tts_rate">语速</string>
+    <string name="tts_playback_section">朗读控制</string>
+    <string name="tts_voice_section">音色</string>
     <string name="tts_sleep_timer">睡眠定时</string>
     <string name="tts_sleep_off">关闭</string>
     <string name="tts_sleep_15m">15分钟</string>
@@ -360,12 +333,8 @@
     <string name="tts_sleep_chapter">读完本章</string>
     <string name="tts_voices">音色列表</string>
     <string name="tts_preview_btn">试听</string>
-    <string name="tts_previewing_btn">试听中…</string>
-    <string name="tts_voice_group_all">全部</string>
     <string name="tts_voice_group_zh">中文</string>
     <string name="tts_voice_group_en">English</string>
-    <string name="tts_voice_group_jk">日韩</string>
-    <string name="tts_voice_group_other">其他</string>
     <string name="tts_minibar_reading_sec_fmt">第 %1$d 节朗读中</string>
     <string name="tts_minibar_back_to_reading">回到朗读</string>
     <string name="tts_locate_reading">定位到朗读页</string>
@@ -382,4 +351,15 @@
     <string name="settings_language_system">跟随系统</string>
     <string name="settings_language_zh">简体中文</string>
     <string name="settings_language_en">English</string>
+    <string name="settings_line_height_summary_fmt">行高 %.2f</string>
+    <string name="settings_summary_top_bottom">上下</string>
+    <string name="settings_summary_sides">左右</string>
+    <string name="settings_summary_default">默认</string>
+    <string name="settings_summary_header_footer">页眉与页脚</string>
+    <string name="settings_summary_header_only">仅页眉</string>
+    <string name="settings_summary_footer_only">仅页脚</string>
+    <string name="settings_summary_off">已隐藏</string>
+    <string name="settings_summary_custom">自定义</string>
+    <string name="panel_title_toc">目录</string>
+    <string name="panel_title_notes">笔记</string>
 </resources>

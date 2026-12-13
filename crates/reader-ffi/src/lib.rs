@@ -804,21 +804,6 @@ impl ReaderEngine {
         self.blocking(move |core| core.delete_note(&note_id)).await
     }
 
-    pub async fn export_notes_markdown(&self, book_id: String) -> Result<String, FfiError> {
-        self.blocking(move |core| core.export_notes_markdown(&book_id))
-            .await
-    }
-
-    pub async fn export_notes_markdown_with_conv(
-        &self,
-        book_id: String,
-        chinese_mode: String,
-    ) -> Result<String, FfiError> {
-        let mode = parse_chinese_mode(&chinese_mode);
-        self.blocking(move |core| core.export_notes_markdown_converted(&book_id, mode))
-            .await
-    }
-
     pub fn get_view_settings_json(
         &self,
         is_tablet: bool,

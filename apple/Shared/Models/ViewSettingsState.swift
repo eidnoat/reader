@@ -102,9 +102,11 @@ struct ViewSettingsState: Codable, Equatable {
         letterSpacingPx = try c.decodeIfPresent(Double.self, forKey: .letterSpacingPx) ?? d.letterSpacingPx
         textAlignment = try c.decodeIfPresent(String.self, forKey: .textAlignment) ?? d.textAlignment
         hyphenation = try c.decodeIfPresent(Bool.self, forKey: .hyphenation) ?? d.hyphenation
-        overrideBookFont = try c.decodeIfPresent(Bool.self, forKey: .overrideBookFont) ?? d.overrideBookFont
-        overrideBookLayout = try c.decodeIfPresent(Bool.self, forKey: .overrideBookLayout) ?? d.overrideBookLayout
-        overrideBookColor = try c.decodeIfPresent(Bool.self, forKey: .overrideBookColor) ?? d.overrideBookColor
+        // No longer user-adjustable, so any value persisted by an older build is
+        // ignored rather than left to govern rendering with no UI to undo it.
+        overrideBookFont = true
+        overrideBookLayout = true
+        overrideBookColor = false
         chineseConversion = try c.decodeIfPresent(String.self, forKey: .chineseConversion) ?? d.chineseConversion
         let rawColorMode = try c.decodeIfPresent(String.self, forKey: .colorMode) ?? d.colorMode
         colorMode = (rawColorMode == "oled") ? "dark" : (["system", "light", "dark"].contains(rawColorMode) ? rawColorMode : "system")
@@ -148,8 +150,8 @@ struct ViewSettingsState: Codable, Equatable {
             darkThemePreset = d.darkThemePreset
             darkCustomThemeId = nil
         }
-        dimImagesInDark = try c.decodeIfPresent(Bool.self, forKey: .dimImagesInDark) ?? d.dimImagesInDark
-        invertTransparentImagesInDark = try c.decodeIfPresent(Bool.self, forKey: .invertTransparentImagesInDark) ?? d.invertTransparentImagesInDark
+        dimImagesInDark = true
+        invertTransparentImagesInDark = false
         backgroundTextureId = try c.decodeIfPresent(String.self, forKey: .backgroundTextureId) ?? d.backgroundTextureId
         backgroundTextureOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundTextureOpacity) ?? d.backgroundTextureOpacity
         marginTopDp = try c.decodeIfPresent(Int.self, forKey: .marginTopDp) ?? d.marginTopDp

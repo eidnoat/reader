@@ -227,6 +227,9 @@ fn atomic_copy_if_missing(src: &Path, dst: &Path, expected_size: u64) -> ReaderR
     Ok(())
 }
 
+/// Only the note-title tests exercise these two helpers now that note export is gone,
+/// so they are compiled for tests only rather than left as dead code.
+#[cfg(test)]
 fn epub_href_matches_for_toc(toc_href: &str, spine_href: &str) -> bool {
     let clean_a = toc_href
         .split('#')
@@ -248,6 +251,7 @@ fn epub_href_matches_for_toc(toc_href: &str, spine_href: &str) -> bool {
         || clean_a.ends_with(&format!("/{clean_b}"))
 }
 
+#[cfg(test)]
 fn resolve_note_section_title(
     format: BookFormat,
     section_index: u32,
@@ -1514,75 +1518,6 @@ impl AppCore {
         self.storage.soft_delete_note(note_id, now_epoch_ms())
     }
 
-    pub fn export_notes_markdown(&self, book_id: &str) -> ReaderResult<String> {
-        self.export_notes_markdown_converted(book_id, ChineseConversionMode::None)
-    }
-
-    pub fn export_notes_markdown_converted(
-        &self,
-        book_id: &str,
-        mode: ChineseConversionMode,
-    ) -> ReaderResult<String> {
-        let book = self
-            .storage
-            .get_book(book_id)?
-            .ok_or_else(|| ReaderError::NotFound(format!("book not found: {book_id}")))?;
-        let notes = self.storage.list_notes(book_id, false)?;
-        let toc = self
-            .get_book_toc_converted(book_id, mode)
-            .unwrap_or_default();
-        let epub_spine = if book.format == BookFormat::Epub {
-            self.get_epub_spine(book_id).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-
-        let mut md = format!("# {}\n> 作者: {}\n\n", book.title, book.author);
-        if notes.is_empty() {
-            md.push_str("_暂无书签或批注_\n");
-            return Ok(md);
-        }
-
-        let mut last_sec: Option<u32> = None;
-        for n in notes {
-            if last_sec != Some(n.section_index) {
-                let sec_title =
-                    resolve_note_section_title(book.format, n.section_index, &epub_spine, &toc);
-                md.push_str(&format!("## {sec_title}\n\n"));
-                last_sec = Some(n.section_index);
-            }
-            if let Some(q) = n
-                .quote_text
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                for line in q.lines() {
-                    md.push_str(&format!("> {line}\n"));
-                }
-            }
-            match n.note_type {
-                reader_model::NoteType::Bookmark => {
-                    md.push_str(&format!("- **[书签]** `{}`\n", n.locator));
-                }
-                _ => {
-                    if let Some(body) = n
-                        .note_text
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        md.push_str(&format!("- 笔记 ({}): {body}\n", n.color));
-                    } else {
-                        md.push_str(&format!("- 高亮 ({})\n", n.color));
-                    }
-                }
-            }
-            md.push('\n');
-        }
-        Ok(md)
-    }
-
     pub fn import_custom_asset(
         &self,
         kind: AssetKind,
@@ -2491,9 +2426,6 @@ mod tests {
             })
             .unwrap();
         assert_eq!(core.list_notes(&book.book_id).unwrap().len(), 1);
-        let md = core.export_notes_markdown(&book.book_id).unwrap();
-        assert!(md.contains("重点段落"));
-        assert!(md.contains("在图书馆阅读"));
         core.delete_note(&note.note_id).unwrap();
         assert!(core.list_notes(&book.book_id).unwrap().is_empty());
 
@@ -2878,7 +2810,7 @@ mod tests {
     }
 
     #[test]
-    fn get_book_toc_converted_and_export_convert_txt_titles() {
+    fn get_book_toc_converted_follows_the_chinese_mode() {
         let root = std::env::temp_dir().join(format!(
             "reader_toc_conv_test_{}",
             std::time::SystemTime::now()
@@ -2907,27 +2839,6 @@ mod tests {
             .get_book_toc_converted(&book.book_id, ChineseConversionMode::S2T)
             .unwrap();
         assert_eq!(roundtrip_toc[0].title, "第一章 為什麼我們是人？");
-
-        core.upsert_note(BookNote {
-            note_id: String::new(),
-            book_id: book.book_id.clone(),
-            note_type: reader_model::NoteType::Highlight,
-            section_index: 0,
-            locator: "char:0".to_string(),
-            quote_text: Some("這是測試".to_string()),
-            note_text: None,
-            color: "yellow".to_string(),
-            style: reader_model::HighlightStyle::Highlight,
-            created_at: 0,
-            updated_at: 0,
-            deleted_at: None,
-        })
-        .unwrap();
-
-        let md = core
-            .export_notes_markdown_converted(&book.book_id, ChineseConversionMode::T2S)
-            .unwrap();
-        assert!(md.contains("## 第一章 为什么我们是人？"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

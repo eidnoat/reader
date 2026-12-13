@@ -28,6 +28,12 @@ struct ReaderView: View {
     @State private var overlappingSelectionNotes: [BookNoteDto] = []
     @State private var pdfSelection: PdfActiveSelection? = nil
     @State private var didNotifyContentReady = false
+    /// Bumped when the OS appearance changes, so a reader in System mode re-resolves
+    /// its palette even though its own preferredColorScheme overrides the environment.
+    @State private var systemAppearanceTick = 0
+    /// The OS style as observed from inside this view, which is the only place that sees
+    /// the window's real traits while this reader forces its own colour scheme.
+    @State private var observedSystemIsDark: Bool? = nil
     @State private var showDelayedSpinner = false
     #if os(macOS)
     @StateObject private var macWindowHolder = MacWindowHolder()
@@ -76,7 +82,37 @@ struct ReaderView: View {
     }
 
     private var palette: ResolvedPalette {
-        resolveReaderPalette(effectiveSettings, isSystemDark: systemColorScheme == .dark)
+        // systemColorScheme is handed down by the root view, which sits outside this
+        // reader's own .preferredColorScheme and therefore sees the real system style.
+        // Reading it here instead of querying UIKit stopped the two sources disagreeing.
+        // `systemAppearanceTick` is read so a reported flip invalidates this value even
+        // when the passed-in scheme has not been refreshed yet.
+        resolveReaderPalette(
+            effectiveSettings,
+            isSystemDark: usesDarkSystemAppearance
+        )
+    }
+
+    /// The OS style, preferring what this view observed directly.
+    ///
+    /// `systemColorScheme` is passed in from outside, but a full-screen cover does not
+    /// inherit the presenter's environment updates, so it can go stale while the reader
+    /// is open. The observer inside this view is attached to the window that is actually
+    /// on screen, and the tick is a real read of the @State that drives re-evaluation.
+    private var usesDarkSystemAppearance: Bool {
+        // The comparison against the tick is a genuine read, so SwiftUI records the
+        // dependency; `_ = tick` could be treated as not participating.
+        let seen = systemAppearanceTick >= 0
+        guard seen else { return false }
+        // macOS: ask the app's appearance directly. The environment scheme here has
+        // already been overwritten by this reader's own preferredColorScheme, so going
+        // from System to Light/Dark left the system value stale and the page did not
+        // change while the settings panel did.
+        #if os(macOS)
+        return SystemAppearance.isDark
+        #else
+        return observedSystemIsDark ?? (systemColorScheme == .dark)
+        #endif
     }
 
     private var tocRefs: [TocRef] {
@@ -249,7 +285,7 @@ struct ReaderView: View {
                                     paletteFgHex: palette.fgHex,
                                     bridgeConfigJson: vm.buildBridgeConfigJson(
                                         isWideViewport: wide,
-                                        isSystemDark: systemColorScheme == .dark
+                                        isSystemDark: usesDarkSystemAppearance
                                     ),
                                     notes: vm.notes,
                                     pendingAnchor: vm.pendingWebAnchor,
@@ -600,7 +636,6 @@ struct ReaderView: View {
                                 settings: vm.settings,
                                 isGlobalDefaultMode: false,
                                 isTablet: vm.isTablet,
-                                hasBookOverride: vm.hasBookOverride,
                                 isTxt: book.format.caseInsensitiveCompare("TXT") == .orderedSame,
                                 isPdf: isPdf,
                                 txtEncoding: vm.txtEncoding,
@@ -608,7 +643,6 @@ struct ReaderView: View {
                                 pdfFitWidth: vm.pdfFitWidth,
                                 pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
                                 onUpdateSettings: { vm.updateSettings($0) },
-                                onResetToDefaults: { vm.resetToGlobalDefaults() },
                                 onTxtEncodingChange: { vm.setTxtEncoding($0) },
                                 onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
                                 onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
@@ -704,9 +738,6 @@ struct ReaderView: View {
                         onEditNote: { note in
                             vm.onHighlightTap(note.noteId)
                         },
-                        onCopyExported: { text in
-                            copyToPlatformClipboard(text)
-                        },
                         onStartTtsFromCurrentPage: { ttsSettings in
                             startTtsFromCurrentPage(activeBook: macActiveBook, ttsSettings: ttsSettings)
                         },
@@ -775,16 +806,51 @@ struct ReaderView: View {
             )
             .ignoresSafeArea()
         )
-        .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
+        .preferredColorScheme(palette.isDark ? .dark : .light)
         #else
-        .background(ReaderModalDismissGuard())
-        .preferredColorScheme(effectiveSettings.colorMode == "system" ? nil : (palette.isDark ? .dark : .light))
+        .background(ReaderModalDismissGuard { isDark in
+            observedSystemIsDark = isDark
+            systemAppearanceTick &+= 1
+        })
+        // Always an explicit scheme, never nil. Under "System" a nil let each sheet pick
+        // up whatever the window had been forced to earlier, so the panels kept the old
+        // appearance while the page itself followed the OS. The palette already resolves
+        // the OS style, so stating it here is both correct and stable.
+        .preferredColorScheme(palette.isDark ? .dark : .light)
+        // UIKit does not notify a view whose traits this app has overridden, which is why
+        // the delegate callbacks above never fired in System mode. A light poll of the
+        // screen's traits is the one signal nothing in this view can mask; it runs only
+        // while the reader follows the system, and posts only on an actual flip.
+        .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
+            guard effectiveSettings.colorMode == "system" else { return }
+            let isDark = SystemAppearance.isDark
+            guard isDark != (observedSystemIsDark ?? (systemColorScheme == .dark)) else { return }
+            observedSystemIsDark = isDark
+            systemAppearanceTick &+= 1
+        }
         #endif
     }
 
     @ViewBuilder
     private func attachLifecycleHandlers<Content: View>(_ content: Content) -> some View {
         content
+        // The window's own scheme is fixed by the palette, so an OS appearance change
+        // never reaches us through the environment. Watch the system directly, and only
+        // while following it.
+        .onReceive(NotificationCenter.default.publisher(for: SystemAppearance.didChangeNotification)) { _ in
+            #if os(iOS)
+            observedSystemIsDark = SystemAppearance.isDark
+            #endif
+            systemAppearanceTick &+= 1
+        }
+        #if os(iOS)
+        .onChange(of: vm.settings.colorMode) { mode in
+            if mode == "system" {
+                observedSystemIsDark = SystemAppearance.isDark
+                systemAppearanceTick &+= 1
+            }
+        }
+        #endif
         .onAppear {
             let liveTts = tts.state
             let activeSec = (liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil
@@ -824,6 +890,7 @@ struct ReaderView: View {
                 flushMacProgressOnCloseOnce()
             }
             #else
+            webController.commitPendingTransitionIfNeeded()
             vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
             UIApplication.shared.isIdleTimerDisabled = false
             #endif
@@ -835,6 +902,7 @@ struct ReaderView: View {
         #endif
         .onChange(of: scenePhase) { phase in
             if phase == .background {
+                webController.commitPendingTransitionIfNeeded()
                 vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
             } else if phase == .active {
                 vm.resumeBookStateSync()
@@ -843,10 +911,20 @@ struct ReaderView: View {
         }
         #if os(macOS)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            webController.commitPendingTransitionIfNeeded()
             vm.flushProgressOnResignActive()
         }
         .onReceive(NotificationCenter.default.publisher(for: .readerAppWillTerminateFlush)) { _ in
             flushMacProgressOnCloseOnce()
+        }
+        #else
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            webController.commitPendingTransitionIfNeeded()
+            vm.flushProgressOnResignActive()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
+            webController.commitPendingTransitionIfNeeded()
+            vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
         }
         #endif
         .onChange(of: showTts) { presented in
@@ -928,53 +1006,36 @@ struct ReaderView: View {
                 },
                 onDismiss: { showTts = false }
             )
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+            .readerSheetAppearance(isDark: palette.isDark, grouped: true, interactiveThroughHalf: true)
         }
         .sheet(isPresented: Binding(
             get: { vm.showSettings && !(ReaderEngineHolder.isTabletLike && isWideViewport) },
             set: { if !$0 { vm.showSettings = false } }
         )) {
             let activeBook = vm.book ?? initialBook
-            NavigationStack {
-                ViewSettingsEditor(
-                    settings: vm.settings,
-                    isGlobalDefaultMode: false,
-                    isTablet: vm.isTablet,
-                    hasBookOverride: vm.hasBookOverride,
-                    isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
-                    isPdf: isPdf,
-                    txtEncoding: vm.txtEncoding,
-                    txtCustomRegex: vm.txtCustomRegex,
-                    pdfFitWidth: vm.pdfFitWidth,
-                    pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
-                    showInlineHeader: false,
-                    onUpdateSettings: { vm.updateSettings($0) },
-                    onResetToDefaults: { vm.resetToGlobalDefaults() },
-                    onTxtEncodingChange: { vm.setTxtEncoding($0) },
-                    onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
-                    onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
-                    onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
-                    onDismiss: { vm.showSettings = false }
-                )
-                .navigationTitle(L10n.string(vm.hasBookOverride ? "settings_scope_book_custom" : "settings_scope_book_following_default"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    if vm.hasBookOverride {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button(L10n.string("settings_reset_default_btn")) {
-                                vm.resetToGlobalDefaults()
-                            }
-                        }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(L10n.string("action_done")) {
-                            vm.showSettings = false
-                        }
-                    }
-                }
-            }
-            .presentationDetents([.fraction(0.65), .large])
+            ViewSettingsEditor(
+                settings: vm.settings,
+                isGlobalDefaultMode: false,
+                isTablet: vm.isTablet,
+                isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
+                isPdf: isPdf,
+                txtEncoding: vm.txtEncoding,
+                txtCustomRegex: vm.txtCustomRegex,
+                pdfFitWidth: vm.pdfFitWidth,
+                pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
+                showInlineHeader: true,
+                onUpdateSettings: { vm.updateSettings($0) },
+                onTxtEncodingChange: { vm.setTxtEncoding($0) },
+                onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
+                onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
+                onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
+                onDismiss: { vm.showSettings = false }
+            )
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
-            .readerSettingsSheetChrome()
+            .readerSheetAppearance(isDark: palette.isDark, grouped: true, interactiveThroughHalf: true)
         }
         .sheet(isPresented: $vm.showToc) {
             ReaderTocSheet(
@@ -987,6 +1048,8 @@ struct ReaderView: View {
                 },
                 onDismiss: { vm.showToc = false }
             )
+            .presentationDragIndicator(.visible)
+            .readerSheetAppearance(isDark: palette.isDark, grouped: false)
         }
         .sheet(isPresented: $vm.showSearch) {
             ReaderSearchSheet(
@@ -1004,6 +1067,8 @@ struct ReaderView: View {
                 },
                 onDismiss: { vm.showSearch = false }
             )
+            .presentationDragIndicator(.visible)
+            .readerSheetAppearance(isDark: palette.isDark, grouped: false)
         }
         .sheet(isPresented: $vm.showNotes) {
             ReaderNotesSheet(
@@ -1012,7 +1077,6 @@ struct ReaderView: View {
                 isPdf: isPdf,
                 format: vm.book?.format ?? initialBook.format,
                 epubSpine: vm.epubSpine,
-                exportedMarkdown: $vm.exportedMarkdown,
                 onJump: {
                     pauseAutoFollowIfTtsActive()
                     vm.jumpToNote($0)
@@ -1025,12 +1089,10 @@ struct ReaderView: View {
                 },
                 onDelete: { vm.deleteNote($0) },
                 onAddPageNote: nil,
-                onExportMarkdown: { vm.exportNotesMarkdown() },
-                onCopyExported: { text in
-                    copyToPlatformClipboard(text)
-                },
                 onDismiss: { vm.showNotes = false }
             )
+            .presentationDragIndicator(.visible)
+            .readerSheetAppearance(isDark: palette.isDark, grouped: false)
         }
         #endif
         .sheet(item: $vm.pendingNoteEdit) { ctx in
@@ -1059,6 +1121,9 @@ struct ReaderView: View {
                 },
                 onDismiss: { vm.pendingNoteEdit = nil }
             )
+            #if os(iOS)
+            .readerSheetAppearance(isDark: palette.isDark, grouped: false)
+            #endif
         }
         .sheet(isPresented: $vm.showPdfCropEditor) {
             if let book = vm.book, isPdf {
@@ -1077,6 +1142,9 @@ struct ReaderView: View {
                         vm.showPdfCropEditor = false
                     }
                 )
+                #if os(iOS)
+                .readerSheetAppearance(isDark: palette.isDark, grouped: false)
+                #endif
             }
         }
         .sheet(item: Binding(
@@ -1102,6 +1170,7 @@ struct ReaderView: View {
                 }
                 #else
                 vm.showHud = false
+                webController.commitPendingTransitionIfNeeded()
                 vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
                 DispatchQueue.main.async {
                     onBack()
@@ -1182,6 +1251,7 @@ struct ReaderView: View {
     private func flushMacProgressOnCloseOnce() {
         guard !macWindowHolder.didFlushOnClose else { return }
         macWindowHolder.didFlushOnClose = true
+        webController.commitPendingTransitionIfNeeded()
         vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
     }
 
@@ -1224,6 +1294,7 @@ struct ReaderView: View {
             showTtsExitConfirm = true
         } else {
             vm.showHud = false
+            webController.commitPendingTransitionIfNeeded()
             vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
             onBack()
         }
@@ -1386,7 +1457,6 @@ struct ReaderView: View {
     private func handleMacKeyDown(event: NSEvent, hostWin: NSWindow, targetWin: NSWindow) -> NSEvent? {
         if hostWin.attachedSheet != nil
             || vm.pendingNoteEdit != nil || vm.fullscreenImageUrl != nil
-            || vm.exportedMarkdown != nil
         {
             return event
         }
@@ -1408,7 +1478,8 @@ struct ReaderView: View {
                !sel.text.isEmpty
             {
                 copyToPlatformClipboard(sel.text)
-                vm.snackbarMessage = L10n.string("notes_export_copied")
+                // Generic copy confirmation: this is PDF text selection, not an export.
+                vm.snackbarMessage = L10n.string("reader_copied_toast")
                 return nil
             }
             if chars == "w" {
@@ -1888,21 +1959,6 @@ private extension View {
         )
         #endif
     }
-
-    #if os(iOS)
-    @ViewBuilder
-    func readerSettingsSheetChrome() -> some View {
-        if #available(iOS 16.4, *) {
-            // Keep background at full reading brightness at the half detent and use a consistent
-            // opaque grouped surface across both detents so dragging up never causes a brightness jump.
-            self
-                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.65)))
-                .presentationBackground(Color(uiColor: .systemGroupedBackground))
-        } else {
-            self
-        }
-    }
-    #endif
 }
 
 private struct IdentifiableString: Identifiable {
@@ -1923,23 +1979,50 @@ private func copyToPlatformClipboard(_ text: String) {
 
 #if os(iOS)
 private struct ReaderModalDismissGuard: UIViewControllerRepresentable {
+    /// Called with the system's light/dark state whenever the reader's own traits change.
+    var onSystemStyleChange: (Bool) -> Void = { _ in }
+
     func makeUIViewController(context: Context) -> GuardViewController {
         GuardViewController()
     }
 
     func updateUIViewController(_ uiViewController: GuardViewController, context: Context) {
         uiViewController.applyModalGuard()
+        uiViewController.onSystemStyleChange = onSystemStyleChange
     }
 
     final class GuardViewController: UIViewController {
+        var onSystemStyleChange: (Bool) -> Void = { _ in }
+        private var lastReportedStyle: UIUserInterfaceStyle = .unspecified
+
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             applyModalGuard()
+            reportStyleIfNeeded()
         }
 
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
             applyModalGuard()
+            reportStyleIfNeeded()
+        }
+
+        override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+            super.traitCollectionDidChange(previous)
+            reportStyleIfNeeded()
+        }
+
+        /// Reports the *device* style, not this view's.
+        ///
+        /// `traitCollection` on a view inside the reader reflects the reader's own
+        /// `.preferredColorScheme`, so under "Light" it always said light and the palette
+        /// never moved to the system value. The screen's traits are the OS setting and
+        /// nothing in this view can override them.
+        private func reportStyleIfNeeded() {
+            let style = UIScreen.main.traitCollection.userInterfaceStyle
+            guard style != .unspecified, style != lastReportedStyle else { return }
+            lastReportedStyle = style
+            onSystemStyleChange(style == .dark)
         }
 
         func applyModalGuard() {
