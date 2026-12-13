@@ -1,7 +1,11 @@
 import SwiftUI
 
 struct TtsPanelView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var tts = AppleTtsPlayer.shared
+
+    private let controlTrackWidth: CGFloat = 136
+    private let controlButtonSize: CGFloat = 34
 
     let bookId: String
     let bookTitle: String
@@ -45,23 +49,12 @@ struct TtsPanelView: View {
     }
 
     var body: some View {
-        // One layout for both platforms, matching the reading-settings sheet: a native
-        // grouped Form. The hosting popover (macOS) or cover (iOS) sets the frame.
-        #if os(iOS)
-        NavigationStack {
-            panelFormContent
-                .navigationTitle(L10n.string("tts_panel_title"))
-                .navigationBarTitleDisplayMode(.inline)
-        }
-        .task { await loadVoicesAndRate() }
-        #else
-        // macOS popovers have no navigation bar, so the panel names itself.
         VStack(spacing: 0) {
-            PanelTitle(L10n.string("tts_panel_title"))
+            PanelTitle(L10n.string("tts_panel_title"), background: PanelSurface.grouped)
             panelFormContent
+                .noTopScrollBleed()
         }
         .task { await loadVoicesAndRate() }
-        #endif
     }
 
     /// The playback status row.
@@ -71,82 +64,88 @@ struct TtsPanelView: View {
     private var statusCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             if tts.state.active {
-                // Status + Locate row
-                HStack(spacing: 8) {
+                // Status + Locate/Transport row, aligned on the exact same leading glyph column
+                // and trailing control track width as the speech rate row underneath.
+                HStack(spacing: RowLayout.gap) {
                     Image(systemName: tts.state.playing ? "waveform" : "pause.circle.fill")
                         .font(.system(size: 13))
-                        .foregroundColor(.accentColor)
-                        .frame(width: 18)
+                        .foregroundColor(.secondary)
+                        .frame(width: RowLayout.glyph)
 
-                    // Body size like the other rows; the differentiated weight made the
-                    // live status look unrelated to the controls below it.
                     Text(statusBadgeTitle)
                         .font(.body)
                         .foregroundColor(.primary)
                         .monospacedDigit()
                         .lineLimit(1)
 
-                    Spacer()
+                    Spacer(minLength: 8)
 
-                    // The same round icon control as the transport buttons. As a labelled
-                    // capsule it was the only text button in the row, so the playing and
-                    // idle states looked like two different layouts.
-                    if tts.state.bookId == bookId {
-                        ttsIconButton(
-                            systemName: "scope",
-                            label: L10n.string("tts_locate_reading"),
-                            tint: .accentColor
+                    HStack(spacing: 0) {
+                        if tts.state.bookId == bookId {
+                            ttsCircleIconButton(
+                                systemName: "scope",
+                                label: L10n.string("tts_locate_reading"),
+                                foreground: .primary,
+                                background: Color.secondary.opacity(0.14)
+                            ) {
+                                onLocateReadingPosition()
+                            }
+                        } else {
+                            Color.clear
+                                .frame(width: controlButtonSize, height: controlButtonSize)
+                        }
+
+                        Spacer(minLength: 0)
+
+                        ttsCircleIconButton(
+                            systemName: tts.state.playing ? "pause.fill" : "play.fill",
+                            label: L10n.string(tts.state.playing ? "tts_pause" : "tts_resume"),
+                            foreground: colorScheme == .dark ? .black : .white,
+                            background: .primary
                         ) {
-                            onLocateReadingPosition()
+                            tts.togglePause()
+                        }
+
+                        Spacer(minLength: 0)
+
+                        ttsCircleIconButton(
+                            systemName: "stop.fill",
+                            label: L10n.string("tts_stop"),
+                            foreground: .red,
+                            background: Color.red.opacity(0.14)
+                        ) {
+                            tts.stop()
                         }
                     }
-
-                    // Controls share this line: as their own row they left a wide empty
-                    // band beneath a short status label.
-                    ttsIconButton(
-                        systemName: tts.state.playing ? "pause.fill" : "play.fill",
-                        label: L10n.string(tts.state.playing ? "tts_pause" : "tts_resume"),
-                        tint: .accentColor
-                    ) {
-                        tts.togglePause()
-                    }
-
-                    ttsIconButton(
-                        systemName: "stop.fill",
-                        label: L10n.string("tts_stop"),
-                        tint: .red
-                    ) {
-                        tts.stop()
-                    }
+                    .frame(width: controlTrackWidth)
                 }
+                .padding(.horizontal, RowLayout.inset)
             } else {
-                // Same metrics as every other row: a 13pt glyph in the shared column and
-                // a body-size label. The larger, semibold speaker glyph made this row read
-                // as a different kind of thing from the four beneath it.
-                HStack(spacing: 12) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "speaker.wave.2")
-                            .font(.system(size: 13))
-                            .foregroundColor(.secondary)
-                            .frame(width: 18)
-                        Text(statusBadgeTitle)
-                            .font(.body)
-                            .foregroundColor(.primary)
-                            .lineLimit(1)
-                    }
+                HStack(spacing: RowLayout.gap) {
+                    Image(systemName: "speaker.wave.2")
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .frame(width: RowLayout.glyph)
 
-                    Spacer()
+                    Text(statusBadgeTitle)
+                        .font(.body)
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
 
-                    ttsIconButton(
+                    Spacer(minLength: 8)
+
+                    ttsCircleIconButton(
                         systemName: "play.fill",
                         label: L10n.string("tts_start"),
-                        tint: .accentColor
+                        foreground: colorScheme == .dark ? .black : .white,
+                        background: .primary
                     ) {
                         settings.save()
                         onStartFromCurrentPage(settings)
                         onDismiss()
                     }
                 }
+                .padding(.horizontal, RowLayout.inset)
 
                 if let err = errorText {
                     Text(err)
@@ -167,22 +166,20 @@ struct TtsPanelView: View {
     }
 
     /// A round, icon-only control used by the playback row.
-    ///
-    /// The filled capsules these replaced carried a text label each, which made a
-    /// single action occupy a whole line.
-    private func ttsIconButton(
+    private func ttsCircleIconButton(
         systemName: String,
         label: String,
-        tint: Color,
+        foreground: Color,
+        background: Color,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(tint)
-                .frame(width: 34, height: 34)
+                .foregroundStyle(foreground)
+                .frame(width: controlButtonSize, height: controlButtonSize)
                 .background(
-                    Circle().fill(tint.opacity(0.14))
+                    Circle().fill(background)
                 )
                 .contentShape(Circle())
         }
@@ -221,7 +218,8 @@ struct TtsPanelView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .bold))
-                .frame(width: 34, height: 34)
+                .foregroundStyle(.primary)
+                .frame(width: controlButtonSize, height: controlButtonSize)
                 .background(Circle().fill(Color.secondary.opacity(0.14)))
                 .contentShape(Circle())
         }
@@ -265,13 +263,7 @@ struct TtsPanelView: View {
 
     /// Sleep timer as a menu, showing the current choice in the row.
     private var sleepTimerRow: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "moon.zzz")
-                .font(.system(size: 13))
-                .foregroundColor(.secondary)
-                .frame(width: 18)
-            Text(L10n.string("tts_sleep_timer"))
-            Spacer(minLength: 8)
+        SettingsRow(L10n.string("tts_sleep_timer"), systemImage: "moon.zzz", carded: false) {
             Picker("", selection: Binding(
                 get: { tts.state.sleepMode },
                 set: { tts.setSleepTimer($0) }
@@ -280,8 +272,12 @@ struct TtsPanelView: View {
                     Text(L10n.string(item.l10nKey)).tag(item.key)
                 }
             }
-            .pickerStyle(.menu)
             .labelsHidden()
+            #if os(iOS)
+            .tint(.secondary)
+            #else
+            .pickerStyle(.menu)
+            #endif
         }
     }
 
@@ -290,17 +286,7 @@ struct TtsPanelView: View {
     /// A fold here hid the voice list behind a chevron even though picking a voice is a
     /// single choice; two menus say the same thing in two rows.
     private var voiceMenuRow: some View {
-        // The same shape as sleepTimerRow: an HStack whose right-hand control is a menu
-        // Picker. A bare `Menu` here is treated as its own Form row by macOS, which is
-        // why its label kept dropping to a line of its own.
-        HStack(spacing: 8) {
-            Image(systemName: "waveform")
-                .font(.system(size: 13))
-                .foregroundColor(.secondary)
-                .frame(width: 18)
-            Text(L10n.string("tts_voices"))
-                .font(.body)
-            Spacer(minLength: 8)
+        SettingsRow(L10n.string("tts_voices"), systemImage: "waveform", carded: false) {
             Picker("", selection: Binding(
                 get: { settings.voiceId },
                 set: { id in
@@ -315,36 +301,47 @@ struct TtsPanelView: View {
                     Text("\(voice.name) · \(voiceLanguageLabel(voice.lang))").tag(voice.id)
                 }
             }
-            .pickerStyle(.menu)
             .labelsHidden()
+            #if os(iOS)
+            .tint(.secondary)
+            #else
+            .pickerStyle(.menu)
+            #endif
         }
     }
 
     /// Speech rate as a plain row, for the Form layout.
     private var labeledRateRow: some View {
-        // Same spacing and control size as the action row above it, so the two rows read
-        // as one group rather than two different toolbars.
-        HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "gauge.medium")
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .frame(width: 18)
-                Text(L10n.string("tts_rate"))
+        HStack(spacing: RowLayout.gap) {
+            Image(systemName: "gauge.medium")
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .frame(width: RowLayout.glyph)
+
+            Text(L10n.string("tts_rate"))
+                .font(.body)
+                .foregroundColor(.primary)
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 0) {
+                ttsStepperButton("minus", enabled: settings.rate > MIN_TTS_RATE) {
+                    setRate(settings.rate - 0.05)
+                }
+                Spacer(minLength: 0)
+                Text(String(format: "%.2fx", settings.rate))
                     .font(.body)
+                    .monospacedDigit()
+                    .frame(width: 52)
+                    .multilineTextAlignment(.center)
+                Spacer(minLength: 0)
+                ttsStepperButton("plus", enabled: settings.rate < MAX_TTS_RATE) {
+                    setRate(settings.rate + 0.05)
+                }
             }
-            Spacer()
-            ttsStepperButton("minus", enabled: settings.rate > MIN_TTS_RATE) {
-                setRate(settings.rate - 0.05)
-            }
-            Text(String(format: "%.2fx", settings.rate))
-                .monospacedDigit()
-                .frame(minWidth: 52)
-                .multilineTextAlignment(.center)
-            ttsStepperButton("plus", enabled: settings.rate < MAX_TTS_RATE) {
-                setRate(settings.rate + 0.05)
-            }
+            .frame(width: controlTrackWidth)
         }
+        .padding(.horizontal, RowLayout.inset)
     }
 
 

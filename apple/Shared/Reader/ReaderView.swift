@@ -838,8 +838,19 @@ struct ReaderView: View {
         // never reaches us through the environment. Watch the system directly, and only
         // while following it.
         .onReceive(NotificationCenter.default.publisher(for: SystemAppearance.didChangeNotification)) { _ in
+            #if os(iOS)
+            observedSystemIsDark = SystemAppearance.isDark
+            #endif
             systemAppearanceTick &+= 1
         }
+        #if os(iOS)
+        .onChange(of: vm.settings.colorMode) { mode in
+            if mode == "system" {
+                observedSystemIsDark = SystemAppearance.isDark
+                systemAppearanceTick &+= 1
+            }
+        }
+        #endif
         .onAppear {
             let liveTts = tts.state
             let activeSec = (liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil
@@ -995,42 +1006,36 @@ struct ReaderView: View {
                 },
                 onDismiss: { showTts = false }
             )
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+            .readerSheetAppearance(isDark: palette.isDark, grouped: true, interactiveThroughHalf: true)
         }
         .sheet(isPresented: Binding(
             get: { vm.showSettings && !(ReaderEngineHolder.isTabletLike && isWideViewport) },
             set: { if !$0 { vm.showSettings = false } }
         )) {
             let activeBook = vm.book ?? initialBook
-            NavigationStack {
-                ViewSettingsEditor(
-                    settings: vm.settings,
-                    isGlobalDefaultMode: false,
-                    isTablet: vm.isTablet,
-                    isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
-                    isPdf: isPdf,
-                    txtEncoding: vm.txtEncoding,
-                    txtCustomRegex: vm.txtCustomRegex,
-                    pdfFitWidth: vm.pdfFitWidth,
-                    pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
-                    // No inline title on iOS: the sheet uses the navigation bar, which is
-                    // the platform's own convention for a modal. The rows beneath still
-                    // match macOS exactly, which is what alignment means here.
-                    showInlineHeader: false,
-                    onUpdateSettings: { vm.updateSettings($0) },
-                    onTxtEncodingChange: { vm.setTxtEncoding($0) },
-                    onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
-                    onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
-                    onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
-                    onDismiss: { vm.showSettings = false }
-                )
-                // The sheet dismisses by swipe and shows a drag indicator, so it needs
-                // no Done button: it only competed with the title for the bar.
-                .navigationTitle(L10n.string("settings_sheet_title"))
-                .navigationBarTitleDisplayMode(.inline)
-            }
+            ViewSettingsEditor(
+                settings: vm.settings,
+                isGlobalDefaultMode: false,
+                isTablet: vm.isTablet,
+                isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
+                isPdf: isPdf,
+                txtEncoding: vm.txtEncoding,
+                txtCustomRegex: vm.txtCustomRegex,
+                pdfFitWidth: vm.pdfFitWidth,
+                pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
+                showInlineHeader: true,
+                onUpdateSettings: { vm.updateSettings($0) },
+                onTxtEncodingChange: { vm.setTxtEncoding($0) },
+                onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
+                onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
+                onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
+                onDismiss: { vm.showSettings = false }
+            )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
-            .readerSettingsSheetChrome()
+            .readerSheetAppearance(isDark: palette.isDark, grouped: true, interactiveThroughHalf: true)
         }
         .sheet(isPresented: $vm.showToc) {
             ReaderTocSheet(
@@ -1043,6 +1048,8 @@ struct ReaderView: View {
                 },
                 onDismiss: { vm.showToc = false }
             )
+            .presentationDragIndicator(.visible)
+            .readerSheetAppearance(isDark: palette.isDark, grouped: false)
         }
         .sheet(isPresented: $vm.showSearch) {
             ReaderSearchSheet(
@@ -1060,6 +1067,8 @@ struct ReaderView: View {
                 },
                 onDismiss: { vm.showSearch = false }
             )
+            .presentationDragIndicator(.visible)
+            .readerSheetAppearance(isDark: palette.isDark, grouped: false)
         }
         .sheet(isPresented: $vm.showNotes) {
             ReaderNotesSheet(
@@ -1082,6 +1091,8 @@ struct ReaderView: View {
                 onAddPageNote: nil,
                 onDismiss: { vm.showNotes = false }
             )
+            .presentationDragIndicator(.visible)
+            .readerSheetAppearance(isDark: palette.isDark, grouped: false)
         }
         #endif
         .sheet(item: $vm.pendingNoteEdit) { ctx in
@@ -1110,6 +1121,9 @@ struct ReaderView: View {
                 },
                 onDismiss: { vm.pendingNoteEdit = nil }
             )
+            #if os(iOS)
+            .readerSheetAppearance(isDark: palette.isDark, grouped: false)
+            #endif
         }
         .sheet(isPresented: $vm.showPdfCropEditor) {
             if let book = vm.book, isPdf {
@@ -1128,6 +1142,9 @@ struct ReaderView: View {
                         vm.showPdfCropEditor = false
                     }
                 )
+                #if os(iOS)
+                .readerSheetAppearance(isDark: palette.isDark, grouped: false)
+                #endif
             }
         }
         .sheet(item: Binding(
@@ -1942,21 +1959,6 @@ private extension View {
         )
         #endif
     }
-
-    #if os(iOS)
-    @ViewBuilder
-    func readerSettingsSheetChrome() -> some View {
-        if #available(iOS 16.4, *) {
-            // Keep background at full reading brightness at the half detent and use a consistent
-            // opaque grouped surface across both detents so dragging up never causes a brightness jump.
-            self
-                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.65)))
-                .presentationBackground(Color(uiColor: .systemGroupedBackground))
-        } else {
-            self
-        }
-    }
-    #endif
 }
 
 private struct IdentifiableString: Identifiable {

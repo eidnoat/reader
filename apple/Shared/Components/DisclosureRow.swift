@@ -14,24 +14,31 @@ struct DisclosureRow<Content: View>: View {
     let title: String
     @Binding var isExpanded: Bool
     var summary: String? = nil
+    var indentChildren: Bool = true
     @ViewBuilder let content: () -> Content
 
     init(
         _ title: String,
         isExpanded: Binding<Bool>,
         summary: String? = nil,
+        indentChildren: Bool = true,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
         self._isExpanded = isExpanded
         self.summary = summary
+        self.indentChildren = indentChildren
         self.content = content
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        // Emit sibling Form rows via Group rather than wrapping children inside a VStack.
+        // Wrapping everything in one VStack forced the header and all children into a single
+        // List cell (cramping vertical spacing, omitting separators, and glitching expand
+        // animations on iOS).
+        Group {
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
+                withAnimation(.easeInOut(duration: 0.22)) {
                     isExpanded.toggle()
                 }
             } label: {
@@ -46,7 +53,7 @@ struct DisclosureRow<Content: View>: View {
                         .frame(width: RowLayout.glyph)
 
                     Text(title)
-                        .font(.body)
+                        .font(.body.weight(isExpanded ? .medium : .regular))
                         .foregroundColor(.primary)
 
                     Spacer(minLength: 8)
@@ -62,18 +69,13 @@ struct DisclosureRow<Content: View>: View {
                 // The whole row is the hit target, not just the chevron.
                 .contentShape(Rectangle())
                 .padding(.horizontal, RowLayout.inset)
-                .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
 
             if isExpanded {
-                VStack(alignment: .leading, spacing: 10) {
-                    content()
-                }
-                .padding(.horizontal, RowLayout.inset)
-                .padding(.bottom, 10)
-                .transition(.opacity)
+                content()
+                    .environment(\.disclosureChildIndent, indentChildren ? RowLayout.childIndent : 0)
             }
         }
     }

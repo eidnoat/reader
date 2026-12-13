@@ -80,6 +80,9 @@ struct SettingsView: View {
                         Text(L10n.string("settings_language_zh")).tag(AppLanguage.zhHans)
                         Text(L10n.string("settings_language_en")).tag(AppLanguage.en)
                     }
+                    #if os(iOS)
+                    .tint(.secondary)
+                    #endif
                 }
 
                 NavigationLink {
@@ -171,7 +174,7 @@ struct SettingsView: View {
         .navigationTitle(L10n.string("nav_settings"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
+        .opaqueNavigationBar(grouped: true)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text(L10n.string("nav_settings"))
@@ -240,6 +243,7 @@ struct DefaultReadingLayoutView: View {
         .navigationTitle(L10n.string("default_reading_settings_title"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .opaqueNavigationBar(grouped: true)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text(L10n.string("default_reading_settings_title"))

@@ -196,6 +196,7 @@ struct WebDavSyncView: View {
         .navigationTitle(L10n.string("cloud_sync_title"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .opaqueNavigationBar(grouped: true)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text(L10n.string("cloud_sync_title"))

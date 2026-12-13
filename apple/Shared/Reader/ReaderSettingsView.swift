@@ -50,7 +50,7 @@ struct ViewSettingsEditor: View {
             // and "Book Custom Layout" as soon as a slider moved. It carried no decision
             // information, so only the global-defaults banner remains.
             if showInlineHeader {
-                PanelTitle(L10n.string("settings_sheet_title"))
+                PanelTitle(L10n.string("settings_sheet_title"), background: PanelSurface.grouped)
             }
 
             if showInlineHeader && isGlobalDefaultMode {
@@ -89,6 +89,7 @@ struct ViewSettingsEditor: View {
             // card surfaces, no row separators and no insets.
             #if os(iOS)
             .listStyle(.insetGrouped)
+            .noTopScrollBleed()
             #else
             .formStyle(.grouped)
             #endif
@@ -111,6 +112,9 @@ struct ViewSettingsEditor: View {
                 },
                 onDismiss: { showCustomThemeCreator = false }
             )
+            #if os(iOS)
+            .readerSheetAppearance(isDark: colorScheme == .dark, grouped: true)
+            #endif
         }
         .onAppear {
             regexInput = txtCustomRegex ?? ""
@@ -202,8 +206,13 @@ struct ViewSettingsEditor: View {
                     .font(.subheadline.weight(.medium))
                 Spacer()
                 Button(action: onNewTheme) {
-                    Label(L10n.string("settings_theme_new"), systemImage: "plus.circle")
-                        .font(.caption)
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus.circle")
+                            .font(.system(size: 12))
+                        Text(L10n.string("settings_theme_new"))
+                            .font(.caption)
+                    }
+                    .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
             }
@@ -234,7 +243,8 @@ struct ViewSettingsEditor: View {
                 .padding(.vertical, 6)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 6)
+        .padding(.horizontal, RowLayout.inset)
     }
 
     @ViewBuilder
@@ -254,7 +264,7 @@ struct ViewSettingsEditor: View {
                     .background(Circle().fill(Color(hex: bgHex)))
                     .overlay(
                         Circle().stroke(
-                            selected ? Color.accentColor : Color.gray.opacity(0.35),
+                            selected ? Color.primary : Color.gray.opacity(0.35),
                             lineWidth: selected ? 2.5 : 1
                         )
                     )
@@ -313,7 +323,8 @@ struct ViewSettingsEditor: View {
                 DisclosureRow(
                     L10n.string("settings_themes"),
                     isExpanded: $showThemes,
-                    summary: themeSummary
+                    summary: themeSummary,
+                    indentChildren: false
                 ) {
                     themeModeRow(
                         title: L10n.string("settings_light_theme"),
@@ -370,6 +381,9 @@ struct ViewSettingsEditor: View {
                         Text(L10n.string("settings_font_mono")).tag("monospace")
                     }
                     .labelsHidden()
+                    #if os(iOS)
+                    .tint(.secondary)
+                    #endif
                 }
 
                 labeledStepper(L10n.string("settings_font_size"), systemImage: "textformat.size", value: Int(settings.fontSizeSp.rounded()), range: 12...40, step: 1, suffix: "pt", carded: false) { v in
@@ -433,8 +447,12 @@ struct ViewSettingsEditor: View {
                             Text(L10n.string("settings_align_justify")).tag("justify")
                             Text(L10n.string("settings_align_left")).tag("left")
                         }
-                        .pickerStyle(.menu)
                         .labelsHidden()
+                        #if os(iOS)
+                        .tint(.secondary)
+                        #else
+                        .pickerStyle(.menu)
+                        #endif
                     }
 
                     SettingsRow(
@@ -456,23 +474,27 @@ struct ViewSettingsEditor: View {
                     isExpanded: $showMoreTypography,
                     summary: chineseConversionSummary
                 ) {
-                    // Inline radio list rather than a menu: three short options are
-                    // clearer all at once, and this matches how the columns choice reads.
-                    // Each option carries a glyph, so the list lines up with the rows
-                    // above without an extra indent of its own.
-                    Picker(L10n.string("settings_zh_conv"), selection: Binding(
-                        get: { settings.chineseConversion },
-                        set: { k in onUpdateSettings { $0.chineseConversion = k } }
-                    )) {
-                        Label(L10n.string("settings_zh_none"), systemImage: "textformat")
-                            .tag("none")
-                        Label(L10n.string("settings_zh_t2s"), systemImage: "arrow.right.to.line")
-                            .tag("t2s")
-                        Label(L10n.string("settings_zh_s2t"), systemImage: "arrow.left.to.line")
-                            .tag("s2t")
+                    RadioOptionRow(
+                        title: L10n.string("settings_zh_none"),
+                        systemImage: "textformat",
+                        isSelected: settings.chineseConversion == "none"
+                    ) {
+                        onUpdateSettings { $0.chineseConversion = "none" }
                     }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
+                    RadioOptionRow(
+                        title: L10n.string("settings_zh_t2s"),
+                        systemImage: "arrow.right.to.line",
+                        isSelected: settings.chineseConversion == "t2s"
+                    ) {
+                        onUpdateSettings { $0.chineseConversion = "t2s" }
+                    }
+                    RadioOptionRow(
+                        title: L10n.string("settings_zh_s2t"),
+                        systemImage: "arrow.left.to.line",
+                        isSelected: settings.chineseConversion == "s2t"
+                    ) {
+                        onUpdateSettings { $0.chineseConversion = "s2t" }
+                    }
                 }
 
                 DisclosureRow(
@@ -509,19 +531,27 @@ struct ViewSettingsEditor: View {
                     isExpanded: $showColumns,
                     summary: columnsSummary
                 ) {
-                    Picker(L10n.string("settings_columns_writing"), selection: Binding(
-                        get: { settings.columnMode },
-                        set: { k in onUpdateSettings { $0.columnMode = k } }
-                    )) {
-                        Label(L10n.string("settings_col_auto"), systemImage: "wand.and.stars")
-                            .tag("auto")
-                        Label(L10n.string("settings_col_single"), systemImage: "rectangle")
-                            .tag("single")
-                        Label(L10n.string("settings_col_double"), systemImage: "rectangle.split.2x1")
-                            .tag("double")
+                    RadioOptionRow(
+                        title: L10n.string("settings_col_auto"),
+                        systemImage: "wand.and.stars",
+                        isSelected: settings.columnMode == "auto"
+                    ) {
+                        onUpdateSettings { $0.columnMode = "auto" }
                     }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
+                    RadioOptionRow(
+                        title: L10n.string("settings_col_single"),
+                        systemImage: "rectangle",
+                        isSelected: settings.columnMode == "single"
+                    ) {
+                        onUpdateSettings { $0.columnMode = "single" }
+                    }
+                    RadioOptionRow(
+                        title: L10n.string("settings_col_double"),
+                        systemImage: "rectangle.split.2x1",
+                        isSelected: settings.columnMode == "double"
+                    ) {
+                        onUpdateSettings { $0.columnMode = "double" }
+                    }
                 }
 
                 if isTxt {
@@ -538,6 +568,7 @@ struct ViewSettingsEditor: View {
                         Button(L10n.string("settings_txt_reindex_btn")) {
                             onTxtReindexRegex(regexInput)
                         }
+                        .foregroundStyle(.primary)
                     }
                 }
             }
@@ -619,7 +650,7 @@ struct ViewSettingsEditor: View {
                 Text(valueText)
                     .font(.body)
                     .monospacedDigit()
-                    .frame(minWidth: 58)
+                    .frame(minWidth: 52)
                     .multilineTextAlignment(.center)
                 stepperButton("plus", enabled: canInc, action: onInc)
             }
@@ -630,7 +661,8 @@ struct ViewSettingsEditor: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .bold))
-                .frame(width: 26, height: 26)
+                .foregroundStyle(.primary)
+                .frame(width: 28, height: 28)
                 .background(Circle().fill(Color.secondary.opacity(0.14)))
                 .contentShape(Circle())
         }
@@ -683,7 +715,7 @@ private struct CustomThemeCreatorSheet: View {
                             .frame(width: 26, height: 26)
                             .overlay(
                                 Circle().stroke(
-                                    selected ? Color.accentColor : Color.gray.opacity(0.35),
+                                    selected ? Color.primary : Color.gray.opacity(0.35),
                                     lineWidth: selected ? 2.5 : 1
                                 )
                             )
@@ -731,6 +763,7 @@ private struct CustomThemeCreatorSheet: View {
             .navigationTitle(L10n.string("custom_theme_title"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .opaqueNavigationBar(grouped: true)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -750,6 +783,9 @@ private struct CustomThemeCreatorSheet: View {
                 }
             }
         }
+        #if os(iOS)
+        .tint(.primary)
+        #endif
     }
 }
 
