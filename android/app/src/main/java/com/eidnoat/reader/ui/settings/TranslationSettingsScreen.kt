@@ -97,8 +97,6 @@ fun TranslationSettingsScreen(
     var testErrorText by remember { mutableStateOf<String?>(null) }
 
     var showHeaders by remember { mutableStateOf(false) }
-    var showClearDialog by remember { mutableStateOf(false) }
-    var clearCloudAlso by remember { mutableStateOf(false) }
 
     fun headerSig(list: List<SecureCredentialStore.TranslationHeaderData>): String =
         list.joinToString("|") { "${it.name.trim()}=${it.value.trim()}" }
@@ -596,71 +594,5 @@ fun TranslationSettingsScreen(
                 }
             }
         }
-
-        OutlinedButton(
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            enabled = !busy && (savedConfig?.lastTestOk == true || savedConfig?.baseUrl?.isNotBlank() == true),
-            onClick = {
-                clearCloudAlso = false
-                showClearDialog = true
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.translation_clear_config_btn))
-        }
-    }
-
-    if (showClearDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            title = { Text(stringResource(R.string.translation_clear_config_btn)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.translation_clear_confirm_desc))
-                    if (cloudSyncEnabled) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable { clearCloudAlso = !clearCloudAlso },
-                        ) {
-                            Checkbox(checked = clearCloudAlso, onCheckedChange = { clearCloudAlso = it })
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.translation_clear_cloud_checkbox), style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showClearDialog = false
-                        scope.launch {
-                            busy = true
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    SecureCredentialStore(ctx).clearTranslationSecrets()
-                                    ReaderCoreHolder.engine().translationClearConfig(clearCloudAlso)
-                                    if (clearCloudAlso && cloudSyncEnabled) {
-                                        val wd = WebDavActions.loadConfig(ctx)
-                                        runCatching {
-                                            ReaderCoreHolder.engine().translationSyncConfig(wd, null, null, null)
-                                        }
-                                    }
-                                }
-                                reload()
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.action_delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
-        )
     }
 }

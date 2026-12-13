@@ -19,8 +19,6 @@ struct TranslationSettingsView: View {
     @State private var testFeedbackIsError = false
 
     @State private var showHeaders = false
-    @State private var showClearAlert = false
-    @State private var clearCloudAlso = false
 
     private var canEnableSwitch: Bool {
         savedConfig?.lastTestOk == true || testedOkForDraft
@@ -312,18 +310,6 @@ struct TranslationSettingsView: View {
                     }
                 }
             }
-
-            Section {
-                Button(L10n.string("translation_clear_config_btn"), role: .destructive) {
-                    clearCloudAlso = false
-                    showClearAlert = true
-                }
-                .disabled(
-                    busy
-                        || !(savedConfig?.lastTestOk == true
-                            || !(savedConfig?.baseUrl.isEmpty ?? true))
-                )
-            }
         }
         #if os(macOS)
         .formStyle(.grouped)
@@ -333,19 +319,6 @@ struct TranslationSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task { await reload() }
-        .alert(L10n.string("translation_clear_config_btn"), isPresented: $showClearAlert) {
-            if cloudSyncEnabled {
-                Button(L10n.string("translation_clear_cloud_also_btn"), role: .destructive) {
-                    Task { await performClear(clearCloud: true) }
-                }
-            }
-            Button(L10n.string("translation_clear_local_only_btn"), role: .destructive) {
-                Task { await performClear(clearCloud: false) }
-            }
-            Button(L10n.string("action_cancel"), role: .cancel) {}
-        } message: {
-            Text(L10n.string("translation_clear_confirm_desc"))
-        }
     }
 
     private func reload() async {
@@ -451,23 +424,5 @@ struct TranslationSettingsView: View {
             testFeedback = TranslationHelpers.localizedErrorText(error)
             testFeedbackIsError = true
         }
-    }
-
-    private func performClear(clearCloud: Bool) async {
-        busy = true
-        defer { busy = false }
-        KeychainCredentialStore.shared.clearTranslationSecrets()
-        if let engine = try? ReaderEngineHolder.shared.engine() {
-            try? await engine.translationClearConfig(clearCloud: clearCloud)
-            if clearCloud && cloudSyncEnabled, let wd = try? await WebDavActions.loadConfig() {
-                _ = try? await engine.translationSyncConfig(
-                    webdavCfg: wd,
-                    secrets: nil,
-                    syncKeyB64: nil,
-                    syncSaltB64: nil
-                )
-            }
-        }
-        await reload()
     }
 }
