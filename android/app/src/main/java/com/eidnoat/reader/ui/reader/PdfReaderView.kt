@@ -452,6 +452,11 @@ fun PdfReaderView(
                 (value.allocationByteCount / 1024).coerceAtLeast(1)
         }
     }
+    DisposableEffect(bookId) {
+        onDispose {
+            bitmapCache.evictAll()
+        }
+    }
 
     var scale by remember(bookId) { mutableFloatStateOf(1f) }
     var offset by remember(bookId) { mutableStateOf(Offset.Zero) }

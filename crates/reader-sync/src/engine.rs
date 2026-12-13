@@ -1226,6 +1226,7 @@ fn sync_with_options(
     let mut index_dirty = !had_remote_index;
     let mut pending_deletes: HashSet<String> =
         list_pending_cloud_deletes(storage)?.into_iter().collect();
+    let mut completed_cloud_deletes: Vec<String> = Vec::new();
     let pending_state_resets: HashSet<String> = list_pending_cloud_state_resets(storage)?
         .into_iter()
         .collect();
@@ -1291,7 +1292,7 @@ fn sync_with_options(
                                 index_dirty = true;
                                 out.result.metadata_updated += 1;
                                 pending_deletes.remove(id);
-                                let _ = remove_pending_cloud_delete(storage, id);
+                                completed_cloud_deletes.push(id.clone());
                                 if pending_state_resets.contains(id) {
                                     let _ = remove_pending_cloud_state_reset(storage, id);
                                 }
@@ -1699,8 +1700,9 @@ fn sync_with_options(
                             )?;
                             let mut uploaded_sha = None;
                             if let Some(cp) = cover_path {
-                                client.put_file(&format!("{dir}/cover.jpg"), cp)?;
-                                uploaded_sha = cover_sha256.clone();
+                                if client.put_file(&format!("{dir}/cover.jpg"), cp).is_ok() {
+                                    uploaded_sha = cover_sha256.clone();
+                                }
                             }
                             Ok(uploaded_sha)
                         })();
@@ -1804,6 +1806,9 @@ fn sync_with_options(
         save_index_cache(storage, &scope, index_etag, &index);
     } else if !index_was_not_modified && (!had_cached_index || index_etag.is_some()) {
         save_index_cache(storage, &scope, index_etag, &index);
+    }
+    for id in completed_cloud_deletes {
+        let _ = remove_pending_cloud_delete(storage, &id);
     }
     out.result.total_books = local_map
         .values()

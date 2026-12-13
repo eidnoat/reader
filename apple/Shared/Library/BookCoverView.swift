@@ -397,7 +397,20 @@ private struct CloudStatusBadge: View {
     }
 }
 
-func decodePlatformImage(data: Data) -> Image? {
+func decodePlatformImage(data: Data, maxPixelSize: Int = 2048) -> Image? {
+    if let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+       let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+           kCGImageSourceCreateThumbnailFromImageAlways: true,
+           kCGImageSourceCreateThumbnailWithTransform: true,
+           kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+           kCGImageSourceShouldCacheImmediately: true,
+       ] as CFDictionary) {
+        #if canImport(UIKit)
+        return Image(uiImage: UIImage(cgImage: cg))
+        #elseif canImport(AppKit)
+        return Image(nsImage: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
+        #endif
+    }
     #if canImport(UIKit)
     if let ui = UIImage(data: data) {
         return Image(uiImage: ui)
@@ -449,6 +462,9 @@ private final class CoverGlowColorCache: @unchecked Sendable {
 
         let rgb = (Double(pixel[0]) / 255.0, Double(pixel[1]) / 255.0, Double(pixel[2]) / 255.0)
         lock.lock()
+        if cache.count >= 256 {
+            cache.removeAll()
+        }
         cache[path] = rgb
         lock.unlock()
         return rgb

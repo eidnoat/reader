@@ -1299,7 +1299,11 @@ internal class ReflowPagerContainer(
     private var pendingMeasureRunnable: Runnable? = null
     private var pendingFirstPaintFallback: Runnable? = null
     private var queuedMeasureJob: Triple<Int, String, String>? = null // (jobId, layoutKey, urlsJson)
-    private val bootPayloadsByUrl = ConcurrentHashMap<String, SlotBootPayload>()
+    private val bootPayloadsLock = Any()
+    private val bootPayloadsByUrl = object : LinkedHashMap<String, SlotBootPayload>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SlotBootPayload>?): Boolean =
+            size > 12
+    }
     private var destroyed = false
 
     // Cross-chapter drag & animation state
@@ -1540,7 +1544,7 @@ internal class ReflowPagerContainer(
                     bookTitle = bookTitle,
                     chineseModeProvider = { chineseConversion },
                     paletteProvider = { bgHex to fgHex },
-                    bootPayloadProvider = { url -> bootPayloadsByUrl[url] },
+                    bootPayloadProvider = { url -> synchronized(bootPayloadsLock) { bootPayloadsByUrl[url] } },
                 )
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -2066,16 +2070,18 @@ internal class ReflowPagerContainer(
         slot.bootedAnchor = bootAnchor
         slot.bootedSearchQuery = bootSearch
         slot.bootedTtsSnippet = bootTtsSnippet
-        bootPayloadsByUrl[url] = SlotBootPayload(
-            bootId = bootId,
-            configJson = slotConfig,
-            notesJson = notesJson,
-            anchor = bootAnchor,
-            searchQuery = bootSearch,
-            ttsSnippet = bootTtsSnippet,
-            ttsAutoFollow = bootTtsAutoFollow,
-            useBuiltinWenKai = usesBuiltinWenKai(slotConfig),
-        )
+        synchronized(bootPayloadsLock) {
+            bootPayloadsByUrl[url] = SlotBootPayload(
+                bootId = bootId,
+                configJson = slotConfig,
+                notesJson = notesJson,
+                anchor = bootAnchor,
+                searchQuery = bootSearch,
+                ttsSnippet = bootTtsSnippet,
+                ttsAutoFollow = bootTtsAutoFollow,
+                useBuiltinWenKai = usesBuiltinWenKai(slotConfig),
+            )
+        }
 
         if (isActive) {
             controller.bridgeReady = false
@@ -2660,7 +2666,7 @@ internal class ReflowPagerContainer(
         pendingFirstPaintFallback = null
         pendingInitialLoad = null
         queuedMeasureJob = null
-        bootPayloadsByUrl.clear()
+        synchronized(bootPayloadsLock) { bootPayloadsByUrl.clear() }
         cancelTransitionOnly()
         controller.detach()
         teardownMeasurerWebView()

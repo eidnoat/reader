@@ -923,8 +923,10 @@ impl AppCore {
                 source_image_path.display()
             )));
         }
-        let bytes = std::fs::read(source_image_path)?;
-        let (cover_path, cover_sha256) = self.save_cover_jpeg(book_id, &bytes)?;
+        let raw_bytes = std::fs::read(source_image_path)?;
+        let normalized = reader_formats::normalize_cover_jpeg_bytes(&raw_bytes);
+        let bytes_to_save = normalized.as_deref().unwrap_or(&raw_bytes);
+        let (cover_path, cover_sha256) = self.save_cover_jpeg(book_id, bytes_to_save)?;
         self.storage
             .update_book_cover(book_id, &cover_path, &cover_sha256, now_epoch_ms())
     }

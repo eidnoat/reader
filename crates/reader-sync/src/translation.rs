@@ -309,7 +309,9 @@ pub fn sync_translation_config_with_client(
                     let mut fallback = next_base;
                     fallback.enabled = false;
                     fallback.last_test_ok = false;
-                    fallback.sync_state = TranslationSyncState::LocalOnly;
+                    // Keep Synced state at remote.updated_at so the next sync does not
+                    // treat local fallback as newer/dirty and overwrite remote secrets.
+                    fallback.sync_state = TranslationSyncState::Synced;
                     save_local_translation_config(storage, &fallback)?;
                     let _ = storage.set_sync_kv(TRANSLATION_PENDING_REMOTE_KV_KEY, "");
                     out.synced = true;

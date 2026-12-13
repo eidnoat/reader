@@ -499,12 +499,7 @@ impl AppCore {
             .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
-        let ctx = match (secrets, sync_key_b64, sync_salt_b64) {
-            (Some(s), Some(k), Some(salt)) if !k.is_empty() && !salt.is_empty() => {
-                Some((s, k, salt))
-            }
-            _ => None,
-        };
+        let ctx = secrets.map(|s| (s, sync_key_b64.unwrap_or(""), sync_salt_b64.unwrap_or("")));
         reader_sync::sync_all_with_translation(
             &self.storage,
             &cfg,
@@ -528,12 +523,7 @@ impl AppCore {
             .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
         let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
-        let ctx = match (secrets, sync_key_b64, sync_salt_b64) {
-            (Some(s), Some(k), Some(salt)) if !k.is_empty() && !salt.is_empty() => {
-                Some((s, k, salt))
-            }
-            _ => None,
-        };
+        let ctx = secrets.map(|s| (s, sync_key_b64.unwrap_or(""), sync_salt_b64.unwrap_or("")));
         reader_sync::sync_library_changes_with_translation(
             &self.storage,
             &cfg,

@@ -1313,7 +1313,7 @@ fun EpubImageLightboxDialog(
                 if (path.startsWith(prefix)) {
                     val href = Uri.decode(path.removePrefix(prefix))
                     val res = ReaderCoreHolder.engine().readEpubResource(bookId, href)
-                    BitmapFactory.decodeByteArray(res.bytes, 0, res.bytes.size)
+                    decodeSampledBitmap(res.bytes, maxDim = 2048)
                 } else {
                     null
                 }
@@ -1364,4 +1364,19 @@ fun EpubImageLightboxDialog(
             }
         }
     }
+}
+
+private fun decodeSampledBitmap(bytes: ByteArray, maxDim: Int): android.graphics.Bitmap? {
+    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+    val srcW = boundsOpts.outWidth
+    val srcH = boundsOpts.outHeight
+    var sampleSize = 1
+    if (srcW > maxDim || srcH > maxDim) {
+        while ((srcW / sampleSize) > maxDim || (srcH / sampleSize) > maxDim) {
+            sampleSize *= 2
+        }
+    }
+    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
 }

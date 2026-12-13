@@ -149,6 +149,14 @@ pub(crate) fn encode_cover_jpeg(img: DynamicImage) -> ReaderResult<Vec<u8>> {
     Ok(out)
 }
 
+/// Decode an arbitrary cover image (PNG/JPEG/WebP/etc.) and normalize it to a
+/// <= 512x512 JPEG byte buffer.
+pub fn normalize_cover_jpeg_bytes(bytes: &[u8]) -> ReaderResult<Vec<u8>> {
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| ReaderError::InvalidFormat(format!("invalid cover image: {e}")))?;
+    encode_cover_jpeg(img)
+}
+
 pub(crate) fn xml_escape(input: &str) -> String {
     let mut out = String::with_capacity(input.len() + 16);
     for ch in input.chars() {
