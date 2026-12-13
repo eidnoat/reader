@@ -158,54 +158,56 @@ fun TranslationSettingsScreen(
         }
     }
 
-    fun performSave(syncKeyB64: String, syncSaltB64: String) {
+    fun performSave() {
         scope.launch {
             busy = true
+            testErrorText = null
+            showTestPassedBanner = false
             try {
-                val now = System.currentTimeMillis()
-                val nextEnable = if (savedConfig == null || !(savedConfig!!.lastTestOk)) true else enabled
-                val dto = TranslationConfigDto(
-                    enabled = nextEnable,
+                val testCfg = TranslationConfigDto(
+                    enabled = true,
                     preset = preset,
                     baseUrl = baseUrl.trim(),
                     model = if (preset == "azure") "" else model.trim(),
                     region = if (preset == "azure") region.trim() else "",
                     defaultTargetLang = defaultTargetLang,
-                    lastTestOk = true,
-                    syncState = if (cloudSyncEnabled) "synced" else "localOnly",
-                    updatedAt = now,
+                    lastTestOk = false,
+                    syncState = "localOnly",
+                    updatedAt = 0L,
                     clearedAt = 0L,
                 )
                 val secData = SecureCredentialStore.TranslationSecretsData(
                     apiKey = apiKey,
                     extraHeaders = headers.filter { it.name.isNotBlank() },
-                    syncKeyB64 = syncKeyB64,
-                    syncSaltB64 = syncSaltB64,
+                )
+                val secDto = TranslationSecretsDto(
+                    apiKey = secData.apiKey,
+                    extraHeaders = secData.extraHeaders.map { TranslationHeaderDto(it.name, it.value) },
                 )
                 withContext(Dispatchers.IO) {
+                    ReaderCoreHolder.engine().translationTest(testCfg, secDto)
+                    val now = System.currentTimeMillis()
+                    val dto = testCfg.copy(
+                        enabled = true,
+                        lastTestOk = true,
+                        syncState = if (cloudSyncEnabled) "synced" else "localOnly",
+                        updatedAt = now,
+                    )
                     SecureCredentialStore(ctx).saveTranslationSecrets(secData)
                     ReaderCoreHolder.engine().translationSaveConfig(dto)
                     if (cloudSyncEnabled) {
                         val wd = WebDavActions.loadConfig(ctx)
-                        val secDto = TranslationSecretsDto(
-                            apiKey = secData.apiKey,
-                            extraHeaders = secData.extraHeaders.map { TranslationHeaderDto(it.name, it.value) },
-                        )
                         runCatching {
-                            ReaderCoreHolder.engine().translationSyncConfig(
-                                wd,
-                                secDto,
-                                syncKeyB64.takeIf { it.isNotEmpty() },
-                                syncSaltB64.takeIf { it.isNotEmpty() },
-                            )
+                            ReaderCoreHolder.engine().translationSyncConfig(wd, secDto, null, null)
                         }
                     }
                 }
                 Toast.makeText(ctx, ctx.getString(R.string.translation_saved_toast), Toast.LENGTH_SHORT).show()
-                showTestPassedBanner = false
                 reload()
             } catch (t: Throwable) {
-                Toast.makeText(ctx, mapErrorText(t), Toast.LENGTH_SHORT).show()
+                testedOkForDraft = false
+                testErrorText = mapErrorText(t)
+                Toast.makeText(ctx, testErrorText ?: mapErrorText(t), Toast.LENGTH_SHORT).show()
             } finally {
                 busy = false
             }
@@ -232,32 +234,34 @@ fun TranslationSettingsScreen(
                     Text(stringResource(R.string.translation_enable_switch), style = MaterialTheme.typography.titleSmall)
                     Switch(
                         checked = enabled,
-                        enabled = canEnableSwitch && !busy,
+                        enabled = !busy,
                         onCheckedChange = { next ->
                             enabled = next
-                            val cur = savedConfig ?: return@Switch
-                            if (cur.lastTestOk) {
-                                scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        val updated = cur.copy(
-                                            enabled = next,
-                                            updatedAt = System.currentTimeMillis(),
-                                        )
-                                        ReaderCoreHolder.engine().translationSaveConfig(updated)
-                                        if (cloudSyncEnabled) {
-                                            val wd = WebDavActions.loadConfig(ctx)
-                                            val secDto = TranslationSecretsDto(
-                                                apiKey = savedSecrets.apiKey,
-                                                extraHeaders = savedSecrets.extraHeaders.map {
-                                                    TranslationHeaderDto(it.name, it.value)
-                                                },
+                            if (!next) {
+                                val cur = savedConfig
+                                if (cur != null && cur.enabled) {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            val updated = cur.copy(
+                                                enabled = false,
+                                                updatedAt = System.currentTimeMillis(),
                                             )
-                                            runCatching {
-                                                ReaderCoreHolder.engine().translationSyncConfig(wd, secDto, null, null)
+                                            ReaderCoreHolder.engine().translationSaveConfig(updated)
+                                            if (cloudSyncEnabled) {
+                                                val wd = WebDavActions.loadConfig(ctx)
+                                                val secDto = TranslationSecretsDto(
+                                                    apiKey = savedSecrets.apiKey,
+                                                    extraHeaders = savedSecrets.extraHeaders.map {
+                                                        TranslationHeaderDto(it.name, it.value)
+                                                    },
+                                                )
+                                                runCatching {
+                                                    ReaderCoreHolder.engine().translationSyncConfig(wd, secDto, null, null)
+                                                }
                                             }
                                         }
+                                        reload()
                                     }
-                                    reload()
                                 }
                             }
                         },
@@ -290,7 +294,7 @@ fun TranslationSettingsScreen(
                     fontWeight = FontWeight.Medium,
                 )
 
-                val formEnabled = enabled || savedConfig?.lastTestOk != true
+                val formEnabled = enabled
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -500,64 +504,16 @@ fun TranslationSettingsScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val canTest = formEnabled && !busy && baseUrl.isNotBlank() &&
-                            if (preset == "azure") apiKey.isNotBlank() else model.isNotBlank()
-                        OutlinedButton(
-                            enabled = canTest,
-                            onClick = {
-                                scope.launch {
-                                    busy = true
-                                    testErrorText = null
-                                    try {
-                                        val testCfg = TranslationConfigDto(
-                                            enabled = true,
-                                            preset = preset,
-                                            baseUrl = baseUrl.trim(),
-                                            model = if (preset == "azure") "" else model.trim(),
-                                            region = if (preset == "azure") region.trim() else "",
-                                            defaultTargetLang = defaultTargetLang,
-                                            lastTestOk = false,
-                                            syncState = "localOnly",
-                                            updatedAt = 0L,
-                                            clearedAt = 0L,
-                                        )
-                                        val secDto = TranslationSecretsDto(
-                                            apiKey = apiKey,
-                                            extraHeaders = headers
-                                                .filter { it.name.isNotBlank() }
-                                                .map { TranslationHeaderDto(it.name, it.value) },
-                                        )
-                                        withContext(Dispatchers.IO) {
-                                            ReaderCoreHolder.engine().translationTest(testCfg, secDto)
-                                        }
-                                        testedOkForDraft = true
-                                        showTestPassedBanner = true
-                                        Toast.makeText(ctx, ctx.getString(R.string.translation_test_passed), Toast.LENGTH_SHORT).show()
-                                    } catch (t: Throwable) {
-                                        testedOkForDraft = false
-                                        showTestPassedBanner = false
-                                        testErrorText = mapErrorText(t)
-                                    } finally {
-                                        busy = false
-                                    }
-                                }
-                            },
-                        ) {
-                            Text(stringResource(R.string.translation_test_btn))
-                        }
-
                         val saveAllowed = !busy && formEnabled && TranslationHelpers.canSaveDraft(
                             draftPreset = preset,
                             draftBaseUrl = baseUrl,
                             draftModel = model,
                             draftApiKey = apiKey,
-                            testedOkForCurrentDraft = testedOkForDraft || !connectionChanged,
+                            testedOkForCurrentDraft = true,
                         )
                         Button(
                             enabled = saveAllowed,
-                            onClick = {
-                                performSave("", "")
-                            },
+                            onClick = { performSave() },
                         ) {
                             Text(stringResource(R.string.action_save))
                         }

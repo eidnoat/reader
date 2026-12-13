@@ -20,12 +20,8 @@ struct TranslationSettingsView: View {
 
     @State private var showHeaders = false
 
-    private var canEnableSwitch: Bool {
-        savedConfig?.lastTestOk == true || testedOkForDraft
-    }
-
     private var formEnabled: Bool {
-        enabled || savedConfig?.lastTestOk != true
+        enabled
     }
 
     private func headerSig(_ list: [KeychainCredentialStore.TranslationHeaderSecret]) -> String {
@@ -55,28 +51,28 @@ struct TranslationSettingsView: View {
                     get: { enabled },
                     set: { next in
                         enabled = next
-                        guard let cur = savedConfig, cur.lastTestOk else { return }
-                        Task {
-                            var updated = cur
-                            updated.enabled = next
-                            updated.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
-                            let engine = try? ReaderEngineHolder.shared.engine()
-                            _ = try? await engine?.translationSaveConfig(cfg: updated)
-                            if cloudSyncEnabled, let wd = try? await WebDavActions.loadConfig() {
-                                let secDto = TranslationSecretsDto(
-                                    apiKey: savedSecrets.apiKey,
-                                    extraHeaders: savedSecrets.extraHeaders.map {
-                                        TranslationHeaderDto(name: $0.name, value: $0.value)
-                                    }
-                                )
-                                _ = try? await engine?.translationSyncConfig(
-                                    webdavCfg: wd,
-                                    secrets: secDto,
-                                    syncKeyB64: nil,
-                                    syncSaltB64: nil
-                                )
+                        if !next, var cur = savedConfig, cur.enabled {
+                            Task {
+                                cur.enabled = false
+                                cur.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+                                let engine = try? ReaderEngineHolder.shared.engine()
+                                _ = try? await engine?.translationSaveConfig(cfg: cur)
+                                if cloudSyncEnabled, let wd = try? await WebDavActions.loadConfig() {
+                                    let secDto = TranslationSecretsDto(
+                                        apiKey: savedSecrets.apiKey,
+                                        extraHeaders: savedSecrets.extraHeaders.map {
+                                            TranslationHeaderDto(name: $0.name, value: $0.value)
+                                        }
+                                    )
+                                    _ = try? await engine?.translationSyncConfig(
+                                        webdavCfg: wd,
+                                        secrets: secDto,
+                                        syncKeyB64: nil,
+                                        syncSaltB64: nil
+                                    )
+                                }
+                                await reload()
                             }
-                            await reload()
                         }
                     }
                 )) {
@@ -85,7 +81,7 @@ struct TranslationSettingsView: View {
                         Text(L10n.string("translation_enable_switch"))
                     }
                 }
-                .disabled(!canEnableSwitch || busy)
+                .disabled(busy)
 
                 let activeProviderLabel: String = {
                     guard let sc = savedConfig else { return "" }
@@ -262,29 +258,24 @@ struct TranslationSettingsView: View {
                 }
 
                 HStack(spacing: 12) {
-                    let canTest = !busy
-                        && !baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        && (preset == "azure"
-                            ? !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            : !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button(L10n.string("translation_test_btn")) {
-                        Task { await runConnectionTest() }
-                    }
-                    .disabled(!canTest)
-
-                    Spacer()
-
-                    let saveAllowed = !busy && TranslationHelpers.canSaveDraft(
+                    let saveAllowed = !busy && formEnabled && TranslationHelpers.canSaveDraft(
                         draftPreset: preset,
                         draftBaseUrl: baseUrl,
                         draftModel: model,
                         draftApiKey: apiKey,
-                        testedOkForCurrentDraft: testedOkForDraft || !connectionChanged
+                        testedOkForCurrentDraft: true
                     )
-                    Button(L10n.string("action_save")) {
-                        Task {
-                            await performSave(syncKeyB64: "", syncSaltB64: "")
+                    Button {
+                        Task { await performSave() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if busy {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                            Text(L10n.string("action_save"))
                         }
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(!saveAllowed)
@@ -349,84 +340,65 @@ struct TranslationSettingsView: View {
         testFeedbackIsError = false
     }
 
-    private func runConnectionTest() async {
+    private func performSave() async {
         busy = true
         testFeedback = nil
         defer { busy = false }
         do {
             let engine = try ReaderEngineHolder.shared.engine()
-            let cfg = TranslationConfigDto(
+            let trimmedUrl = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedModel = preset == "azure" ? "" : model.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedRegion = preset == "azure" ? region.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            let testCfg = TranslationConfigDto(
                 enabled: true,
                 preset: preset,
-                baseUrl: baseUrl.trimmingCharacters(in: .whitespacesAndNewlines),
-                model: preset == "azure" ? "" : model.trimmingCharacters(in: .whitespacesAndNewlines),
-                region: preset == "azure" ? region.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+                baseUrl: trimmedUrl,
+                model: trimmedModel,
+                region: trimmedRegion,
                 defaultTargetLang: defaultTargetLang,
                 lastTestOk: false,
                 syncState: "localOnly",
                 updatedAt: 0,
                 clearedAt: 0
             )
-            let sec = TranslationSecretsDto(
+            let secData = KeychainCredentialStore.TranslationSecretsData(
                 apiKey: apiKey,
-                extraHeaders: headers
-                    .filter { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                    .map { TranslationHeaderDto(name: $0.name, value: $0.value) }
+                extraHeaders: headers.filter { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             )
-            try await engine.translationTest(cfg: cfg, secrets: sec)
-            testedOkForDraft = true
-            testFeedback = L10n.string("translation_test_passed")
-            testFeedbackIsError = false
-        } catch {
-            testedOkForDraft = false
-            testFeedback = TranslationHelpers.localizedErrorText(error)
-            testFeedbackIsError = true
-        }
-    }
+            let secDto = TranslationSecretsDto(
+                apiKey: secData.apiKey,
+                extraHeaders: secData.extraHeaders.map { TranslationHeaderDto(name: $0.name, value: $0.value) }
+            )
+            try await engine.translationTest(cfg: testCfg, secrets: secDto)
 
-    private func performSave(syncKeyB64: String, syncSaltB64: String) async {
-        busy = true
-        defer { busy = false }
-        do {
-            let engine = try ReaderEngineHolder.shared.engine()
             let now = Int64(Date().timeIntervalSince1970 * 1000)
-            let nextEnable = (savedConfig?.lastTestOk != true) ? true : enabled
             let dto = TranslationConfigDto(
-                enabled: nextEnable,
+                enabled: true,
                 preset: preset,
-                baseUrl: baseUrl.trimmingCharacters(in: .whitespacesAndNewlines),
-                model: preset == "azure" ? "" : model.trimmingCharacters(in: .whitespacesAndNewlines),
-                region: preset == "azure" ? region.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+                baseUrl: trimmedUrl,
+                model: trimmedModel,
+                region: trimmedRegion,
                 defaultTargetLang: defaultTargetLang,
                 lastTestOk: true,
                 syncState: cloudSyncEnabled ? "synced" : "localOnly",
                 updatedAt: now,
                 clearedAt: 0
             )
-            let secData = KeychainCredentialStore.TranslationSecretsData(
-                apiKey: apiKey,
-                extraHeaders: headers.filter { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
-                syncKeyB64: syncKeyB64,
-                syncSaltB64: syncSaltB64
-            )
             KeychainCredentialStore.shared.saveTranslationSecrets(secData)
             _ = try await engine.translationSaveConfig(cfg: dto)
             if cloudSyncEnabled, let wd = try? await WebDavActions.loadConfig() {
-                let secDto = TranslationSecretsDto(
-                    apiKey: secData.apiKey,
-                    extraHeaders: secData.extraHeaders.map { TranslationHeaderDto(name: $0.name, value: $0.value) }
-                )
                 _ = try? await engine.translationSyncConfig(
                     webdavCfg: wd,
                     secrets: secDto,
-                    syncKeyB64: syncKeyB64.isEmpty ? nil : syncKeyB64,
-                    syncSaltB64: syncSaltB64.isEmpty ? nil : syncSaltB64
+                    syncKeyB64: nil,
+                    syncSaltB64: nil
                 )
             }
-            testFeedback = nil
-            testFeedbackIsError = false
             await reload()
+            testFeedback = L10n.string("translation_saved_toast")
+            testFeedbackIsError = false
         } catch {
+            testedOkForDraft = false
             testFeedback = TranslationHelpers.localizedErrorText(error)
             testFeedbackIsError = true
         }

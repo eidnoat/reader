@@ -8,34 +8,39 @@ struct WebDavSyncView: View {
     var body: some View {
         Form {
             Section {
-                Toggle(isOn: binding(\.enabled)) {
+                Toggle(isOn: Binding(
+                    get: { vm.config.enabled },
+                    set: { vm.setCloudSyncEnabled($0) }
+                )) {
                     HStack(spacing: 12) {
                         SettingsRowIcon(systemName: "icloud.fill", color: .cyan)
                         Text(L10n.string("sync_enable_cloud"))
                     }
                 }
 
-                let backendName = L10n.string(vm.config.backend == "s3" ? "sync_provider_s3" : "sync_provider_webdav")
+                let activeCfg = vm.persistedConfig ?? vm.config
+                let backendName = L10n.string(activeCfg.backend == "s3" ? "sync_provider_s3" : "sync_provider_webdav")
                 let endpointHint: String = {
-                    if vm.config.backend == "s3" {
-                        let ep = vm.config.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let bk = vm.config.s3Bucket.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if activeCfg.backend == "s3" {
+                        let ep = activeCfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let bk = activeCfg.s3Bucket.trimmingCharacters(in: .whitespacesAndNewlines)
                         return [ep, bk].filter { !$0.isEmpty }.joined(separator: " / ")
                     }
-                    return vm.config.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return activeCfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                 }()
                 let backendDetail = endpointHint.isEmpty ? backendName : "\(backendName) · \(endpointHint)"
+                let isPersistedEnabled = vm.persistedConfig?.enabled == true
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(vm.config.enabled ? Color.green : Color.secondary.opacity(0.55))
+                        .fill(isPersistedEnabled ? Color.green : Color.secondary.opacity(0.55))
                         .frame(width: 8, height: 8)
                     Text(
-                        vm.config.enabled
+                        isPersistedEnabled
                             ? L10n.format("sync_active_backend_fmt", backendDetail)
                             : L10n.format("sync_inactive_backend_fmt", backendName)
                     )
                     .font(.footnote.weight(.medium))
-                    .foregroundColor(vm.config.enabled ? .primary : .secondary)
+                    .foregroundColor(isPersistedEnabled ? .primary : .secondary)
                 }
             }
 
@@ -45,7 +50,7 @@ struct WebDavSyncView: View {
                     selection: Binding(
                         get: { vm.config.backend == "s3" ? "s3" : "webdav" },
                         set: { newVal in
-                            vm.updateAndPersistConfig { $0.backend = newVal }
+                            vm.config.backend = newVal
                         }
                     )
                 ) {
@@ -97,7 +102,7 @@ struct WebDavSyncView: View {
                             isOn: Binding(
                                 get: { vm.config.s3PathStyle },
                                 set: { newVal in
-                                    vm.updateAndPersistConfig { $0.s3PathStyle = newVal }
+                                    vm.config.s3PathStyle = newVal
                                 }
                             )
                         )
@@ -132,77 +137,31 @@ struct WebDavSyncView: View {
             Section {
                 let btnHeight: CGFloat = isMacOS ? 34 : 44
                 let btnRadius: CGFloat = isMacOS ? 8 : 12
-                HStack(spacing: 10) {
-                    Button {
-                        vm.save()
-                    } label: {
+                Button {
+                    vm.save(onSynced: onLibraryChanged)
+                } label: {
+                    HStack(spacing: 6) {
+                        if vm.activeAction == .save {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        }
                         Text(L10n.string("action_save"))
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: btnHeight)
-                            .background(
-                                RoundedRectangle(cornerRadius: btnRadius, style: .continuous)
-                                    .fill(secondaryActionFill)
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
                     }
-                    .buttonStyle(WebDavCompactButtonStyle())
-                    .disabled(!vm.config.enabled)
-
-                    Button {
-                        vm.testConnection()
-                    } label: {
-                        HStack(spacing: 6) {
-                            if vm.activeAction == .test {
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
-                            Text(L10n.string("sync_test_btn"))
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: btnHeight)
-                        .background(
-                            RoundedRectangle(cornerRadius: btnRadius, style: .continuous)
-                                .fill(secondaryActionFill)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
-                    }
-                    .buttonStyle(WebDavCompactButtonStyle())
-                    .disabled(!vm.config.enabled)
-
-                    Button {
-                        vm.syncNow(onSynced: onLibraryChanged)
-                    } label: {
-                        HStack(spacing: 6) {
-                            if vm.activeAction == .sync {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(.white)
-                            }
-                            Text(L10n.string("sync_now_btn"))
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: btnHeight)
-                        .background(
-                            RoundedRectangle(cornerRadius: btnRadius, style: .continuous)
-                                .fill(Color.accentColor)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
-                    }
-                    .buttonStyle(WebDavCompactButtonStyle())
-                    .disabled(!vm.config.enabled)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: btnHeight)
+                    .background(
+                        RoundedRectangle(cornerRadius: btnRadius, style: .continuous)
+                            .fill(Color.accentColor)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
                 }
+                .buttonStyle(WebDavCompactButtonStyle())
+                .disabled(!vm.config.enabled || vm.busy)
                 .opacity(vm.config.enabled ? 1.0 : 0.45)
                 .animation(nil, value: vm.activeAction)
                 #if os(iOS)

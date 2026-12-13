@@ -37,6 +37,7 @@ data class WebDavUiState(
         syncBooks = true,
         conflictPolicy = "silent",
     ),
+    val persistedConfig: WebDavConfigDto? = null,
     val loaded: Boolean = false,
     val busy: Boolean = false,
     val toastEvent: Pair<Long, String>? = null,
@@ -53,12 +54,34 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             val cfg = runCatching { WebDavActions.loadConfig(getApplication()) }.getOrNull()
-            _state.update { it.copy(config = cfg ?: it.config, loaded = true) }
+            _state.update {
+                it.copy(
+                    config = cfg ?: it.config,
+                    persistedConfig = cfg,
+                    loaded = true,
+                )
+            }
         }
     }
 
     fun updateConfig(transform: (WebDavConfigDto) -> WebDavConfigDto) {
         _state.update { it.copy(config = transform(it.config)) }
+    }
+
+    fun setCloudSyncEnabled(enabled: Boolean) {
+        if (enabled) {
+            _state.update { it.copy(config = it.config.copy(enabled = true)) }
+            return
+        }
+        val persisted = _state.value.persistedConfig
+        _state.update { it.copy(config = it.config.copy(enabled = false)) }
+        if (persisted != null && persisted.enabled) {
+            val disabledCfg = persisted.copy(enabled = false)
+            _state.update { it.copy(persistedConfig = disabledCfg) }
+            viewModelScope.launch {
+                runCatching { WebDavActions.saveConfig(getApplication(), disabledCfg) }
+            }
+        }
     }
 
     fun updateAndPersistConfig(transform: (WebDavConfigDto) -> WebDavConfigDto) {
@@ -97,18 +120,11 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun save() = run(R.string.sync_label_save) {
-        WebDavActions.saveConfig(getApplication(), _state.value.config)
-        str(R.string.sync_saved)
-    }
-
-    fun testConnection() = run(R.string.sync_label_test) {
-        ReaderCoreHolder.engine().testWebdavConnection(_state.value.config)
-        str(R.string.sync_test_ok)
-    }
-
-    fun syncNow(onSynced: () -> Unit = {}) = run(R.string.sync_label_sync, onSuccessAfter = onSynced) {
-        WebDavActions.saveConfig(getApplication(), _state.value.config)
+    fun save(onSynced: () -> Unit = {}) = run(R.string.sync_label_save, onSuccessAfter = onSynced) {
+        val draft = _state.value.config.copy(enabled = true)
+        ReaderCoreHolder.engine().testWebdavConnection(draft)
+        WebDavActions.saveConfig(getApplication(), draft)
+        _state.update { it.copy(config = draft, persistedConfig = draft) }
         val o = WebDavActions.syncNow(getApplication())
         str(
             R.string.sync_done_fmt,
