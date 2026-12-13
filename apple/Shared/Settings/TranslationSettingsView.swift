@@ -134,6 +134,11 @@ struct TranslationSettingsView: View {
                             } else if next == "openai" && baseUrl.trimmingCharacters(in: .whitespacesAndNewlines) == TranslationHelpers.azureDefaultBaseUrl {
                                 baseUrl = ""
                             }
+                            if next == savedConfig?.preset {
+                                apiKey = savedSecrets.apiKey
+                            } else {
+                                apiKey = ""
+                            }
                             testedOkForDraft = false
                             testFeedback = nil
                         }
@@ -150,6 +155,11 @@ struct TranslationSettingsView: View {
                         get: { baseUrl },
                         set: {
                             baseUrl = $0
+                            if next == savedConfig?.preset {
+                                apiKey = savedSecrets.apiKey
+                            } else {
+                                apiKey = ""
+                            }
                             testedOkForDraft = false
                             testFeedback = nil
                         }
@@ -204,6 +214,11 @@ struct TranslationSettingsView: View {
                         get: { apiKey },
                         set: {
                             apiKey = $0
+                            if next == savedConfig?.preset {
+                                apiKey = savedSecrets.apiKey
+                            } else {
+                                apiKey = ""
+                            }
                             testedOkForDraft = false
                             testFeedback = nil
                         }
@@ -335,8 +350,9 @@ struct TranslationSettingsView: View {
         baseUrl = cfg?.baseUrl ?? ""
         model = cfg?.model ?? ""
         region = cfg?.region ?? ""
-        apiKey = sec.apiKey
-        headers = sec.extraHeaders
+        let hasEndpoint = !(cfg?.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        apiKey = hasEndpoint ? sec.apiKey : ""
+        headers = hasEndpoint ? sec.extraHeaders : []
         defaultTargetLang = (cfg?.defaultTargetLang.isEmpty == false ? cfg?.defaultTargetLang : nil) ?? "zh-Hans"
         testedOkForDraft = cfg?.lastTestOk ?? false
         testFeedback = nil

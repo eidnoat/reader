@@ -117,8 +117,9 @@ fun TranslationSettingsScreen(
         baseUrl = cfg.baseUrl
         model = cfg.model
         region = cfg.region
-        apiKey = sec.apiKey
-        headers = sec.extraHeaders
+        val hasEndpoint = cfg.baseUrl.isNotBlank()
+        apiKey = if (hasEndpoint) sec.apiKey else ""
+        headers = if (hasEndpoint) sec.extraHeaders else emptyList()
         defaultTargetLang = cfg.defaultTargetLang.ifBlank { "zh-Hans" }
         testedOkForDraft = cfg.lastTestOk
         showTestPassedBanner = false
@@ -321,6 +322,11 @@ fun TranslationSettingsScreen(
                                         } else if (id == "openai" && baseUrl.trim() == TranslationHelpers.AZURE_DEFAULT_BASE_URL) {
                                             baseUrl = ""
                                         }
+                                        apiKey = if (savedConfig?.preset == id && savedConfig?.baseUrl?.isNotBlank() == true) {
+                                            savedSecrets.apiKey
+                                        } else {
+                                            ""
+                                        }
                                         testedOkForDraft = false
                                         showTestPassedBanner = false
                                         testErrorText = null
@@ -434,7 +440,12 @@ fun TranslationSettingsScreen(
                                         value = h.name,
                                         onValueChange = { v ->
                                             headers = headers.toMutableList().also { it[idx] = h.copy(name = v) }
-                                            testedOkForDraft = false
+                                            apiKey = if (savedConfig?.preset == id && savedConfig?.baseUrl?.isNotBlank() == true) {
+                                            savedSecrets.apiKey
+                                        } else {
+                                            ""
+                                        }
+                                        testedOkForDraft = false
                                             showTestPassedBanner = false
                                         },
                                         enabled = formEnabled,
@@ -446,7 +457,12 @@ fun TranslationSettingsScreen(
                                         value = h.value,
                                         onValueChange = { v ->
                                             headers = headers.toMutableList().also { it[idx] = h.copy(value = v) }
-                                            testedOkForDraft = false
+                                            apiKey = if (savedConfig?.preset == id && savedConfig?.baseUrl?.isNotBlank() == true) {
+                                            savedSecrets.apiKey
+                                        } else {
+                                            ""
+                                        }
+                                        testedOkForDraft = false
                                             showTestPassedBanner = false
                                         },
                                         enabled = formEnabled,
@@ -458,7 +474,12 @@ fun TranslationSettingsScreen(
                                         enabled = formEnabled,
                                         onClick = {
                                             headers = headers.toMutableList().also { it.removeAt(idx) }
-                                            testedOkForDraft = false
+                                            apiKey = if (savedConfig?.preset == id && savedConfig?.baseUrl?.isNotBlank() == true) {
+                                            savedSecrets.apiKey
+                                        } else {
+                                            ""
+                                        }
+                                        testedOkForDraft = false
                                             showTestPassedBanner = false
                                         },
                                     ) {
@@ -528,6 +549,11 @@ fun TranslationSettingsScreen(
                                         showTestPassedBanner = true
                                         Toast.makeText(ctx, ctx.getString(R.string.translation_test_passed), Toast.LENGTH_SHORT).show()
                                     } catch (t: Throwable) {
+                                        apiKey = if (savedConfig?.preset == id && savedConfig?.baseUrl?.isNotBlank() == true) {
+                                            savedSecrets.apiKey
+                                        } else {
+                                            ""
+                                        }
                                         testedOkForDraft = false
                                         showTestPassedBanner = false
                                         testErrorText = mapErrorText(t)

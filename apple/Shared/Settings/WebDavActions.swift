@@ -291,8 +291,12 @@ enum WebDavActions {
     static func loadConfig() async throws -> WebDavConfigDto {
         var cfg = try await ReaderEngineHolder.shared.engine().loadWebdavSettings()
         let creds = KeychainCredentialStore.shared.loadCredentials()
-        cfg.password = creds.password
-        cfg.s3SecretKey = creds.s3SecretKey
+        let hasWebDavAccount = !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !cfg.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasS3Account = !cfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !cfg.s3AccessKeyId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        cfg.password = hasWebDavAccount ? creds.password : ""
+        cfg.s3SecretKey = hasS3Account ? creds.s3SecretKey : ""
         return cfg
     }
 
