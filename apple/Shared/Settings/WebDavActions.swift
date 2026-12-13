@@ -5,7 +5,7 @@ import UIKit
 
 #if os(iOS)
 @MainActor
-private final class IosBackgroundTaskToken {
+final class IosBackgroundTaskToken {
     private var id: UIBackgroundTaskIdentifier = .invalid
 
     init(name: String) {

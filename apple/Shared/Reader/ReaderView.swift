@@ -906,6 +906,15 @@ struct ReaderView: View {
         .onReceive(NotificationCenter.default.publisher(for: .readerAppWillTerminateFlush)) { _ in
             flushMacProgressOnCloseOnce()
         }
+        #else
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            webController.commitPendingTransitionIfNeeded()
+            vm.flushProgressOnResignActive()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
+            webController.commitPendingTransitionIfNeeded()
+            vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
+        }
         #endif
         .onChange(of: showTts) { presented in
             vm.isTtsPanelPresented = presented

@@ -1768,15 +1768,12 @@ final class ReaderViewModel: ObservableObject {
         )
     }
 
-    /// Non-destructive progress save & cloud sync used when macOS app resigns active
-    /// without closing the reader window.
-    func flushProgressOnResignActive() {
-        saveProgressTask?.cancel()
-        periodicProgressSyncTask?.cancel()
-        periodicProgressSyncTask = nil
-        guard userNavigatedSinceOpen, let book else { return }
+    private func enqueueFlushedProgress(
+        book: BookSummaryDto,
+        onSaved: (@MainActor @Sendable () -> Void)? = nil,
+        onSynced: (@MainActor @Sendable () -> Void)? = nil
+    ) {
         userNavigatedSinceOpen = false
-        lastProgressCloudSyncUptime = ProcessInfo.processInfo.systemUptime
         let isPdf = book.format.caseInsensitiveCompare("PDF") == .orderedSame
         let secIdx = UInt32(max(0, isPdf ? 0 : sectionIndex))
         let loc = currentLocator
@@ -1785,7 +1782,17 @@ final class ReaderViewModel: ObservableObject {
         let tot = UInt32(max(1, pageTotal))
         lastFlushedSection = Int(secIdx)
         lastFlushedLocator = loc
+        #if os(iOS)
+        let bgToken = IosBackgroundTaskToken(name: "reader.progressFlush")
+        #endif
         BookProgressPersistenceCoordinator.shared.enqueueSave(bookId: book.bookId) {
+            #if os(iOS)
+            defer {
+                Task { @MainActor in
+                    bgToken.end()
+                }
+            }
+            #endif
             _ = try? await ReaderEngineHolder.shared.engine().saveProgress(
                 bookId: book.bookId,
                 sectionIndex: secIdx,
@@ -1794,8 +1801,22 @@ final class ReaderViewModel: ObservableObject {
                 pageCurrent: cur,
                 pageTotal: tot
             )
-            WebDavActions.triggerBookStateSync(bookId: book.bookId)
+            if let onSaved {
+                await MainActor.run { onSaved() }
+            }
+            WebDavActions.triggerBookStateSync(bookId: book.bookId, onSynced: onSynced)
         }
+    }
+
+    /// Non-destructive progress save & cloud sync used when macOS or iOS resigns active
+    /// without closing the reader view.
+    func flushProgressOnResignActive() {
+        saveProgressTask?.cancel()
+        periodicProgressSyncTask?.cancel()
+        periodicProgressSyncTask = nil
+        guard userNavigatedSinceOpen, let book else { return }
+        lastProgressCloudSyncUptime = ProcessInfo.processInfo.systemUptime
+        enqueueFlushedProgress(book: book)
     }
 
     func flushProgress(onSaved: (@MainActor @Sendable () -> Void)? = nil, onSynced: (@MainActor @Sendable () -> Void)? = nil) {
@@ -1817,29 +1838,7 @@ final class ReaderViewModel: ObservableObject {
             }
             return
         }
-        userNavigatedSinceOpen = false
-        let isPdf = book.format.caseInsensitiveCompare("PDF") == .orderedSame
-        let secIdx = UInt32(max(0, isPdf ? 0 : sectionIndex))
-        let loc = currentLocator
-        let frac = overallFraction
-        let cur = UInt32(max(1, pageCurrent))
-        let tot = UInt32(max(1, pageTotal))
-        lastFlushedSection = Int(secIdx)
-        lastFlushedLocator = loc
-        BookProgressPersistenceCoordinator.shared.enqueueSave(bookId: book.bookId) {
-            _ = try? await ReaderEngineHolder.shared.engine().saveProgress(
-                bookId: book.bookId,
-                sectionIndex: secIdx,
-                locator: loc,
-                fraction: frac,
-                pageCurrent: cur,
-                pageTotal: tot
-            )
-            if let onSaved {
-                await MainActor.run { onSaved() }
-            }
-            WebDavActions.triggerBookStateSync(bookId: book.bookId, onSynced: onSynced)
-        }
+        enqueueFlushedProgress(book: book, onSaved: onSaved, onSynced: onSynced)
     }
 
     private func scheduleProgressSave() {

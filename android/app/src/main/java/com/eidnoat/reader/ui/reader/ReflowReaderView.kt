@@ -233,6 +233,10 @@ class ReflowWebController {
         hasPaintedActiveSlot = false
     }
 
+    fun commitPendingTransitionIfNeeded() {
+        pagerRef?.get()?.commitPendingTransitionIfNeeded()
+    }
+
     fun nextPage() {
         val pager = pagerRef?.get()
         if (pager != null && pager.requestPageTurn(1)) return
@@ -1311,10 +1315,18 @@ internal class ReflowPagerContainer(
     private var isDraggingBoundary = false
     private var dragDir = 0
     private var interceptOriginX = 0f
+    private data class PendingInitialLoad(
+        val sectionIndex: Int,
+        val url: String,
+        val anchor: String,
+    )
+
     private var currentTransitionTx = 0f
     private var transitionAnimator: ValueAnimator? = null
+    private var transitionCommitted = false
     private var lastChapterCommitMs = 0L
     private var pendingPreloadRunnable: Runnable? = null
+    private var pendingInitialLoad: PendingInitialLoad? = null
 
     init {
         clipChildren = true
@@ -1858,12 +1870,30 @@ internal class ReflowPagerContainer(
                 pendingSearchQuery.isNullOrBlank()
 
             when {
-                canPromoteNext -> promoteSlotFromExternal(1)
-                canPromotePrev -> promoteSlotFromExternal(-1)
+                canPromoteNext -> {
+                    pendingInitialLoad = null
+                    promoteSlotFromExternal(1)
+                }
+                canPromotePrev -> {
+                    pendingInitialLoad = null
+                    promoteSlotFromExternal(-1)
+                }
                 else -> {
-                    activeSlot.initialAnchor = pendingAnchor?.takeIf { it.isNotEmpty() } ?: "char:0"
-                    loadSlot(activeSlot, sectionIndex, targetUrl, isActive = true)
-                    setIdleLayout()
+                    val anchor = pendingAnchor?.takeIf { it.isNotEmpty() } ?: "char:0"
+                    if (width < 100 || height < 100) {
+                        activeSlot.initialAnchor = anchor
+                        pendingInitialLoad = PendingInitialLoad(
+                            sectionIndex = sectionIndex,
+                            url = targetUrl,
+                            anchor = anchor,
+                        )
+                        setIdleLayout()
+                    } else {
+                        pendingInitialLoad = null
+                        activeSlot.initialAnchor = anchor
+                        loadSlot(activeSlot, sectionIndex, targetUrl, isActive = true)
+                        setIdleLayout()
+                    }
                 }
             }
         }
@@ -2219,6 +2249,7 @@ internal class ReflowPagerContainer(
             anim.removeAllListeners()
             anim.cancel()
         }
+        transitionCommitted = false
         isDraggingBoundary = false
         pointerDown = false
         currentTransitionTx = 0f
@@ -2227,6 +2258,13 @@ internal class ReflowPagerContainer(
     private fun finishTransitionImmediately() {
         val anim = transitionAnimator ?: return
         anim.end()
+    }
+
+    fun commitPendingTransitionIfNeeded() {
+        if (destroyed) return
+        if (transitionAnimator != null && transitionCommitted) {
+            finishTransitionImmediately()
+        }
     }
 
     private fun animateTurnToAdjacent(dir: Int) {
@@ -2287,6 +2325,7 @@ internal class ReflowPagerContainer(
                         handled = true
                         if (transitionAnimator === animation) {
                             transitionAnimator = null
+                            transitionCommitted = false
                         }
                         if (committed) {
                             commitSlotSwap(dir)
@@ -2298,6 +2337,7 @@ internal class ReflowPagerContainer(
             )
         }
         transitionAnimator = anim
+        transitionCommitted = committed
         anim.start()
     }
 
@@ -2407,6 +2447,14 @@ internal class ReflowPagerContainer(
             } else if (isDraggingBoundary) {
                 isDraggingBoundary = false
                 pointerDown = false
+                setIdleLayout()
+            }
+            val deferred = pendingInitialLoad
+            if (deferred != null && w >= 100 && h >= 100) {
+                pendingInitialLoad = null
+                val anchor = pendingAnchor?.takeIf { it.isNotEmpty() } ?: deferred.anchor
+                activeSlot.initialAnchor = anchor
+                loadSlot(activeSlot, deferred.sectionIndex, deferred.url, isActive = true)
                 setIdleLayout()
             }
             if (w > 0 && h > 0) {
@@ -2610,6 +2658,7 @@ internal class ReflowPagerContainer(
         pendingMeasureRunnable = null
         pendingFirstPaintFallback?.let { mainHandler.removeCallbacks(it) }
         pendingFirstPaintFallback = null
+        pendingInitialLoad = null
         queuedMeasureJob = null
         bootPayloadsByUrl.clear()
         cancelTransitionOnly()

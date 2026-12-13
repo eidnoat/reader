@@ -1204,9 +1204,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private var animDuration: TimeInterval = 0
     private var lastChapterCommitTime: TimeInterval = 0
     private var preloadScheduled: Bool = false
-    #if os(macOS)
     private var pendingInitialLoad: (sectionIndex: Int, urlString: String, anchor: String)? = nil
-    #endif
 
     init(controller: ReflowWebController) {
         self.controller = controller
@@ -1450,7 +1448,6 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             let b = container.bounds
             measurerWebView?.frame = b
             setIdleLayout()
-            #if os(macOS)
             if let deferred = pendingInitialLoad,
                b.width >= 100,
                b.height >= 100
@@ -1463,7 +1460,6 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                 loadSlot(activeSlot, sectionIndex: deferred.sectionIndex, urlString: deferred.urlString, isActive: true)
                 setIdleLayout()
             }
-            #endif
         }
         if sizeChanged && container.bounds.width > 0 && container.bounds.height > 0 {
             refreshExactPaginationIfNeeded()
@@ -1593,18 +1589,13 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                 && (pendingSearchQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
 
             if canPromoteNext {
-                #if os(macOS)
                 pendingInitialLoad = nil
-                #endif
                 promoteSlotFromExternal(1)
             } else if canPromotePrev {
-                #if os(macOS)
                 pendingInitialLoad = nil
-                #endif
                 promoteSlotFromExternal(-1)
             } else {
                 let anchor = (pendingAnchor?.isEmpty == false) ? pendingAnchor! : "char:0"
-                #if os(macOS)
                 let bounds = containerView?.bounds ?? .zero
                 if bounds.width < 100 || bounds.height < 100 {
                     activeSlot.initialAnchor = anchor
@@ -1618,13 +1609,6 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
                     loadSlot(activeSlot, sectionIndex: sectionIndex, urlString: targetUrl, isActive: true)
                     setIdleLayout()
                 }
-                #else
-                activeSlot.initialAnchor = anchor
-                lastDispatchedAnchor = nil
-                lastDispatchedSearch = nil
-                loadSlot(activeSlot, sectionIndex: sectionIndex, urlString: targetUrl, isActive: true)
-                setIdleLayout()
-                #endif
             }
         }
 
@@ -2869,9 +2853,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         guard !destroyed else { return }
         destroyed = true
         schemeHandler.cancelAll()
-        #if os(macOS)
         pendingInitialLoad = nil
-        #endif
         pendingMeasureWorkItem?.cancel()
         pendingMeasureWorkItem = nil
         queuedMeasureJob = nil
