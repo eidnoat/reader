@@ -273,7 +273,7 @@ fun SettingsScreen(
                     tr.enabled && TranslationHelpers.isTranslationAvailable(tr, snapshot.translationApiKey) ->
                         stringResource(
                             R.string.settings_translation_enabled_fmt,
-                            tr.model,
+                            if (tr.preset == "azure") stringResource(R.string.translation_preset_azure) else tr.model,
                             TranslationHelpers.targetLangDisplayName(tr.defaultTargetLang, isZh),
                         )
                     else -> stringResource(R.string.settings_translation_saved_disabled)

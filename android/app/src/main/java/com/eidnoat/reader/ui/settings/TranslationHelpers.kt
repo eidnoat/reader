@@ -10,35 +10,51 @@ object TranslationHelpers {
 
     const val OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
     const val OPENAI_DEFAULT_MODEL = "gpt-4o-mini"
+    const val AZURE_DEFAULT_BASE_URL = "https://api.cognitive.microsofttranslator.com"
 
     fun isTranslationAvailable(cfg: TranslationConfigDto?, apiKey: String): Boolean {
         if (cfg == null || !cfg.enabled || !cfg.lastTestOk) return false
-        if (cfg.baseUrl.isBlank() || cfg.model.isBlank()) return false
+        if (cfg.baseUrl.isBlank()) return false
         if (cfg.syncState == "needsPassphraseUnlock") return false
-        return true
+        return if (cfg.preset == "azure") {
+            apiKey.isNotBlank()
+        } else {
+            cfg.model.isNotBlank()
+        }
     }
 
     fun connectionFieldsChanged(
         saved: TranslationConfigDto,
         savedApiKey: String,
         savedHeadersSignature: String,
+        draftPreset: String,
         draftBaseUrl: String,
         draftModel: String,
+        draftRegion: String,
         draftApiKey: String,
         draftHeadersSignature: String,
     ): Boolean {
-        return saved.baseUrl.trim() != draftBaseUrl.trim() ||
+        return saved.preset != draftPreset ||
+            saved.baseUrl.trim() != draftBaseUrl.trim() ||
             saved.model.trim() != draftModel.trim() ||
+            saved.region.trim() != draftRegion.trim() ||
             savedApiKey != draftApiKey ||
             savedHeadersSignature != draftHeadersSignature
     }
 
     fun canSaveDraft(
+        draftPreset: String,
         draftBaseUrl: String,
         draftModel: String,
+        draftApiKey: String,
         testedOkForCurrentDraft: Boolean,
     ): Boolean {
-        if (draftBaseUrl.isBlank() || draftModel.isBlank()) return false
+        if (draftBaseUrl.isBlank()) return false
+        if (draftPreset == "azure") {
+            if (draftApiKey.isBlank()) return false
+        } else if (draftModel.isBlank()) {
+            return false
+        }
         return testedOkForCurrentDraft
     }
 

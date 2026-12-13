@@ -53,13 +53,16 @@ pub struct TranslationConfig {
     /// 总开关（仅本机生效，绝不参与云同步）
     #[serde(default)]
     pub enabled: bool,
-    /// 预设模板 id："openai" | "custom"
+    /// 预设模板 id："openai" | "azure"
     #[serde(default = "default_preset")]
     pub preset: String,
     #[serde(default)]
     pub base_url: String,
     #[serde(default)]
     pub model: String,
+    /// Azure Translator 区域（如 eastasia；全局资源可留空）
+    #[serde(default)]
+    pub region: String,
     /// 设置中的默认目标语言（仅作为新书初始值）
     #[serde(default = "default_target_lang")]
     pub default_target_lang: String,
@@ -83,6 +86,7 @@ impl Default for TranslationConfig {
             preset: default_preset(),
             base_url: String::new(),
             model: String::new(),
+            region: String::new(),
             default_target_lang: default_target_lang(),
             last_test_ok: false,
             updated_at: 0,
@@ -94,12 +98,19 @@ impl Default for TranslationConfig {
 
 impl TranslationConfig {
     /// 决定划词操作栏/右键菜单是否展示「翻译」入口。
-    pub fn is_available(&self, _secrets: &TranslationSecrets) -> bool {
-        self.enabled
-            && self.last_test_ok
-            && !self.base_url.trim().is_empty()
-            && !self.model.trim().is_empty()
-            && self.sync_state != TranslationSyncState::NeedsPassphraseUnlock
+    pub fn is_available(&self, secrets: &TranslationSecrets) -> bool {
+        if !self.enabled
+            || !self.last_test_ok
+            || self.base_url.trim().is_empty()
+            || self.sync_state == TranslationSyncState::NeedsPassphraseUnlock
+        {
+            return false;
+        }
+        if self.preset == "azure" {
+            !secrets.api_key.trim().is_empty()
+        } else {
+            !self.model.trim().is_empty()
+        }
     }
 }
 

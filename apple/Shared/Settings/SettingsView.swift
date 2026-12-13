@@ -165,7 +165,7 @@ struct SettingsView: View {
                         } else if let tr, TranslationHelpers.isTranslationAvailable(tr, apiKey: translationApiKey) {
                             return L10n.format(
                                 "settings_translation_enabled_fmt",
-                                tr.model,
+                                tr.preset == "azure" ? L10n.string("translation_preset_azure") : tr.model,
                                 TranslationHelpers.targetLangDisplayName(tr.defaultTargetLang)
                             )
                         } else {

@@ -56,14 +56,32 @@ impl TranslateError {
 }
 
 pub struct TranslateRequest<'a> {
+    pub preset: &'a str,
     pub base_url: &'a str,
     pub model: &'a str,
+    pub region: &'a str,
     pub api_key: &'a str,
     pub extra_headers: &'a [TranslationHeader],
     pub text: &'a str,
     pub source_lang: Option<&'a str>,
     pub target_lang: &'a str,
     pub target_lang_name: &'a str,
+}
+
+#[derive(Serialize)]
+struct AzureTextItem<'a> {
+    #[serde(rename = "Text")]
+    text: &'a str,
+}
+
+#[derive(Deserialize)]
+struct AzureTranslateResponseItem {
+    translations: Option<Vec<AzureTranslationEntry>>,
+}
+
+#[derive(Deserialize)]
+struct AzureTranslationEntry {
+    text: Option<String>,
 }
 
 #[derive(Clone)]
@@ -122,6 +140,47 @@ pub fn normalize_chat_completions_url(raw: &str) -> Result<String, TranslateErro
     Ok(parsed.to_string())
 }
 
+pub fn normalize_azure_translate_url(
+    raw: &str,
+    target_lang: &str,
+) -> Result<String, TranslateError> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err(TranslateError::NotConfigured);
+    }
+    let mut parsed =
+        url::Url::parse(trimmed).map_err(|e| TranslateError::Network(format!("URL 无效: {e}")))?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err(TranslateError::Network(
+            "仅支持 http 或 https 协议".to_string(),
+        ));
+    }
+    let path = parsed.path().trim_end_matches('/').to_string();
+    let new_path = if path.ends_with("/translate") {
+        path
+    } else if path.is_empty() {
+        "/translate".to_string()
+    } else {
+        format!("{path}/translate")
+    };
+    parsed.set_path(&new_path);
+    let existing_pairs: Vec<(String, String)> = parsed
+        .query_pairs()
+        .filter(|(k, _)| k != "api-version" && k != "to")
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    {
+        let mut qp = parsed.query_pairs_mut();
+        qp.clear();
+        for (k, v) in existing_pairs {
+            qp.append_pair(&k, &v);
+        }
+        qp.append_pair("api-version", "3.0");
+        qp.append_pair("to", target_lang);
+    }
+    Ok(parsed.to_string())
+}
+
 pub fn strip_think_blocks(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
@@ -156,6 +215,27 @@ fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
     None
 }
 
+fn apply_extra_headers(headers: &mut HeaderMap, extra_headers: &[TranslationHeader]) {
+    for h in extra_headers {
+        let name_trimmed = h.name.trim();
+        if name_trimmed.is_empty()
+            || name_trimmed.eq_ignore_ascii_case("content-type")
+            || name_trimmed.contains('\r')
+            || name_trimmed.contains('\n')
+            || h.value.contains('\r')
+            || h.value.contains('\n')
+        {
+            continue;
+        }
+        if let (Ok(name), Ok(val)) = (
+            HeaderName::from_bytes(name_trimmed.as_bytes()),
+            HeaderValue::from_str(h.value.trim()),
+        ) {
+            headers.insert(name, val);
+        }
+    }
+}
+
 impl OpenAiCompatibleTranslator {
     pub fn new() -> ReaderResult<Self> {
         let http = reqwest::Client::builder()
@@ -173,8 +253,10 @@ impl OpenAiCompatibleTranslator {
             ("Hello", "zh-Hans", "Simplified Chinese (zh-Hans)")
         };
         let probe = TranslateRequest {
+            preset: req.preset,
             base_url: req.base_url,
             model: req.model,
+            region: req.region,
             api_key: req.api_key,
             extra_headers: req.extra_headers,
             text: probe_text,
@@ -200,38 +282,80 @@ impl OpenAiCompatibleTranslator {
             }
         }
 
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+
+        if req.preset == "azure" {
+            let endpoint = normalize_azure_translate_url(req.base_url, req.target_lang)?;
+            let api_key = req.api_key.trim();
+            if api_key.is_empty() {
+                return Err(TranslateError::Auth);
+            }
+            let key_val = HeaderValue::from_str(api_key).map_err(|_| TranslateError::Auth)?;
+            headers.insert(
+                HeaderName::from_static("ocp-apim-subscription-key"),
+                key_val,
+            );
+            let region = req.region.trim();
+            if !region.is_empty() {
+                let reg_val = HeaderValue::from_str(region).map_err(|_| TranslateError::Auth)?;
+                headers.insert(
+                    HeaderName::from_static("ocp-apim-subscription-region"),
+                    reg_val,
+                );
+            }
+            apply_extra_headers(&mut headers, req.extra_headers);
+
+            let body = [AzureTextItem { text: req.text }];
+            let send_fut = self
+                .http
+                .post(&endpoint)
+                .headers(headers)
+                .json(&body)
+                .send();
+            let resp = match cancel {
+                Some(rx) => {
+                    tokio::select! {
+                        biased;
+                        _ = wait_for_cancel(rx) => return Err(TranslateError::Cancelled),
+                        res = send_fut => res.map_err(map_reqwest_error)?,
+                    }
+                }
+                None => send_fut.await.map_err(map_reqwest_error)?,
+            };
+
+            let status = resp.status();
+            let raw_bytes = resp.bytes().await.map_err(map_reqwest_error)?;
+            let raw_body = String::from_utf8_lossy(&raw_bytes);
+            if !status.is_success() {
+                return Err(map_http_status(status.as_u16(), &raw_body));
+            }
+            let parsed: Vec<AzureTranslateResponseItem> =
+                serde_json::from_str(&raw_body).map_err(|_| TranslateError::BadResponse)?;
+            let translated = parsed
+                .into_iter()
+                .next()
+                .and_then(|item| item.translations)
+                .and_then(|list| list.into_iter().next())
+                .and_then(|entry| entry.text)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .ok_or(TranslateError::BadResponse)?;
+            return Ok(translated);
+        }
+
         let endpoint = normalize_chat_completions_url(req.base_url)?;
         if req.model.trim().is_empty() {
             return Err(TranslateError::ModelNotFound);
         }
 
-        let mut headers = HeaderMap::new();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         let api_key = req.api_key.trim();
         if !api_key.is_empty() {
             let bearer = HeaderValue::from_str(&format!("Bearer {api_key}"))
                 .map_err(|_| TranslateError::Auth)?;
             headers.insert(AUTHORIZATION, bearer);
         }
-
-        for h in req.extra_headers {
-            let name_trimmed = h.name.trim();
-            if name_trimmed.is_empty()
-                || name_trimmed.eq_ignore_ascii_case("content-type")
-                || name_trimmed.contains('\r')
-                || name_trimmed.contains('\n')
-                || h.value.contains('\r')
-                || h.value.contains('\n')
-            {
-                continue;
-            }
-            if let (Ok(name), Ok(val)) = (
-                HeaderName::from_bytes(name_trimmed.as_bytes()),
-                HeaderValue::from_str(h.value.trim()),
-            ) {
-                headers.insert(name, val);
-            }
-        }
+        apply_extra_headers(&mut headers, req.extra_headers);
 
         let source_hint = req
             .source_lang
@@ -324,8 +448,10 @@ impl OpenAiCompatibleTranslator {
             let mut rx = cancel.clone();
             let text = chunks[idx].as_str();
             let sub_req = TranslateRequest {
+                preset: req.preset,
                 base_url: req.base_url,
                 model: req.model,
+                region: req.region,
                 api_key: req.api_key,
                 extra_headers: req.extra_headers,
                 text,
@@ -462,8 +588,10 @@ mod tests {
 
         let translator = OpenAiCompatibleTranslator::new().unwrap();
         let req = TranslateRequest {
+            preset: "openai",
             base_url: &base_url,
             model: "qwen3",
+            region: "",
             api_key: "",
             extra_headers: &[],
             text: "Hello",
@@ -491,8 +619,10 @@ mod tests {
         let translator = OpenAiCompatibleTranslator::new().unwrap();
         fn mk_req(url: &str) -> TranslateRequest<'_> {
             TranslateRequest {
+                preset: "openai",
                 base_url: url,
                 model: "gpt-4o-mini",
+                region: "",
                 api_key: "sk-123",
                 extra_headers: &[],
                 text: "Hello",
@@ -528,8 +658,10 @@ mod tests {
         let translator = OpenAiCompatibleTranslator::new().unwrap();
         let (tx, rx) = watch::channel(false);
         let req = TranslateRequest {
+            preset: "openai",
             base_url: &slow_url,
             model: "gpt-4o-mini",
+            region: "",
             api_key: "sk",
             extra_headers: &[],
             text: "Hello",
@@ -546,5 +678,55 @@ mod tests {
         let chunks = vec!["a".to_string(), "b".to_string()];
         let res = translator.translate_chunks(&req, &chunks, 3, rx).await;
         assert!(matches!(res, Err(TranslateError::Cancelled)));
+    }
+
+    #[tokio::test]
+    async fn azure_translator_normalizes_url_sends_headers_and_parses_response() {
+        assert_eq!(
+            normalize_azure_translate_url(
+                "https://api.cognitive.microsofttranslator.com",
+                "zh-Hans"
+            )
+            .unwrap(),
+            "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to=zh-Hans"
+        );
+        assert_eq!(
+            normalize_azure_translate_url(
+                "https://my-res.cognitiveservices.azure.com/translator/text/v3.0",
+                "en"
+            )
+            .unwrap(),
+            "https://my-res.cognitiveservices.azure.com/translator/text/v3.0/translate?api-version=3.0&to=en"
+        );
+
+        let base_url = spawn_mock_server(|req| {
+            let lower = req.to_ascii_lowercase();
+            assert!(lower.contains("post /translate?api-version=3.0&to=zh-hans"));
+            assert!(lower.contains("ocp-apim-subscription-key: az-key-123"));
+            assert!(lower.contains("ocp-apim-subscription-region: eastasia"));
+            assert!(req.contains("\"Text\":\"Hello\""));
+            (
+                200,
+                r#"[{"detectedLanguage":{"language":"en","score":1.0},"translations":[{"text":"你好","to":"zh-Hans"}]}]"#
+                    .to_string(),
+            )
+        })
+        .await;
+
+        let translator = OpenAiCompatibleTranslator::new().unwrap();
+        let req = TranslateRequest {
+            preset: "azure",
+            base_url: &base_url,
+            model: "",
+            region: "eastasia",
+            api_key: "az-key-123",
+            extra_headers: &[],
+            text: "Hello",
+            source_lang: None,
+            target_lang: "zh-Hans",
+            target_lang_name: "Simplified Chinese (zh-Hans)",
+        };
+        let out = translator.translate(&req, None).await.unwrap();
+        assert_eq!(out, "你好");
     }
 }

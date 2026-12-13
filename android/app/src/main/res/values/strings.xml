@@ -374,6 +374,9 @@
     <string name="translation_enable_switch">Enable Selection Translation</string>
     <string name="translation_preset_title">Service Preset</string>
     <string name="translation_preset_openai">OpenAI Compatible</string>
+    <string name="translation_preset_azure">Microsoft Azure</string>
+    <string name="translation_region_label">Region (optional)</string>
+    <string name="translation_azure_key_label">Subscription Key (Keystore encrypted)</string>
     <string name="translation_preset_custom">Self-hosted / Custom</string>
     <string name="translation_base_url_label">Base URL</string>
     <string name="translation_model_label">Model</string>

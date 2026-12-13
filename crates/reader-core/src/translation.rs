@@ -10,7 +10,8 @@ use reader_sync::{
     SyncOutcome, TRANSLATION_PENDING_REMOTE_KV_KEY,
 };
 use reader_translate::{
-    chunk_text, normalize_chat_completions_url, rejoin_chunks, TranslateError, TranslateRequest,
+    chunk_text, normalize_azure_translate_url, normalize_chat_completions_url, rejoin_chunks,
+    TranslateError, TranslateRequest,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
@@ -199,13 +200,22 @@ impl AppCore {
         cfg: TranslationConfig,
         secrets: TranslationSecrets,
     ) -> Result<(), TranslateError> {
-        if cfg.base_url.trim().is_empty() || cfg.model.trim().is_empty() {
+        if cfg.base_url.trim().is_empty() {
+            return Err(TranslateError::NotConfigured);
+        }
+        if cfg.preset == "azure" {
+            if secrets.api_key.trim().is_empty() {
+                return Err(TranslateError::Auth);
+            }
+        } else if cfg.model.trim().is_empty() {
             return Err(TranslateError::NotConfigured);
         }
         let target = normalize_target_lang(&cfg.default_target_lang);
         let req = TranslateRequest {
+            preset: &cfg.preset,
             base_url: &cfg.base_url,
             model: &cfg.model,
+            region: &cfg.region,
             api_key: &secrets.api_key,
             extra_headers: &secrets.extra_headers,
             text: "Hello",
@@ -305,8 +315,17 @@ impl AppCore {
             return Err(TranslateError::NotConfigured);
         }
 
-        let normalized_endpoint = normalize_chat_completions_url(&cfg.base_url)?;
-        let provider_sig = sha256_hex(&format!("{normalized_endpoint}|{}", cfg.model.trim()));
+        let provider_sig = if cfg.preset == "azure" {
+            let normalized_endpoint =
+                normalize_azure_translate_url(&cfg.base_url, &effective_target)?;
+            sha256_hex(&format!(
+                "azure|{normalized_endpoint}|{}",
+                cfg.region.trim()
+            ))
+        } else {
+            let normalized_endpoint = normalize_chat_completions_url(&cfg.base_url)?;
+            sha256_hex(&format!("{normalized_endpoint}|{}", cfg.model.trim()))
+        };
         let cache_key = sha256_hex(&format!(
             "{provider_sig}|auto|{effective_target}|{prepared}"
         ));
@@ -341,8 +360,10 @@ impl AppCore {
         let chunk_texts: Vec<String> = chunks.iter().map(|c| c.text.clone()).collect();
 
         let req = TranslateRequest {
+            preset: &cfg.preset,
             base_url: &cfg.base_url,
             model: &cfg.model,
+            region: &cfg.region,
             api_key: &secrets.api_key,
             extra_headers: &secrets.extra_headers,
             text: "",
@@ -642,9 +663,10 @@ mod tests {
         let (url, hits) = spawn_count_server().await;
         core.save_translation_config(TranslationConfig {
             enabled: true,
-            preset: "custom".into(),
+            preset: "openai".into(),
             base_url: url,
             model: "local-m".into(),
+            region: String::new(),
             default_target_lang: "zh-Hans".into(),
             last_test_ok: true,
             updated_at: 100,

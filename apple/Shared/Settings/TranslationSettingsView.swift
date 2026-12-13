@@ -7,8 +7,10 @@ struct TranslationSettingsView: View {
     @State private var savedSecrets = KeychainCredentialStore.TranslationSecretsData()
 
     @State private var enabled = false
+    @State private var preset = "openai"
     @State private var baseUrl = ""
     @State private var model = ""
+    @State private var region = ""
     @State private var apiKey = ""
     @State private var headers: [KeychainCredentialStore.TranslationHeaderSecret] = []
     @State private var defaultTargetLang = "zh-Hans"
@@ -39,8 +41,10 @@ struct TranslationSettingsView: View {
             saved: saved,
             savedApiKey: savedSecrets.apiKey,
             savedHeadersSignature: headerSig(savedSecrets.extraHeaders),
+            draftPreset: preset,
             draftBaseUrl: baseUrl,
             draftModel: model,
+            draftRegion: region,
             draftApiKey: apiKey,
             draftHeadersSignature: headerSig(headers)
         )
@@ -87,6 +91,28 @@ struct TranslationSettingsView: View {
             }
 
             Section(L10n.string("translation_service_section")) {
+                Picker(
+                    L10n.string("translation_preset_title"),
+                    selection: Binding(
+                        get: { preset },
+                        set: { next in
+                            guard next != preset else { return }
+                            preset = next
+                            if next == "azure" && (baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || baseUrl.trimmingCharacters(in: .whitespacesAndNewlines) == TranslationHelpers.openAiDefaultBaseUrl) {
+                                baseUrl = TranslationHelpers.azureDefaultBaseUrl
+                            } else if next == "openai" && baseUrl.trimmingCharacters(in: .whitespacesAndNewlines) == TranslationHelpers.azureDefaultBaseUrl {
+                                baseUrl = ""
+                            }
+                            testedOkForDraft = false
+                            testFeedback = nil
+                        }
+                    )
+                ) {
+                    Text(L10n.string("translation_preset_openai")).tag("openai")
+                    Text(L10n.string("translation_preset_azure")).tag("azure")
+                }
+                .pickerStyle(.segmented)
+
                 TextField(
                     L10n.string("translation_base_url_label"),
                     text: Binding(
@@ -97,7 +123,7 @@ struct TranslationSettingsView: View {
                             testFeedback = nil
                         }
                     ),
-                    prompt: Text(TranslationHelpers.openAiDefaultBaseUrl)
+                    prompt: Text(preset == "azure" ? TranslationHelpers.azureDefaultBaseUrl : TranslationHelpers.openAiDefaultBaseUrl)
                 )
                 #if os(iOS)
                 .keyboardType(.URL)
@@ -105,25 +131,44 @@ struct TranslationSettingsView: View {
                 #endif
                 .autocorrectionDisabled()
 
-                TextField(
-                    L10n.string("translation_model_label"),
-                    text: Binding(
-                        get: { model },
-                        set: {
-                            model = $0
-                            testedOkForDraft = false
-                            testFeedback = nil
-                        }
-                    ),
-                    prompt: Text(TranslationHelpers.openAiDefaultModel)
-                )
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .autocorrectionDisabled()
+                if preset == "azure" {
+                    TextField(
+                        L10n.string("translation_region_label"),
+                        text: Binding(
+                            get: { region },
+                            set: {
+                                region = $0
+                                testedOkForDraft = false
+                                testFeedback = nil
+                            }
+                        ),
+                        prompt: Text("eastasia")
+                    )
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .autocorrectionDisabled()
+                } else {
+                    TextField(
+                        L10n.string("translation_model_label"),
+                        text: Binding(
+                            get: { model },
+                            set: {
+                                model = $0
+                                testedOkForDraft = false
+                                testFeedback = nil
+                            }
+                        ),
+                        prompt: Text(TranslationHelpers.openAiDefaultModel)
+                    )
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .autocorrectionDisabled()
+                }
 
                 SecureField(
-                    L10n.string("translation_api_key_optional_label"),
+                    L10n.string(preset == "azure" ? "translation_azure_key_label" : "translation_api_key_optional_label"),
                     text: Binding(
                         get: { apiKey },
                         set: {
@@ -181,20 +226,23 @@ struct TranslationSettingsView: View {
                 }
 
                 HStack(spacing: 12) {
+                    let canTest = !busy
+                        && !baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        && (preset == "azure"
+                            ? !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            : !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Button(L10n.string("translation_test_btn")) {
                         Task { await runConnectionTest() }
                     }
-                    .disabled(
-                        busy
-                            || baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    )
+                    .disabled(!canTest)
 
                     Spacer()
 
                     let saveAllowed = !busy && TranslationHelpers.canSaveDraft(
+                        draftPreset: preset,
                         draftBaseUrl: baseUrl,
                         draftModel: model,
+                        draftApiKey: apiKey,
                         testedOkForCurrentDraft: testedOkForDraft || !connectionChanged
                     )
                     Button(L10n.string("action_save")) {
@@ -289,8 +337,10 @@ struct TranslationSettingsView: View {
         savedSecrets = sec
         cloudSyncEnabled = cloudOn
         enabled = cfg?.enabled ?? false
+        preset = cfg?.preset == "azure" ? "azure" : "openai"
         baseUrl = cfg?.baseUrl ?? ""
         model = cfg?.model ?? ""
+        region = cfg?.region ?? ""
         apiKey = sec.apiKey
         headers = sec.extraHeaders
         defaultTargetLang = (cfg?.defaultTargetLang.isEmpty == false ? cfg?.defaultTargetLang : nil) ?? "zh-Hans"
@@ -307,9 +357,10 @@ struct TranslationSettingsView: View {
             let engine = try ReaderEngineHolder.shared.engine()
             let cfg = TranslationConfigDto(
                 enabled: true,
-                preset: "openai",
+                preset: preset,
                 baseUrl: baseUrl.trimmingCharacters(in: .whitespacesAndNewlines),
-                model: model.trimmingCharacters(in: .whitespacesAndNewlines),
+                model: preset == "azure" ? "" : model.trimmingCharacters(in: .whitespacesAndNewlines),
+                region: preset == "azure" ? region.trimmingCharacters(in: .whitespacesAndNewlines) : "",
                 defaultTargetLang: defaultTargetLang,
                 lastTestOk: false,
                 syncState: "localOnly",
@@ -342,9 +393,10 @@ struct TranslationSettingsView: View {
             let nextEnable = (savedConfig?.lastTestOk != true) ? true : enabled
             let dto = TranslationConfigDto(
                 enabled: nextEnable,
-                preset: "openai",
+                preset: preset,
                 baseUrl: baseUrl.trimmingCharacters(in: .whitespacesAndNewlines),
-                model: model.trimmingCharacters(in: .whitespacesAndNewlines),
+                model: preset == "azure" ? "" : model.trimmingCharacters(in: .whitespacesAndNewlines),
+                region: preset == "azure" ? region.trimmingCharacters(in: .whitespacesAndNewlines) : "",
                 defaultTargetLang: defaultTargetLang,
                 lastTestOk: true,
                 syncState: cloudSyncEnabled ? "synced" : "localOnly",

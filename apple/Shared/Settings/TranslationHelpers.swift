@@ -7,43 +7,58 @@ enum TranslationHelpers {
 
     static let openAiDefaultBaseUrl = "https://api.openai.com/v1"
     static let openAiDefaultModel = "gpt-4o-mini"
+    static let azureDefaultBaseUrl = "https://api.cognitive.microsofttranslator.com"
 
     static func isTranslationAvailable(_ cfg: TranslationConfigDto?, apiKey: String) -> Bool {
         guard let cfg, cfg.enabled, cfg.lastTestOk else { return false }
         let url = cfg.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        let model = cfg.model.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !url.isEmpty, !model.isEmpty else { return false }
+        guard !url.isEmpty else { return false }
         if cfg.syncState == "needsPassphraseUnlock" {
             return false
         }
-        return true
+        if cfg.preset == "azure" {
+            return !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let model = cfg.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !model.isEmpty
     }
 
     static func connectionFieldsChanged(
         saved: TranslationConfigDto,
         savedApiKey: String,
         savedHeadersSignature: String,
+        draftPreset: String,
         draftBaseUrl: String,
         draftModel: String,
+        draftRegion: String,
         draftApiKey: String,
         draftHeadersSignature: String
     ) -> Bool {
-        saved.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-            != draftBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        saved.preset != draftPreset
+            || saved.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                != draftBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
             || saved.model.trimmingCharacters(in: .whitespacesAndNewlines)
-            != draftModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                != draftModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            || saved.region.trimmingCharacters(in: .whitespacesAndNewlines)
+                != draftRegion.trimmingCharacters(in: .whitespacesAndNewlines)
             || savedApiKey != draftApiKey
             || savedHeadersSignature != draftHeadersSignature
     }
 
     static func canSaveDraft(
+        draftPreset: String,
         draftBaseUrl: String,
         draftModel: String,
+        draftApiKey: String,
         testedOkForCurrentDraft: Bool
     ) -> Bool {
         let urlOk = !draftBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let modelOk = !draftModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard urlOk, modelOk else { return false }
+        guard urlOk else { return false }
+        if draftPreset == "azure" {
+            guard !draftApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        } else {
+            guard !draftModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        }
         return testedOkForCurrentDraft
     }
 

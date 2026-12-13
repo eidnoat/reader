@@ -387,6 +387,9 @@
 "translation_service_section" = "服务配置";
 "translation_preset_title" = "服务预设";
 "translation_preset_openai" = "OpenAI 兼容";
+"translation_preset_azure" = "微软翻译 (Azure)";
+"translation_region_label" = "服务区域（可选）";
+"translation_azure_key_label" = "订阅密钥（Keychain 加密保存）";
 "translation_preset_custom" = "自建服务";
 "translation_base_url_label" = "Base URL";
 "translation_model_label" = "模型名称";

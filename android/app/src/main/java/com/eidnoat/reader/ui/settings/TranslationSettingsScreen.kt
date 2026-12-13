@@ -84,8 +84,10 @@ fun TranslationSettingsScreen(
     var savedSecrets by remember { mutableStateOf(SecureCredentialStore.TranslationSecretsData()) }
 
     var enabled by remember { mutableStateOf(false) }
+    var preset by remember { mutableStateOf("openai") }
     var baseUrl by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("") }
+    var region by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
     var headers by remember { mutableStateOf<List<SecureCredentialStore.TranslationHeaderData>>(emptyList()) }
     var defaultTargetLang by remember { mutableStateOf("zh-Hans") }
@@ -112,8 +114,10 @@ fun TranslationSettingsScreen(
         savedSecrets = sec
         cloudSyncEnabled = cloudOn
         enabled = cfg.enabled
+        preset = if (cfg.preset == "azure") "azure" else "openai"
         baseUrl = cfg.baseUrl
         model = cfg.model
+        region = cfg.region
         apiKey = sec.apiKey
         headers = sec.extraHeaders
         defaultTargetLang = cfg.defaultTargetLang.ifBlank { "zh-Hans" }
@@ -129,8 +133,10 @@ fun TranslationSettingsScreen(
             saved = saved,
             savedApiKey = savedSecrets.apiKey,
             savedHeadersSignature = headerSig(savedSecrets.extraHeaders),
+            draftPreset = preset,
             draftBaseUrl = baseUrl,
             draftModel = model,
+            draftRegion = region,
             draftApiKey = apiKey,
             draftHeadersSignature = headerSig(headers),
         )
@@ -160,9 +166,10 @@ fun TranslationSettingsScreen(
                 val nextEnable = if (savedConfig == null || !(savedConfig!!.lastTestOk)) true else enabled
                 val dto = TranslationConfigDto(
                     enabled = nextEnable,
-                    preset = "openai",
+                    preset = preset,
                     baseUrl = baseUrl.trim(),
-                    model = model.trim(),
+                    model = if (preset == "azure") "" else model.trim(),
+                    region = if (preset == "azure") region.trim() else "",
                     defaultTargetLang = defaultTargetLang,
                     lastTestOk = true,
                     syncState = if (cloudSyncEnabled) "synced" else "localOnly",
@@ -264,6 +271,36 @@ fun TranslationSettingsScreen(
                         .alpha(if (formEnabled) 1f else 0.45f),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    Text(
+                        stringResource(R.string.translation_preset_title),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "openai" to stringResource(R.string.translation_preset_openai),
+                            "azure" to stringResource(R.string.translation_preset_azure),
+                        ).forEach { (id, label) ->
+                            FilterChip(
+                                selected = preset == id,
+                                enabled = formEnabled,
+                                onClick = {
+                                    if (preset != id) {
+                                        preset = id
+                                        if (id == "azure" && (baseUrl.isBlank() || baseUrl.trim() == TranslationHelpers.OPENAI_DEFAULT_BASE_URL)) {
+                                            baseUrl = TranslationHelpers.AZURE_DEFAULT_BASE_URL
+                                        } else if (id == "openai" && baseUrl.trim() == TranslationHelpers.AZURE_DEFAULT_BASE_URL) {
+                                            baseUrl = ""
+                                        }
+                                        testedOkForDraft = false
+                                        showTestPassedBanner = false
+                                        testErrorText = null
+                                    }
+                                },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+
                     OutlinedTextField(
                         value = baseUrl,
                         onValueChange = {
@@ -274,25 +311,47 @@ fun TranslationSettingsScreen(
                         },
                         enabled = formEnabled,
                         label = { Text(stringResource(R.string.translation_base_url_label)) },
-                        placeholder = { Text(TranslationHelpers.OPENAI_DEFAULT_BASE_URL) },
+                        placeholder = {
+                            Text(
+                                if (preset == "azure") TranslationHelpers.AZURE_DEFAULT_BASE_URL
+                                else TranslationHelpers.OPENAI_DEFAULT_BASE_URL,
+                            )
+                        },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
-                        value = model,
-                        onValueChange = {
-                            model = it
-                            testedOkForDraft = false
-                            showTestPassedBanner = false
-                            testErrorText = null
-                        },
-                        enabled = formEnabled,
-                        label = { Text(stringResource(R.string.translation_model_label)) },
-                        placeholder = { Text(TranslationHelpers.OPENAI_DEFAULT_MODEL) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    if (preset == "azure") {
+                        OutlinedTextField(
+                            value = region,
+                            onValueChange = {
+                                region = it
+                                testedOkForDraft = false
+                                showTestPassedBanner = false
+                                testErrorText = null
+                            },
+                            enabled = formEnabled,
+                            label = { Text(stringResource(R.string.translation_region_label)) },
+                            placeholder = { Text("eastasia") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = model,
+                            onValueChange = {
+                                model = it
+                                testedOkForDraft = false
+                                showTestPassedBanner = false
+                                testErrorText = null
+                            },
+                            enabled = formEnabled,
+                            label = { Text(stringResource(R.string.translation_model_label)) },
+                            placeholder = { Text(TranslationHelpers.OPENAI_DEFAULT_MODEL) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     OutlinedTextField(
                         value = apiKey,
                         onValueChange = {
@@ -303,7 +362,12 @@ fun TranslationSettingsScreen(
                         },
                         enabled = formEnabled,
                         label = {
-                            Text(stringResource(R.string.translation_api_key_optional_label))
+                            Text(
+                                stringResource(
+                                    if (preset == "azure") R.string.translation_azure_key_label
+                                    else R.string.translation_api_key_optional_label,
+                                ),
+                            )
                         },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
@@ -400,8 +464,10 @@ fun TranslationSettingsScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val canTest = formEnabled && !busy && baseUrl.isNotBlank() &&
+                            if (preset == "azure") apiKey.isNotBlank() else model.isNotBlank()
                         OutlinedButton(
-                            enabled = formEnabled && !busy && baseUrl.isNotBlank() && model.isNotBlank(),
+                            enabled = canTest,
                             onClick = {
                                 scope.launch {
                                     busy = true
@@ -409,9 +475,10 @@ fun TranslationSettingsScreen(
                                     try {
                                         val testCfg = TranslationConfigDto(
                                             enabled = true,
-                                            preset = "openai",
+                                            preset = preset,
                                             baseUrl = baseUrl.trim(),
-                                            model = model.trim(),
+                                            model = if (preset == "azure") "" else model.trim(),
+                                            region = if (preset == "azure") region.trim() else "",
                                             defaultTargetLang = defaultTargetLang,
                                             lastTestOk = false,
                                             syncState = "localOnly",
@@ -444,8 +511,10 @@ fun TranslationSettingsScreen(
                         }
 
                         val saveAllowed = !busy && formEnabled && TranslationHelpers.canSaveDraft(
+                            draftPreset = preset,
                             draftBaseUrl = baseUrl,
                             draftModel = model,
+                            draftApiKey = apiKey,
                             testedOkForCurrentDraft = testedOkForDraft || !connectionChanged,
                         )
                         Button(

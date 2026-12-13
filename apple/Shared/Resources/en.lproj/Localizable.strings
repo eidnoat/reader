@@ -387,6 +387,9 @@
 "translation_service_section" = "Service Configuration";
 "translation_preset_title" = "Service Preset";
 "translation_preset_openai" = "OpenAI Compatible";
+"translation_preset_azure" = "Microsoft Azure";
+"translation_region_label" = "Region (optional)";
+"translation_azure_key_label" = "Subscription Key (Keychain encrypted)";
 "translation_preset_custom" = "Self-hosted / Custom";
 "translation_base_url_label" = "Base URL";
 "translation_model_label" = "Model";

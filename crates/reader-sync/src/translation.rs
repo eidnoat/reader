@@ -40,6 +40,8 @@ pub struct RemoteTranslationConfig {
     pub preset: String,
     pub base_url: String,
     pub model: String,
+    #[serde(default)]
+    pub region: String,
     pub default_target_lang: String,
     pub updated_at: i64,
     #[serde(default)]
@@ -251,6 +253,7 @@ pub fn sync_translation_config_with_client(
             },
             base_url: remote.base_url.clone(),
             model: remote.model.clone(),
+            region: remote.region.clone(),
             default_target_lang: normalize_target_lang(&remote.default_target_lang).to_string(),
             last_test_ok: local.last_test_ok,
             updated_at: remote.updated_at,
@@ -344,6 +347,7 @@ pub fn sync_translation_config_with_client(
             preset: "openai".into(),
             base_url: String::new(),
             model: String::new(),
+            region: String::new(),
             default_target_lang: "zh-Hans".into(),
             updated_at: 0,
             cleared_at: local.cleared_at,
@@ -399,6 +403,7 @@ pub fn sync_translation_config_with_client(
         preset: local.preset.clone(),
         base_url: local.base_url.clone(),
         model: local.model.clone(),
+        region: local.region.clone(),
         default_target_lang: local.default_target_lang.clone(),
         updated_at: local.updated_at,
         cleared_at: local.cleared_at,

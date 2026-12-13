@@ -374,6 +374,9 @@
     <string name="translation_enable_switch">启用划词翻译</string>
     <string name="translation_preset_title">服务预设</string>
     <string name="translation_preset_openai">OpenAI 兼容</string>
+    <string name="translation_preset_azure">微软翻译 (Azure)</string>
+    <string name="translation_region_label">服务区域（可选）</string>
+    <string name="translation_azure_key_label">订阅密钥（Keystore 加密保存）</string>
     <string name="translation_preset_custom">自建服务</string>
     <string name="translation_base_url_label">Base URL</string>
     <string name="translation_model_label">模型名称</string>

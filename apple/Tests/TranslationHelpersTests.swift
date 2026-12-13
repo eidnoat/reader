@@ -7,6 +7,7 @@ final class TranslationHelpersTests: XCTestCase {
         preset: String = "openai",
         baseUrl: String = "https://api.openai.com/v1",
         model: String = "gpt-4o-mini",
+        region: String = "",
         lastTestOk: Bool = true,
         syncState: String = "localOnly"
     ) -> TranslationConfigDto {
@@ -15,6 +16,7 @@ final class TranslationHelpersTests: XCTestCase {
             preset: preset,
             baseUrl: baseUrl,
             model: model,
+            region: region,
             defaultTargetLang: "zh-Hans",
             lastTestOk: lastTestOk,
             syncState: syncState,
@@ -25,9 +27,45 @@ final class TranslationHelpersTests: XCTestCase {
 
     func testAvailability判定() {
         XCTAssertTrue(TranslationHelpers.isTranslationAvailable(makeConfig(), apiKey: "sk-1"))
+        XCTAssertTrue(
+            TranslationHelpers.isTranslationAvailable(
+                makeConfig(preset: "azure", baseUrl: "https://api.cognitive.microsofttranslator.com", model: ""),
+                apiKey: "az-key"
+            )
+        )
+        XCTAssertFalse(
+            TranslationHelpers.isTranslationAvailable(
+                makeConfig(preset: "azure", baseUrl: "https://api.cognitive.microsofttranslator.com", model: ""),
+                apiKey: ""
+            )
+        )
         XCTAssertFalse(TranslationHelpers.isTranslationAvailable(makeConfig(enabled: false), apiKey: "sk-1"))
+        XCTAssertTrue(
+            TranslationHelpers.isTranslationAvailable(
+                makeConfig(preset: "azure", baseUrl: "https://api.cognitive.microsofttranslator.com", model: ""),
+                apiKey: "az-key"
+            )
+        )
+        XCTAssertFalse(
+            TranslationHelpers.isTranslationAvailable(
+                makeConfig(preset: "azure", baseUrl: "https://api.cognitive.microsofttranslator.com", model: ""),
+                apiKey: ""
+            )
+        )
         XCTAssertFalse(TranslationHelpers.isTranslationAvailable(makeConfig(lastTestOk: false), apiKey: "sk-1"))
         XCTAssertTrue(TranslationHelpers.isTranslationAvailable(makeConfig(), apiKey: ""))
+        XCTAssertTrue(
+            TranslationHelpers.isTranslationAvailable(
+                makeConfig(preset: "azure", baseUrl: "https://api.cognitive.microsofttranslator.com", model: ""),
+                apiKey: "az-key"
+            )
+        )
+        XCTAssertFalse(
+            TranslationHelpers.isTranslationAvailable(
+                makeConfig(preset: "azure", baseUrl: "https://api.cognitive.microsofttranslator.com", model: ""),
+                apiKey: ""
+            )
+        )
         XCTAssertFalse(
             TranslationHelpers.isTranslationAvailable(
                 makeConfig(syncState: "needsPassphraseUnlock"),

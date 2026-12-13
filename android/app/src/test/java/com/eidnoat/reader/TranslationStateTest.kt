@@ -13,6 +13,7 @@ class TranslationStateTest {
         preset: String = "openai",
         baseUrl: String = "https://api.openai.com/v1",
         model: String = "gpt-4o-mini",
+        region: String = "",
         lastTestOk: Boolean = true,
         syncState: String = "localOnly",
     ) = TranslationConfigDto(
@@ -20,6 +21,7 @@ class TranslationStateTest {
         preset = preset,
         baseUrl = baseUrl,
         model = model,
+        region = region,
         defaultTargetLang = "zh-Hans",
         lastTestOk = lastTestOk,
         syncState = syncState,
@@ -33,6 +35,19 @@ class TranslationStateTest {
         assertFalse(TranslationHelpers.isTranslationAvailable(baseConfig(enabled = false), "sk-123"))
         assertFalse(TranslationHelpers.isTranslationAvailable(baseConfig(lastTestOk = false), "sk-123"))
         assertTrue(TranslationHelpers.isTranslationAvailable(baseConfig(), ""))
+        // azure requires api key but not model
+        assertTrue(
+            TranslationHelpers.isTranslationAvailable(
+                baseConfig(preset = "azure", baseUrl = "https://api.cognitive.microsofttranslator.com", model = ""),
+                "az-key",
+            ),
+        )
+        assertFalse(
+            TranslationHelpers.isTranslationAvailable(
+                baseConfig(preset = "azure", baseUrl = "https://api.cognitive.microsofttranslator.com", model = ""),
+                "",
+            ),
+        )
         // needsPassphraseUnlock hides entry
         assertFalse(
             TranslationHelpers.isTranslationAvailable(
@@ -50,8 +65,10 @@ class TranslationStateTest {
                 saved = saved,
                 savedApiKey = "sk-1",
                 savedHeadersSignature = "",
+                draftPreset = "openai",
                 draftBaseUrl = "https://api.openai.com/v1",
                 draftModel = "gpt-4o-mini",
+                draftRegion = "",
                 draftApiKey = "sk-1",
                 draftHeadersSignature = "",
             ),
@@ -61,8 +78,10 @@ class TranslationStateTest {
                 saved = saved,
                 savedApiKey = "sk-1",
                 savedHeadersSignature = "",
+                draftPreset = "openai",
                 draftBaseUrl = "https://api.openai.com/v1",
                 draftModel = "gpt-4o",
+                draftRegion = "",
                 draftApiKey = "sk-1",
                 draftHeadersSignature = "",
             ),
@@ -70,15 +89,28 @@ class TranslationStateTest {
 
         assertFalse(
             TranslationHelpers.canSaveDraft(
+                draftPreset = "openai",
                 draftBaseUrl = "https://api.openai.com/v1",
                 draftModel = "gpt-4o-mini",
+                draftApiKey = "",
                 testedOkForCurrentDraft = false,
             ),
         )
         assertTrue(
             TranslationHelpers.canSaveDraft(
+                draftPreset = "openai",
                 draftBaseUrl = "https://api.openai.com/v1",
                 draftModel = "gpt-4o-mini",
+                draftApiKey = "",
+                testedOkForCurrentDraft = true,
+            ),
+        )
+        assertTrue(
+            TranslationHelpers.canSaveDraft(
+                draftPreset = "azure",
+                draftBaseUrl = "https://api.cognitive.microsofttranslator.com",
+                draftModel = "",
+                draftApiKey = "az-key",
                 testedOkForCurrentDraft = true,
             ),
         )
