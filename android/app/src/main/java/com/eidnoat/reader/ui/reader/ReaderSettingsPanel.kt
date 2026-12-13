@@ -466,22 +466,46 @@ private fun ReadingTab(
             icon = Icons.Outlined.FormatIndentIncrease,
             inset = false,
         ) { v -> onUpdateSettings { it.copy(textIndentEm = v) } }
-        SettingsStackedRow(
+        // A menu like the font family, rather than a chip row: alignment is one choice
+        // out of two, and chips made this row taller than every other one.
+        val alignOptions = listOf(
+            "justify" to R.string.settings_align_justify,
+            "left" to R.string.settings_align_left,
+        )
+        SettingsRow(
             title = stringResource(R.string.settings_alignment),
             icon = Icons.Outlined.FormatAlignLeft,
             inset = false,
         ) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = s.textAlignment == "justify",
-                    onClick = { onUpdateSettings { it.copy(textAlignment = "justify") } },
-                    label = { Text(stringResource(R.string.settings_align_justify)) },
-                )
-                FilterChip(
-                    selected = s.textAlignment == "left",
-                    onClick = { onUpdateSettings { it.copy(textAlignment = "left") } },
-                    label = { Text(stringResource(R.string.settings_align_left)) },
-                )
+            var alignMenuOpen by remember { mutableStateOf(false) }
+            Box {
+                TextButton(onClick = { alignMenuOpen = true }) {
+                    MenuValueLabel(
+                        stringResource(
+                            alignOptions.firstOrNull { it.first == s.textAlignment }?.second
+                                ?: R.string.settings_align_justify,
+                        ),
+                    )
+                }
+                DropdownMenu(
+                    expanded = alignMenuOpen,
+                    onDismissRequest = { alignMenuOpen = false },
+                ) {
+                    alignOptions.forEach { (id, lblRes) ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(lblRes),
+                                    fontWeight = if (s.textAlignment == id) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                            onClick = {
+                                onUpdateSettings { it.copy(textAlignment = id) }
+                                alignMenuOpen = false
+                            },
+                        )
+                    }
+                }
             }
         }
         SwitchRow(stringResource(R.string.settings_hyphenation), s.hyphenation, icon = Icons.Outlined.FormatClear, inset = false) { c -> onUpdateSettings { it.copy(hyphenation = c) } }
