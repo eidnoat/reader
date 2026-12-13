@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +37,8 @@ import androidx.compose.ui.unit.dp
 /** Shared row metrics, so labels line up across carded rows and steppers alike. */
 private val RowHorizontalPadding = 12.dp
 private val RowVerticalPadding = 10.dp
+/** Minimum row height, so a row with 32dp controls is the same height as a text-only one. */
+internal val RowMinHeight = 48.dp
 private val GlyphSlot = 18.dp
 private val GlyphGap = 8.dp
 private val RowGap = 2.dp
@@ -74,6 +77,7 @@ internal fun SettingsRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = RowMinHeight)
             .padding(
                 start = if (inset) RowHorizontalPadding else 0.dp,
                 end = if (inset) RowHorizontalPadding else 0.dp,

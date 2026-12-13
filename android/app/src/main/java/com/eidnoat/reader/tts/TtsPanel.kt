@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -271,8 +272,12 @@ fun TtsPanel(
                         Column {
                             if (st.active) {
                                 SettingsRow(title = status, icon = Icons.Rounded.VolumeUp) {
+                                    // Same total width as the rate row beneath it
+                                    // (32 + 8 + 64 + 8 + 32 = 144dp), so the two rows'
+                                    // controls end at the same edge.
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.width(144.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         if (st.bookId == bookId) {
@@ -393,13 +398,12 @@ fun TtsPanel(
                                 DropdownMenu(
                                     expanded = voiceMenuOpen,
                                     onDismissRequest = { voiceMenuOpen = false },
+                                    // Capped height with scrolling: the full list ran well
+                                    // past the sheet, so most of it was unusable.
+                                    modifier = Modifier.heightIn(max = 320.dp),
                                 ) {
-                                    // Every voice, each labelled with its language. The
-                                    // separate language filter made the reader choose twice
-                                    // for one thing and hid the rest of the list.
-                                    // Chinese and English only, matching the other platform:
-                                    // the remaining locales are a long tail that made the
-                                    // menu scroll past the voices a reader actually uses.
+                                    // Chinese and English only; the other locales were a long
+                                    // tail that pushed the useful voices off the menu.
                                     voices.filter { isChineseOrEnglish(it.lang) }.forEach { v ->
                                         DropdownMenuItem(
                                             text = {
