@@ -44,6 +44,7 @@ import com.eidnoat.reader.R
 import com.eidnoat.reader.core.AppLanguage
 import com.eidnoat.reader.core.AppLocaleManager
 import com.eidnoat.reader.core.ReaderCoreHolder
+import com.eidnoat.reader.core.SecureCredentialStore
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.library.formatFileSize
@@ -57,12 +58,17 @@ import com.eidnoat.reader.ui.webdav.WebDavActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.reader_ffi.TranslationCacheStatsDto
+import uniffi.reader_ffi.TranslationConfigDto
 import uniffi.reader_ffi.TtsCacheStatsDto
 import uniffi.reader_ffi.WebDavConfigDto
 import kotlin.math.roundToInt
 
 private data class SettingsMainSnapshot(
     val ttsStats: TtsCacheStatsDto? = null,
+    val translationStats: TranslationCacheStatsDto? = null,
+    val translationConfig: TranslationConfigDto? = null,
+    val translationApiKey: String = "",
     val webdav: WebDavConfigDto? = null,
     val defaultSettings: ViewSettingsState? = null,
 )
@@ -89,6 +95,7 @@ fun SettingsScreen(
     layoutClass: DeviceLayoutClass,
     onOpenCloudSync: () -> Unit,
     onOpenDefaultReadingLayout: () -> Unit,
+    onOpenTranslation: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -99,14 +106,20 @@ fun SettingsScreen(
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     val ttsStats = snapshot.ttsStats
+    val translationStats = snapshot.translationStats
+    val translationConfig = snapshot.translationConfig
     val webdav = snapshot.webdav
     val defaultSettings = snapshot.defaultSettings
 
     suspend fun reload() {
         val fresh = withContext(Dispatchers.IO) {
             val engine = ReaderCoreHolder.engine()
+            val sec = SecureCredentialStore(ctx).loadTranslationSecrets()
             SettingsMainSnapshot(
                 ttsStats = runCatching { engine.getTtsCacheStats() }.getOrNull(),
+                translationStats = runCatching { engine.getTranslationCacheStats() }.getOrNull(),
+                translationConfig = runCatching { engine.translationLoadConfig() }.getOrNull(),
+                translationApiKey = sec.apiKey,
                 webdav = runCatching { WebDavActions.loadConfig(ctx) }.getOrNull(),
                 defaultSettings = runCatching {
                     ViewSettingsState.fromJson(engine.getViewSettingsJson(isTablet, null))
@@ -243,6 +256,41 @@ fun SettingsScreen(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
+                    stringResource(R.string.settings_translation_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val tr = translationConfig
+                val isZh = java.util.Locale.getDefault().language.startsWith("zh")
+                val summary = when {
+                    tr == null || (tr.baseUrl.isBlank() && tr.syncState != "needsPassphraseUnlock") ->
+                        stringResource(R.string.settings_translation_unconfigured)
+                    tr.syncState == "needsPassphraseUnlock" ->
+                        stringResource(R.string.settings_translation_needs_unlock)
+                    tr.enabled && tr.lastTestOk && tr.syncState == "needsPassphraseSetup" ->
+                        stringResource(R.string.settings_translation_needs_passphrase)
+                    tr.enabled && TranslationHelpers.isTranslationAvailable(tr, snapshot.translationApiKey) ->
+                        stringResource(
+                            R.string.settings_translation_enabled_fmt,
+                            tr.model,
+                            TranslationHelpers.targetLangDisplayName(tr.defaultTargetLang, isZh),
+                        )
+                    else -> stringResource(R.string.settings_translation_saved_disabled)
+                }
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(onClick = onOpenTranslation) {
+                    Text(stringResource(R.string.settings_translation_btn))
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
                     stringResource(R.string.settings_tts_cache_title),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
@@ -274,6 +322,44 @@ fun SettingsScreen(
                     },
                 ) {
                     Text(stringResource(R.string.settings_tts_cache_clear))
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.settings_translation_cache_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val tStats = translationStats
+                Text(
+                    text = if (tStats != null) {
+                        stringResource(
+                            R.string.settings_translation_cache_stats_fmt,
+                            formatFileSize(tStats.totalBytes.toLong()),
+                            tStats.entryCount.toInt(),
+                        )
+                    } else {
+                        stringResource(R.string.settings_translation_cache_loading)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    enabled = (tStats?.entryCount ?: 0u) > 0u,
+                    onClick = {
+                        scope.launch {
+                            val removed = withContext(Dispatchers.IO) {
+                                runCatching { ReaderCoreHolder.engine().clearTranslationCache() }.getOrDefault(0u)
+                            }
+                            statusMessage = ctx.getString(R.string.settings_translation_cache_cleared_fmt, removed.toInt())
+                            reload()
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_translation_cache_clear))
                 }
             }
         }

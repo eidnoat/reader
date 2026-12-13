@@ -20,6 +20,7 @@ import xml.dom.minidom as minidom
 KT_FILES = [
     "android/app/src/main/java/com/eidnoat/reader/ui/reader/ReaderSettingsPanel.kt",
     "android/app/src/main/java/com/eidnoat/reader/tts/TtsPanel.kt",
+    "android/app/src/main/java/com/eidnoat/reader/ui/settings/TranslationSettingsScreen.kt",
 ]
 KT = KT_FILES[0]
 AND_XML = ["android/app/src/main/res/values/strings.xml",
@@ -384,6 +385,7 @@ SWIFT_FILES = [
     "apple/Shared/Reader/ReaderSettingsView.swift",
     "apple/Shared/TTS/TtsPanelView.swift",
     "apple/Shared/Settings/WebDavSyncView.swift",
+    "apple/Shared/Settings/TranslationSettingsView.swift",
 ]
 for _root, _dirs, _files in os.walk("apple/Shared/Components"):
     for _name in sorted(_files):

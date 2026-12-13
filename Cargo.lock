@@ -1514,15 +1514,18 @@ dependencies = [
 name = "reader-core"
 version = "0.7.8"
 dependencies = [
+ "base64 0.22.1",
  "encoding_rs",
  "reader-formats",
  "reader-model",
  "reader-storage",
  "reader-sync",
+ "reader-translate",
  "reader-tts",
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tracing",
  "uuid",
@@ -1588,9 +1591,25 @@ dependencies = [
  "reader-model",
  "reader-storage",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sha2",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "reader-translate"
+version = "0.7.8"
+dependencies = [
+ "futures-util",
+ "reader-model",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
  "tokio",
  "tracing",
  "url",

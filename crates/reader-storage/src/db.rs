@@ -1191,6 +1191,11 @@ impl Storage {
         )
         .map_err(|e| ReaderError::Storage(e.to_string()))?;
         tx.execute(
+            "DELETE FROM book_translation_lang WHERE book_id = ?1",
+            params![book_id],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
             "DELETE FROM book_pdf_crop WHERE book_id = ?1",
             params![book_id],
         )
@@ -1451,6 +1456,166 @@ impl Storage {
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         Ok(paths)
     }
+
+    pub fn get_book_translation_lang(&self, book_id: &str) -> ReaderResult<Option<(String, i64)>> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT target_lang, updated_at FROM book_translation_lang WHERE book_id = ?1",
+            params![book_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()
+        .map_err(|e| ReaderError::Storage(e.to_string()))
+    }
+
+    pub fn save_book_translation_lang(
+        &self,
+        book_id: &str,
+        target_lang: &str,
+        updated_at: i64,
+    ) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            r#"
+            INSERT INTO book_translation_lang(book_id, target_lang, updated_at)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT(book_id) DO UPDATE SET
+                target_lang = excluded.target_lang,
+                updated_at = excluded.updated_at
+            "#,
+            params![book_id, target_lang, updated_at],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn get_translation_cache(
+        &self,
+        cache_key: &str,
+        now_ms: i64,
+    ) -> ReaderResult<Option<String>> {
+        let conn = self.lock()?;
+        let row: Option<String> = conn
+            .query_row(
+                "SELECT translated FROM translation_cache WHERE cache_key = ?1",
+                params![cache_key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        if row.is_some() {
+            conn.execute(
+                "UPDATE translation_cache SET last_used_at = ?2 WHERE cache_key = ?1",
+                params![cache_key, now_ms],
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        }
+        Ok(row)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_translation_cache(
+        &self,
+        cache_key: &str,
+        source_lang: &str,
+        target_lang: &str,
+        provider_sig: &str,
+        translated: &str,
+        now_ms: i64,
+        max_bytes: u64,
+    ) -> ReaderResult<()> {
+        let byte_size = translated.len() as i64;
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute(
+            r#"
+            INSERT INTO translation_cache(
+                cache_key, source_lang, target_lang, provider_sig, translated, byte_size, last_used_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                source_lang = excluded.source_lang,
+                target_lang = excluded.target_lang,
+                provider_sig = excluded.provider_sig,
+                translated = excluded.translated,
+                byte_size = excluded.byte_size,
+                last_used_at = excluded.last_used_at
+            "#,
+            params![
+                cache_key,
+                source_lang,
+                target_lang,
+                provider_sig,
+                translated,
+                byte_size,
+                now_ms,
+            ],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+
+        let mut total_bytes: u64 =
+            tx.query_row(
+                "SELECT COALESCE(SUM(byte_size), 0) FROM translation_cache",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))? as u64;
+
+        if total_bytes > max_bytes {
+            let candidates: Vec<(String, u64)> = {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT cache_key, byte_size FROM translation_cache WHERE cache_key != ?1 ORDER BY last_used_at ASC",
+                    )
+                    .map_err(|e| ReaderError::Storage(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![cache_key], |r| {
+                        Ok((r.get(0)?, r.get::<_, i64>(1)? as u64))
+                    })
+                    .map_err(|e| ReaderError::Storage(e.to_string()))?;
+                let mut vec = Vec::new();
+                for r in rows {
+                    vec.push(r.map_err(|e| ReaderError::Storage(e.to_string()))?);
+                }
+                vec
+            };
+            for (k, sz) in candidates {
+                if total_bytes <= max_bytes {
+                    break;
+                }
+                tx.execute(
+                    "DELETE FROM translation_cache WHERE cache_key = ?1",
+                    params![k],
+                )
+                .map_err(|e| ReaderError::Storage(e.to_string()))?;
+                total_bytes = total_bytes.saturating_sub(sz);
+            }
+        }
+
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn get_translation_cache_stats(&self) -> ReaderResult<(u64, u32)> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT COALESCE(SUM(byte_size), 0), COUNT(*) FROM translation_cache",
+            [],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, u32>(1)?)),
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))
+    }
+
+    pub fn clear_translation_cache(&self) -> ReaderResult<u32> {
+        let conn = self.lock()?;
+        let affected = conn
+            .execute("DELETE FROM translation_cache", [])
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(affected as u32)
+    }
 }
 
 fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
@@ -1528,7 +1693,7 @@ mod tests {
     #[test]
     fn migration_and_book_crud_work() {
         let db = Storage::open_in_memory().unwrap();
-        assert_eq!(db.schema_version().unwrap(), 3);
+        assert_eq!(db.schema_version().unwrap(), 4);
         let book = sample_book("0123456789abcdef0123456789abcdef");
         db.upsert_book(&book).unwrap();
         let loaded = db.get_book(&book.book_id).unwrap().unwrap();
@@ -2060,12 +2225,40 @@ mod tests {
         db.save_book_tts_rate("b_pdf_crop", 1.5, 800).unwrap();
         db.save_book_chinese_conversion("b_pdf_crop", ChineseConversionMode::T2S, 900)
             .unwrap();
+        db.save_book_translation_lang("b_pdf_crop", "ja", 950)
+            .unwrap();
+        assert_eq!(
+            db.get_book_translation_lang("b_pdf_crop").unwrap(),
+            Some(("ja".to_string(), 950))
+        );
         db.purge_book_data("b_pdf_crop").unwrap();
         assert!(db.get_book_tts_rate("b_pdf_crop").unwrap().is_none());
         assert!(db
             .get_book_chinese_conversion("b_pdf_crop")
             .unwrap()
             .is_none());
+        assert!(db
+            .get_book_translation_lang("b_pdf_crop")
+            .unwrap()
+            .is_none());
         assert_eq!(db.get_book_pdf_crops("b_pdf_crop").unwrap(), (None, None));
+    }
+
+    #[test]
+    fn translation_cache_lru_eviction_and_clear() {
+        let db = Storage::open_in_memory().unwrap();
+        db.put_translation_cache("k1", "auto", "zh-Hans", "sig1", "123456", 100, 10)
+            .unwrap();
+        db.put_translation_cache("k2", "auto", "zh-Hans", "sig1", "abcdef", 200, 10)
+            .unwrap();
+        // k1 (6 bytes) + k2 (6 bytes) = 12 > 10 => k1 evicted
+        assert!(db.get_translation_cache("k1", 250).unwrap().is_none());
+        assert_eq!(
+            db.get_translation_cache("k2", 250).unwrap().as_deref(),
+            Some("abcdef")
+        );
+        assert_eq!(db.get_translation_cache_stats().unwrap(), (6, 1));
+        assert_eq!(db.clear_translation_cache().unwrap(), 1);
+        assert_eq!(db.get_translation_cache_stats().unwrap(), (0, 0));
     }
 }

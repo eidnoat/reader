@@ -43,11 +43,15 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -562,13 +566,16 @@ fun SelectionActionPill(
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     hasOverlappingHighlight: Boolean = false,
+    translationAvailable: Boolean = false,
     onQuickHighlight: () -> Unit,
     onAddNote: () -> Unit,
     onReadFromHere: (() -> Unit)? = null,
     onCopy: () -> Unit,
+    onTranslate: () -> Unit = {},
     onDeleteHighlight: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    var showMoreMenu by remember { mutableStateOf(false) }
     Surface(
         shape = CircleShape,
         color = containerColor,
@@ -588,26 +595,51 @@ fun SelectionActionPill(
             )
             SelectionPillDivider(contentColor)
             SelectionPillActionItem(
-                icon = Icons.Outlined.EditNote,
-                label = stringResource(R.string.selection_add_note),
-                contentColor = contentColor,
-                onClick = onAddNote,
-            )
-            SelectionPillDivider(contentColor)
-            SelectionPillActionItem(
                 icon = Icons.Outlined.ContentCopy,
                 label = stringResource(R.string.selection_copy),
                 contentColor = contentColor,
                 onClick = onCopy,
             )
-            if (onReadFromHere != null) {
+            if (translationAvailable) {
                 SelectionPillDivider(contentColor)
                 SelectionPillActionItem(
-                    icon = Icons.Outlined.RecordVoiceOver,
-                    label = stringResource(R.string.selection_read_from_here),
+                    icon = Icons.Outlined.Translate,
+                    label = stringResource(R.string.selection_translate),
                     contentColor = contentColor,
-                    onClick = onReadFromHere,
+                    onClick = onTranslate,
                 )
+            }
+            SelectionPillDivider(contentColor)
+            Box {
+                SelectionPillActionItem(
+                    icon = Icons.Outlined.MoreHoriz,
+                    label = stringResource(R.string.selection_more),
+                    contentColor = contentColor,
+                    onClick = { showMoreMenu = true },
+                )
+                DropdownMenu(
+                    expanded = showMoreMenu,
+                    onDismissRequest = { showMoreMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Outlined.EditNote, contentDescription = null) },
+                        text = { Text(stringResource(R.string.selection_add_note)) },
+                        onClick = {
+                            showMoreMenu = false
+                            onAddNote()
+                        },
+                    )
+                    if (onReadFromHere != null) {
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Outlined.RecordVoiceOver, contentDescription = null) },
+                            text = { Text(stringResource(R.string.selection_read_from_here)) },
+                            onClick = {
+                                showMoreMenu = false
+                                onReadFromHere()
+                            },
+                        )
+                    }
+                }
             }
             if (hasOverlappingHighlight) {
                 SelectionPillDivider(contentColor)
@@ -930,6 +962,163 @@ private fun NoteColorPickerRow(
                     null
                 },
             ) {}
+        }
+    }
+}
+
+@Composable
+fun TranslationCard(
+    card: TranslationCardState,
+    isOffline: Boolean,
+    viewportSize: IntSize,
+    containerColor: Color,
+    contentColor: Color,
+    onSelectTargetLang: (String) -> Unit,
+    onCopy: (String) -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val isZh = java.util.Locale.getDefault().language.startsWith("zh")
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+    var showLangMenu by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val gapPx = with(density) { 8.dp.roundToPx() }
+    val marginPx = with(density) { 14.dp.roundToPx() }
+    val (offsetX, offsetY) = remember(card.anchorX, card.anchorTopY, card.anchorBottomY, viewportSize, cardSize, gapPx, marginPx) {
+        computeFootnotePopoverOffset(
+            viewportW = viewportSize.width,
+            viewportH = viewportSize.height,
+            cardW = cardSize.width,
+            cardH = cardSize.height,
+            anchorNormX = card.anchorX,
+            anchorTopNormY = card.anchorTopY,
+            anchorBottomNormY = card.anchorBottomY,
+            gapPx = gapPx,
+            marginPx = marginPx,
+        )
+    }
+
+    // Non-modal: no full-screen tap-capture scrim so page turns and scrolling remain uninterrupted.
+    Box(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            modifier = Modifier
+                .offset { IntOffset(offsetX, offsetY) }
+                .widthIn(min = 240.dp, max = 360.dp)
+                .onSizeChanged { cardSize = it }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+            shape = RoundedCornerShape(14.dp),
+            color = containerColor,
+            contentColor = contentColor,
+            shadowElevation = 10.dp,
+            tonalElevation = 2.dp,
+            border = BorderStroke(1.dp, contentColor.copy(alpha = 0.14f)),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box {
+                        Text(
+                            text = com.eidnoat.reader.ui.settings.TranslationHelpers.targetLangDisplayName(card.targetLang, isZh) + " ▾",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable(enabled = !card.isLoading) { showLangMenu = true }
+                                .padding(vertical = 2.dp, horizontal = 2.dp),
+                        )
+                        DropdownMenu(
+                            expanded = showLangMenu,
+                            onDismissRequest = { showLangMenu = false },
+                        ) {
+                            com.eidnoat.reader.ui.settings.TranslationHelpers.COMMON_TARGET_LANGS.forEach { code ->
+                                DropdownMenuItem(
+                                    text = { Text(com.eidnoat.reader.ui.settings.TranslationHelpers.targetLangDisplayName(code, isZh)) },
+                                    onClick = {
+                                        showLangMenu = false
+                                        if (code != card.targetLang) {
+                                            onSelectTargetLang(code)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (card.translatedText != null) {
+                        IconButton(
+                            onClick = { onCopy(card.translatedText) },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ContentCopy,
+                                contentDescription = stringResource(R.string.selection_copy),
+                                tint = contentColor.copy(alpha = 0.8f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = contentColor.copy(alpha = 0.72f),
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = contentColor.copy(alpha = 0.12f),
+                )
+                when {
+                    card.isLoading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                        }
+                    }
+                    card.errorMessage != null -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = if (isOffline) stringResource(R.string.translation_offline_msg) else card.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            TextButton(
+                                enabled = !isOffline,
+                                onClick = onRetry,
+                            ) {
+                                Text(stringResource(R.string.translation_retry_btn))
+                            }
+                        }
+                    }
+                    card.translatedText != null -> {
+                        SelectionContainer {
+                            Text(
+                                text = card.translatedText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = contentColor,
+                                modifier = Modifier
+                                    .heightIn(max = 220.dp)
+                                    .verticalScroll(rememberScrollState()),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

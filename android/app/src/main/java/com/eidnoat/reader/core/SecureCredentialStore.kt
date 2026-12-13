@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import org.json.JSONArray
 import org.json.JSONObject
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -64,6 +65,68 @@ class SecureCredentialStore(context: Context) {
         saveSecret(PREF_CREDENTIALS, json)
     }
 
+    data class TranslationHeaderData(val name: String, val value: String)
+
+    data class TranslationSecretsData(
+        val apiKey: String = "",
+        val extraHeaders: List<TranslationHeaderData> = emptyList(),
+        val syncKeyB64: String = "",
+        val syncSaltB64: String = "",
+    )
+
+    fun loadTranslationSecrets(): TranslationSecretsData {
+        val json = loadSecret(PREF_TRANSLATION_SECRETS)
+        if (json.isEmpty()) return TranslationSecretsData()
+        return runCatching {
+            val o = JSONObject(json)
+            val arr = o.optJSONArray("extraHeaders")
+            val headers = buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val name = item.optString("name")
+                        val value = item.optString("value")
+                        if (name.isNotEmpty()) {
+                            add(TranslationHeaderData(name, value))
+                        }
+                    }
+                }
+            }
+            TranslationSecretsData(
+                apiKey = o.optString("apiKey"),
+                extraHeaders = headers,
+                syncKeyB64 = o.optString("syncKeyB64"),
+                syncSaltB64 = o.optString("syncSaltB64"),
+            )
+        }.getOrDefault(TranslationSecretsData())
+    }
+
+    fun saveTranslationSecrets(secrets: TranslationSecretsData) {
+        if (secrets.apiKey.isEmpty() &&
+            secrets.extraHeaders.isEmpty() &&
+            secrets.syncKeyB64.isEmpty() &&
+            secrets.syncSaltB64.isEmpty()
+        ) {
+            prefs.edit().remove(PREF_TRANSLATION_SECRETS).apply()
+            return
+        }
+        val headersArr = JSONArray()
+        for (h in secrets.extraHeaders) {
+            headersArr.put(JSONObject().put("name", h.name).put("value", h.value))
+        }
+        val json = JSONObject()
+            .put("apiKey", secrets.apiKey)
+            .put("extraHeaders", headersArr)
+            .put("syncKeyB64", secrets.syncKeyB64)
+            .put("syncSaltB64", secrets.syncSaltB64)
+            .toString()
+        saveSecret(PREF_TRANSLATION_SECRETS, json)
+    }
+
+    fun clearTranslationSecrets() {
+        prefs.edit().remove(PREF_TRANSLATION_SECRETS).apply()
+    }
+
     private fun saveSecret(prefKey: String, value: String) {
         if (value.isEmpty()) {
             prefs.edit().remove(prefKey).apply()
@@ -97,6 +160,7 @@ class SecureCredentialStore(context: Context) {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val PREFS = "reader_secure_prefs"
         const val PREF_CREDENTIALS = "sync_credentials"
+        const val PREF_TRANSLATION_SECRETS = "translation_secrets"
         const val PREF_PASSWORD = "webdav_password"
         const val PREF_S3_SECRET = "s3_secret_key"
     }

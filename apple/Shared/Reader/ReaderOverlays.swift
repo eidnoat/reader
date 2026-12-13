@@ -405,6 +405,7 @@ struct MacSelectionContextMenuView: View {
     var onAddNote: () -> Void
     var onReadFromHere: (() -> Void)? = nil
     var onCopy: () -> Void
+    var onTranslate: (() -> Void)? = nil
     var onDeleteHighlight: () -> Void = {}
 
     @State private var hoveredId: String? = nil
@@ -459,6 +460,17 @@ struct MacSelectionContextMenuView: View {
                 Text(L10n.string("selection_copy"))
                     .font(.system(size: 13))
                 Spacer(minLength: 0)
+            }
+
+            if let onTranslate {
+                menuRow(id: "translate", action: onTranslate) {
+                    Image(systemName: "character.bubble")
+                        .font(.system(size: 12))
+                        .frame(width: 16, alignment: .center)
+                    Text(L10n.string("selection_translate"))
+                        .font(.system(size: 13))
+                    Spacer(minLength: 0)
+                }
             }
 
             if let onReadFromHere {
@@ -522,10 +534,12 @@ struct SelectionActionPillView: View {
     let containerColor: Color
     let contentColor: Color
     var hasOverlappingHighlight: Bool = false
+    var translationAvailable: Bool = false
     var onQuickHighlight: () -> Void
     var onAddNote: () -> Void
     var onReadFromHere: (() -> Void)? = nil
     var onCopy: () -> Void
+    var onTranslate: () -> Void = {}
     var onDeleteHighlight: () -> Void = {}
     var onDismiss: () -> Void
 
@@ -533,13 +547,35 @@ struct SelectionActionPillView: View {
         HStack(spacing: 0) {
             pillActionButton(icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight)
             pillDivider
-            pillActionButton(icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote)
-            pillDivider
             pillActionButton(icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy)
-            if let onReadFromHere {
+            if translationAvailable {
                 pillDivider
-                pillActionButton(icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere)
+                pillActionButton(icon: "character.bubble", title: L10n.string("selection_translate"), action: onTranslate)
             }
+            pillDivider
+            Menu {
+                Button(action: onAddNote) {
+                    Label(L10n.string("selection_add_note"), systemImage: "square.and.pencil")
+                }
+                if let onReadFromHere {
+                    Button(action: onReadFromHere) {
+                        Label(L10n.string("selection_read_from_here"), systemImage: "speaker.wave.2")
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 12, weight: .medium))
+                    Text(L10n.string("selection_more"))
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                }
+                .foregroundColor(contentColor)
+                .padding(.horizontal, 9.5)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             if hasOverlappingHighlight {
                 pillDivider
                 Button(role: .destructive, action: onDeleteHighlight) {
@@ -820,6 +856,124 @@ struct NoteEditorSheet: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         #endif
+    }
+}
+
+struct TranslationCardView: View {
+    let card: TranslationCardState
+    let isOffline: Bool
+    let viewportSize: CGSize
+    let containerColor: Color
+    let contentColor: Color
+    var onSelectTargetLang: (String) -> Void
+    var onCopy: (String) -> Void
+    var onRetry: () -> Void
+    var onDismiss: () -> Void
+
+    var body: some View {
+        let cardWidth: CGFloat = min(360, max(240, viewportSize.width - 28))
+        let anchorX = CGFloat(min(1, max(0, card.anchorX))) * max(1, viewportSize.width)
+        let topY = CGFloat(min(1, max(0, card.anchorTopY))) * max(1, viewportSize.height)
+        let bottomY = CGFloat(min(1, max(0, card.anchorBottomY))) * max(1, viewportSize.height)
+        let x = min(max(14, anchorX - cardWidth / 2), max(14, viewportSize.width - cardWidth - 14))
+        let showBelow = bottomY + 220 <= viewportSize.height - 14 || topY < 160
+        let y = showBelow ? min(max(14, bottomY + 10), max(14, viewportSize.height - 210)) : max(14, topY - 200)
+
+        // Non-modal: no full-screen tap-capture overlay so page turns and scrolling remain uninterrupted.
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
+                        Button {
+                            if code != card.targetLang {
+                                onSelectTargetLang(code)
+                            }
+                        } label: {
+                            HStack {
+                                Text(TranslationHelpers.targetLangDisplayName(code))
+                                if code == card.targetLang {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(TranslationHelpers.targetLangDisplayName(card.targetLang))
+                            .font(.subheadline.weight(.semibold))
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundColor(.accentColor)
+                }
+                .disabled(card.isLoading)
+                #if os(macOS)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                #endif
+
+                Spacer()
+
+                if let text = card.translatedText {
+                    Button {
+                        onCopy(text)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(contentColor.opacity(0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.string("selection_copy"))
+                }
+
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(contentColor.opacity(0.72))
+                }
+                .buttonStyle(.plain)
+                #if os(macOS)
+                .keyboardShortcut(.cancelAction)
+                #endif
+                .accessibilityLabel(L10n.string("action_close"))
+            }
+
+            Divider()
+
+            if card.isLoading {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 18)
+            } else if let errorMsg = card.errorMessage {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(isOffline ? L10n.string("translation_offline_msg") : errorMsg)
+                        .font(.footnote)
+                        .foregroundColor(.red)
+                    Button(L10n.string("translation_retry_btn"), action: onRetry)
+                        .font(.footnote.weight(.semibold))
+                        .disabled(isOffline)
+                }
+            } else if let translated = card.translatedText {
+                ScrollView {
+                    Text(translated)
+                        .font(.subheadline)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 220)
+            }
+        }
+        .foregroundColor(contentColor)
+        .padding(14)
+        .frame(width: cardWidth)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(containerColor)
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(contentColor.opacity(0.16), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.24), radius: 10, y: 4)
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .offset(x: x, y: y)
     }
 }
 

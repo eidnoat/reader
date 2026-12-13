@@ -318,10 +318,37 @@ enum WebDavActions {
             || outcome.coversSynced > 0
     }
 
+    private static func loadTranslationSyncParams() -> (TranslationSecretsDto, String?, String?) {
+        let ts = KeychainCredentialStore.shared.loadTranslationSecrets()
+        let dto = TranslationSecretsDto(
+            apiKey: ts.apiKey,
+            extraHeaders: ts.extraHeaders.map { TranslationHeaderDto(name: $0.name, value: $0.value) }
+        )
+        return (
+            dto,
+            ts.syncKeyB64.isEmpty ? nil : ts.syncKeyB64,
+            ts.syncSaltB64.isEmpty ? nil : ts.syncSaltB64
+        )
+    }
+
+    private static func handleTranslationSyncOutcome(_ outcome: SyncOutcomeDto) {
+        if outcome.translationClearedFromRemote {
+            KeychainCredentialStore.shared.clearTranslationSecrets()
+        }
+    }
+
     static func syncNow() async throws -> SyncOutcomeDto {
         let (_, outcome) = try await foregroundGate.runOrJoin(joinIfInFlight: true, cooldown: 0) {
             let cfg = try await loadConfig()
-            return try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+            let (secrets, syncKey, syncSalt) = loadTranslationSyncParams()
+            let res = try await ReaderEngineHolder.shared.engine().syncWebdavWithTranslation(
+                cfg: cfg,
+                secrets: secrets,
+                syncKeyB64: syncKey,
+                syncSaltB64: syncSalt
+            )
+            handleTranslationSyncOutcome(res)
+            return res
         }
         guard let outcome else {
             throw NSError(domain: "Reader.WebDAV", code: 2, userInfo: [NSLocalizedDescriptionKey: "Sync returned no outcome"])
@@ -335,7 +362,15 @@ enum WebDavActions {
             guard cfg.enabled, isSyncConfigured(cfg) else {
                 return nil
             }
-            return try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+            let (secrets, syncKey, syncSalt) = loadTranslationSyncParams()
+            let res = try await ReaderEngineHolder.shared.engine().syncWebdavWithTranslation(
+                cfg: cfg,
+                secrets: secrets,
+                syncKeyB64: syncKey,
+                syncSaltB64: syncSalt
+            )
+            handleTranslationSyncOutcome(res)
+            return res
         }
         return outcome
     }
@@ -346,7 +381,15 @@ enum WebDavActions {
                   cfg.enabled,
                   isSyncConfigured(cfg)
             else { return nil }
-            return try? await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+            let (secrets, syncKey, syncSalt) = loadTranslationSyncParams()
+            guard let res = try? await ReaderEngineHolder.shared.engine().syncWebdavWithTranslation(
+                cfg: cfg,
+                secrets: secrets,
+                syncKeyB64: syncKey,
+                syncSaltB64: syncSalt
+            ) else { return nil }
+            handleTranslationSyncOutcome(res)
+            return res
         }
         return result?.outcome
     }
@@ -357,7 +400,15 @@ enum WebDavActions {
               cfg.enabled,
               isSyncConfigured(cfg)
         else { return nil }
-        return try? await ReaderEngineHolder.shared.engine().syncWebdavLibrary(cfg: cfg)
+        let (secrets, syncKey, syncSalt) = loadTranslationSyncParams()
+        guard let res = try? await ReaderEngineHolder.shared.engine().syncWebdavLibraryWithTranslation(
+            cfg: cfg,
+            secrets: secrets,
+            syncKeyB64: syncKey,
+            syncSaltB64: syncSalt
+        ) else { return nil }
+        handleTranslationSyncOutcome(res)
+        return res
     }
 
     /// Lightweight single-book state sync (`books/<bookId>/state.json` only) on book open.
@@ -409,7 +460,15 @@ enum WebDavActions {
                       cfg.enabled,
                       isSyncConfigured(cfg)
                 else { return nil }
-                return try? await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
+                let (secrets, syncKey, syncSalt) = loadTranslationSyncParams()
+                guard let res = try? await ReaderEngineHolder.shared.engine().syncWebdavWithTranslation(
+                    cfg: cfg,
+                    secrets: secrets,
+                    syncKeyB64: syncKey,
+                    syncSaltB64: syncSalt
+                ) else { return nil }
+                handleTranslationSyncOutcome(res)
+                return res
             }
             if let outcome = result?.outcome, hasRemoteChanges(outcome), let onRemoteChanges {
                 await MainActor.run {

@@ -828,6 +828,7 @@ fun ReaderScreen(
                                     containerColor = surfaceHighColor,
                                     contentColor = fgColor,
                                     hasOverlappingHighlight = overlappingSelectionNotes.isNotEmpty(),
+                                    translationAvailable = state.translationAvailable,
                                     onQuickHighlight = {
                                         val anchorX = state.selectionAnchorX
                                         val topY = state.selectionTopY
@@ -872,6 +873,24 @@ fun ReaderScreen(
                                             if (payload != null) {
                                                 copyToClipboard(context, payload.quote)
                                                 clearActiveSelection()
+                                            }
+                                        }
+                                    },
+                                    onTranslate = {
+                                        val anchorX = state.selectionAnchorX
+                                        val topY = state.selectionTopY
+                                        val botY = state.selectionBottomY
+                                        extractActiveSelection { payload ->
+                                            if (payload != null) {
+                                                val quote = payload.quote
+                                                clearActiveSelection()
+                                                viewModel.translateSelection(
+                                                    text = quote,
+                                                    isPdf = isPdf,
+                                                    normX = anchorX,
+                                                    normTop = topY,
+                                                    normBottom = botY,
+                                                )
                                             }
                                         }
                                     },
@@ -932,6 +951,19 @@ fun ReaderScreen(
                                     )
                                 }
                             }
+                        }
+                        state.translationCard?.let { card ->
+                            TranslationCard(
+                                card = card,
+                                isOffline = state.isOffline,
+                                viewportSize = viewportSize,
+                                containerColor = surfaceHighColor,
+                                contentColor = fgColor,
+                                onSelectTargetLang = viewModel::translateChangingLang,
+                                onCopy = { copyToClipboard(context, it) },
+                                onRetry = viewModel::retryTranslation,
+                                onDismiss = viewModel::dismissTranslationCard,
+                            )
                         }
                     }
 

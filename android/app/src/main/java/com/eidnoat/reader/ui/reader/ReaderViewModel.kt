@@ -2,6 +2,9 @@ package com.eidnoat.reader.ui.reader
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.OpenableColumns
@@ -11,8 +14,10 @@ import androidx.lifecycle.viewModelScope
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.AppLocaleManager
 import com.eidnoat.reader.core.ReaderCoreHolder
+import com.eidnoat.reader.core.SecureCredentialStore
 import com.eidnoat.reader.tts.TtsPlayer
 import com.eidnoat.reader.ui.library.sanitizeAssetImportName
+import com.eidnoat.reader.ui.settings.TranslationHelpers
 import com.eidnoat.reader.ui.webdav.WebDavActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +38,8 @@ import uniffi.reader_ffi.PdfCropInsetsDto
 import uniffi.reader_ffi.ReaderEngine
 import uniffi.reader_ffi.SearchHitDto
 import uniffi.reader_ffi.TocItemDto
+import uniffi.reader_ffi.TranslationHeaderDto
+import uniffi.reader_ffi.TranslationSecretsDto
 import java.io.File
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -136,6 +143,19 @@ data class QuickHighlightMenuState(
     val bottomY: Float,
 )
 
+data class TranslationCardState(
+    val requestId: String,
+    val sourceText: String,
+    val isPdf: Boolean,
+    val targetLang: String,
+    val isLoading: Boolean = true,
+    val translatedText: String? = null,
+    val errorMessage: String? = null,
+    val anchorX: Float = 0.5f,
+    val anchorTopY: Float = 0.45f,
+    val anchorBottomY: Float = 0.55f,
+)
+
 data class ReaderUiState(
     val book: BookSummaryDto? = null,
     val toc: List<TocItemDto> = emptyList(),
@@ -186,6 +206,9 @@ data class ReaderUiState(
     val quickHighlightMenu: QuickHighlightMenuState? = null,
     val pendingNoteEdit: Triple<SelectionPayload?, BookNoteDto?, Boolean>? = null,
     val footnotePopup: FootnotePopupState? = null,
+    val translationAvailable: Boolean = false,
+    val isOffline: Boolean = false,
+    val translationCard: TranslationCardState? = null,
     val fullscreenImageUrl: String? = null,
     val searchQuery: String = "",
     val searchResults: List<SearchHitDto> = emptyList(),
@@ -224,7 +247,40 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     private var undoAwaitingLanding: Boolean = false
     private var undoLastTrackedPageKey: String? = null
     private var undoPageTurnsSinceJump: Int = 0
+    private var translationRequestCounter: Long = 0L
+    private var activeTranslationRequestId: String? = null
+    private var translationJob: Job? = null
     private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val connectivityManager =
+        app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            _uiState.update { it.copy(isOffline = false) }
+        }
+
+        override fun onLost(network: Network) {
+            _uiState.update { it.copy(isOffline = !isNetworkConnected()) }
+        }
+    }
+
+    init {
+        _uiState.update { it.copy(isOffline = !isNetworkConnected()) }
+        runCatching { connectivityManager?.registerDefaultNetworkCallback(networkCallback) }
+    }
+
+    private fun isNetworkConnected(): Boolean {
+        val cm = connectivityManager ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
+        dismissTranslationCard()
+    }
 
     private data class DeferredBookSyncParams(
         val bookId: String,
@@ -290,6 +346,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 showSelectionMenu = false,
                 pendingNoteEdit = null,
                 footnotePopup = null,
+                translationCard = null,
                 fullscreenImageUrl = null,
                 undoSnapshot = null,
             )
@@ -308,6 +365,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         bookStateSyncJob = null
         isInitialBookSyncInFlight = false
         userNavigatedSinceOpen = false
+        dismissTranslationCard()
+        refreshTranslationAvailability()
         lastUserNavElapsedMs = -1L
         lastFlushedSection = null
         lastFlushedLocator = null
@@ -2010,6 +2069,206 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissFootnote() {
         _uiState.update { it.copy(footnotePopup = null) }
+    }
+
+    fun refreshTranslationAvailability() {
+        viewModelScope.launch {
+            val available = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cfg = ReaderCoreHolder.engine().translationLoadConfig()
+                    val sec = SecureCredentialStore(getApplication()).loadTranslationSecrets()
+                    TranslationHelpers.isTranslationAvailable(cfg, sec.apiKey)
+                }.getOrDefault(false)
+            }
+            _uiState.update { it.copy(translationAvailable = available) }
+        }
+    }
+
+    fun dismissTranslationCard() {
+        val prevId = activeTranslationRequestId
+        activeTranslationRequestId = null
+        translationJob?.cancel()
+        translationJob = null
+        if (prevId != null) {
+            runCatching { ReaderCoreHolder.engine().cancelTranslation(prevId) }
+        }
+        _uiState.update { it.copy(translationCard = null) }
+    }
+
+    fun translateSelection(
+        text: String,
+        isPdf: Boolean,
+        normX: Float = 0.5f,
+        normTop: Float = 0.45f,
+        normBottom: Float = 0.55f,
+    ) {
+        val bookId = _uiState.value.book?.bookId ?: return
+        val prevId = activeTranslationRequestId
+        translationJob?.cancel()
+        if (prevId != null) {
+            runCatching { ReaderCoreHolder.engine().cancelTranslation(prevId) }
+        }
+
+        translationRequestCounter += 1L
+        val reqId = "tr-${translationRequestCounter}-${UUID.randomUUID()}"
+        activeTranslationRequestId = reqId
+
+        _uiState.update {
+            it.copy(
+                quickHighlightMenu = null,
+                footnotePopup = null,
+                translationCard = TranslationCardState(
+                    requestId = reqId,
+                    sourceText = text,
+                    isPdf = isPdf,
+                    targetLang = it.translationCard?.targetLang ?: "zh-Hans",
+                    isLoading = true,
+                    anchorX = normX,
+                    anchorTopY = normTop,
+                    anchorBottomY = normBottom,
+                ),
+            )
+        }
+
+        translationJob = viewModelScope.launch {
+            try {
+                val (bookLang, secDto) = withContext(Dispatchers.IO) {
+                    val engine = ReaderCoreHolder.engine()
+                    val bLang = runCatching { engine.translationGetBookLang(bookId) }.getOrNull()
+                        ?: runCatching { engine.translationLoadConfig().defaultTargetLang }.getOrNull()
+                        ?: "zh-Hans"
+                    val sec = SecureCredentialStore(getApplication()).loadTranslationSecrets()
+                    val dto = TranslationSecretsDto(
+                        apiKey = sec.apiKey,
+                        extraHeaders = sec.extraHeaders.map { TranslationHeaderDto(it.name, it.value) },
+                    )
+                    bLang to dto
+                }
+                if (activeTranslationRequestId != reqId) return@launch
+                _uiState.update { state ->
+                    state.copy(
+                        translationCard = state.translationCard?.takeIf { it.requestId == reqId }
+                            ?.copy(targetLang = bookLang),
+                    )
+                }
+
+                val res = ReaderCoreHolder.engine().translateSelection(reqId, bookId, text, isPdf, secDto)
+                if (activeTranslationRequestId != reqId) return@launch
+                _uiState.update { state ->
+                    state.copy(
+                        translationCard = state.translationCard?.takeIf { it.requestId == reqId }?.copy(
+                            isLoading = false,
+                            translatedText = res.text,
+                            targetLang = res.targetLang,
+                            errorMessage = null,
+                        ),
+                    )
+                }
+            } catch (t: Throwable) {
+                if (activeTranslationRequestId != reqId) return@launch
+                val msg = mapTranslationErrorMessage(t)
+                _uiState.update { state ->
+                    state.copy(
+                        translationCard = state.translationCard?.takeIf { it.requestId == reqId }?.copy(
+                            isLoading = false,
+                            errorMessage = msg,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun translateChangingLang(newTargetLang: String) {
+        val card = _uiState.value.translationCard ?: return
+        val bookId = _uiState.value.book?.bookId ?: return
+        val prevId = activeTranslationRequestId
+        translationJob?.cancel()
+        if (prevId != null) {
+            runCatching { ReaderCoreHolder.engine().cancelTranslation(prevId) }
+        }
+
+        translationRequestCounter += 1L
+        val reqId = "tr-${translationRequestCounter}-${UUID.randomUUID()}"
+        activeTranslationRequestId = reqId
+
+        _uiState.update { state ->
+            state.copy(
+                translationCard = card.copy(
+                    requestId = reqId,
+                    targetLang = newTargetLang,
+                    isLoading = true,
+                    translatedText = null,
+                    errorMessage = null,
+                ),
+            )
+        }
+
+        translationJob = viewModelScope.launch {
+            try {
+                val secDto = withContext(Dispatchers.IO) {
+                    val sec = SecureCredentialStore(getApplication()).loadTranslationSecrets()
+                    TranslationSecretsDto(
+                        apiKey = sec.apiKey,
+                        extraHeaders = sec.extraHeaders.map { TranslationHeaderDto(it.name, it.value) },
+                    )
+                }
+                val res = ReaderCoreHolder.engine().translateAndSetBookLang(
+                    reqId,
+                    bookId,
+                    card.sourceText,
+                    card.isPdf,
+                    newTargetLang,
+                    secDto,
+                )
+                if (activeTranslationRequestId != reqId) return@launch
+                _uiState.update { state ->
+                    state.copy(
+                        translationCard = state.translationCard?.takeIf { it.requestId == reqId }?.copy(
+                            isLoading = false,
+                            translatedText = res.text,
+                            targetLang = res.targetLang,
+                            errorMessage = null,
+                        ),
+                    )
+                }
+                WebDavActions.triggerDebouncedBookStateSync(getApplication(), bookId)
+            } catch (t: Throwable) {
+                if (activeTranslationRequestId != reqId) return@launch
+                val msg = mapTranslationErrorMessage(t)
+                _uiState.update { state ->
+                    state.copy(
+                        translationCard = state.translationCard?.takeIf { it.requestId == reqId }?.copy(
+                            isLoading = false,
+                            errorMessage = msg,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun retryTranslation() {
+        val card = _uiState.value.translationCard ?: return
+        if (_uiState.value.isOffline) return
+        translateSelection(
+            text = card.sourceText,
+            isPdf = card.isPdf,
+            normX = card.anchorX,
+            normTop = card.anchorTopY,
+            normBottom = card.anchorBottomY,
+        )
+    }
+
+    private fun mapTranslationErrorMessage(t: Throwable): String = when (TranslationHelpers.mapErrorCode(t)) {
+        "invalidInput" -> str(R.string.translation_err_invalid_input)
+        "auth" -> str(R.string.translation_err_auth)
+        "quota" -> str(R.string.translation_err_quota)
+        "modelNotFound" -> str(R.string.translation_err_model)
+        "badResponse" -> str(R.string.translation_err_bad_response)
+        "timeout" -> str(R.string.translation_err_timeout)
+        "notConfigured" -> str(R.string.translation_err_not_configured)
+        else -> str(R.string.translation_err_network)
     }
 
     fun showFullscreenImage(url: String) {

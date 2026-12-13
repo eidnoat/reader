@@ -2,7 +2,7 @@ use reader_model::{ChineseConversionMode, ReaderError, ReaderResult, ViewSetting
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashSet;
 
-const LATEST_SCHEMA_VERSION: u32 = 3;
+const LATEST_SCHEMA_VERSION: u32 = 4;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS books (
@@ -141,6 +141,25 @@ CREATE TABLE IF NOT EXISTS book_pdf_crop (
 );
 "#;
 
+const MIGRATION_V4: &str = r#"
+CREATE TABLE IF NOT EXISTS translation_cache (
+    cache_key     TEXT PRIMARY KEY NOT NULL,
+    source_lang   TEXT NOT NULL,
+    target_lang   TEXT NOT NULL,
+    provider_sig  TEXT NOT NULL,
+    translated    TEXT NOT NULL,
+    byte_size     INTEGER NOT NULL,
+    last_used_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_translation_cache_lru ON translation_cache(last_used_at ASC);
+
+CREATE TABLE IF NOT EXISTS book_translation_lang (
+    book_id     TEXT PRIMARY KEY NOT NULL REFERENCES books(book_id) ON DELETE CASCADE,
+    target_lang TEXT NOT NULL,
+    updated_at  INTEGER NOT NULL DEFAULT 0
+);
+"#;
+
 fn backfill_book_chinese_conversion_from_v2(tx: &rusqlite::Transaction<'_>) -> ReaderResult<()> {
     let mut global_modes: HashSet<ChineseConversionMode> = {
         let mut stmt = tx
@@ -250,6 +269,17 @@ pub fn apply_migrations(conn: &mut Connection) -> ReaderResult<()> {
         tx.execute_batch(MIGRATION_V3)
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         backfill_book_chinese_conversion_from_v2(&tx)?;
+        tx.pragma_update(None, "user_version", 3u32)
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+    }
+    if current < 4 {
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute_batch(MIGRATION_V4)
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
         tx.pragma_update(None, "user_version", LATEST_SCHEMA_VERSION)
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         tx.commit()
@@ -316,7 +346,7 @@ mod tests {
         let version: u32 = conn
             .query_row("PRAGMA user_version;", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
 
         let backfilled: Option<(String, i64)> = conn
             .query_row(

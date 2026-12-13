@@ -8,6 +8,8 @@ final class KeychainCredentialStore {
     private let service = "com.eidnoat.reader.webdav"
     /// Single Keychain item holding all cloud sync secrets as one JSON object.
     private let credentialsAccount = "sync_credentials"
+    /// Separate Keychain item for translation secrets & derived sync key.
+    private let translationSecretsAccount = "translation_secrets"
     // Legacy per-field items, migrated into `credentialsAccount` on first load.
     private let legacyWebdavAccount = "webdav_password"
     private let legacyS3SecretAccount = "s3_secret_key"
@@ -55,6 +57,48 @@ final class KeychainCredentialStore {
         clearSecret(account: credentialsAccount)
         clearSecret(account: legacyWebdavAccount)
         clearSecret(account: legacyS3SecretAccount)
+    }
+
+    struct TranslationHeaderSecret: Codable, Equatable {
+        var name: String
+        var value: String
+    }
+
+    struct TranslationSecretsData: Codable, Equatable {
+        var apiKey: String = ""
+        var extraHeaders: [TranslationHeaderSecret] = []
+        var syncKeyB64: String = ""
+        var syncSaltB64: String = ""
+    }
+
+    func loadTranslationSecrets() -> TranslationSecretsData {
+        let json = loadSecret(account: translationSecretsAccount)
+        guard !json.isEmpty,
+              let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(TranslationSecretsData.self, from: data)
+        else {
+            return TranslationSecretsData()
+        }
+        return decoded
+    }
+
+    func saveTranslationSecrets(_ secrets: TranslationSecretsData) {
+        if secrets.apiKey.isEmpty
+            && secrets.extraHeaders.isEmpty
+            && secrets.syncKeyB64.isEmpty
+            && secrets.syncSaltB64.isEmpty
+        {
+            clearSecret(account: translationSecretsAccount)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(secrets),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+        saveSecret(json, account: translationSecretsAccount)
+    }
+
+    func clearTranslationSecrets() {
+        clearSecret(account: translationSecretsAccount)
     }
 
     private func saveSecret(_ secret: String, account: String) {

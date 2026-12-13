@@ -2,6 +2,7 @@ pub mod client;
 pub mod engine;
 mod retry;
 pub mod s3;
+pub mod translation;
 
 pub use engine::{
     add_pending_cloud_delete, add_pending_cloud_state_reset, append_log, browse,
@@ -11,9 +12,19 @@ pub use engine::{
     download_to_with_client, list_pending_cloud_deletes, list_pending_cloud_state_resets, read_log,
     remove_pending_cloud_delete, remove_pending_cloud_state_reset, resolve_conflict,
     resolve_conflict_with_client, resolve_conflict_with_locks, sync_all, sync_all_with_client,
-    sync_all_with_locks, sync_book_state, sync_book_state_with_client, sync_book_state_with_locks,
-    sync_library_changes, sync_library_changes_with_client, sync_library_changes_with_locks,
-    test_connection, BookStateLocks, ProgressConflict, SyncOutcome,
+    sync_all_with_locks, sync_all_with_translation, sync_book_state, sync_book_state_with_client,
+    sync_book_state_with_locks, sync_library_changes, sync_library_changes_with_client,
+    sync_library_changes_with_locks, sync_library_changes_with_translation,
+    sync_translation_config, sync_translation_config_with_client, test_connection, BookStateLocks,
+    ProgressConflict, SyncOutcome,
+};
+pub use translation::{
+    decrypt_translation_secrets, derive_sync_key_from_passphrase, derive_sync_key_with_salt,
+    encrypt_translation_secrets, load_local_translation_config, normalize_aad_base_url,
+    save_local_translation_config, secrets_require_encryption,
+    sync_translation_config_with_client as sync_translation_payload_with_client,
+    EncryptedSecretsBlob, RemoteTranslationConfig, TranslationSyncResult,
+    TRANSLATION_CONFIG_KV_KEY, TRANSLATION_PENDING_REMOTE_KV_KEY,
 };
 
 use client::WebDavClient;

@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 struct JumpSnapshot: Equatable {
     var sectionIndex: Int
@@ -18,6 +19,19 @@ struct FootnotePopupState: Equatable {
     var anchorX: Float
     var anchorTopY: Float
     var anchorBottomY: Float
+}
+
+struct TranslationCardState: Equatable {
+    var requestId: String
+    var sourceText: String
+    var isPdf: Bool
+    var targetLang: String
+    var isLoading: Bool = true
+    var translatedText: String? = nil
+    var errorMessage: String? = nil
+    var anchorX: Float = 0.5
+    var anchorTopY: Float = 0.45
+    var anchorBottomY: Float = 0.55
 }
 
 struct NoteEditorContext: Identifiable {
@@ -201,6 +215,9 @@ final class ReaderViewModel: ObservableObject {
         didSet { if pendingNoteEdit != nil { quickHighlightMenu = nil } }
     }
     @Published var footnotePopup: FootnotePopupState? = nil
+    @Published var translationAvailable: Bool = false
+    @Published var isOffline: Bool = false
+    @Published var translationCard: TranslationCardState? = nil
     @Published var fullscreenImageUrl: String? = nil
 
     @Published var searchQuery: String = ""
@@ -234,6 +251,24 @@ final class ReaderViewModel: ObservableObject {
     private var chineseConversionEditSeq: Int = 0
     private var pdfCropEditSeq: Int = 0
     private var notesEditSeq: Int = 0
+    private var translationRequestCounter: UInt64 = 0
+    private var activeTranslationRequestId: String? = nil
+    private var translationTask: Task<Void, Never>? = nil
+    private let pathMonitor = NWPathMonitor()
+
+    init() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let offline = (path.status != .satisfied)
+            Task { @MainActor [weak self] in
+                self?.isOffline = offline
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "com.eidnoat.reader.translation.net"))
+    }
+
+    deinit {
+        pathMonitor.cancel()
+    }
 
     private struct DeferredBookSyncParams {
         let bookId: String
@@ -275,6 +310,7 @@ final class ReaderViewModel: ObservableObject {
         hasTextSelection = false
         pendingNoteEdit = nil
         footnotePopup = nil
+        translationCard = nil
         fullscreenImageUrl = nil
         undoSnapshot = nil
         snackbarMessage = nil
@@ -291,6 +327,8 @@ final class ReaderViewModel: ObservableObject {
         bookStateSyncTask = nil
         isInitialBookSyncInFlight = false
         userNavigatedSinceOpen = false
+        dismissTranslationCard()
+        refreshTranslationAvailability()
         lastUserNavUptime = nil
         lastFlushedSection = nil
         lastFlushedLocator = nil
@@ -1556,6 +1594,179 @@ final class ReaderViewModel: ObservableObject {
     func showFootnote(title: String, body: String, normX: Float, normTop: Float, normBottom: Float) {
         quickHighlightMenu = nil
         footnotePopup = FootnotePopupState(title: title, body: body, anchorX: normX, anchorTopY: normTop, anchorBottomY: normBottom)
+    }
+
+    func refreshTranslationAvailability() {
+        Task {
+            let available: Bool = await Task.detached(priority: .userInitiated) {
+                guard let engine = try? ReaderEngineHolder.shared.engine(),
+                      let cfg = try? await engine.translationLoadConfig()
+                else { return false }
+                let sec = KeychainCredentialStore.shared.loadTranslationSecrets()
+                return TranslationHelpers.isTranslationAvailable(cfg, apiKey: sec.apiKey)
+            }.value
+            translationAvailable = available
+        }
+    }
+
+    func dismissTranslationCard() {
+        if let prevId = activeTranslationRequestId {
+            activeTranslationRequestId = nil
+            translationTask?.cancel()
+            translationTask = nil
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                engine.cancelTranslation(requestId: prevId)
+            }
+        }
+        translationCard = nil
+    }
+
+    func translateSelection(
+        text: String,
+        isPdf: Bool,
+        normX: Float,
+        normTop: Float,
+        normBottom: Float
+    ) {
+        guard let bookId = book?.bookId else { return }
+        if let prevId = activeTranslationRequestId {
+            translationTask?.cancel()
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                engine.cancelTranslation(requestId: prevId)
+            }
+        }
+
+        translationRequestCounter &+= 1
+        let reqId = "tr-\(translationRequestCounter)-\(UUID().uuidString)"
+        activeTranslationRequestId = reqId
+
+        quickHighlightMenu = nil
+        footnotePopup = nil
+        translationCard = TranslationCardState(
+            requestId: reqId,
+            sourceText: text,
+            isPdf: isPdf,
+            targetLang: translationCard?.targetLang ?? "zh-Hans",
+            isLoading: true,
+            anchorX: normX,
+            anchorTopY: normTop,
+            anchorBottomY: normBottom
+        )
+
+        translationTask = Task {
+            do {
+                let engine = try ReaderEngineHolder.shared.engine()
+                let bookLang = (try? await engine.translationGetBookLang(bookId: bookId)) ?? nil
+                let defaultLang = (try? await engine.translationLoadConfig().defaultTargetLang) ?? "zh-Hans"
+                let effectiveLang = bookLang ?? defaultLang
+                if activeTranslationRequestId != reqId { return }
+                if var cur = translationCard, cur.requestId == reqId {
+                    cur.targetLang = effectiveLang
+                    translationCard = cur
+                }
+
+                let sec = KeychainCredentialStore.shared.loadTranslationSecrets()
+                let secDto = TranslationSecretsDto(
+                    apiKey: sec.apiKey,
+                    extraHeaders: sec.extraHeaders.map { TranslationHeaderDto(name: $0.name, value: $0.value) }
+                )
+                let res = try await engine.translateSelection(
+                    requestId: reqId,
+                    bookId: bookId,
+                    text: text,
+                    isPdf: isPdf,
+                    secrets: secDto
+                )
+                guard activeTranslationRequestId == reqId else { return }
+                if var cur = translationCard, cur.requestId == reqId {
+                    cur.isLoading = false
+                    cur.translatedText = res.text
+                    cur.targetLang = res.targetLang
+                    cur.errorMessage = nil
+                    translationCard = cur
+                }
+            } catch {
+                guard activeTranslationRequestId == reqId else { return }
+                if var cur = translationCard, cur.requestId == reqId {
+                    cur.isLoading = false
+                    cur.errorMessage = TranslationHelpers.localizedErrorText(error)
+                    translationCard = cur
+                }
+            }
+        }
+    }
+
+    func translateChangingLang(_ newTargetLang: String) {
+        guard let card = translationCard, let bookId = book?.bookId else { return }
+        if let prevId = activeTranslationRequestId {
+            translationTask?.cancel()
+            if let engine = try? ReaderEngineHolder.shared.engine() {
+                engine.cancelTranslation(requestId: prevId)
+            }
+        }
+
+        translationRequestCounter &+= 1
+        let reqId = "tr-\(translationRequestCounter)-\(UUID().uuidString)"
+        activeTranslationRequestId = reqId
+
+        translationCard = TranslationCardState(
+            requestId: reqId,
+            sourceText: card.sourceText,
+            isPdf: card.isPdf,
+            targetLang: newTargetLang,
+            isLoading: true,
+            translatedText: nil,
+            errorMessage: nil,
+            anchorX: card.anchorX,
+            anchorTopY: card.anchorTopY,
+            anchorBottomY: card.anchorBottomY
+        )
+
+        translationTask = Task {
+            do {
+                let engine = try ReaderEngineHolder.shared.engine()
+                let sec = KeychainCredentialStore.shared.loadTranslationSecrets()
+                let secDto = TranslationSecretsDto(
+                    apiKey: sec.apiKey,
+                    extraHeaders: sec.extraHeaders.map { TranslationHeaderDto(name: $0.name, value: $0.value) }
+                )
+                let res = try await engine.translateAndSetBookLang(
+                    requestId: reqId,
+                    bookId: bookId,
+                    text: card.sourceText,
+                    isPdf: card.isPdf,
+                    targetLang: newTargetLang,
+                    secrets: secDto
+                )
+                guard activeTranslationRequestId == reqId else { return }
+                if var cur = translationCard, cur.requestId == reqId {
+                    cur.isLoading = false
+                    cur.translatedText = res.text
+                    cur.targetLang = res.targetLang
+                    cur.errorMessage = nil
+                    translationCard = cur
+                }
+                WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+            } catch {
+                guard activeTranslationRequestId == reqId else { return }
+                if var cur = translationCard, cur.requestId == reqId {
+                    cur.isLoading = false
+                    cur.errorMessage = TranslationHelpers.localizedErrorText(error)
+                    translationCard = cur
+                }
+            }
+        }
+    }
+
+    func retryTranslation() {
+        guard let card = translationCard, !isOffline else { return }
+        translateSelection(
+            text: card.sourceText,
+            isPdf: card.isPdf,
+            normX: card.anchorX,
+            normTop: card.anchorTopY,
+            normBottom: card.anchorBottomY
+        )
     }
 
     private func recordUserNavigation() {

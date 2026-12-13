@@ -16,6 +16,7 @@ struct MacSettingsView: View {
         case general
         case layout
         case sync
+        case translation
         case storage
     }
 
@@ -39,13 +40,19 @@ struct MacSettingsView: View {
                 }
                 .tag(SettingsTab.sync)
 
+            TranslationSettingsView()
+                .tabItem {
+                    Label(L10n.string("mac_settings_tab_translation"), systemImage: "character.bubble")
+                }
+                .tag(SettingsTab.translation)
+
             MacStorageSettingsTab()
                 .tabItem {
                     Label(L10n.string("mac_settings_tab_storage"), systemImage: "internaldrive")
                 }
                 .tag(SettingsTab.storage)
         }
-        .frame(width: 580, height: 520)
+        .frame(width: 620, height: 540)
         .toggleStyle(.switch)
         .tint(.accentColor)
         .id(langManager.language.rawValue)
@@ -81,6 +88,7 @@ private struct MacGeneralSettingsTab: View {
 
 private struct MacStorageSettingsTab: View {
     @State private var ttsStats: TtsCacheStatsDto? = nil
+    @State private var translationStats: TranslationCacheStatsDto? = nil
     @State private var statusMessage: String? = nil
 
     var body: some View {
@@ -117,6 +125,30 @@ private struct MacStorageSettingsTab: View {
                     Text(L10n.string("settings_tts_cache_clear"))
                 }
                 .disabled((ttsStats?.entryCount ?? 0) == 0)
+
+                HStack(spacing: 12) {
+                    SettingsRowIcon(systemName: "doc.text.magnifyingglass", color: .teal)
+                    LabeledContent(L10n.string("settings_translation_cache_title")) {
+                        Text(
+                            translationStats.map {
+                                L10n.format("settings_translation_cache_stats_fmt", formatFileSize(Int64($0.totalBytes)), Int($0.entryCount))
+                            } ?? L10n.string("settings_translation_cache_loading")
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+
+                Button(role: .destructive) {
+                    Task {
+                        let removed = (try? await ReaderEngineHolder.shared.engine().clearTranslationCache()) ?? 0
+                        statusMessage = L10n.format("settings_translation_cache_cleared_fmt", Int(removed))
+                        await reload()
+                    }
+                } label: {
+                    Text(L10n.string("settings_translation_cache_clear"))
+                }
+                .disabled((translationStats?.entryCount ?? 0) == 0)
             }
         }
         .formStyle(.grouped)
@@ -136,5 +168,6 @@ private struct MacStorageSettingsTab: View {
     private func reload() async {
         guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
         ttsStats = try? await engine.getTtsCacheStats()
+        translationStats = try? await engine.getTranslationCacheStats()
     }
 }
