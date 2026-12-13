@@ -96,6 +96,7 @@
   let documentRevealed = false;
   let revealTimerId = null;
   let pinnedToLast = false;
+  let pinnedRestoreAnchor = "";
   let resizeAnchor = -1;
   let programmaticScrollUntil = 0;
   let lastScrollMoveMs = 0;
@@ -834,6 +835,9 @@
     const rects = range.getClientRects ? range.getClientRects() : null;
     if (rects && rects.length > 0) {
       for (let i = 0; i < rects.length; i++) {
+        if (rects[i].width > 0 && rects[i].height > 0) return rects[i];
+      }
+      for (let i = 0; i < rects.length; i++) {
         if (rects[i].width > 0 || rects[i].height > 0) return rects[i];
       }
     }
@@ -868,17 +872,110 @@
     return null;
   }
 
-  function currentAnchorOffset() {
+  function currentAnchorOffset(forPageIndex) {
     if (!contentEl || !clipEl) return -1;
-    const minLeft = clipLeftPx + 2;
-    const maxRight = clipLeftPx + clipWidthPx - 2;
+    const isPaginated = currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl";
+    const targetPageIdx = typeof forPageIndex === "number" ? forPageIndex : pageIndex;
+    const shiftX = isPaginated
+      ? (currentContentTx - (-Math.round(targetPageIdx * stridePx)))
+      : 0;
+    const minLeft = clipLeftPx + shiftX + 2;
+    const maxRight = clipLeftPx + shiftX + clipWidthPx - 2;
     const minTop = clipTopPx + 2;
     const maxBottom = Math.min(winHeightPx, clipTopPx + clipHeightPx + 6);
-    const isPaginated = currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl";
 
-    let searchRoot = contentEl;
+    const findVisibleCharIn = (root) => {
+      const nodes = collectTextNodes(root);
+      for (const n of nodes) {
+        if (!n.nodeValue.trim()) continue;
+        const r = document.createRange();
+        r.selectNodeContents(n);
+        const rect = r.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) continue;
+        if (isPaginated) {
+          if (rect.right >= minLeft && rect.left <= maxRight && rect.bottom >= minTop && rect.top <= maxBottom) {
+            const len = n.nodeValue.length;
+            if (rect.left >= minLeft - 2) {
+              let firstVis = 0;
+              while (firstVis < len && /\s/.test(n.nodeValue[firstVis])) firstVis += 1;
+              if (firstVis < len) {
+                return findCharOffsetOfNode(n, firstVis);
+              }
+              continue;
+            }
+            if (len <= 1) {
+              continue;
+            }
+            let lo = 0;
+            let hi = len - 1;
+            let best = -1;
+            const chRange = document.createRange();
+            while (lo <= hi) {
+              const mid = (lo + hi) >> 1;
+              chRange.setStart(n, mid);
+              chRange.setEnd(n, mid + 1);
+              const cr = firstNonZeroRangeRect(chRange);
+              if (!cr) {
+                lo = mid + 1;
+                continue;
+              }
+              if (cr.left >= minLeft - 2) {
+                best = mid;
+                hi = mid - 1;
+              } else {
+                lo = mid + 1;
+              }
+            }
+            if (best >= 0) {
+              while (best < len && /\s/.test(n.nodeValue[best])) best += 1;
+              if (best < len) {
+                return findCharOffsetOfNode(n, best);
+              }
+            }
+          }
+        } else {
+          if (rect.bottom >= 8 && rect.top < window.innerHeight) {
+            const len = n.nodeValue.length;
+            if (rect.top >= 8 || len <= 1) {
+              let firstVis = 0;
+              while (firstVis < len && /\s/.test(n.nodeValue[firstVis])) firstVis += 1;
+              if (firstVis < len) {
+                return findCharOffsetOfNode(n, firstVis);
+              }
+              continue;
+            }
+            let lo = 0;
+            let hi = len - 1;
+            let best = 0;
+            const chRange = document.createRange();
+            while (lo <= hi) {
+              const mid = (lo + hi) >> 1;
+              chRange.setStart(n, mid);
+              chRange.setEnd(n, mid + 1);
+              const cr = firstNonZeroRangeRect(chRange);
+              if (!cr) {
+                lo = mid + 1;
+                continue;
+              }
+              if (cr.bottom >= 8 && cr.top >= 0) {
+                best = mid;
+                hi = mid - 1;
+              } else {
+                lo = mid + 1;
+              }
+            }
+            while (best < len && /\s/.test(n.nodeValue[best])) best += 1;
+            if (best < len) {
+              return findCharOffsetOfNode(n, best);
+            }
+          }
+        }
+      }
+      return -1;
+    };
+
     const blocks = contentEl.querySelectorAll("p, h1, h2, h3, h4, h5, h6, li, blockquote");
-    let foundBlock = false;
+    let searchedBinaryBlocks = false;
     if (isPaginated && blocks.length > 64) {
       let lo = 0;
       let hi = blocks.length - 1;
@@ -903,14 +1000,14 @@
         const br = b.getBoundingClientRect();
         if (br.width === 0 && br.height === 0) continue;
         if (br.right >= minLeft && br.left <= maxRight && br.bottom >= minTop && br.top <= maxBottom) {
-          searchRoot = b;
-          foundBlock = true;
-          break;
+          searchedBinaryBlocks = true;
+          const off = findVisibleCharIn(b);
+          if (off >= 0) return off;
         }
         if (br.left > maxRight + stridePx) break;
       }
     }
-    if (!foundBlock) {
+    if (!searchedBinaryBlocks) {
       for (const b of blocks) {
         const br = b.getBoundingClientRect();
         if (br.width === 0 && br.height === 0) continue;
@@ -918,83 +1015,13 @@
           ? br.right >= minLeft && br.left <= maxRight && br.bottom >= minTop && br.top <= maxBottom
           : br.bottom >= 8 && br.top < window.innerHeight;
         if (inView) {
-          searchRoot = b;
-          break;
+          const off = findVisibleCharIn(b);
+          if (off >= 0) return off;
         }
       }
     }
 
-    const nodes = collectTextNodes(searchRoot);
-    for (const n of nodes) {
-      if (!n.nodeValue.trim()) continue;
-      const r = document.createRange();
-      r.selectNodeContents(n);
-      const rect = r.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) continue;
-      if (isPaginated) {
-        if (rect.right >= minLeft && rect.left <= maxRight && rect.bottom >= minTop && rect.top <= maxBottom) {
-          const len = n.nodeValue.length;
-          if (rect.left >= minLeft - 2) {
-            return findCharOffsetOfNode(n, 0);
-          }
-          if (len <= 1) {
-            continue;
-          }
-          let lo = 0;
-          let hi = len - 1;
-          let best = -1;
-          const chRange = document.createRange();
-          while (lo <= hi) {
-            const mid = (lo + hi) >> 1;
-            chRange.setStart(n, mid);
-            chRange.setEnd(n, mid + 1);
-            const cr = firstNonZeroRangeRect(chRange);
-            if (!cr) {
-              lo = mid + 1;
-              continue;
-            }
-            if (cr.left >= minLeft - 2) {
-              best = mid;
-              hi = mid - 1;
-            } else {
-              lo = mid + 1;
-            }
-          }
-          if (best >= 0) {
-            return findCharOffsetOfNode(n, best);
-          }
-        }
-      } else {
-        if (rect.bottom >= 8 && rect.top < window.innerHeight) {
-          const len = n.nodeValue.length;
-          if (rect.top >= 8 || len <= 1) {
-            return findCharOffsetOfNode(n, 0);
-          }
-          let lo = 0;
-          let hi = len - 1;
-          let best = 0;
-          const chRange = document.createRange();
-          while (lo <= hi) {
-            const mid = (lo + hi) >> 1;
-            chRange.setStart(n, mid);
-            chRange.setEnd(n, mid + 1);
-            const cr = firstNonZeroRangeRect(chRange);
-            if (!cr) {
-              lo = mid + 1;
-              continue;
-            }
-            if (cr.bottom >= 8 && cr.top >= 0) {
-              best = mid;
-              hi = mid - 1;
-            } else {
-              lo = mid + 1;
-            }
-          }
-          return findCharOffsetOfNode(n, best);
-        }
-      }
-    }
-    return -1;
+    return findVisibleCharIn(contentEl);
   }
 
   function clearMarks(cls) {
@@ -1289,8 +1316,11 @@
     cancelOngoingAnimation();
     hideScrollHint();
     let anchor = -1;
+    let restoreLocator = "";
     if (preserveOffset) {
-      if (fromResize) {
+      if (pinnedRestoreAnchor) {
+        restoreLocator = pinnedRestoreAnchor;
+      } else if (fromResize) {
         if (resizeAnchor < 0) {
           resizeAnchor = currentAnchorOffset();
         }
@@ -1441,6 +1471,13 @@
 
       if (pinnedToLast) {
         pageIndex = Math.max(0, pageTotal - 1);
+      } else if (restoreLocator) {
+        const resolved = resolvePaginatedPageForLocator(restoreLocator);
+        if (resolved >= 0) {
+          pageIndex = resolved;
+        } else {
+          pageIndex = Math.max(0, Math.min(pageIndex, pageTotal - 1));
+        }
       } else if (anchor > 0) {
         const range = rangeForCharOffsets(anchor, anchor + 1);
         const rect = firstNonZeroRangeRect(range);
@@ -1448,7 +1485,7 @@
           const clipRect = clipEl.getBoundingClientRect();
           const originX = clipRect.left + contentLeftPx;
           const relX = rect.left - originX;
-          pageIndex = Math.max(0, Math.min(pageTotal - 1, Math.floor((relX + 2) / stridePx)));
+          pageIndex = pageIndexForOffset(relX);
         }
       } else {
         pageIndex = Math.max(0, Math.min(pageIndex, pageTotal - 1));
@@ -1490,6 +1527,9 @@
       pageTotal = Math.max(1, Math.ceil((isVertical ? document.documentElement.scrollWidth : document.documentElement.scrollHeight) / winH));
       lastRelayoutMetricsKey = winW + "x" + winH + ":" + document.documentElement.scrollHeight + ":" + fontSizePx;
       lastRelayoutLoadedFontCount = countLoadedFonts();
+      if (restoreLocator) {
+        applyRestoreLocatorScrolled(restoreLocator);
+      }
       if (!silent) notifyPosition();
     }
   }
@@ -1508,6 +1548,7 @@
     clearMarks("reader-search-hit");
     cancelOngoingAnimation();
     pinnedToLast = false;
+    pinnedRestoreAnchor = "";
     resizeAnchor = -1;
     const animDur = winWidthPx >= 760 ? 250 : 210;
     const targetPage = pageIndex + dir;
@@ -1537,10 +1578,13 @@
 
     const fromTx = currentContentTx;
     const toTx = -Math.round(targetPage * stridePx);
+    pageIndex = targetPage;
     animateContentTo(fromTx, toTx, animDur, () => {
-      pageIndex = targetPage;
       applyPageTransform(false);
     });
+    if (animRafId !== null) {
+      notifyPosition();
+    }
   }
 
   function isTtsMarkVisibleInViewport() {
@@ -1598,7 +1642,7 @@
       tot = Math.max(1, Math.ceil(document.documentElement.scrollHeight / Math.max(1, window.innerHeight)));
       cur = Math.max(1, Math.min(tot, Math.floor(y / Math.max(1, window.innerHeight)) + 1));
     }
-    const charOffset = currentAnchorOffset();
+    const charOffset = currentAnchorOffset(pageIndex);
     const locator = charOffset >= 0 ? "char:" + charOffset : "frac:" + frac.toFixed(6);
     callNative("onPositionChanged", cur, tot, frac, locator);
     if (!isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
@@ -1711,25 +1755,83 @@
     return Math.max(0, Math.min(pageTotal - 1, raw));
   }
 
-  function jumpToRangeInternal(range, silent) {
+  function resolvePaginatedPageForLocator(locator) {
+    if (!clipEl || !contentEl || !locator) return -1;
+    if (locator.startsWith("frac:")) {
+      const f = Math.max(0, Math.min(1, parseFloat(locator.slice(5)) || 0));
+      return Math.round(f * Math.max(0, pageTotal - 1));
+    }
+    let rect = null;
+    if (locator.startsWith("char:")) {
+      const offset = parseInt(locator.slice(5), 10) || 0;
+      const range = rangeForCharOffsets(offset, offset + 1);
+      rect = firstNonZeroRangeRect(range);
+    } else if (locator.startsWith("range:")) {
+      const s = parseInt(locator.slice(6).split(":")[0], 10) || 0;
+      const range = rangeForCharOffsets(s, s + 1);
+      rect = firstNonZeroRangeRect(range);
+    } else {
+      const el =
+        document.getElementById(locator) ||
+        document.querySelector("[name='" + CSS.escape(locator) + "']");
+      if (el) {
+        rect = rectForElementOrAnchor(el);
+      }
+    }
+    if (!rect) return -1;
+    const clipRect = clipEl.getBoundingClientRect();
+    const originX = clipRect.left + contentLeftPx;
+    const absX = rect.left - originX - currentContentTx;
+    return pageIndexForOffset(absX);
+  }
+
+  function applyRestoreLocatorScrolled(locator) {
+    if (!contentEl || !locator) return;
+    if (locator.startsWith("frac:")) {
+      const f = Math.max(0, Math.min(1, parseFloat(locator.slice(5)) || 0));
+      markProgrammaticScroll(350);
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      window.scrollTo(0, f * maxScroll);
+      return;
+    }
+    let rect = null;
+    if (locator.startsWith("char:")) {
+      const offset = parseInt(locator.slice(5), 10) || 0;
+      const range = rangeForCharOffsets(offset, offset + 1);
+      rect = firstNonZeroRangeRect(range);
+    } else if (locator.startsWith("range:")) {
+      const s = parseInt(locator.slice(6).split(":")[0], 10) || 0;
+      const range = rangeForCharOffsets(s, s + 1);
+      rect = firstNonZeroRangeRect(range);
+    } else {
+      const el =
+        document.getElementById(locator) ||
+        document.querySelector("[name='" + CSS.escape(locator) + "']");
+      if (el) {
+        rect = rectForElementOrAnchor(el);
+      }
+    }
+    if (rect) {
+      markProgrammaticScroll(350);
+      window.scrollTo(0, Math.max(0, window.scrollY + rect.top - 48));
+    }
+  }
+
+  function jumpToRangeInternal(range, silent, preservePinnedAnchor) {
     if (!clipEl || !contentEl) return;
     cancelOngoingAnimation();
     const rect = firstNonZeroRangeRect(range);
     if (!rect) return;
-    // Cleared here and set again after the transform below: a relayout arriving before
-    // the page has moved would otherwise re-sample currentAnchorOffset() from a viewport
-    // still showing the previous page and pull the reader back one page.
     resizeAnchor = -1;
+    if (!preservePinnedAnchor) {
+      pinnedRestoreAnchor = "";
+    }
     if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
       const clipRect = clipEl.getBoundingClientRect();
       const originX = clipRect.left + contentLeftPx;
       const absX = rect.left - originX - currentContentTx;
       pageIndex = pageIndexForOffset(absX);
       applyPageTransform(silent);
-      // Now that the page has actually moved, pin the anchor so any later relayout
-      // preserves this position instead of re-deriving it from a stale viewport.
-      const settled = currentAnchorOffset();
-      resizeAnchor = settled >= 0 ? settled : -1;
     } else {
       markProgrammaticScroll(350);
       window.scrollTo(0, Math.max(0, window.scrollY + rect.top - 48));
@@ -1741,7 +1843,7 @@
     if (!el) return null;
     const r = document.createRange();
     r.selectNodeContents(el);
-    let rect = r.getBoundingClientRect();
+    let rect = firstNonZeroRangeRect(r) || r.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) {
       rect = el.getBoundingClientRect();
     }
@@ -1751,10 +1853,13 @@
     return rect;
   }
 
-  function jumpToElementInternal(el, silent) {
+  function jumpToElementInternal(el, silent, preservePinnedAnchor) {
     if (!clipEl || !contentEl || !el) return;
     cancelOngoingAnimation();
     resizeAnchor = -1;
+    if (!preservePinnedAnchor) {
+      pinnedRestoreAnchor = "";
+    }
     const rect = rectForElementOrAnchor(el);
     if (!rect) return;
     if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
@@ -1774,6 +1879,7 @@
     cancelOngoingAnimation();
     resizeAnchor = -1;
     pinnedToLast = locator === "__LAST__";
+    pinnedRestoreAnchor = (locator && locator !== "__LAST__") ? locator : "";
     if (!locator) {
       pageIndex = 0;
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
@@ -1821,14 +1927,14 @@
       const offset = parseInt(locator.slice(5), 10) || 0;
       const range = rangeForCharOffsets(offset, offset + 1);
       if (range) {
-        jumpToRangeInternal(range, silent);
+        jumpToRangeInternal(range, silent, true);
         return;
       }
     } else if (locator.startsWith("range:")) {
       const s = parseInt(locator.slice(6).split(":")[0], 10) || 0;
       const range = rangeForCharOffsets(s, s + 1);
       if (range) {
-        jumpToRangeInternal(range, silent);
+        jumpToRangeInternal(range, silent, true);
         return;
       }
     } else {
@@ -1836,10 +1942,11 @@
         document.getElementById(locator) ||
         document.querySelector("[name='" + CSS.escape(locator) + "']");
       if (el) {
-        jumpToElementInternal(el, silent);
+        jumpToElementInternal(el, silent, true);
         return;
       }
     }
+    pinnedRestoreAnchor = "";
     pageIndex = 0;
     applyPageTransform(silent);
   }
@@ -1876,7 +1983,8 @@
     if (hit) {
       const r = document.createRange();
       r.selectNodeContents(hit);
-      jumpToRangeInternal(r, silent);
+      pinnedRestoreAnchor = "char:" + bestPos;
+      jumpToRangeInternal(r, silent, true);
       return true;
     }
     return false;
@@ -2038,6 +2146,8 @@
       return;
     }
     if (committed) {
+      pinnedRestoreAnchor = "";
+      resizeAnchor = -1;
       notifyUserNavigate();
     }
     pinnedToLast = false;
@@ -2089,10 +2199,18 @@
       const toTx = -Math.round(targetPage * stridePx);
       const remainingFrac = Math.min(1, Math.abs(toTx - currentContentTx) / Math.max(1, stridePx));
       const dur = Math.max(100, Math.min(baseDur + 10, Math.round(remainingFrac * baseDur)));
+      if (committed) {
+        pinnedRestoreAnchor = "";
+        resizeAnchor = -1;
+        pageIndex = targetPage;
+      }
       animateContentTo(currentContentTx, toTx, dur, () => {
         pageIndex = targetPage;
         applyPageTransform(!committed);
       });
+      if (committed && animRafId !== null) {
+        notifyPosition();
+      }
       return;
     }
 
@@ -2620,6 +2738,8 @@
           lastClampedScrollY = clampedY;
           lastScrollMoveMs = Date.now();
           if (Date.now() > programmaticScrollUntil) {
+            pinnedRestoreAnchor = "";
+            resizeAnchor = -1;
             notifyUserNavigate();
           }
         }
@@ -2652,7 +2772,7 @@
     }
 
     if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(() => {
+      const handleFontsLoaded = () => {
         if (!currentCfg || !contentEl) return;
         const { winW, winH } = measureViewport();
         const fontSizePx = Math.max(12, Math.round(currentCfg.fontSizeSp || 20));
@@ -2666,7 +2786,11 @@
         } else {
           recalcLayout(true, false);
         }
-      });
+      };
+      document.fonts.ready.then(handleFontsLoaded);
+      if (typeof document.fonts.addEventListener === "function") {
+        document.fonts.addEventListener("loadingdone", handleFontsLoaded);
+      }
     }
     const imgs = contentEl && (hasMediaInContent || !stageContentEnhanced) ? contentEl.querySelectorAll("img") : [];
     for (const img of imgs) {
@@ -2697,6 +2821,8 @@
       pendingRelayout = false;
       documentRevealed = false;
       pinnedToLast = anchor === "__LAST__";
+      pinnedRestoreAnchor = "";
+      resizeAnchor = -1;
       macDragActive = false;
       macDragRawDx = 0;
       lastAppliedConfigStr = "";
@@ -2738,6 +2864,8 @@
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
         turnPaginatedPage(1);
       } else {
+        pinnedRestoreAnchor = "";
+        resizeAnchor = -1;
         const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         if ((window.scrollY || 0) >= maxScroll - 4) {
           triggerChapterBoundary(1);
@@ -2751,6 +2879,8 @@
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
         turnPaginatedPage(-1);
       } else {
+        pinnedRestoreAnchor = "";
+        resizeAnchor = -1;
         if ((window.scrollY || 0) <= 4) {
           triggerChapterBoundary(-1);
         } else {
@@ -2760,6 +2890,8 @@
     },
 
     goToLastPage() {
+      pinnedRestoreAnchor = "";
+      resizeAnchor = -1;
       recalcLayout(false, true);
       pageIndex = Math.max(0, pageTotal - 1);
       applyPageTransform(false);
@@ -2768,6 +2900,8 @@
     goToFraction(frac) {
       clearMarks("reader-search-hit");
       pinnedToLast = false;
+      pinnedRestoreAnchor = "";
+      resizeAnchor = -1;
       recalcLayout(false, true);
       const clamped = Math.max(0, Math.min(1, Number(frac) || 0));
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
@@ -2906,6 +3040,8 @@
       lastRetapRange = null;
       lastRetapSelectionMs = 0;
       pinnedToLast = !!pinToLast;
+      pinnedRestoreAnchor = "";
+      resizeAnchor = -1;
       if (currentCfg && currentCfg.readingFlow === "paginated" && currentCfg.writingMode !== "vertical-rl") {
         pageIndex = pinnedToLast ? Math.max(0, pageTotal - 1) : 0;
         applyPageTransform(true);

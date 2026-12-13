@@ -879,6 +879,7 @@ struct ReaderView: View {
                 flushMacProgressOnCloseOnce()
             }
             #else
+            webController.commitPendingTransitionIfNeeded()
             vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
             UIApplication.shared.isIdleTimerDisabled = false
             #endif
@@ -890,6 +891,7 @@ struct ReaderView: View {
         #endif
         .onChange(of: scenePhase) { phase in
             if phase == .background {
+                webController.commitPendingTransitionIfNeeded()
                 vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
             } else if phase == .active {
                 vm.resumeBookStateSync()
@@ -898,6 +900,7 @@ struct ReaderView: View {
         }
         #if os(macOS)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            webController.commitPendingTransitionIfNeeded()
             vm.flushProgressOnResignActive()
         }
         .onReceive(NotificationCenter.default.publisher(for: .readerAppWillTerminateFlush)) { _ in
@@ -1141,6 +1144,7 @@ struct ReaderView: View {
                 }
                 #else
                 vm.showHud = false
+                webController.commitPendingTransitionIfNeeded()
                 vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
                 DispatchQueue.main.async {
                     onBack()
@@ -1221,6 +1225,7 @@ struct ReaderView: View {
     private func flushMacProgressOnCloseOnce() {
         guard !macWindowHolder.didFlushOnClose else { return }
         macWindowHolder.didFlushOnClose = true
+        webController.commitPendingTransitionIfNeeded()
         vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
     }
 
@@ -1263,6 +1268,7 @@ struct ReaderView: View {
             showTtsExitConfirm = true
         } else {
             vm.showHud = false
+            webController.commitPendingTransitionIfNeeded()
             vm.flushProgress(onSaved: onLibraryRefreshNeeded, onSynced: onLibraryRefreshNeeded)
             onBack()
         }

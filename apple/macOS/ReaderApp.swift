@@ -58,8 +58,10 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.post(name: .readerAppWillTerminateFlush, object: nil)
         isTerminatingAfterFlush = true
         Task {
-            // Brief yield so flushProgress's detached saveProgress() can enqueue into BookStateSyncCoalescer.
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            // Brief yield so .readerAppWillTerminateFlush handlers enqueue into BookProgressPersistenceCoordinator
+            // and BookStateSyncCoalescer before awaiting completion.
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            await BookProgressPersistenceCoordinator.shared.awaitAllPendingSaves()
             await WebDavActions.awaitPendingBookStateSyncs(timeoutSeconds: 2.5)
             await MainActor.run {
                 NSApp.reply(toApplicationShouldTerminate: true)

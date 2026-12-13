@@ -38,6 +38,82 @@ func shouldScheduleProgressSave(userNavigatedSinceOpen: Bool) -> Bool {
     userNavigatedSinceOpen
 }
 
+func shouldRestoreUserNavigationAfterResignActive(
+    lastUserNavUptime: TimeInterval?,
+    now: TimeInterval,
+    windowSeconds: TimeInterval = 1.5
+) -> Bool {
+    guard let lastUserNavUptime else { return false }
+    let elapsed = now - lastUserNavUptime
+    return elapsed >= 0 && elapsed < windowSeconds
+}
+
+/// Serializes per-book SQLite progress writes and lets reopen / termination await any
+/// in-flight save so a fast close-and-reopen cannot read stale progress.
+final class BookProgressPersistenceCoordinator: @unchecked Sendable {
+    static let shared = BookProgressPersistenceCoordinator()
+
+    private struct Entry {
+        let id: UInt64
+        let task: Task<Void, Never>
+    }
+
+    private let lock = NSLock()
+    private var nextId: UInt64 = 0
+    private var entries: [String: Entry] = [:]
+
+    init() {}
+
+    @discardableResult
+    func enqueueSave(
+        bookId: String,
+        operation: @escaping @Sendable () async -> Void
+    ) -> Task<Void, Never> {
+        lock.lock()
+        let previous = entries[bookId]?.task
+        nextId &+= 1
+        let entryId = nextId
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
+            _ = await previous?.value
+            await operation()
+            self?.clearIfCurrent(bookId: bookId, entryId: entryId)
+        }
+        entries[bookId] = Entry(id: entryId, task: task)
+        lock.unlock()
+        return task
+    }
+
+    func awaitPendingSaves(for bookId: String) async {
+        while true {
+            lock.lock()
+            let pending = entries[bookId]?.task
+            lock.unlock()
+            guard let pending else { return }
+            await pending.value
+        }
+    }
+
+    func awaitAllPendingSaves() async {
+        while true {
+            lock.lock()
+            let pending = entries.values.map(\.task)
+            lock.unlock()
+            if pending.isEmpty { return }
+            for task in pending {
+                await task.value
+            }
+        }
+    }
+
+    private func clearIfCurrent(bookId: String, entryId: UInt64) {
+        lock.lock()
+        if entries[bookId]?.id == entryId {
+            entries.removeValue(forKey: bookId)
+        }
+        lock.unlock()
+    }
+}
+
 @MainActor
 final class ReaderViewModel: ObservableObject {
     @Published var book: BookSummaryDto? = nil
@@ -145,6 +221,9 @@ final class ReaderViewModel: ObservableObject {
     private var openSessionToken: Int = 0
     private var isInitialBookSyncInFlight: Bool = false
     private var userNavigatedSinceOpen: Bool = false
+    private var lastUserNavUptime: TimeInterval? = nil
+    private var lastFlushedSection: Int? = nil
+    private var lastFlushedLocator: String? = nil
     private var lastBookStateSyncUptime: TimeInterval? = nil
     private var searchTask: Task<Void, Never>? = nil
     private var quickHighlightDbTask: Task<Void, Never>? = nil
@@ -212,11 +291,16 @@ final class ReaderViewModel: ObservableObject {
         bookStateSyncTask = nil
         isInitialBookSyncInFlight = false
         userNavigatedSinceOpen = false
+        lastUserNavUptime = nil
+        lastFlushedSection = nil
+        lastFlushedLocator = nil
         let liveTts = AppleTtsPlayer.shared.state
         let resolvedTtsSec = activeTtsSection ?? ((liveTts.active && liveTts.bookId == initialBook.bookId) ? liveTts.section : nil)
 
         if initializedBookId == initialBook.bookId {
             Task {
+                await BookProgressPersistenceCoordinator.shared.awaitPendingSaves(for: initialBook.bookId)
+                guard self.openSessionToken == sessionToken else { return }
                 guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
                 let hasOverride = (try? engine.hasBookViewSettings(bookId: initialBook.bookId)) ?? false
                 let parsedSettings = (try? ViewSettingsState.fromJson(engine.getViewSettingsJson(isTablet: isTablet, bookId: initialBook.bookId))) ?? self.settings
@@ -308,6 +392,9 @@ final class ReaderViewModel: ObservableObject {
                 let isTxt = initialBook.format.caseInsensitiveCompare("TXT") == .orderedSame
                 let isPdf = initialBook.format.caseInsensitiveCompare("PDF") == .orderedSame
                 let needCriticalToc = isTxt && (initialBook.pageCount == nil || initialBook.pageCount == 0)
+
+                await BookProgressPersistenceCoordinator.shared.awaitPendingSaves(for: initialBook.bookId)
+                guard self.openSessionToken == sessionToken else { return }
 
                 async let progressTask = try? await engine.getProgress(bookId: initialBook.bookId)
                 async let spineTask: [String] = isEpub
@@ -682,6 +769,15 @@ final class ReaderViewModel: ObservableObject {
         if pageTotal != nextPageTot { pageTotal = nextPageTot }
         if abs(overallFraction - nextOverallFraction) > 1e-6 { overallFraction = nextOverallFraction }
         if currentLocator != locator { currentLocator = locator }
+        if !userNavigatedSinceOpen,
+           shouldRestoreUserNavigationAfterResignActive(
+               lastUserNavUptime: lastUserNavUptime,
+               now: ProcessInfo.processInfo.systemUptime
+           ),
+           (lastFlushedSection != sectionIndex || lastFlushedLocator != currentLocator)
+        {
+            userNavigatedSinceOpen = true
+        }
         recordPageTurnForUndo(pageKey: "web:\(sectionIndex):\(safeChapCur)")
         scheduleProgressSave()
     }
@@ -694,7 +790,7 @@ final class ReaderViewModel: ObservableObject {
         locator: String
     ) {
         guard let book else { return }
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
         let clampedSec = min(max(0, newSectionIndex), max(0, secTotal - 1))
         let safeChapTotal = max(1, pageTot)
@@ -737,7 +833,7 @@ final class ReaderViewModel: ObservableObject {
 
     func onChapterBoundary(_ dir: Int) {
         guard let book else { return }
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
         let nextSec = sectionIndex + dir
         if nextSec < 0 {
@@ -777,7 +873,7 @@ final class ReaderViewModel: ObservableObject {
     func onPdfPageChanged(_ pageIdx: Int) {
         let clamped = min(max(0, pageIdx), max(0, pdfPageCount - 1))
         if clamped != pdfPageIndex {
-            userNavigatedSinceOpen = true
+            recordUserNavigation()
             pendingSearchQuery = nil
             quickHighlightMenu = nil
         }
@@ -816,7 +912,7 @@ final class ReaderViewModel: ObservableObject {
         let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
         let clamped = min(max(0, targetSection), max(0, secTotal - 1))
         if clamped == sectionIndex { return }
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         quickHighlightMenu = nil
         let chapPages = (exactSectionPages != nil && clamped < exactSectionPages!.count)
             ? exactSectionPages![clamped]
@@ -903,7 +999,7 @@ final class ReaderViewModel: ObservableObject {
 
     func undoLastJump() {
         guard let snap = undoSnapshot else { return }
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         dismissUndoJump()
         if book?.format.caseInsensitiveCompare("PDF") == .orderedSame {
             onPdfPageChanged(snap.pdfPageIndex)
@@ -916,7 +1012,7 @@ final class ReaderViewModel: ObservableObject {
 
     func jumpToTocItem(_ item: TocItemDto) {
         guard let book else { return }
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
         pushUndoSnapshot(labelKey: "reader_jump_before_toc")
         showToc = false
@@ -958,7 +1054,7 @@ final class ReaderViewModel: ObservableObject {
         guard let idx = epubSpine.firstIndex(where: { $0 == basePath || $0.hasSuffix("/\(basePath)") || basePath.hasSuffix("/\($0)") }) else {
             return
         }
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         pushUndoSnapshot(labelKey: "reader_jump_before_link")
         if idx == sectionIndex, let webController {
             webController.goToAnchor(frag)
@@ -972,7 +1068,7 @@ final class ReaderViewModel: ObservableObject {
 
     func jumpToOverallFraction(_ targetFraction: Double, webController: ReflowWebController) {
         guard let book else { return }
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         let clamped = min(1.0, max(0.0, targetFraction))
         pushUndoSnapshot(labelKey: "reader_jump_before_slider")
         if book.format.caseInsensitiveCompare("PDF") == .orderedSame {
@@ -1014,7 +1110,7 @@ final class ReaderViewModel: ObservableObject {
 
     func jumpToSearchHit(_ hit: SearchHitDto) {
         guard let book else { return }
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         pushUndoSnapshot(labelKey: "reader_jump_before_search")
         showSearch = false
@@ -1035,7 +1131,7 @@ final class ReaderViewModel: ObservableObject {
 
     func jumpToNote(_ note: BookNoteDto) {
         guard let book else { return }
-        userNavigatedSinceOpen = true
+        recordUserNavigation()
         pushUndoSnapshot(labelKey: "reader_jump_before_note")
         showNotes = false
         if book.format.caseInsensitiveCompare("PDF") == .orderedSame {
@@ -1462,8 +1558,13 @@ final class ReaderViewModel: ObservableObject {
         footnotePopup = FootnotePopupState(title: title, body: body, anchorX: normX, anchorTopY: normTop, anchorBottomY: normBottom)
     }
 
-    func markUserNavigated() {
+    private func recordUserNavigation() {
         userNavigatedSinceOpen = true
+        lastUserNavUptime = ProcessInfo.processInfo.systemUptime
+    }
+
+    func markUserNavigated() {
+        recordUserNavigation()
         quickHighlightMenu = nil
     }
 
@@ -1682,7 +1783,9 @@ final class ReaderViewModel: ObservableObject {
         let frac = overallFraction
         let cur = UInt32(max(1, pageCurrent))
         let tot = UInt32(max(1, pageTotal))
-        Task.detached(priority: .utility) {
+        lastFlushedSection = Int(secIdx)
+        lastFlushedLocator = loc
+        BookProgressPersistenceCoordinator.shared.enqueueSave(bookId: book.bookId) {
             _ = try? await ReaderEngineHolder.shared.engine().saveProgress(
                 bookId: book.bookId,
                 sectionIndex: secIdx,
@@ -1721,7 +1824,9 @@ final class ReaderViewModel: ObservableObject {
         let frac = overallFraction
         let cur = UInt32(max(1, pageCurrent))
         let tot = UInt32(max(1, pageTotal))
-        Task.detached(priority: .utility) {
+        lastFlushedSection = Int(secIdx)
+        lastFlushedLocator = loc
+        BookProgressPersistenceCoordinator.shared.enqueueSave(bookId: book.bookId) {
             _ = try? await ReaderEngineHolder.shared.engine().saveProgress(
                 bookId: book.bookId,
                 sectionIndex: secIdx,
@@ -1749,14 +1854,21 @@ final class ReaderViewModel: ObservableObject {
             guard !Task.isCancelled, self.userNavigatedSinceOpen, let book = self.book else { return }
             let isPdf = book.format.caseInsensitiveCompare("PDF") == .orderedSame
             let secIdx = UInt32(max(0, isPdf ? 0 : self.sectionIndex))
-            _ = try? await ReaderEngineHolder.shared.engine().saveProgress(
-                bookId: book.bookId,
-                sectionIndex: secIdx,
-                locator: self.currentLocator,
-                fraction: self.overallFraction,
-                pageCurrent: UInt32(max(1, self.pageCurrent)),
-                pageTotal: UInt32(max(1, self.pageTotal))
-            )
+            let loc = self.currentLocator
+            let frac = self.overallFraction
+            let cur = UInt32(max(1, self.pageCurrent))
+            let tot = UInt32(max(1, self.pageTotal))
+            let saveTask = BookProgressPersistenceCoordinator.shared.enqueueSave(bookId: book.bookId) {
+                _ = try? await ReaderEngineHolder.shared.engine().saveProgress(
+                    bookId: book.bookId,
+                    sectionIndex: secIdx,
+                    locator: loc,
+                    fraction: frac,
+                    pageCurrent: cur,
+                    pageTotal: tot
+                )
+            }
+            await saveTask.value
             guard !Task.isCancelled, self.userNavigatedSinceOpen, self.book?.bookId == book.bookId else { return }
             self.scheduleLowFreqProgressCloudSync(bookId: book.bookId)
         }
