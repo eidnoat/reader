@@ -119,11 +119,19 @@ final class KeychainCredentialStore {
         ]
 
         let status = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
+        if status != errSecSuccess {
+            // Delete any stale item (including items whose ACL was bound to an earlier ad-hoc build)
+            // before re-adding so the current binary owns the Keychain item.
+            SecItemDelete(baseQuery as CFDictionary)
             var addQuery = baseQuery
             addQuery[kSecValueData as String] = data
             addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            SecItemAdd(addQuery as CFDictionary, nil)
+            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+            if addStatus != errSecSuccess {
+                var fallbackQuery = baseQuery
+                fallbackQuery[kSecValueData as String] = data
+                SecItemAdd(fallbackQuery as CFDictionary, nil)
+            }
         }
     }
 
