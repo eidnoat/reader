@@ -267,11 +267,11 @@
 "settings_cloud_sync_saved_fmt" = "已保存（未启用） · %1$@ · %2$@";
 "settings_cloud_sync_unconfigured" = "尚未配置云同步（当前支持 WebDAV）";
 "settings_cloud_sync_btn" = "管理云同步";
-"settings_tts_cache_title" = "TTS 语音缓存";
-"settings_tts_cache_stats_fmt" = "已使用 %1$@ / 300.0 MB（共 %2$ld 条合成音频）";
-"settings_tts_cache_loading" = "正在读取缓存统计…";
-"settings_tts_cache_clear" = "清理 TTS 缓存";
-"settings_tts_cache_cleared_fmt" = "已清理 %1$ld 个 TTS 缓存文件";
+"settings_cache_title" = "缓存";
+"settings_cache_stats_fmt" = "已使用 %1$@（共 %2$ld 项缓存）";
+"settings_cache_loading" = "正在读取缓存统计…";
+"settings_cache_clear" = "清理缓存";
+"settings_cache_cleared_fmt" = "已清理 %1$ld 项缓存";
 
 "sync_provider_webdav" = "WebDAV";
 "sync_provider_s3" = "对象存储 (S3)";
@@ -381,11 +381,6 @@
 "settings_translation_needs_passphrase" = "已启用 · 密钥尚未同步";
 "settings_translation_enabled_fmt" = "已启用 · %1$@ · %2$@";
 "settings_translation_saved_disabled" = "已保存（已关闭）";
-"settings_translation_cache_title" = "翻译缓存";
-"settings_translation_cache_stats_fmt" = "已使用 %1$@ / 8.0 MB（共 %2$ld 条缓存）";
-"settings_translation_cache_loading" = "正在读取缓存统计…";
-"settings_translation_cache_clear" = "清理翻译缓存";
-"settings_translation_cache_cleared_fmt" = "已清理 %1$ld 条翻译缓存";
 "selection_translate" = "翻译";
 "translation_settings_title" = "翻译";
 "translation_enable_switch" = "启用划词翻译";

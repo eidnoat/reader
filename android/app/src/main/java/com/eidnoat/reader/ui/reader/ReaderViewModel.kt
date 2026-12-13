@@ -2010,6 +2010,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 hasTextSelection = hasSelection,
                 showSelectionMenu = if (hasSelection) it.showSelectionMenu else false,
                 quickHighlightMenu = if (hasSelection) null else it.quickHighlightMenu,
+                translationCard = if (hasSelection) it.translationCard else null,
                 selectionAnchorX = normX,
                 selectionTopY = normTop,
                 selectionBottomY = normBottom,

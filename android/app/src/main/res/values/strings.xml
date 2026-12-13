@@ -274,11 +274,11 @@
     <string name="settings_cloud_sync_saved_fmt">Saved (disabled) · %1$s · %2$s</string>
     <string name="settings_cloud_sync_unconfigured">Not configured (WebDAV supported)</string>
     <string name="settings_cloud_sync_btn">Manage Cloud Sync</string>
-    <string name="settings_tts_cache_title">TTS Audio Cache</string>
-    <string name="settings_tts_cache_stats_fmt">Using %1$s / 300.0 MB (%2$d cached clips)</string>
-    <string name="settings_tts_cache_loading">Reading cache stats…</string>
-    <string name="settings_tts_cache_clear">Clear TTS Cache</string>
-    <string name="settings_tts_cache_cleared_fmt">Removed %1$d TTS cache file(s)</string>
+    <string name="settings_cache_title">Cache</string>
+    <string name="settings_cache_stats_fmt">Using %1$s (%2$d cached items)</string>
+    <string name="settings_cache_loading">Reading cache stats…</string>
+    <string name="settings_cache_clear">Clear Cache</string>
+    <string name="settings_cache_cleared_fmt">Cleared %1$d cached item(s)</string>
 
     <string name="sync_provider_webdav">WebDAV</string>
     <string name="sync_provider_s3">Object Storage (S3)</string>
@@ -369,11 +369,6 @@
     <string name="settings_translation_needs_passphrase">Enabled · Key not synced yet</string>
     <string name="settings_translation_enabled_fmt">Enabled · %1$s · %2$s</string>
     <string name="settings_translation_saved_disabled">Saved (disabled)</string>
-    <string name="settings_translation_cache_title">Translation Cache</string>
-    <string name="settings_translation_cache_stats_fmt">Using %1$s / 8.0 MB (%2$d cached entries)</string>
-    <string name="settings_translation_cache_loading">Reading cache stats…</string>
-    <string name="settings_translation_cache_clear">Clear Translation Cache</string>
-    <string name="settings_translation_cache_cleared_fmt">Removed %1$d cached translation(s)</string>
     <string name="selection_translate">Translate</string>
     <string name="translation_settings_title">Translation</string>
     <string name="translation_enable_switch">Enable Selection Translation</string>

@@ -292,76 +292,43 @@ fun SettingsScreen(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    stringResource(R.string.settings_tts_cache_title),
+                    stringResource(R.string.settings_cache_title),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
                 val stats = ttsStats
-                Text(
-                    text = if (stats != null) {
-                        stringResource(
-                            R.string.settings_tts_cache_stats_fmt,
-                            formatFileSize(stats.totalBytes.toLong()),
-                            stats.entryCount.toInt(),
-                        )
-                    } else {
-                        stringResource(R.string.settings_tts_cache_loading)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedButton(
-                    enabled = (stats?.entryCount ?: 0u) > 0u,
-                    onClick = {
-                        scope.launch {
-                            val removed = withContext(Dispatchers.IO) {
-                                runCatching { ReaderCoreHolder.engine().clearTtsCache() }.getOrDefault(0u)
-                            }
-                            statusMessage = ctx.getString(R.string.settings_tts_cache_cleared_fmt, removed.toInt())
-                            reload()
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.settings_tts_cache_clear))
-                }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 4.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                )
-
-                Text(
-                    stringResource(R.string.settings_translation_cache_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
                 val tStats = translationStats
+                val totalEntries = (stats?.entryCount?.toInt() ?: 0) + (tStats?.entryCount?.toInt() ?: 0)
+                val totalBytes = (stats?.totalBytes?.toLong() ?: 0L) + (tStats?.totalBytes?.toLong() ?: 0L)
                 Text(
-                    text = if (tStats != null) {
+                    text = if (stats != null || tStats != null) {
                         stringResource(
-                            R.string.settings_translation_cache_stats_fmt,
-                            formatFileSize(tStats.totalBytes.toLong()),
-                            tStats.entryCount.toInt(),
+                            R.string.settings_cache_stats_fmt,
+                            formatFileSize(totalBytes),
+                            totalEntries,
                         )
                     } else {
-                        stringResource(R.string.settings_translation_cache_loading)
+                        stringResource(R.string.settings_cache_loading)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedButton(
-                    enabled = (tStats?.entryCount ?: 0u) > 0u,
+                    enabled = totalEntries > 0,
                     onClick = {
                         scope.launch {
                             val removed = withContext(Dispatchers.IO) {
-                                runCatching { ReaderCoreHolder.engine().clearTranslationCache() }.getOrDefault(0u)
+                                val engine = ReaderCoreHolder.engine()
+                                val ttsRemoved = runCatching { engine.clearTtsCache() }.getOrDefault(0u).toInt()
+                                val transRemoved = runCatching { engine.clearTranslationCache() }.getOrDefault(0u).toInt()
+                                ttsRemoved + transRemoved
                             }
-                            statusMessage = ctx.getString(R.string.settings_translation_cache_cleared_fmt, removed.toInt())
+                            statusMessage = ctx.getString(R.string.settings_cache_cleared_fmt, removed)
                             reload()
                         }
                     },
                 ) {
-                    Text(stringResource(R.string.settings_translation_cache_clear))
+                    Text(stringResource(R.string.settings_cache_clear))
                 }
             }
         }

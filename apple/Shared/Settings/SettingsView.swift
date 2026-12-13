@@ -186,13 +186,15 @@ struct SettingsView: View {
             }
 
             Section(L10n.string("settings_section_storage")) {
+                let totalEntries = Int(ttsStats?.entryCount ?? 0) + Int(translationStats?.entryCount ?? 0)
+                let totalBytes = Int64(ttsStats?.totalBytes ?? 0) + Int64(translationStats?.totalBytes ?? 0)
                 HStack(spacing: 12) {
-                    SettingsRowIcon(systemName: "waveform", color: .purple)
-                    LabeledContent(L10n.string("settings_tts_cache_title")) {
+                    SettingsRowIcon(systemName: "internaldrive", color: .purple)
+                    LabeledContent(L10n.string("settings_cache_title")) {
                         Text(
-                            ttsStats.map {
-                                L10n.format("settings_tts_cache_stats_fmt", formatFileSize(Int64($0.totalBytes)), Int($0.entryCount))
-                            } ?? L10n.string("settings_tts_cache_loading")
+                            (ttsStats != nil || translationStats != nil)
+                                ? L10n.format("settings_cache_stats_fmt", formatFileSize(totalBytes), totalEntries)
+                                : L10n.string("settings_cache_loading")
                         )
                         .font(.caption)
                         .foregroundColor(.secondary)
@@ -201,40 +203,17 @@ struct SettingsView: View {
 
                 Button(role: .destructive) {
                     Task {
-                        let removed = (try? await ReaderEngineHolder.shared.engine().clearTtsCache()) ?? 0
-                        statusMessage = L10n.format("settings_tts_cache_cleared_fmt", Int(removed))
+                        let engine = try? ReaderEngineHolder.shared.engine()
+                        let ttsRemoved = (try? await engine?.clearTtsCache()) ?? 0
+                        let transRemoved = (try? await engine?.clearTranslationCache()) ?? 0
+                        statusMessage = L10n.format("settings_cache_cleared_fmt", Int(ttsRemoved) + Int(transRemoved))
                         await reload()
                     }
                 } label: {
-                    Text(L10n.string("settings_tts_cache_clear"))
+                    Text(L10n.string("settings_cache_clear"))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .disabled((ttsStats?.entryCount ?? 0) == 0)
-
-                HStack(spacing: 12) {
-                    SettingsRowIcon(systemName: "doc.text.magnifyingglass", color: .teal)
-                    LabeledContent(L10n.string("settings_translation_cache_title")) {
-                        Text(
-                            translationStats.map {
-                                L10n.format("settings_translation_cache_stats_fmt", formatFileSize(Int64($0.totalBytes)), Int($0.entryCount))
-                            } ?? L10n.string("settings_translation_cache_loading")
-                        )
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    }
-                }
-
-                Button(role: .destructive) {
-                    Task {
-                        let removed = (try? await ReaderEngineHolder.shared.engine().clearTranslationCache()) ?? 0
-                        statusMessage = L10n.format("settings_translation_cache_cleared_fmt", Int(removed))
-                        await reload()
-                    }
-                } label: {
-                    Text(L10n.string("settings_translation_cache_clear"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .disabled((translationStats?.entryCount ?? 0) == 0)
+                .disabled(totalEntries == 0)
             }
         }
         #if os(macOS)

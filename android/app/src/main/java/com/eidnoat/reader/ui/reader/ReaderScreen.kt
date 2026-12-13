@@ -802,7 +802,7 @@ fun ReaderScreen(
                             }
                         }
 
-                        if (state.hasTextSelection && state.showSelectionMenu) {
+                        if (state.hasTextSelection && state.showSelectionMenu && state.translationCard == null) {
                             val gapPx = with(density) { 14.dp.roundToPx() }
                             val handleClearancePx = with(density) { 36.dp.roundToPx() }
                             val marginPx = with(density) { 8.dp.roundToPx() }
@@ -882,10 +882,8 @@ fun ReaderScreen(
                                         val botY = state.selectionBottomY
                                         extractActiveSelection { payload ->
                                             if (payload != null) {
-                                                val quote = payload.quote
-                                                clearActiveSelection()
                                                 viewModel.translateSelection(
-                                                    text = quote,
+                                                    text = payload.quote,
                                                     isPdf = isPdf,
                                                     normX = anchorX,
                                                     normTop = topY,
@@ -962,7 +960,10 @@ fun ReaderScreen(
                                 onSelectTargetLang = viewModel::translateChangingLang,
                                 onCopy = { copyToClipboard(context, it) },
                                 onRetry = viewModel::retryTranslation,
-                                onDismiss = viewModel::dismissTranslationCard,
+                                onDismiss = {
+                                    viewModel.dismissTranslationCard()
+                                    clearActiveSelection()
+                                },
                             )
                         }
                     }

@@ -1567,6 +1567,7 @@ final class ReaderViewModel: ObservableObject {
             quickHighlightMenu = nil
         } else {
             showSelectionMenu = false
+            translationCard = nil
         }
     }
 

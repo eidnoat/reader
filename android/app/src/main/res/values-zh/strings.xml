@@ -274,11 +274,11 @@
     <string name="settings_cloud_sync_saved_fmt">已保存（未启用） · %1$s · %2$s</string>
     <string name="settings_cloud_sync_unconfigured">尚未配置云同步（当前支持 WebDAV）</string>
     <string name="settings_cloud_sync_btn">管理云同步</string>
-    <string name="settings_tts_cache_title">TTS 语音缓存</string>
-    <string name="settings_tts_cache_stats_fmt">已使用 %1$s / 300.0 MB（共 %2$d 条合成音频）</string>
-    <string name="settings_tts_cache_loading">正在读取缓存统计…</string>
-    <string name="settings_tts_cache_clear">清理 TTS 缓存</string>
-    <string name="settings_tts_cache_cleared_fmt">已清理 %1$d 个 TTS 缓存文件</string>
+    <string name="settings_cache_title">缓存</string>
+    <string name="settings_cache_stats_fmt">已使用 %1$s（共 %2$d 项缓存）</string>
+    <string name="settings_cache_loading">正在读取缓存统计…</string>
+    <string name="settings_cache_clear">清理缓存</string>
+    <string name="settings_cache_cleared_fmt">已清理 %1$d 项缓存</string>
 
     <string name="sync_provider_webdav">WebDAV</string>
     <string name="sync_provider_s3">对象存储 (S3)</string>
@@ -369,11 +369,6 @@
     <string name="settings_translation_needs_passphrase">已启用 · 密钥尚未同步</string>
     <string name="settings_translation_enabled_fmt">已启用 · %1$s · %2$s</string>
     <string name="settings_translation_saved_disabled">已保存（已关闭）</string>
-    <string name="settings_translation_cache_title">翻译缓存</string>
-    <string name="settings_translation_cache_stats_fmt">已使用 %1$s / 8.0 MB（共 %2$d 条缓存）</string>
-    <string name="settings_translation_cache_loading">正在读取缓存统计…</string>
-    <string name="settings_translation_cache_clear">清理翻译缓存</string>
-    <string name="settings_translation_cache_cleared_fmt">已清理 %1$d 条翻译缓存</string>
     <string name="selection_translate">翻译</string>
     <string name="translation_settings_title">翻译</string>
     <string name="translation_enable_switch">启用划词翻译</string>

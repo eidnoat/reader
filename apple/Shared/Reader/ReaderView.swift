@@ -413,10 +413,11 @@ struct ReaderView: View {
                                     let botY = vm.selectionBottomY
                                     extractActiveSelection { payload in
                                         guard let payload else { return }
-                                        let quote = payload.quote
-                                        clearActiveSelection()
+                                        #if os(macOS)
+                                        vm.dismissSelectionMenu()
+                                        #endif
                                         vm.translateSelection(
-                                            text: quote,
+                                            text: payload.quote,
                                             isPdf: isPdf,
                                             normX: anchorX,
                                             normTop: topY,
@@ -467,42 +468,45 @@ struct ReaderView: View {
                                     }
                                 }
                                 #else
-                                let selectionPill = SelectionActionPillView(
-                                    containerColor: surfaceHighColor,
-                                    contentColor: fgColor,
-                                    hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
-                                    translationAvailable: vm.translationAvailable,
-                                    onQuickHighlight: {
-                                        let anchorX = vm.selectionAnchorX
-                                        let topY = vm.selectionTopY
-                                        let botY = vm.selectionBottomY
-                                        extractActiveSelection { payload in
-                                            guard let payload else { return }
-                                            vm.createQuickHighlight(
-                                                payload: payload,
-                                                anchorX: anchorX,
-                                                topY: topY,
-                                                bottomY: botY
-                                            )
-                                            clearActiveSelection()
-                                        }
-                                    },
-                                    onAddNote: handleAddNote,
-                                    onReadFromHere: handleReadFromHere,
-                                    onCopy: handleCopy,
-                                    onTranslate: handleTranslate,
-                                    onDeleteHighlight: handleDeleteHighlight,
-                                    onDismiss: { clearActiveSelection() }
-                                )
-                                let pillY = mobileSelectionPillY(
-                                    topNorm: vm.selectionTopY,
-                                    bottomNorm: vm.selectionBottomY,
-                                    viewportHeight: geo.size.height
-                                )
-                                VStack {
-                                    selectionPill
-                                        .padding(.top, pillY)
-                                    Spacer()
+                                #if os(iOS)
+                                if vm.translationCard == nil {
+                                    let selectionPill = SelectionActionPillView(
+                                        containerColor: surfaceHighColor,
+                                        contentColor: fgColor,
+                                        hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
+                                        translationAvailable: vm.translationAvailable,
+                                        onQuickHighlight: {
+                                            let anchorX = vm.selectionAnchorX
+                                            let topY = vm.selectionTopY
+                                            let botY = vm.selectionBottomY
+                                            extractActiveSelection { payload in
+                                                guard let payload else { return }
+                                                vm.createQuickHighlight(
+                                                    payload: payload,
+                                                    anchorX: anchorX,
+                                                    topY: topY,
+                                                    bottomY: botY
+                                                )
+                                                clearActiveSelection()
+                                            }
+                                        },
+                                        onAddNote: handleAddNote,
+                                        onReadFromHere: handleReadFromHere,
+                                        onCopy: handleCopy,
+                                        onTranslate: handleTranslate,
+                                        onDeleteHighlight: handleDeleteHighlight,
+                                        onDismiss: { clearActiveSelection() }
+                                    )
+                                    let pillY = mobileSelectionPillY(
+                                        topNorm: vm.selectionTopY,
+                                        bottomNorm: vm.selectionBottomY,
+                                        viewportHeight: geo.size.height
+                                    )
+                                    VStack {
+                                        selectionPill
+                                            .padding(.top, pillY)
+                                        Spacer()
+                                    }
                                 }
                                 #endif
                             }
@@ -553,7 +557,10 @@ struct ReaderView: View {
                                     onSelectTargetLang: { vm.translateChangingLang($0) },
                                     onCopy: { copyToPlatformClipboard($0) },
                                     onRetry: { vm.retryTranslation() },
-                                    onDismiss: { vm.dismissTranslationCard() }
+                                    onDismiss: {
+                                        vm.dismissTranslationCard()
+                                        clearActiveSelection()
+                                    }
                                 )
                             }
                         }

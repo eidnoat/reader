@@ -267,11 +267,11 @@
 "settings_cloud_sync_saved_fmt" = "Saved (disabled) · %1$@ · %2$@";
 "settings_cloud_sync_unconfigured" = "Not configured (WebDAV supported)";
 "settings_cloud_sync_btn" = "Manage Cloud Sync";
-"settings_tts_cache_title" = "TTS Audio Cache";
-"settings_tts_cache_stats_fmt" = "Using %1$@ / 300.0 MB (%2$ld cached clips)";
-"settings_tts_cache_loading" = "Reading cache stats…";
-"settings_tts_cache_clear" = "Clear TTS Cache";
-"settings_tts_cache_cleared_fmt" = "Removed %1$ld TTS cache file(s)";
+"settings_cache_title" = "Cache";
+"settings_cache_stats_fmt" = "Using %1$@ (%2$ld cached items)";
+"settings_cache_loading" = "Reading cache stats…";
+"settings_cache_clear" = "Clear Cache";
+"settings_cache_cleared_fmt" = "Cleared %1$ld cached item(s)";
 
 "sync_provider_webdav" = "WebDAV";
 "sync_provider_s3" = "Object Storage (S3)";
@@ -381,11 +381,6 @@
 "settings_translation_needs_passphrase" = "Enabled · Key not synced yet";
 "settings_translation_enabled_fmt" = "Enabled · %1$@ · %2$@";
 "settings_translation_saved_disabled" = "Saved (disabled)";
-"settings_translation_cache_title" = "Translation Cache";
-"settings_translation_cache_stats_fmt" = "Using %1$@ / 8.0 MB (%2$ld cached entries)";
-"settings_translation_cache_loading" = "Reading cache stats…";
-"settings_translation_cache_clear" = "Clear Translation Cache";
-"settings_translation_cache_cleared_fmt" = "Removed %1$ld cached translation(s)";
 "selection_translate" = "Translate";
 "translation_settings_title" = "Translation";
 "translation_enable_switch" = "Enable Selection Translation";

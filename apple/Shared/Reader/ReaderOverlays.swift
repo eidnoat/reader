@@ -871,9 +871,35 @@ struct TranslationCardView: View {
     var onDismiss: () -> Void
 
     var body: some View {
-        let cardWidth: CGFloat = min(420, max(260, viewportSize.width - 32))
+        let viewportW = max(1, viewportSize.width)
+        let viewportH = max(1, viewportSize.height)
+        let margin: CGFloat = 16
+        let gap: CGFloat = 12
+        let minPreferred: CGFloat = 180
+        let minViable: CGFloat = 120
+        let headerOverhead: CGFloat = 64
 
-        // Non-modal & fixed position at bottom center: never jumps across loading/result states or selections.
+        let cardWidth: CGFloat = min(380, max(240, viewportW - margin * 2))
+        let anchorX = CGFloat(min(1, max(0, card.anchorNormX))) * viewportW
+        let startX = min(max(margin, anchorX - cardWidth / 2), max(margin, viewportW - cardWidth - margin))
+        let anchorTop = CGFloat(min(1, max(0, card.anchorNormTop))) * viewportH
+        let anchorBottom = CGFloat(min(1, max(0, card.anchorNormBottom))) * viewportH
+        let spaceBelow = viewportH - margin - (anchorBottom + gap)
+        let spaceAbove = (anchorTop - gap) - margin
+
+        let placeBelow = spaceBelow >= minPreferred || (spaceBelow >= minViable && spaceBelow >= spaceAbove)
+        let placeAbove = !placeBelow && spaceAbove >= minViable
+        let maxBodyH: CGFloat = {
+            if placeBelow {
+                return min(220, max(72, spaceBelow - headerOverhead))
+            } else if placeAbove {
+                return min(220, max(72, spaceAbove - headerOverhead))
+            } else {
+                return min(200, max(80, viewportH - 40 - headerOverhead))
+            }
+        }()
+
+        // Non-modal & edge-anchored near the source text: the edge facing the selection never jumps across states.
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Menu {
@@ -954,7 +980,7 @@ struct TranslationCardView: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 220)
+                .frame(maxHeight: maxBodyH)
             }
         }
         .foregroundColor(contentColor)
@@ -966,8 +992,51 @@ struct TranslationCardView: View {
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(contentColor.opacity(0.16), lineWidth: 1))
                 .shadow(color: Color.black.opacity(0.24), radius: 10, y: 4)
         )
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .padding(.bottom, 20)
+        .modifier(TranslationCardPlacementModifier(
+            placeBelow: placeBelow,
+            placeAbove: placeAbove,
+            startX: startX,
+            viewportH: viewportH,
+            margin: margin,
+            gap: gap,
+            minViable: minViable,
+            anchorTop: anchorTop,
+            anchorBottom: anchorBottom
+        ))
+    }
+}
+
+private struct TranslationCardPlacementModifier: ViewModifier {
+    let placeBelow: Bool
+    let placeAbove: Bool
+    let startX: CGFloat
+    let viewportH: CGFloat
+    let margin: CGFloat
+    let gap: CGFloat
+    let minViable: CGFloat
+    let anchorTop: CGFloat
+    let anchorBottom: CGFloat
+
+    func body(content: Content) -> some View {
+        if placeBelow {
+            let topPad = min(max(margin, anchorBottom + gap), max(margin, viewportH - margin - minViable))
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.leading, startX)
+                .padding(.top, topPad)
+        } else if placeAbove {
+            let bottomEdge = min(max(margin + minViable, anchorTop - gap), max(margin + minViable, viewportH - margin))
+            let bottomPad = max(margin, viewportH - bottomEdge)
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .padding(.leading, startX)
+                .padding(.bottom, bottomPad)
+        } else {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .padding(.leading, startX)
+                .padding(.bottom, 20)
+        }
     }
 }
 
