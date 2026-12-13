@@ -1,12 +1,5 @@
 import SwiftUI
 
-// Chinese and English only. The Japanese/Korean and "other" groups held a handful of
-// voices and pushed the list long enough to need scrolling for the common cases.
-private let voiceGroupOptions: [(key: String, l10nKey: String)] = [
-    ("中文", "tts_voice_group_zh"),
-    ("English", "tts_voice_group_en"),
-]
-
 struct TtsPanelView: View {
     @ObservedObject private var tts = AppleTtsPlayer.shared
 
@@ -21,12 +14,6 @@ struct TtsPanelView: View {
     @State private var voices: [TtsVoiceDto] = []
     /// Starts on the language group of the current voice, so the list opens showing
     /// the row that is actually selected.
-    @State private var selectedGroup: String = ""
-
-    private var filteredVoices: [TtsVoiceDto] {
-        if selectedGroup.isEmpty { return voices }
-        return voices.filter { voiceLocaleGroup($0.lang) == selectedGroup }
-    }
 
     /// Shown on the collapsed voices row, so the current choice stays visible.
     private var currentVoiceName: String {
@@ -207,6 +194,14 @@ struct TtsPanelView: View {
         .help(label)
     }
 
+    /// The language a voice speaks, shown beside its name in the picker.
+    private func voiceLanguageLabel(_ lang: String) -> String {
+        let low = lang.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if low.hasPrefix("zh") { return L10n.string("tts_voice_group_zh") }
+        if low.hasPrefix("en") { return L10n.string("tts_voice_group_en") }
+        return lang
+    }
+
     private func setRate(_ value: Double) {
         settings.rate = clampTtsRate((value * 20).rounded() / 20)
         tts.setPlaybackSpeed(settings.rate)
@@ -287,22 +282,9 @@ struct TtsPanelView: View {
     /// single choice; two menus say the same thing in two rows.
     private var voiceMenuRow: some View {
         Group {
-            HStack(spacing: 8) {
-                Image(systemName: "globe")
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .frame(width: 18)
-                Text(L10n.string("tts_voice_group_label"))
-                Spacer(minLength: 8)
-                Picker("", selection: $selectedGroup) {
-                    ForEach(voiceGroupOptions, id: \.key) { grp in
-                        Text(L10n.string(grp.l10nKey)).tag(grp.key)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-            }
-
+            // One list of every voice, each labelled with its language. A separate
+            // language filter made the reader choose twice for one thing and hid the
+            // voices they were not currently looking at.
             HStack(spacing: 8) {
                 Image(systemName: "waveform")
                     .font(.system(size: 13))
@@ -320,14 +302,14 @@ struct TtsPanelView: View {
                         tts.changeVoice(voiceId: voice.id, lang: voice.lang)
                     }
                 )) {
-                    ForEach(filteredVoices, id: \.id) { voice in
-                        Text(voice.name).tag(voice.id)
+                    ForEach(voices, id: \.id) { voice in
+                        Text("\(voice.name) · \(voiceLanguageLabel(voice.lang))").tag(voice.id)
                     }
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
             }
-            .disabled(filteredVoices.isEmpty)
+            .disabled(voices.isEmpty)
         }
     }
 
@@ -369,13 +351,6 @@ struct TtsPanelView: View {
             settings.rate = bookSettings.rate
         }
         voices = (try? await ReaderEngineHolder.shared.engine().ttsListVoices()) ?? []
-        // Open on the current voice's language. Groups outside the two offered fall back
-        // to Chinese, otherwise the menu would show no selection for a voice that is
-        // still selected.
-        if selectedGroup.isEmpty, let current = voices.first(where: { $0.id == settings.voiceId }) {
-            let group = voiceLocaleGroup(current.lang)
-            selectedGroup = voiceGroupOptions.contains { $0.key == group } ? group : "中文"
-        }
     }
 }
 

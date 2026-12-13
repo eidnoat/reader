@@ -361,6 +361,5 @@
     <string name="settings_summary_header_only">仅页眉</string>
     <string name="settings_summary_footer_only">仅页脚</string>
     <string name="settings_summary_off">已隐藏</string>
-    <string name="tts_voice_group_label">语言</string>
     <string name="settings_summary_custom">自定义</string>
 </resources>
