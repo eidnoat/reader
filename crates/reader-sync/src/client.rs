@@ -263,7 +263,8 @@ impl WebDavClient {
             }
         }
         let resp = match crate::retry::send_with_retry_fallible(|| {
-            let file = std::fs::File::open(file_path).map_err(crate::retry::RetryAttemptError::Other)?;
+            let file =
+                std::fs::File::open(file_path).map_err(crate::retry::RetryAttemptError::Other)?;
             self.req("PUT", path)
                 .body(Body::from(file))
                 .send()
@@ -352,8 +353,9 @@ impl WebDavClient {
             }
         }
 
-        let leaf_resp = crate::retry::send_with_retry(|| self.meta_req("MKCOL", &normalized).send())
-            .map_err(net)?;
+        let leaf_resp =
+            crate::retry::send_with_retry(|| self.meta_req("MKCOL", &normalized).send())
+                .map_err(net)?;
         let leaf_st = leaf_resp.status();
         // 405 / 301 = already exists on most servers.
         if leaf_st.is_success()
