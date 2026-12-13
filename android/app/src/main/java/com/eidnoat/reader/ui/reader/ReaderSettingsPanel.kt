@@ -303,10 +303,8 @@ private fun ReadingTab(
 
     // Colour mode leads: it colours the preview above, so it is the most
     // immediate control in the sheet.
-    ColorModeRow(settings = s, onUpdateSettings = onUpdateSettings)
-
-    // The theme fold leads the folds: it is the one a reader is most likely to
-    // revisit, and it sits directly under the colour mode it refines.
+    // The theme fold leads the folds: it is the one a reader is most likely to revisit,
+    // and it sits directly under the colour mode it refines.
     ThemeTab(settings = settings, onUpdateSettings = onUpdateSettings)
 
     // Type: one card holding the family chips and the two numeric rows, so the
@@ -376,8 +374,11 @@ private fun ReadingTab(
 
     // Separates the two always-visible type controls above from the folds below.
     SectionHeading(stringResource(R.string.settings_more_options))
-
+    // One card for all the folds beneath the heading, instead of a separate rounded
+    // block per fold.
+    SettingsCard {
     CollapsibleSection(
+        carded = false,
         title = stringResource(R.string.settings_page_margins_short),
         initiallyExpanded = false,
         icon = Icons.Outlined.BorderOuter,
@@ -422,6 +423,7 @@ private fun ReadingTab(
     }
 
     CollapsibleSection(
+        carded = false,
         title = stringResource(R.string.settings_more_spacing),
         initiallyExpanded = s.textAlignment != "justify" || s.textIndentEm != 2,
         icon = Icons.Outlined.FormatAlignLeft,
@@ -512,6 +514,7 @@ private fun ReadingTab(
     }
 
     CollapsibleSection(
+        carded = false,
         title = stringResource(R.string.settings_zh_conv),
         initiallyExpanded = s.chineseConversion != "none",
         icon = Icons.Outlined.Translate,
@@ -539,6 +542,7 @@ private fun ReadingTab(
     }
 
     CollapsibleSection(
+        carded = false,
         title = stringResource(R.string.settings_page_numbering),
         initiallyExpanded = false,
         icon = Icons.Outlined.Numbers,
@@ -563,6 +567,7 @@ private fun ReadingTab(
     }
 
     CollapsibleSection(
+        carded = false,
         title = stringResource(R.string.settings_columns_writing),
         initiallyExpanded = s.columnMode == "double",
         icon = Icons.Outlined.ViewColumn,
@@ -593,6 +598,7 @@ private fun ReadingTab(
     // the format crate detects encoding per file.
     if (isTxt) {
         CollapsibleSection(
+            carded = false,
             title = stringResource(R.string.settings_txt_chapter_split),
             initiallyExpanded = !txtCustomRegex.isNullOrBlank(),
             icon = Icons.Outlined.Segment,
@@ -615,6 +621,7 @@ private fun ReadingTab(
         }
     }
 
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -623,10 +630,13 @@ private fun ColorModeRow(
     settings: ViewSettingsState,
     onUpdateSettings: ((ViewSettingsState) -> ViewSettingsState) -> Unit,
 ) {
-    SectionHeading(stringResource(R.string.settings_color_mode))
-    // Not inside SettingsCard: a segmented button draws its own container and outline, so
-    // wrapping it in a tinted card stacked two surfaces and made the control look inset.
-    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+    // Padding keeps the segmented control off the card's edges; it draws its own outline,
+    // so it needs breathing room rather than a second surface.
+    SingleChoiceSegmentedButtonRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
         // Glyphs rather than words: the three choices are a visual preference, and the
         // icons read faster than the labels did. Each keeps its label as the segment's
         // accessibility description.
@@ -662,8 +672,12 @@ private fun ThemeTab(
     var showCustomThemeDialog by remember { mutableStateOf(false) }
     var customThemeCreatorIsDark by remember { mutableStateOf(false) }
 
-    // Colour mode is rendered at the top of the list; the preset grids stay here.
+    // Colour mode and the presets answer one question, so they share one card.
+    SectionHeading(stringResource(R.string.settings_color_mode))
+    SettingsCard {
+    ColorModeRow(settings = s, onUpdateSettings = onUpdateSettings)
     CollapsibleSection(
+        carded = false,
         title = stringResource(R.string.settings_themes),
         initiallyExpanded = s.lightThemePreset != "white" || s.darkThemePreset != "darkgray",
         icon = Icons.Outlined.Palette,
@@ -729,6 +743,7 @@ private fun ThemeTab(
             },
         )
     }
+    }
 }
 
 
@@ -738,14 +753,22 @@ private fun CollapsibleSection(
     initiallyExpanded: Boolean = false,
     summary: String? = null,
     icon: ImageVector? = null,
+    carded: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var expanded by rememberSaveable(title, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f)),
+            .then(
+                if (carded) {
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f))
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Row(
             modifier = Modifier
