@@ -28,17 +28,29 @@ struct WebDavSyncView: View {
                     }
                     return activeCfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                 }()
+                let hasConfiguredBackend: Bool = {
+                    if activeCfg.backend == "s3" {
+                        return !activeCfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || !activeCfg.s3AccessKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    }
+                    return !activeCfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }()
                 let backendDetail = endpointHint.isEmpty ? backendName : "\(backendName) · \(endpointHint)"
                 let isPersistedEnabled = vm.persistedConfig?.enabled == true
+                let statusText: String = {
+                    if isPersistedEnabled {
+                        return L10n.format("sync_active_backend_fmt", backendDetail)
+                    }
+                    if hasConfiguredBackend {
+                        return L10n.format("translation_paused_service_fmt", backendName)
+                    }
+                    return L10n.string("translation_unconfigured_status")
+                }()
                 HStack(spacing: 8) {
                     Circle()
                         .fill(isPersistedEnabled ? Color.green : Color.secondary.opacity(0.55))
                         .frame(width: 8, height: 8)
-                    Text(
-                        isPersistedEnabled
-                            ? L10n.format("sync_active_backend_fmt", backendDetail)
-                            : L10n.format("sync_inactive_backend_fmt", backendName)
-                    )
+                    Text(statusText)
                     .font(.footnote.weight(.medium))
                     .foregroundColor(isPersistedEnabled ? .primary : .secondary)
                 }

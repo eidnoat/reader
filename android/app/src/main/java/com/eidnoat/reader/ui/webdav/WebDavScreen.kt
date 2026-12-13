@@ -102,14 +102,20 @@ fun WebDavScreen(
                 } else {
                     activeCfg.serverUrl.trim()
                 }
+                val hasConfiguredBackend = if (activeCfg.backend == "s3") {
+                    activeCfg.s3Endpoint.trim().isNotEmpty() || activeCfg.s3AccessKey.trim().isNotEmpty()
+                } else {
+                    activeCfg.serverUrl.trim().isNotEmpty()
+                }
                 val backendDetail = if (endpointHint.isNotEmpty()) "$backendName · $endpointHint" else backendName
                 val isPersistedEnabled = persisted?.enabled == true
+                val statusText = when {
+                    isPersistedEnabled -> "● " + stringResource(R.string.sync_active_backend_fmt, backendDetail)
+                    hasConfiguredBackend -> "● " + stringResource(R.string.translation_paused_service_fmt, backendName)
+                    else -> "● " + stringResource(R.string.translation_unconfigured_status)
+                }
                 Text(
-                    text = if (isPersistedEnabled) {
-                        "● " + stringResource(R.string.sync_active_backend_fmt, backendDetail)
-                    } else {
-                        "● " + stringResource(R.string.sync_inactive_backend_fmt, backendName)
-                    },
+                    text = statusText,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isPersistedEnabled) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Medium,
