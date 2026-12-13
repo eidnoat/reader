@@ -88,26 +88,17 @@ struct TtsPanelView: View {
 
                     Spacer()
 
+                    // The same round icon control as the transport buttons. As a labelled
+                    // capsule it was the only text button in the row, so the playing and
+                    // idle states looked like two different layouts.
                     if tts.state.bookId == bookId {
-                        Button {
+                        ttsIconButton(
+                            systemName: "scope",
+                            label: L10n.string("tts_locate_reading"),
+                            tint: .accentColor
+                        ) {
                             onLocateReadingPosition()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "scope")
-                                    .font(.system(size: 12, weight: .semibold))
-                                Text(L10n.string("tts_locate_reading"))
-                                    .font(.caption.weight(.medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 10)
-                            .frame(height: 28)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(Color.accentColor.opacity(0.12))
-                            )
                         }
-                        .buttonStyle(TtsControlPressStyle())
                     }
 
                     // Controls share this line: as their own row they left a wide empty
@@ -299,44 +290,40 @@ struct TtsPanelView: View {
     /// A fold here hid the voice list behind a chevron even though picking a voice is a
     /// single choice; two menus say the same thing in two rows.
     private var voiceMenuRow: some View {
-        Group {
-            // One list of every voice, each labelled with its language. A separate
-            // language filter made the reader choose twice for one thing and hid the
-            // voices they were not currently looking at.
-            HStack(spacing: 8) {
-                Image(systemName: "waveform")
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .frame(width: 18)
-                Text(L10n.string("tts_voices"))
-                Spacer(minLength: 8)
-                // A Menu, not a Picker: with this many entries a menu-style Picker
-                // renders its options inline, which spilled them under the row.
-                Menu {
-                    ForEach(selectedVoices, id: \.id) { voice in
-                        Button {
-                            guard settings.voiceId != voice.id else { return }
-                            settings.voiceId = voice.id
-                            settings.lang = voice.lang
-                            settings.save()
-                            tts.changeVoice(voiceId: voice.id, lang: voice.lang)
-                        } label: {
-                            Text("\(voice.name) · \(voiceLanguageLabel(voice.lang))")
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 2) {
-                        Text(currentVoiceName).foregroundColor(.secondary)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(.secondary)
+        // A single HStack, not wrapped in a Group: inside a Form a Group makes each child
+        // its own row, which put the label and the menu on separate lines.
+        HStack(spacing: 8) {
+            Image(systemName: "waveform")
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .frame(width: 18)
+            Text(L10n.string("tts_voices"))
+            Spacer(minLength: 8)
+            // A Menu, not a menu-style Picker: with this many entries the Picker drew its
+            // options inline, below the row, instead of opening beside it.
+            Menu {
+                ForEach(selectedVoices, id: \.id) { voice in
+                    Button {
+                        guard settings.voiceId != voice.id else { return }
+                        settings.voiceId = voice.id
+                        settings.lang = voice.lang
+                        settings.save()
+                        tts.changeVoice(voiceId: voice.id, lang: voice.lang)
+                    } label: {
+                        Text("\(voice.name) · \(voiceLanguageLabel(voice.lang))")
                     }
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .disabled(selectedVoices.isEmpty)
+            } label: {
+                HStack(spacing: 2) {
+                    Text(currentVoiceName).foregroundColor(.secondary)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(.secondary)
+                }
             }
-            .disabled(voices.isEmpty)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(selectedVoices.isEmpty)
         }
     }
 
@@ -349,6 +336,7 @@ struct TtsPanelView: View {
                     .foregroundColor(.secondary)
                     .frame(width: 18)
                 Text(L10n.string("tts_rate"))
+                    .font(.body)
             }
             Spacer()
             ttsStepperButton("minus", enabled: settings.rate > MIN_TTS_RATE) {
