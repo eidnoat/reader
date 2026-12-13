@@ -5,14 +5,10 @@ import Security
 final class KeychainCredentialStore {
     static let shared = KeychainCredentialStore()
 
+    private let lock = NSLock()
     private let service = "com.eidnoat.reader.credentials"
-    private let legacyService = "com.eidnoat.reader.webdav"
     /// Single Keychain item holding all cloud sync & translation secrets as one JSON object.
     private let credentialsAccount = "sync_credentials"
-    // Legacy per-field items, migrated into `credentialsAccount` on first load.
-    private let legacyTranslationSecretsAccount = "translation_secrets"
-    private let legacyWebdavAccount = "webdav_password"
-    private let legacyS3SecretAccount = "s3_secret_key"
 
     private struct Credentials: Codable {
         var webdavPassword: String = ""
@@ -24,46 +20,11 @@ final class KeychainCredentialStore {
 
     private func loadUnifiedBlob() -> Credentials? {
         let json = loadSecret(account: credentialsAccount)
-        if !json.isEmpty,
-           let data = json.data(using: .utf8),
-           let creds = try? JSONDecoder().decode(Credentials.self, from: data) {
-            return creds
-        }
-        // Migrate unified blob or legacy per-field items from legacyService ("com.eidnoat.reader.webdav").
-        let legacyUnified = loadSecret(account: credentialsAccount, serviceOverride: legacyService)
-        if !legacyUnified.isEmpty,
-           let data = legacyUnified.data(using: .utf8),
-           var creds = try? JSONDecoder().decode(Credentials.self, from: data) {
-            if creds.translationSecrets == nil {
-                let legTr = loadSecret(account: legacyTranslationSecretsAccount, serviceOverride: legacyService)
-                if !legTr.isEmpty,
-                   let trData = legTr.data(using: .utf8),
-                   let tr = try? JSONDecoder().decode(TranslationSecretsData.self, from: trData) {
-                    creds.translationSecrets = tr
-                }
-            }
-            saveUnifiedBlob(creds)
-            clearLegacyServiceItems()
-            return creds
-        }
-        let legPwd = loadSecret(account: legacyWebdavAccount, serviceOverride: legacyService)
-        let legS3 = loadSecret(account: legacyS3SecretAccount, serviceOverride: legacyService)
-        let legTrJson = loadSecret(account: legacyTranslationSecretsAccount, serviceOverride: legacyService)
-        let legTr = legTrJson.data(using: .utf8).flatMap { try? JSONDecoder().decode(TranslationSecretsData.self, from: $0) }
-        if !legPwd.isEmpty || !legS3.isEmpty || legTr != nil {
-            let migrated = Credentials(webdavPassword: legPwd, s3SecretKey: legS3, translationSecrets: legTr)
-            saveUnifiedBlob(migrated)
-            clearLegacyServiceItems()
-            return migrated
-        }
-        return nil
-    }
-
-    private func clearLegacyServiceItems() {
-        clearSecret(account: credentialsAccount, serviceOverride: legacyService)
-        clearSecret(account: legacyTranslationSecretsAccount, serviceOverride: legacyService)
-        clearSecret(account: legacyWebdavAccount, serviceOverride: legacyService)
-        clearSecret(account: legacyS3SecretAccount, serviceOverride: legacyService)
+        guard !json.isEmpty,
+              let data = json.data(using: .utf8),
+              let creds = try? JSONDecoder().decode(Credentials.self, from: data)
+        else { return nil }
+        return creds
     }
 
     private func saveUnifiedBlob(_ creds: Credentials) {
@@ -87,23 +48,15 @@ final class KeychainCredentialStore {
     }
 
     func loadCredentials() -> (password: String, s3SecretKey: String) {
-        if let creds = loadUnifiedBlob() {
-            return (creds.webdavPassword, creds.s3SecretKey)
-        }
-        // Migrate legacy two-item layout.
-        let legacy = Credentials(
-            webdavPassword: loadSecret(account: legacyWebdavAccount),
-            s3SecretKey: loadSecret(account: legacyS3SecretAccount)
-        )
-        if !legacy.webdavPassword.isEmpty || !legacy.s3SecretKey.isEmpty {
-            saveCredentials(password: legacy.webdavPassword, s3SecretKey: legacy.s3SecretKey)
-        }
-        return (legacy.webdavPassword, legacy.s3SecretKey)
+        lock.lock()
+        defer { lock.unlock() }
+        guard let creds = loadUnifiedBlob() else { return ("", "") }
+        return (creds.webdavPassword, creds.s3SecretKey)
     }
 
     func saveCredentials(password: String, s3SecretKey: String) {
-        clearSecret(account: legacyWebdavAccount)
-        clearSecret(account: legacyS3SecretAccount)
+        lock.lock()
+        defer { lock.unlock() }
         var blob = loadUnifiedBlob() ?? Credentials()
         blob.webdavPassword = password
         blob.s3SecretKey = s3SecretKey
@@ -111,8 +64,8 @@ final class KeychainCredentialStore {
     }
 
     func clear() {
-        clearSecret(account: legacyWebdavAccount)
-        clearSecret(account: legacyS3SecretAccount)
+        lock.lock()
+        defer { lock.unlock() }
         var blob = loadUnifiedBlob() ?? Credentials()
         blob.webdavPassword = ""
         blob.s3SecretKey = ""
@@ -132,41 +85,22 @@ final class KeychainCredentialStore {
     }
 
     func loadTranslationSecrets() -> TranslationSecretsData {
-        if let existing = loadUnifiedBlob()?.translationSecrets {
-            return existing
-        }
-        // Migrate legacy separate translation_secrets Keychain item into unified JSON.
-        let legacyJson = loadSecret(account: legacyTranslationSecretsAccount)
-        guard !legacyJson.isEmpty,
-              let data = legacyJson.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode(TranslationSecretsData.self, from: data)
-        else {
-            return TranslationSecretsData()
-        }
-        saveTranslationSecrets(decoded)
-        clearSecret(account: legacyTranslationSecretsAccount)
-        return decoded
+        lock.lock()
+        defer { lock.unlock() }
+        return loadUnifiedBlob()?.translationSecrets ?? TranslationSecretsData()
     }
 
     func saveTranslationSecrets(_ secrets: TranslationSecretsData) {
-        clearSecret(account: legacyTranslationSecretsAccount)
+        lock.lock()
+        defer { lock.unlock() }
         var blob = loadUnifiedBlob() ?? Credentials()
-        if blob.webdavPassword.isEmpty && blob.s3SecretKey.isEmpty {
-            let legacyPwd = loadSecret(account: legacyWebdavAccount)
-            let legacyS3 = loadSecret(account: legacyS3SecretAccount)
-            if !legacyPwd.isEmpty || !legacyS3.isEmpty {
-                blob.webdavPassword = legacyPwd
-                blob.s3SecretKey = legacyS3
-                clearSecret(account: legacyWebdavAccount)
-                clearSecret(account: legacyS3SecretAccount)
-            }
-        }
         blob.translationSecrets = isEmptyTranslationSecrets(secrets) ? nil : secrets
         saveUnifiedBlob(blob)
     }
 
     func clearTranslationSecrets() {
-        clearSecret(account: legacyTranslationSecretsAccount)
+        lock.lock()
+        defer { lock.unlock() }
         guard var blob = loadUnifiedBlob() else { return }
         blob.translationSecrets = nil
         saveUnifiedBlob(blob)
@@ -206,10 +140,10 @@ final class KeychainCredentialStore {
         }
     }
 
-    private func loadSecret(account: String, serviceOverride: String? = nil) -> String {
+    private func loadSecret(account: String) -> String {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceOverride ?? service,
+            kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
@@ -225,10 +159,10 @@ final class KeychainCredentialStore {
         return decoded
     }
 
-    private func clearSecret(account: String, serviceOverride: String? = nil) {
+    private func clearSecret(account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceOverride ?? service,
+            kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
         SecItemDelete(query as CFDictionary)

@@ -57,16 +57,10 @@ class SecureCredentialStore(context: Context) {
         loadUnifiedJson()?.let { o ->
             return Credentials(o.optString("webdavPassword"), o.optString("s3SecretKey"))
         }
-        // Migrate legacy two-entry layout.
-        val legacy = Credentials(loadSecret(PREF_PASSWORD), loadSecret(PREF_S3_SECRET))
-        if (legacy.password.isNotEmpty() || legacy.s3SecretKey.isNotEmpty()) {
-            saveCredentials(legacy.password, legacy.s3SecretKey)
-        }
-        return legacy
+        return Credentials("", "")
     }
 
     fun saveCredentials(password: String, s3SecretKey: String) {
-        prefs.edit().remove(PREF_PASSWORD).remove(PREF_S3_SECRET).apply()
         val obj = loadUnifiedJson() ?: JSONObject()
         obj.put("webdavPassword", password)
         obj.put("s3SecretKey", s3SecretKey)
@@ -105,30 +99,13 @@ class SecureCredentialStore(context: Context) {
     }
 
     fun loadTranslationSecrets(): TranslationSecretsData {
-        loadUnifiedJson()?.optJSONObject("translationSecrets")?.let { trObj ->
-            return parseTranslationSecrets(trObj)
-        }
-        // Migrate legacy separate translation_secrets entry into unified JSON.
-        val legacyJson = loadSecret(PREF_TRANSLATION_SECRETS)
-        if (legacyJson.isEmpty()) return TranslationSecretsData()
-        val decoded = runCatching { parseTranslationSecrets(JSONObject(legacyJson)) }
-            .getOrDefault(TranslationSecretsData())
-        saveTranslationSecrets(decoded)
-        prefs.edit().remove(PREF_TRANSLATION_SECRETS).apply()
-        return decoded
+        val trObj = loadUnifiedJson()?.optJSONObject("translationSecrets")
+            ?: return TranslationSecretsData()
+        return parseTranslationSecrets(trObj)
     }
 
     fun saveTranslationSecrets(secrets: TranslationSecretsData) {
-        prefs.edit().remove(PREF_TRANSLATION_SECRETS).apply()
-        val obj = loadUnifiedJson() ?: JSONObject().apply {
-            val legacyPwd = loadSecret(PREF_PASSWORD)
-            val legacyS3 = loadSecret(PREF_S3_SECRET)
-            if (legacyPwd.isNotEmpty() || legacyS3.isNotEmpty()) {
-                put("webdavPassword", legacyPwd)
-                put("s3SecretKey", legacyS3)
-                prefs.edit().remove(PREF_PASSWORD).remove(PREF_S3_SECRET).apply()
-            }
-        }
+        val obj = loadUnifiedJson() ?: JSONObject()
         val isEmpty = secrets.apiKey.isEmpty() &&
             secrets.extraHeaders.isEmpty() &&
             secrets.syncKeyB64.isEmpty() &&
@@ -151,7 +128,6 @@ class SecureCredentialStore(context: Context) {
     }
 
     fun clearTranslationSecrets() {
-        prefs.edit().remove(PREF_TRANSLATION_SECRETS).apply()
         val obj = loadUnifiedJson() ?: return
         obj.remove("translationSecrets")
         saveUnifiedJson(obj)
@@ -190,8 +166,5 @@ class SecureCredentialStore(context: Context) {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val PREFS = "reader_secure_prefs"
         const val PREF_CREDENTIALS = "sync_credentials"
-        const val PREF_TRANSLATION_SECRETS = "translation_secrets"
-        const val PREF_PASSWORD = "webdav_password"
-        const val PREF_S3_SECRET = "s3_secret_key"
     }
 }
