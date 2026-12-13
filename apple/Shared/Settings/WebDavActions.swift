@@ -71,15 +71,18 @@ actor BookStateSyncCoalescer {
     }
 
     private let debounceNanoseconds: UInt64
+    private let useBackgroundTask: Bool
     private let syncBook: @Sendable (String) async -> Void
     private var slots: [String: BookSlot] = [:]
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(
         debounceNanoseconds: UInt64 = 500_000_000,
+        useBackgroundTask: Bool = true,
         syncBook: @escaping @Sendable (String) async -> Void
     ) {
         self.debounceNanoseconds = debounceNanoseconds
+        self.useBackgroundTask = useBackgroundTask
         self.syncBook = syncBook
     }
 
@@ -107,7 +110,7 @@ actor BookStateSyncCoalescer {
         slots[bookId] = slot
 
         if shouldStart {
-            Task.detached(priority: .utility) {
+            Task.detached {
                 await self.drain(bookId: bookId)
             }
         }
@@ -139,10 +142,14 @@ actor BookStateSyncCoalescer {
 
     private func drain(bookId: String) async {
         #if os(iOS)
-        let bgToken = await MainActor.run { IosBackgroundTaskToken(name: "reader.bookStateSync") }
+        let bgToken: IosBackgroundTaskToken? = useBackgroundTask
+            ? await MainActor.run { IosBackgroundTaskToken(name: "reader.bookStateSync") }
+            : nil
         defer {
-            Task { @MainActor in
-                bgToken.end()
+            if let bgToken {
+                Task { @MainActor in
+                    bgToken.end()
+                }
             }
         }
         #endif
