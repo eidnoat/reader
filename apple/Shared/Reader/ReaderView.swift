@@ -468,7 +468,6 @@ struct ReaderView: View {
                                     }
                                 }
                                 #else
-                                #else
                                 if vm.translationCard == nil {
                                     let selectionPill = SelectionActionPillView(
                                         containerColor: surfaceHighColor,
