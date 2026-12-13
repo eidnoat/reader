@@ -257,31 +257,56 @@ struct TranslationSettingsView: View {
                         .foregroundColor(testFeedbackIsError ? .red : .green)
                 }
 
-                HStack(spacing: 12) {
-                    let saveAllowed = !busy && formEnabled && TranslationHelpers.canSaveDraft(
-                        draftPreset: preset,
-                        draftBaseUrl: baseUrl,
-                        draftModel: model,
-                        draftApiKey: apiKey,
-                        testedOkForCurrentDraft: true
-                    )
-                    Button {
-                        Task { await performSave() }
-                    } label: {
-                        HStack(spacing: 6) {
-                            if busy {
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
-                            Text(L10n.string("action_save"))
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!saveAllowed)
-                }
             }
             .disabled(!formEnabled)
+
+            Section {
+                let saveAllowed = !busy && formEnabled && TranslationHelpers.canSaveDraft(
+                    draftPreset: preset,
+                    draftBaseUrl: baseUrl,
+                    draftModel: model,
+                    draftApiKey: apiKey,
+                    testedOkForCurrentDraft: true
+                )
+                #if os(macOS)
+                let btnHeight: CGFloat = 34
+                let btnRadius: CGFloat = 8
+                #else
+                let btnHeight: CGFloat = 44
+                let btnRadius: CGFloat = 12
+                #endif
+                Button {
+                    Task { await performSave() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if busy {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        }
+                        Text(L10n.string("action_save"))
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: btnHeight)
+                    .background(
+                        RoundedRectangle(cornerRadius: btnRadius, style: .continuous)
+                            .fill(Color.accentColor)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(!saveAllowed)
+                .opacity(saveAllowed ? 1.0 : 0.45)
+                .animation(nil, value: busy)
+                #if os(iOS)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
+                #endif
+            }
 
             Section(L10n.string("translation_default_lang_title")) {
                 Picker(
