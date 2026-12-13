@@ -313,7 +313,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedButton(
+                Button(
                     enabled = totalEntries > 0,
                     onClick = {
                         scope.launch {
