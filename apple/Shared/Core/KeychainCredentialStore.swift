@@ -5,7 +5,8 @@ import Security
 final class KeychainCredentialStore {
     static let shared = KeychainCredentialStore()
 
-    private let service = "com.eidnoat.reader.webdav"
+    private let service = "com.eidnoat.reader.credentials"
+    private let legacyService = "com.eidnoat.reader.webdav"
     /// Single Keychain item holding all cloud sync & translation secrets as one JSON object.
     private let credentialsAccount = "sync_credentials"
     // Legacy per-field items, migrated into `credentialsAccount` on first load.
@@ -23,11 +24,46 @@ final class KeychainCredentialStore {
 
     private func loadUnifiedBlob() -> Credentials? {
         let json = loadSecret(account: credentialsAccount)
-        guard !json.isEmpty,
-              let data = json.data(using: .utf8),
-              let creds = try? JSONDecoder().decode(Credentials.self, from: data)
-        else { return nil }
-        return creds
+        if !json.isEmpty,
+           let data = json.data(using: .utf8),
+           let creds = try? JSONDecoder().decode(Credentials.self, from: data) {
+            return creds
+        }
+        // Migrate unified blob or legacy per-field items from legacyService ("com.eidnoat.reader.webdav").
+        let legacyUnified = loadSecret(account: credentialsAccount, serviceOverride: legacyService)
+        if !legacyUnified.isEmpty,
+           let data = legacyUnified.data(using: .utf8),
+           var creds = try? JSONDecoder().decode(Credentials.self, from: data) {
+            if creds.translationSecrets == nil {
+                let legTr = loadSecret(account: legacyTranslationSecretsAccount, serviceOverride: legacyService)
+                if !legTr.isEmpty,
+                   let trData = legTr.data(using: .utf8),
+                   let tr = try? JSONDecoder().decode(TranslationSecretsData.self, from: trData) {
+                    creds.translationSecrets = tr
+                }
+            }
+            saveUnifiedBlob(creds)
+            clearLegacyServiceItems()
+            return creds
+        }
+        let legPwd = loadSecret(account: legacyWebdavAccount, serviceOverride: legacyService)
+        let legS3 = loadSecret(account: legacyS3SecretAccount, serviceOverride: legacyService)
+        let legTrJson = loadSecret(account: legacyTranslationSecretsAccount, serviceOverride: legacyService)
+        let legTr = legTrJson.data(using: .utf8).flatMap { try? JSONDecoder().decode(TranslationSecretsData.self, from: $0) }
+        if !legPwd.isEmpty || !legS3.isEmpty || legTr != nil {
+            let migrated = Credentials(webdavPassword: legPwd, s3SecretKey: legS3, translationSecrets: legTr)
+            saveUnifiedBlob(migrated)
+            clearLegacyServiceItems()
+            return migrated
+        }
+        return nil
+    }
+
+    private func clearLegacyServiceItems() {
+        clearSecret(account: credentialsAccount, serviceOverride: legacyService)
+        clearSecret(account: legacyTranslationSecretsAccount, serviceOverride: legacyService)
+        clearSecret(account: legacyWebdavAccount, serviceOverride: legacyService)
+        clearSecret(account: legacyS3SecretAccount, serviceOverride: legacyService)
     }
 
     private func saveUnifiedBlob(_ creds: Credentials) {
@@ -170,10 +206,10 @@ final class KeychainCredentialStore {
         }
     }
 
-    private func loadSecret(account: String) -> String {
+    private func loadSecret(account: String, serviceOverride: String? = nil) -> String {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
+            kSecAttrService as String: serviceOverride ?? service,
             kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
@@ -189,10 +225,10 @@ final class KeychainCredentialStore {
         return decoded
     }
 
-    private func clearSecret(account: String) {
+    private func clearSecret(account: String, serviceOverride: String? = nil) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
+            kSecAttrService as String: serviceOverride ?? service,
             kSecAttrAccount as String: account,
         ]
         SecItemDelete(query as CFDictionary)
