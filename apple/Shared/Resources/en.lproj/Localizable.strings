@@ -88,7 +88,6 @@
 "book_download_and_read" = "Download & Read";
 "book_preview_unavailable_fmt" = "Preview unavailable: %1$@";
 "book_first_page_preview_fmt" = "%1$@ first page preview";
-"toc_title_count_fmt" = "Table of Contents (%1$ld)";
 "cover_cloud_download_cd" = "Cloud book, tap to download";
 "cover_cloud_synced_cd" = "Synced to cloud";
 
@@ -153,7 +152,6 @@
 "search_no_results" = "No matching results";
 "search_page_label_fmt" = "Page %1$ld";
 "search_section_label_fmt" = "Section %1$ld";
-"notes_title_count_fmt" = "Bookmarks & Notes (%1$ld)";
 "notes_empty_hint" = "Select text to highlight or add a note, or tap bookmark at top right.";
 "notes_bookmark_prefix_fmt" = "Bookmark · %1$@";
 "notes_body_prefix_fmt" = "Note: %1$@";

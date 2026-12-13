@@ -88,7 +88,6 @@
 "book_download_and_read" = "下载并阅读";
 "book_preview_unavailable_fmt" = "内容预览暂不可用：%1$@";
 "book_first_page_preview_fmt" = "%1$@ 首页预览";
-"toc_title_count_fmt" = "目录 (%1$ld)";
 "cover_cloud_download_cd" = "云端书籍，点击下载";
 "cover_cloud_synced_cd" = "已同步到云端";
 
@@ -153,7 +152,6 @@
 "search_no_results" = "未找到匹配内容";
 "search_page_label_fmt" = "第 %1$ld 页";
 "search_section_label_fmt" = "第 %1$ld 节";
-"notes_title_count_fmt" = "书签与笔记 (%1$ld)";
 "notes_empty_hint" = "选中正文可划线或记录想法，点击右上角可添加书签。";
 "notes_bookmark_prefix_fmt" = "书签 · %1$@";
 "notes_body_prefix_fmt" = "笔记：%1$@";

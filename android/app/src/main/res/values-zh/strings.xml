@@ -92,7 +92,6 @@
     <string name="book_download_and_read">下载并阅读</string>
     <string name="book_preview_unavailable_fmt">内容预览暂不可用：%1$s</string>
     <string name="book_first_page_preview_fmt">%1$s 首页预览</string>
-    <string name="toc_title_count_fmt">目录 (%1$d)</string>
     <string name="cover_cloud_download_cd">云端书籍，点击下载</string>
     <string name="cover_cloud_synced_cd">已同步到云端</string>
 
@@ -158,7 +157,6 @@
     <string name="search_no_results">未找到匹配内容</string>
     <string name="search_page_label_fmt">第 %1$d 页</string>
     <string name="search_section_label_fmt">第 %1$d 节</string>
-    <string name="notes_title_count_fmt">书签与笔记 (%1$d)</string>
     <string name="notes_empty_hint">长按正文可选中划线或记录想法，点击右上角可添加书签。</string>
     <string name="notes_bookmark_prefix_fmt">书签 · %1$s</string>
     <string name="notes_body_prefix_fmt">笔记：%1$s</string>
@@ -362,4 +360,6 @@
     <string name="settings_summary_footer_only">仅页脚</string>
     <string name="settings_summary_off">已隐藏</string>
     <string name="settings_summary_custom">自定义</string>
+    <string name="panel_title_toc">目录</string>
+    <string name="panel_title_notes">笔记</string>
 </resources>

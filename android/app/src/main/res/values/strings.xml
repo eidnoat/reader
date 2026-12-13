@@ -92,7 +92,6 @@
     <string name="book_download_and_read">Download &amp; Read</string>
     <string name="book_preview_unavailable_fmt">Preview unavailable: %1$s</string>
     <string name="book_first_page_preview_fmt">%1$s first page preview</string>
-    <string name="toc_title_count_fmt">Table of Contents (%1$d)</string>
     <string name="cover_cloud_download_cd">Cloud book, tap to download</string>
     <string name="cover_cloud_synced_cd">Synced to cloud</string>
 
@@ -158,7 +157,6 @@
     <string name="search_no_results">No matching results</string>
     <string name="search_page_label_fmt">Page %1$d</string>
     <string name="search_section_label_fmt">Section %1$d</string>
-    <string name="notes_title_count_fmt">Bookmarks &amp; Notes (%1$d)</string>
     <string name="notes_empty_hint">Long-press text to highlight or add a note, or tap bookmark at top right.</string>
     <string name="notes_bookmark_prefix_fmt">Bookmark · %1$s</string>
     <string name="notes_body_prefix_fmt">Note: %1$s</string>
@@ -362,4 +360,6 @@
     <string name="settings_summary_footer_only">Footer only</string>
     <string name="settings_summary_off">Hidden</string>
     <string name="settings_summary_custom">Custom</string>
+    <string name="panel_title_toc">Contents</string>
+    <string name="panel_title_notes">Notes</string>
 </resources>
