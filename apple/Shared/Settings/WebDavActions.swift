@@ -294,7 +294,7 @@ enum WebDavActions {
         let hasWebDavAccount = !cfg.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !cfg.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasS3Account = !cfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !cfg.s3AccessKeyId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !cfg.s3AccessKey.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines).isEmpty
         cfg.password = hasWebDavAccount ? creds.password : ""
         cfg.s3SecretKey = hasS3Account ? creds.s3SecretKey : ""
         return cfg

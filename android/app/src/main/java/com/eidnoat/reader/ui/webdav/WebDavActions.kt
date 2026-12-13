@@ -274,7 +274,7 @@ object WebDavActions {
         val cfg = ReaderCoreHolder.engine().loadWebdavSettings()
         val creds = store.loadCredentials()
         val hasWebDavAccount = cfg.serverUrl.isNotBlank() || cfg.username.isNotBlank()
-        val hasS3Account = cfg.s3Endpoint.isNotBlank() || cfg.s3AccessKeyId.isNotBlank()
+        val hasS3Account = cfg.s3Endpoint.isNotBlank() || cfg.s3AccessKey.isNotBlank()
         cfg.copy(
             password = if (hasWebDavAccount) creds.password else "",
             s3SecretKey = if (hasS3Account) creds.s3SecretKey else "",

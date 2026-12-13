@@ -155,11 +155,6 @@ struct TranslationSettingsView: View {
                         get: { baseUrl },
                         set: {
                             baseUrl = $0
-                            if next == savedConfig?.preset {
-                                apiKey = savedSecrets.apiKey
-                            } else {
-                                apiKey = ""
-                            }
                             testedOkForDraft = false
                             testFeedback = nil
                         }
@@ -214,11 +209,6 @@ struct TranslationSettingsView: View {
                         get: { apiKey },
                         set: {
                             apiKey = $0
-                            if next == savedConfig?.preset {
-                                apiKey = savedSecrets.apiKey
-                            } else {
-                                apiKey = ""
-                            }
                             testedOkForDraft = false
                             testFeedback = nil
                         }

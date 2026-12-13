@@ -440,12 +440,7 @@ fun TranslationSettingsScreen(
                                         value = h.name,
                                         onValueChange = { v ->
                                             headers = headers.toMutableList().also { it[idx] = h.copy(name = v) }
-                                            apiKey = if (savedConfig?.preset == id && savedConfig?.baseUrl?.isNotBlank() == true) {
-                                            savedSecrets.apiKey
-                                        } else {
-                                            ""
-                                        }
-                                        testedOkForDraft = false
+                                            testedOkForDraft = false
                                             showTestPassedBanner = false
                                         },
                                         enabled = formEnabled,
@@ -457,12 +452,7 @@ fun TranslationSettingsScreen(
                                         value = h.value,
                                         onValueChange = { v ->
                                             headers = headers.toMutableList().also { it[idx] = h.copy(value = v) }
-                                            apiKey = if (savedConfig?.preset == id && savedConfig?.baseUrl?.isNotBlank() == true) {
-                                            savedSecrets.apiKey
-                                        } else {
-                                            ""
-                                        }
-                                        testedOkForDraft = false
+                                            testedOkForDraft = false
                                             showTestPassedBanner = false
                                         },
                                         enabled = formEnabled,
@@ -474,12 +464,7 @@ fun TranslationSettingsScreen(
                                         enabled = formEnabled,
                                         onClick = {
                                             headers = headers.toMutableList().also { it.removeAt(idx) }
-                                            apiKey = if (savedConfig?.preset == id && savedConfig?.baseUrl?.isNotBlank() == true) {
-                                            savedSecrets.apiKey
-                                        } else {
-                                            ""
-                                        }
-                                        testedOkForDraft = false
+                                            testedOkForDraft = false
                                             showTestPassedBanner = false
                                         },
                                     ) {
@@ -549,11 +534,6 @@ fun TranslationSettingsScreen(
                                         showTestPassedBanner = true
                                         Toast.makeText(ctx, ctx.getString(R.string.translation_test_passed), Toast.LENGTH_SHORT).show()
                                     } catch (t: Throwable) {
-                                        apiKey = if (savedConfig?.preset == id && savedConfig?.baseUrl?.isNotBlank() == true) {
-                                            savedSecrets.apiKey
-                                        } else {
-                                            ""
-                                        }
                                         testedOkForDraft = false
                                         showTestPassedBanner = false
                                         testErrorText = mapErrorText(t)
