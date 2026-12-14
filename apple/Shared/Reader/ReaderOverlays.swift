@@ -1183,6 +1183,11 @@ struct TranslationCardView: View {
     var onRetry: () -> Void
     var onDismiss: () -> Void
 
+    /// Resolved once per body evaluation instead of once per menu row.
+    private var isZhLocale: Bool {
+        Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
+    }
+
     @ViewBuilder
     private func translationBodyText(_ text: String) -> some View {
         Text(text)
@@ -1235,15 +1240,19 @@ struct TranslationCardView: View {
             HStack(spacing: 8) {
                 Menu {
                     ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
+                        let isCurrent = code == card.targetLang
                         Button {
-                            if code != card.targetLang {
+                            if !isCurrent {
                                 onSelectTargetLang(code)
                             }
                         } label: {
-                            HStack {
-                                Text(TranslationHelpers.targetLangDisplayName(code, isZh: Locale.preferredLanguages.first?.hasPrefix("zh") ?? false))
-                                Spacer(minLength: 0)
-                                if code == card.targetLang {
+                            // The checkmark is the row's trailing accessory rather than an
+                            // inline glyph, so every label starts at the same x and no row
+                            // gets pushed right by its own checkmark.
+                            Label {
+                                Text(TranslationHelpers.targetLangDisplayName(code, isZh: isZhLocale))
+                            } icon: {
+                                if isCurrent {
                                     Image(systemName: "checkmark")
                                 }
                             }
@@ -1251,7 +1260,7 @@ struct TranslationCardView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(TranslationHelpers.targetLangDisplayName(card.targetLang))
+                        Text(TranslationHelpers.targetLangDisplayName(card.targetLang, isZh: isZhLocale))
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                         Image(systemName: "chevron.down")

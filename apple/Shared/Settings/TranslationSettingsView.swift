@@ -257,6 +257,26 @@ struct TranslationSettingsView: View {
                         .foregroundColor(testFeedbackIsError ? .red : .green)
                 }
 
+                // Sits with the rest of the service configuration rather than in its own
+                // section below Save: the target language is part of one translation job's
+                // setup, so it should be edited in the same pass as the endpoint.
+                Picker(
+                    L10n.string("translation_default_lang_title"),
+                    selection: Binding(
+                        get: { defaultTargetLang },
+                        set: { selectDefaultTargetLang($0) }
+                    )
+                ) {
+                    ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
+                        Text(TranslationHelpers.targetLangDisplayName(code, isZh: isZhLocale))
+                            .tag(code)
+                    }
+                }
+                #if os(macOS)
+                .pickerStyle(.menu)
+                #else
+                .pickerStyle(.navigationLink)
+                #endif
             }
             .disabled(!formEnabled)
 
@@ -307,27 +327,6 @@ struct TranslationSettingsView: View {
                 .listRowBackground(Color.clear)
                 #endif
             }
-
-            Section(L10n.string("translation_default_lang_title")) {
-                ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
-                    Button {
-                        selectDefaultTargetLang(code)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text(TranslationHelpers.targetLangDisplayName(code))
-                                .foregroundColor(.primary)
-                            Spacer(minLength: 8)
-                            if code == defaultTargetLang {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(.accentColor)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
         }
         #if os(macOS)
         .formStyle(.grouped)
@@ -340,6 +339,7 @@ struct TranslationSettingsView: View {
     }
 
     private func selectDefaultTargetLang(_ code: String) {
+        guard code != defaultTargetLang else { return }
         defaultTargetLang = code
         guard let cur = savedConfig, cur.lastTestOk else { return }
         Task {
@@ -349,6 +349,10 @@ struct TranslationSettingsView: View {
             _ = try? await ReaderEngineHolder.shared.engine().translationSaveConfig(cfg: updated)
             await reload()
         }
+    }
+
+    private var isZhLocale: Bool {
+        Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
     }
 
     private func reload() async {

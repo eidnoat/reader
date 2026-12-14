@@ -28,11 +28,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -68,7 +73,7 @@ import uniffi.reader_ffi.TranslationConfigDto
 import uniffi.reader_ffi.TranslationHeaderDto
 import uniffi.reader_ffi.TranslationSecretsDto
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun TranslationSettingsScreen(
     modifier: Modifier = Modifier,
@@ -97,6 +102,29 @@ fun TranslationSettingsScreen(
     var testErrorText by remember { mutableStateOf<String?>(null) }
 
     var showHeaders by remember { mutableStateOf(false) }
+    var showLangMenu by remember { mutableStateOf(false) }
+
+    // Declared as a lambda, not a local fun: it calls `reload()`, which is declared below,
+    // and a local fun cannot forward-reference a later local declaration.
+    val selectDefaultTargetLang: (String) -> Unit = { code ->
+        if (code != defaultTargetLang) {
+            defaultTargetLang = code
+            val cur = savedConfig
+            if (cur != null && cur.lastTestOk) {
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        ReaderCoreHolder.engine().translationSaveConfig(
+                            cur.copy(
+                                defaultTargetLang = code,
+                                updatedAt = System.currentTimeMillis(),
+                            ),
+                        )
+                    }
+                    reload()
+                }
+            }
+        }
+    }
 
     fun headerSig(list: List<SecureCredentialStore.TranslationHeaderData>): String =
         list.joinToString("|") { "${it.name.trim()}=${it.value.trim()}" }
@@ -508,6 +536,41 @@ fun TranslationSettingsScreen(
                         )
                     }
 
+                    // Same interaction as the other value rows in the app (e.g. the reading
+                    // settings' font row): a bordered row showing the current value, with its
+                    // options in a dropdown. Chips took a whole grid for a single choice.
+                    ExposedDropdownMenuBox(
+                        expanded = showLangMenu,
+                        onExpandedChange = { if (formEnabled) showLangMenu = it },
+                    ) {
+                        OutlinedTextField(
+                            value = TranslationHelpers.targetLangDisplayName(defaultTargetLang, isZh),
+                            onValueChange = {},
+                            readOnly = true,
+                            enabled = formEnabled,
+                            label = { Text(stringResource(R.string.translation_default_lang_title)) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showLangMenu) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable),
+                        )
+                        ExposedDropdownMenu(
+                            expanded = showLangMenu,
+                            onDismissRequest = { showLangMenu = false },
+                        ) {
+                            TranslationHelpers.COMMON_TARGET_LANGS.forEach { code ->
+                                DropdownMenuItem(
+                                    text = { Text(TranslationHelpers.targetLangDisplayName(code, isZh)) },
+                                    onClick = {
+                                        showLangMenu = false
+                                        selectDefaultTargetLang(code)
+                                    },
+                                )
+                            }
+                        }
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val saveAllowed = !busy && formEnabled && TranslationHelpers.canSaveDraft(
                             draftPreset = preset,
@@ -522,41 +585,6 @@ fun TranslationSettingsScreen(
                         ) {
                             Text(stringResource(R.string.action_save))
                         }
-                    }
-                }
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    stringResource(R.string.translation_default_lang_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TranslationHelpers.COMMON_TARGET_LANGS.forEach { code ->
-                        FilterChip(
-                            selected = defaultTargetLang == code,
-                            onClick = {
-                                defaultTargetLang = code
-                                val cur = savedConfig
-                                if (cur != null && cur.lastTestOk) {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            ReaderCoreHolder.engine().translationSaveConfig(
-                                                cur.copy(
-                                                    defaultTargetLang = code,
-                                                    updatedAt = System.currentTimeMillis(),
-                                                ),
-                                            )
-                                        }
-                                        reload()
-                                    }
-                                }
-                            },
-                            label = { Text(TranslationHelpers.targetLangDisplayName(code, isZh)) },
-                        )
                     }
                 }
             }
