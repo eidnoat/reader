@@ -118,6 +118,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
@@ -938,47 +940,65 @@ fun ReaderScreen(
                                 val maxCardHeightDp = with(density) {
                                     (viewportSize.height - cardMarginPx * 2).coerceAtLeast(160).toDp()
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .offset { IntOffset(cardPos.first, cardPos.second) }
-                                        .onSizeChanged { expandedCardSize = it }
-                                        .graphicsLayer { alpha = if (expandedCardSize.width > 0) 1f else 0f },
+                                Popup(
+                                    alignment = Alignment.TopStart,
+                                    offset = IntOffset(cardPos.first, cardPos.second),
+                                    properties = PopupProperties(
+                                        focusable = false,
+                                        dismissOnBackPress = false,
+                                        dismissOnClickOutside = false,
+                                    ),
                                 ) {
-                                    SelectionFullActionsCard(
-                                        containerColor = surfaceHighColor,
-                                        contentColor = fgColor,
-                                        hasOverlappingHighlight = overlappingSelectionNotes.isNotEmpty(),
-                                        translationAvailable = state.translationAvailable,
-                                        onQuickHighlight = handleQuickHighlight,
-                                        onAddNote = handleAddNote,
-                                        onReadFromHere = handleReadFromHere,
-                                        onCopy = handleCopy,
-                                        onTranslate = handleTranslate,
-                                        onDeleteHighlight = handleDeleteHighlight,
-                                        maxHeightDp = maxCardHeightDp,
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .onSizeChanged { expandedCardSize = it }
+                                            .graphicsLayer { alpha = if (expandedCardSize.width > 0) 1f else 0f },
+                                    ) {
+                                        SelectionFullActionsCard(
+                                            containerColor = surfaceHighColor,
+                                            contentColor = fgColor,
+                                            hasOverlappingHighlight = overlappingSelectionNotes.isNotEmpty(),
+                                            translationAvailable = state.translationAvailable,
+                                            onQuickHighlight = handleQuickHighlight,
+                                            onAddNote = handleAddNote,
+                                            onReadFromHere = handleReadFromHere,
+                                            onCopy = handleCopy,
+                                            onTranslate = handleTranslate,
+                                            onDeleteHighlight = handleDeleteHighlight,
+                                            maxHeightDp = maxCardHeightDp,
+                                        )
+                                    }
                                 }
                             } else {
-                                Box(
-                                    modifier = Modifier
-                                        .offset { IntOffset(pillPos.first, pillPos.second) }
-                                        .onSizeChanged { pillSize = it }
-                                        .graphicsLayer { alpha = if (pillSize.width > 0) 1f else 0f },
+                                Popup(
+                                    alignment = Alignment.TopStart,
+                                    offset = IntOffset(pillPos.first, pillPos.second),
+                                    properties = PopupProperties(
+                                        focusable = false,
+                                        dismissOnBackPress = false,
+                                        dismissOnClickOutside = false,
+                                    ),
                                 ) {
-                                    SelectionActionPill(
-                                        containerColor = surfaceHighColor,
-                                        contentColor = fgColor,
-                                        hasOverlappingHighlight = overlappingSelectionNotes.isNotEmpty(),
-                                        translationAvailable = state.translationAvailable,
-                                        onQuickHighlight = handleQuickHighlight,
-                                        onAddNote = handleAddNote,
-                                        onReadFromHere = handleReadFromHere,
-                                        onCopy = handleCopy,
-                                        onTranslate = handleTranslate,
-                                        onDeleteHighlight = handleDeleteHighlight,
-                                        onDismiss = { clearActiveSelection() },
-                                        onShowAllActions = { showExpandedSelectionCard = true },
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .onSizeChanged { pillSize = it }
+                                            .graphicsLayer { alpha = if (pillSize.width > 0) 1f else 0f },
+                                    ) {
+                                        SelectionActionPill(
+                                            containerColor = surfaceHighColor,
+                                            contentColor = fgColor,
+                                            hasOverlappingHighlight = overlappingSelectionNotes.isNotEmpty(),
+                                            translationAvailable = state.translationAvailable,
+                                            onQuickHighlight = handleQuickHighlight,
+                                            onAddNote = handleAddNote,
+                                            onReadFromHere = handleReadFromHere,
+                                            onCopy = handleCopy,
+                                            onTranslate = handleTranslate,
+                                            onDeleteHighlight = handleDeleteHighlight,
+                                            onDismiss = { clearActiveSelection() },
+                                            onShowAllActions = { showExpandedSelectionCard = true },
+                                        )
+                                    }
                                 }
                             }
                         } else if (state.quickHighlightMenu != null) {
