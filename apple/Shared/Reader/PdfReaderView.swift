@@ -764,6 +764,34 @@ struct PdfReaderView: View {
         #endif
     }
 
+    /// Returns the lemma whose underline contains `viewportPoint`, if any.
+    ///
+    /// `vocabMarks` holds only the visible page, so no page bookkeeping is
+    /// needed; a few points of vertical slack keep the thin line tappable.
+    private func hitTestVocabMark(viewportPoint: CGPoint, pageSize: CGSize) -> String? {
+        guard !vocabMarks.isEmpty, pageSize.width > 1, pageSize.height > 1 else { return nil }
+        let nx = Float(viewportPoint.x / pageSize.width)
+        let ny = Float(viewportPoint.y / pageSize.height)
+        let slackY: Float = 10 / Float(max(1, pageSize.height))
+        for mark in vocabMarks {
+            for rawRect in mark.rects {
+                let norm = PdfNormRect(
+                    left: rawRect.left,
+                    top: rawRect.top,
+                    right: rawRect.right,
+                    bottom: rawRect.bottom
+                )
+                guard let mapped = mapPdfRectToCroppedView(norm, crop: cropInsets) else { continue }
+                if nx >= mapped.left, nx <= mapped.right,
+                   ny >= mapped.top, ny <= mapped.bottom + slackY
+                {
+                    return mark.lemma
+                }
+            }
+        }
+        return nil
+    }
+
     @ViewBuilder
     private func pdfSpreadContent(
         spread: PdfSpread,
@@ -784,7 +812,6 @@ struct PdfReaderView: View {
                 highlightQuery: highlightQuery,
                 cropInsets: cropInsets,
                 notes: notes,
-                vocabMarks: vocabMarks,
                 viewportSize: viewportSize,
                 isInteractive: isInteractive,
                 isZoomed: isZoomed,
@@ -812,7 +839,6 @@ struct PdfReaderView: View {
                     highlightQuery: highlightQuery,
                     cropInsets: cropInsets,
                     notes: notes,
-                    vocabMarks: vocabMarks,
                     viewportSize: viewportSize,
                     isInteractive: isInteractive,
                     isZoomed: isZoomed,

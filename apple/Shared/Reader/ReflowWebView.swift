@@ -1160,6 +1160,8 @@ private final class MeasurerScriptMessageProxy: NSObject, WKScriptMessageHandler
 final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     let controller: ReflowWebController
     let schemeHandler = ReaderSchemeHandler()
+    /// Marker lexicon JSON pushed from the view model.
+    var vocabLexiconJson: String = "[]"
 
     #if os(iOS)
     weak var containerView: ReflowPagerUIView?
@@ -1547,6 +1549,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         paletteFgHex: String,
         bridgeConfigJson: String,
         notes: [BookNoteDto],
+        vocabLexiconJson: String,
         pendingAnchor: String?,
         pendingSearchQuery: String?,
         activeTtsText: String?,
@@ -1590,6 +1593,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         self.fgHex = paletteFgHex
         self.configJson = bridgeConfigJson
         self.notes = notes
+        self.vocabLexiconJson = vocabLexiconJson
         self.pendingAnchor = pendingAnchor
         self.pendingSearchQuery = pendingSearchQuery
         self.activeTtsText = activeTtsText
@@ -3020,6 +3024,7 @@ struct ReflowWebView: View {
             paletteFgHex: paletteFgHex,
             bridgeConfigJson: bridgeConfigJson,
             notes: notes,
+            vocabLexiconJson: vocabLexiconJson,
             pendingAnchor: pendingAnchor,
             pendingSearchQuery: pendingSearchQuery,
             isHorizontalPaginated: true,
@@ -3116,6 +3121,7 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
             paletteFgHex: paletteFgHex,
             bridgeConfigJson: bridgeConfigJson,
             notes: notes,
+            vocabLexiconJson: vocabLexiconJson,
             pendingAnchor: pendingAnchor,
             pendingSearchQuery: pendingSearchQuery,
             activeTtsText: activeTtsText,
