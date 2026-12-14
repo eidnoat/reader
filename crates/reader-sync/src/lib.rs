@@ -132,6 +132,85 @@ impl RemoteClient {
         }
     }
 
+    pub(crate) fn get_range_to_part_file<F>(
+        &self,
+        path: &str,
+        part_dest: &std::path::Path,
+        cancel: &std::sync::atomic::AtomicBool,
+        mut on_progress: F,
+    ) -> ReaderResult<u64>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
+        use reader_model::ReaderError;
+        use std::io::{Read, Write};
+        use std::sync::atomic::Ordering;
+
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ReaderError::Cancelled);
+        }
+
+        let mut existing_len = std::fs::metadata(part_dest).map(|m| m.len()).unwrap_or(0);
+        let mut resp = match self {
+            Self::WebDav(c) => c.get_range_response_streaming(path, existing_len)?,
+            Self::S3(c) => c.get_range_response_streaming(path, existing_len)?,
+        };
+        if existing_len > 0 && resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+            let _ = std::fs::remove_file(part_dest);
+            existing_len = 0;
+            resp = match self {
+                Self::WebDav(c) => c.get_range_response_streaming(path, 0)?,
+                Self::S3(c) => c.get_range_response_streaming(path, 0)?,
+            };
+        }
+        let status = resp.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(ReaderError::NotFound(path.to_string()));
+        }
+        if !status.is_success() {
+            return Err(match status {
+                reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => {
+                    ReaderError::Auth(format!("GET {path}: HTTP {status}"))
+                }
+                _ => ReaderError::Network(format!("GET {path}: HTTP {status}")),
+            });
+        }
+
+        let is_partial = existing_len > 0 && status == reqwest::StatusCode::PARTIAL_CONTENT;
+        let base_offset = if is_partial { existing_len } else { 0 };
+        let file = if is_partial {
+            std::fs::OpenOptions::new().append(true).open(part_dest)?
+        } else {
+            std::fs::File::create(part_dest)?
+        };
+        let mut writer = std::io::BufWriter::new(file);
+        let total = resp.content_length().map(|rem| base_offset + rem);
+        let mut buf = [0u8; 32 * 1024];
+        let mut downloaded: u64 = base_offset;
+        let mut last_reported: u64 = base_offset;
+        on_progress(downloaded, total);
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(ReaderError::Cancelled);
+            }
+            let n = resp
+                .read(&mut buf)
+                .map_err(|e| ReaderError::Network(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            writer.write_all(&buf[..n])?;
+            downloaded += n as u64;
+            if downloaded.saturating_sub(last_reported) >= 64 * 1024 {
+                last_reported = downloaded;
+                on_progress(downloaded, total);
+            }
+        }
+        writer.flush()?;
+        on_progress(downloaded, total.or(Some(downloaded)));
+        Ok(downloaded)
+    }
+
     pub fn put_with_etag(&self, path: &str, body: Vec<u8>) -> ReaderResult<Option<String>> {
         match self {
             Self::WebDav(c) => c.put_with_etag(path, body),

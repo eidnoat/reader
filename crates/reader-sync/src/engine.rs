@@ -765,6 +765,41 @@ pub fn download_to(cfg: &WebDavConfig, remote_path: &str, dest: &Path) -> Reader
     download_to_with_client(&client, remote_path, dest)
 }
 
+fn stream_to_part_file<F>(
+    client: &RemoteClient,
+    remote_path: &str,
+    part_dest: &Path,
+    cancel: &AtomicBool,
+    mut on_progress: F,
+) -> ReaderResult<u64>
+where
+    F: FnMut(u64, Option<u64>),
+{
+    let mut last_err = None;
+    for attempt in 0..=crate::retry::MAX_RETRIES {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            let _ = std::fs::remove_file(part_dest);
+            return Err(ReaderError::Cancelled);
+        }
+        match client.get_range_to_part_file(remote_path, part_dest, cancel, &mut on_progress) {
+            Ok(written) => return Ok(written),
+            Err(err @ ReaderError::Network(_)) if attempt < crate::retry::MAX_RETRIES => {
+                last_err = Some(err);
+                let delay = std::time::Duration::from_millis(
+                    crate::retry::BACKOFF_MS[attempt.min(crate::retry::BACKOFF_MS.len() - 1)],
+                );
+                std::thread::sleep(delay);
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(part_dest);
+                return Err(err);
+            }
+        }
+    }
+    let _ = std::fs::remove_file(part_dest);
+    Err(last_err.unwrap_or_else(|| ReaderError::Network("download failed".to_string())))
+}
+
 pub fn download_to_with_client(
     client: &RemoteClient,
     remote_path: &str,
@@ -776,23 +811,7 @@ pub fn download_to_with_client(
     let part_dest = PathBuf::from(format!("{}.part", dest.to_string_lossy()));
     let _ = std::fs::remove_file(&part_dest);
     let cancel = AtomicBool::new(false);
-    let mut written: u64 = 0;
-    let stream_res = (|| -> ReaderResult<()> {
-        let file = std::fs::File::create(&part_dest)?;
-        let mut writer = std::io::BufWriter::new(file);
-        client.get_to_writer_with_progress_cancellable(
-            remote_path,
-            &mut writer,
-            &cancel,
-            |bytes, _| {
-                written = bytes;
-            },
-        )
-    })();
-    if let Err(err) = stream_res {
-        let _ = std::fs::remove_file(&part_dest);
-        return Err(err);
-    }
+    let written = stream_to_part_file(client, remote_path, &part_dest, &cancel, |_, _| {})?;
     if dest.exists() {
         let _ = std::fs::remove_file(dest);
     }
@@ -880,20 +899,13 @@ where
     let part_dest = books_dir.join(format!("{book_id}.{ext}.part"));
     let _ = std::fs::remove_file(&part_dest);
 
-    let stream_res = (|| -> ReaderResult<()> {
-        let file = std::fs::File::create(&part_dest)?;
-        let mut writer = std::io::BufWriter::new(file);
-        client.get_to_writer_with_progress_cancellable(
-            &format!("{}/{book_id}.{ext}", book_dir(&base, book_id)),
-            &mut writer,
-            cancel,
-            on_progress,
-        )
-    })();
-    if let Err(err) = stream_res {
-        let _ = std::fs::remove_file(&part_dest);
-        return Err(err);
-    }
+    stream_to_part_file(
+        client,
+        &format!("{}/{book_id}.{ext}", book_dir(&base, book_id)),
+        &part_dest,
+        cancel,
+        on_progress,
+    )?;
     if dest.exists() {
         let _ = std::fs::remove_file(&dest);
     }

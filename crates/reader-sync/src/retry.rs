@@ -3,8 +3,8 @@ use reqwest::header::RETRY_AFTER;
 use reqwest::StatusCode;
 use std::time::Duration;
 
-const MAX_RETRIES: usize = 2;
-const BACKOFF_MS: [u64; 2] = [500, 1500];
+pub(crate) const MAX_RETRIES: usize = 2;
+pub(crate) const BACKOFF_MS: [u64; 2] = [500, 1500];
 const MAX_RETRY_AFTER_SECS: u64 = 10;
 
 pub(crate) fn is_retryable_status(status: StatusCode) -> bool {

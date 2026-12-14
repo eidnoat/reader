@@ -71,8 +71,9 @@ impl S3Client {
             ));
         }
         let http = Client::builder()
-            .timeout(Duration::from_secs(300))
+            .timeout(Duration::from_secs(1800))
             .connect_timeout(Duration::from_secs(20))
+            .tcp_keepalive(Some(Duration::from_secs(30)))
             .pool_max_idle_per_host(8)
             .pool_idle_timeout(Duration::from_secs(90))
             .http2_adaptive_window(true)
@@ -137,6 +138,34 @@ impl S3Client {
         query: &[(&str, &str)],
         body: Vec<u8>,
     ) -> ReaderResult<reqwest::blocking::Response> {
+        let timeout = if body.len() <= 256 * 1024 {
+            Some(Duration::from_secs(30))
+        } else {
+            None
+        };
+        self.send_signed_with_timeout(method, key, query, body, &[], timeout)
+    }
+
+    fn send_signed_streaming(
+        &self,
+        method: Method,
+        key: &str,
+        query: &[(&str, &str)],
+        body: Vec<u8>,
+        extra_headers: &[(&str, &str)],
+    ) -> ReaderResult<reqwest::blocking::Response> {
+        self.send_signed_with_timeout(method, key, query, body, extra_headers, None)
+    }
+
+    fn send_signed_with_timeout(
+        &self,
+        method: Method,
+        key: &str,
+        query: &[(&str, &str)],
+        body: Vec<u8>,
+        extra_headers: &[(&str, &str)],
+        request_timeout: Option<Duration>,
+    ) -> ReaderResult<reqwest::blocking::Response> {
         let payload_hash = if body.is_empty() {
             EMPTY_SHA256_HEX.to_string()
         } else {
@@ -176,11 +205,11 @@ impl S3Client {
                     query,
                     &payload_hash,
                     reqwest::blocking::Body::from(body.clone()),
-                    &[],
+                    extra_headers,
                     now_secs,
                 );
-                if body.len() <= 256 * 1024 {
-                    req = req.timeout(Duration::from_secs(30));
+                if let Some(t) = request_timeout {
+                    req = req.timeout(t);
                 }
                 req.send()
             });
@@ -412,6 +441,21 @@ impl S3Client {
         Ok(out)
     }
 
+    pub(crate) fn get_range_response_streaming(
+        &self,
+        path: &str,
+        offset: u64,
+    ) -> ReaderResult<reqwest::blocking::Response> {
+        let key = path.trim_start_matches('/');
+        if offset > 0 {
+            let range_val = format!("bytes={offset}-");
+            let headers = [("range", range_val.as_str())];
+            self.send_signed_streaming(Method::GET, key, &[], Vec::new(), &headers)
+        } else {
+            self.send_signed_streaming(Method::GET, key, &[], Vec::new(), &[])
+        }
+    }
+
     pub fn get_to_writer_with_progress_cancellable<W: std::io::Write, F>(
         &self,
         path: &str,
@@ -428,7 +472,7 @@ impl S3Client {
             return Err(ReaderError::Cancelled);
         }
         let key = path.trim_start_matches('/');
-        let mut resp = self.send_signed(Method::GET, key, &[], Vec::new())?;
+        let mut resp = self.send_signed_streaming(Method::GET, key, &[], Vec::new(), &[])?;
         if resp.status() == StatusCode::NOT_FOUND {
             return Err(ReaderError::NotFound(path.to_string()));
         }
