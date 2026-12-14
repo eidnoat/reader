@@ -146,9 +146,7 @@ impl Dictionary {
     }
 
     fn lock(&self) -> DictResult<std::sync::MutexGuard<'_, Connection>> {
-        self.conn
-            .lock()
-            .map_err(|_| DictError::Unavailable)
+        self.conn.lock().map_err(|_| DictError::Unavailable)
     }
 
     /// Inserts a raw entry; `translation` is the newline-separated ECDICT
@@ -219,7 +217,10 @@ impl Dictionary {
             return Ok(None);
         };
 
-        let senses = match pos_json.as_deref().map(serde_json::from_str::<Vec<DictSense>>) {
+        let senses = match pos_json
+            .as_deref()
+            .map(serde_json::from_str::<Vec<DictSense>>)
+        {
             Some(Ok(senses)) if !senses.is_empty() => senses,
             _ => parse_translation(&translation),
         };
@@ -283,8 +284,7 @@ impl Dictionary {
     pub fn forms_for_lemma(&self, lemma: &str) -> DictResult<Vec<String>> {
         let conn = self.lock()?;
         let mut forms = vec![lemma.to_string()];
-        let mut stmt = conn
-            .prepare("SELECT form FROM dict_form WHERE lemma = ?1 ORDER BY form")?;
+        let mut stmt = conn.prepare("SELECT form FROM dict_form WHERE lemma = ?1 ORDER BY form")?;
         let rows = stmt.query_map(params![lemma], |row| row.get::<_, String>(0))?;
         for row in rows {
             let form = row?;
@@ -307,8 +307,26 @@ pub fn normalize_word(raw: &str) -> Option<String> {
         c.is_whitespace()
             || matches!(
                 c,
-                '\'' | '"' | '“' | '”' | '‘' | '’' | '(' | ')' | '[' | ']' | '.' | ',' | ';' | ':'
-                    | '!' | '?' | '…' | '—' | '–' | '«' | '»'
+                '\'' | '"'
+                    | '“'
+                    | '”'
+                    | '‘'
+                    | '’'
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '.'
+                    | ','
+                    | ';'
+                    | ':'
+                    | '!'
+                    | '?'
+                    | '…'
+                    | '—'
+                    | '–'
+                    | '«'
+                    | '»'
             )
     });
     if trimmed.is_empty() || trimmed.chars().count() > MAX_WORD_LEN {
@@ -475,7 +493,10 @@ fn split_pos(line: &str) -> Option<(&str, String)> {
 /// Turns a set of lemmas into `Map<form, lemma>` for token lookups.
 ///
 /// Used by the renderer-facing lexicon and by PDF page matching.
-pub fn build_form_index(dict: &Dictionary, lemmas: &[String]) -> DictResult<HashMap<String, String>> {
+pub fn build_form_index(
+    dict: &Dictionary,
+    lemmas: &[String],
+) -> DictResult<HashMap<String, String>> {
     let mut index = HashMap::new();
     for lemma in lemmas {
         for form in dict.forms_for_lemma(lemma)? {

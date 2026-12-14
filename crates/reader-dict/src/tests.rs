@@ -222,7 +222,7 @@ fn form_index_maps_every_surface_form() {
     assert_eq!(index.get("ran").map(String::as_str), Some("run"));
     assert_eq!(index.get("children").map(String::as_str), Some("child"));
     assert_eq!(index.get("run").map(String::as_str), Some("run"));
-    assert!(index.get("found").is_none());
+    assert!(!index.contains_key("found"));
 }
 
 #[test]
@@ -257,7 +257,10 @@ fn generated_database_is_readable_and_lemmatizes() {
     }
     // Pure inflections resolve to their lemma.
     assert_eq!(dict.lemmatize("ran").unwrap().as_deref(), Some("run"));
-    assert_eq!(dict.lemmatize("children").unwrap().as_deref(), Some("child"));
+    assert_eq!(
+        dict.lemmatize("children").unwrap().as_deref(),
+        Some("child")
+    );
     assert_eq!(dict.lemmatize("mice").unwrap().as_deref(), Some("mouse"));
     // Multi-lemma forms still resolve to a real headword.
     assert!(dict.lemmatize("lives").unwrap().is_some());

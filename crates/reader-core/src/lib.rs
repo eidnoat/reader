@@ -430,11 +430,7 @@ impl AppCore {
             cached_sync_client: std::sync::Mutex::new(None),
             translator: reader_translate::OpenAiCompatibleTranslator::new()?,
             translation_cancellations: std::sync::Mutex::new(std::collections::HashMap::new()),
-            dict: dict_path.and_then(|path| {
-                reader_dict::Dictionary::open(path)
-                    .ok()
-                    .flatten()
-            }),
+            dict: dict_path.and_then(|path| reader_dict::Dictionary::open(path).ok().flatten()),
             vocab_lexicon_version: std::sync::atomic::AtomicU64::new(0),
         })
     }
@@ -1632,9 +1628,9 @@ impl AppCore {
         context_end: Option<u32>,
     ) -> ReaderResult<VocabEntry> {
         let vocab = reader_vocab::Vocabulary::new(self.dict.as_ref());
-        let (lemma, word_form) = vocab.resolve_lemma(selected_text).ok_or_else(|| {
-            ReaderError::NotFound("word not collectible".to_string())
-        })?;
+        let (lemma, word_form) = vocab
+            .resolve_lemma(selected_text)
+            .ok_or_else(|| ReaderError::NotFound("word not collectible".to_string()))?;
 
         // Sentence capture, in preference order:
         //   1. the renderer's own text window (EPUB/TXT), whose offsets match
@@ -2000,9 +1996,7 @@ impl AppCore {
             &self.data_dir,
             &self.book_state_locks,
         ) {
-            Ok(o) => {
-                Ok(o)
-            }
+            Ok(o) => Ok(o),
             Err(e) => {
                 reader_sync::append_log(&self.storage, &format!("library sync failed: {e}"));
                 Err(e)
@@ -3608,7 +3602,8 @@ mod vocab_tests {
             ("rose", "n. 玫瑰", 20),
             ("rise", "v. 上升", 30),
         ] {
-            dict.insert_raw(word, None, translation, None, rank).unwrap();
+            dict.insert_raw(word, None, translation, None, rank)
+                .unwrap();
         }
         for (form, lemma) in [("running", "run"), ("ran", "run"), ("rose", "rise")] {
             dict.insert_form(form, lemma).unwrap();
@@ -3624,13 +3619,8 @@ mod vocab_tests {
         let _ = std::fs::remove_dir_all(root);
         std::fs::create_dir_all(root).unwrap();
         let dict_path = write_dict(root);
-        AppCore::open_with_dict(
-            root.join("data"),
-            root.join("cache"),
-            None,
-            Some(dict_path),
-        )
-        .unwrap()
+        AppCore::open_with_dict(root.join("data"), root.join("cache"), None, Some(dict_path))
+            .unwrap()
     }
 
     #[test]
@@ -3650,14 +3640,24 @@ mod vocab_tests {
         core.storage.upsert_book(&sample_book("b1")).unwrap();
         assert!(core.vocab_is_available());
 
-        let info = core.vocab_inspect("b1", 0, "range:10:17", "running").unwrap();
+        let info = core
+            .vocab_inspect("b1", 0, "range:10:17", "running")
+            .unwrap();
         assert_eq!(info.lemma, "run");
         assert!(info.can_collect());
 
         let context = "He was running fast. Next sentence.";
         let start = context.find("running").unwrap() as u32;
         let entry = core
-            .vocab_add_entry("b1", 0, "range:10:17", "running", Some(context), Some(start), Some(start + 7))
+            .vocab_add_entry(
+                "b1",
+                0,
+                "range:10:17",
+                "running",
+                Some(context),
+                Some(start),
+                Some(start + 7),
+            )
             .unwrap();
         assert_eq!(entry.lemma, "run");
         assert_eq!(entry.sentence, "He was running fast.");
@@ -3678,14 +3678,17 @@ mod vocab_tests {
             core.storage.upsert_book(&sample_book(id)).unwrap();
         }
 
-        core.vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None).unwrap();
+        core.vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
         let dup = core
             .vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
             .unwrap_err();
         assert!(dup.to_string().contains("vocabDuplicate"));
 
-        core.vocab_add_entry("b2", 0, "range:1:4", "run", None, None, None).unwrap();
-        core.vocab_add_entry("b3", 0, "range:1:4", "run", None, None, None).unwrap();
+        core.vocab_add_entry("b2", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+        core.vocab_add_entry("b3", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
         let limit = core
             .vocab_add_entry("b4", 0, "range:1:4", "run", None, None, None)
             .unwrap_err();
@@ -3706,8 +3709,11 @@ mod vocab_tests {
         }
 
         let v0 = core.vocab_lexicon_version();
-        let e1 = core.vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None).unwrap();
-        core.vocab_add_entry("b2", 0, "range:1:4", "run", None, None, None).unwrap();
+        let e1 = core
+            .vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+        core.vocab_add_entry("b2", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
         assert!(core.vocab_lexicon_version() > v0);
 
         assert_eq!(core.vocab_mark_lexicon().unwrap()[0].depth, 2);

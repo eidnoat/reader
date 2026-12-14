@@ -3254,7 +3254,13 @@ mod tests {
 mod vocab_sync_tests {
     use super::*;
 
-    fn entry(id: &str, lemma: &str, book: &str, updated_at: i64, deleted_at: Option<i64>) -> VocabEntry {
+    fn entry(
+        id: &str,
+        lemma: &str,
+        book: &str,
+        updated_at: i64,
+        deleted_at: Option<i64>,
+    ) -> VocabEntry {
         VocabEntry {
             entry_id: id.to_string(),
             lemma: lemma.to_string(),
@@ -3277,7 +3283,10 @@ mod vocab_sync_tests {
         let (merged, local_changed, remote_changed) = merge_vocab_entries(&local, &remote);
         assert_eq!(merged.len(), 1);
         assert!(local_changed);
-        assert!(!remote_changed, "no local-only entries, so nothing to upload");
+        assert!(
+            !remote_changed,
+            "no local-only entries, so nothing to upload"
+        );
     }
 
     #[test]

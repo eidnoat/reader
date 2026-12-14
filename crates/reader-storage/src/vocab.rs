@@ -1,6 +1,4 @@
-use reader_model::{
-    ReaderError, ReaderResult, VocabEntry, VocabWord, MAX_VOCAB_ENTRIES_PER_LEMMA,
-};
+use reader_model::{ReaderError, ReaderResult, VocabEntry, VocabWord, MAX_VOCAB_ENTRIES_PER_LEMMA};
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::Storage;
@@ -100,7 +98,8 @@ impl Storage {
         )
         .map_err(|e| ReaderError::Storage(e.to_string()))?;
 
-        tx.commit().map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
 
         Ok(VocabAddOutcome::Inserted(VocabEntry {
             entry_id: entry_id.to_string(),
@@ -262,7 +261,8 @@ impl Storage {
             ],
         )
         .map_err(|e| ReaderError::Storage(e.to_string()))?;
-        tx.commit().map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
         Ok(())
     }
 
@@ -310,7 +310,8 @@ impl Storage {
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         }
 
-        tx.commit().map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
         Ok(trimmed)
     }
 
@@ -386,7 +387,14 @@ mod tests {
         db
     }
 
-    fn add(db: &Storage, id: &str, lemma: &str, book: &str, locator: &str, now: i64) -> VocabAddOutcome {
+    fn add(
+        db: &Storage,
+        id: &str,
+        lemma: &str,
+        book: &str,
+        locator: &str,
+        now: i64,
+    ) -> VocabAddOutcome {
         db.vocab_add_entry(id, lemma, lemma, book, 0, locator, "A sentence.", now)
             .unwrap()
     }
@@ -394,8 +402,7 @@ mod tests {
     #[test]
     fn collecting_records_the_sentence_and_book() {
         let db = storage_with_books(&["b1"]);
-        let VocabAddOutcome::Inserted(entry) = add(&db, "e1", "run", "b1", "range:1:4", 10)
-        else {
+        let VocabAddOutcome::Inserted(entry) = add(&db, "e1", "run", "b1", "range:1:4", 10) else {
             panic!("expected insert");
         };
         assert_eq!(entry.lemma, "run");
@@ -411,18 +418,36 @@ mod tests {
     #[test]
     fn same_location_cannot_be_collected_twice() {
         let db = storage_with_books(&["b1"]);
-        assert!(matches!(add(&db, "e1", "run", "b1", "range:1:4", 10), VocabAddOutcome::Inserted(_)));
-        assert_eq!(add(&db, "e2", "run", "b1", "range:1:4", 11), VocabAddOutcome::Duplicate);
+        assert!(matches!(
+            add(&db, "e1", "run", "b1", "range:1:4", 10),
+            VocabAddOutcome::Inserted(_)
+        ));
+        assert_eq!(
+            add(&db, "e2", "run", "b1", "range:1:4", 11),
+            VocabAddOutcome::Duplicate
+        );
         assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 1);
     }
 
     #[test]
     fn a_lemma_is_capped_at_three_sources() {
         let db = storage_with_books(&["b1", "b2", "b3", "b4"]);
-        assert!(matches!(add(&db, "e1", "run", "b1", "range:1:4", 10), VocabAddOutcome::Inserted(_)));
-        assert!(matches!(add(&db, "e2", "run", "b2", "range:5:8", 11), VocabAddOutcome::Inserted(_)));
-        assert!(matches!(add(&db, "e3", "run", "b3", "range:9:12", 12), VocabAddOutcome::Inserted(_)));
-        assert_eq!(add(&db, "e4", "run", "b4", "range:13:16", 13), VocabAddOutcome::LimitReached);
+        assert!(matches!(
+            add(&db, "e1", "run", "b1", "range:1:4", 10),
+            VocabAddOutcome::Inserted(_)
+        ));
+        assert!(matches!(
+            add(&db, "e2", "run", "b2", "range:5:8", 11),
+            VocabAddOutcome::Inserted(_)
+        ));
+        assert!(matches!(
+            add(&db, "e3", "run", "b3", "range:9:12", 12),
+            VocabAddOutcome::Inserted(_)
+        ));
+        assert_eq!(
+            add(&db, "e4", "run", "b4", "range:13:16", 13),
+            VocabAddOutcome::LimitReached
+        );
         assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 3);
     }
 
@@ -433,7 +458,10 @@ mod tests {
         assert!(db.vocab_remove_entry("e1", 20).unwrap());
 
         // Soft-deleted rows must not block the partial unique index.
-        assert!(matches!(add(&db, "e2", "run", "b1", "range:1:4", 21), VocabAddOutcome::Inserted(_)));
+        assert!(matches!(
+            add(&db, "e2", "run", "b1", "range:1:4", 21),
+            VocabAddOutcome::Inserted(_)
+        ));
         assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 1);
     }
 

@@ -422,10 +422,7 @@ impl From<reader_dict::DictEntry> for VocabDictDto {
             examples: e
                 .examples
                 .into_iter()
-                .map(|x| VocabDictExampleDto {
-                    en: x.en,
-                    zh: x.zh,
-                })
+                .map(|x| VocabDictExampleDto { en: x.en, zh: x.zh })
                 .collect(),
         }
     }
@@ -1022,7 +1019,9 @@ impl ReaderEngine {
 
     /// Dictionary meaning for a lemma. `None` when absent or unavailable.
     pub async fn vocab_lookup(&self, lemma: String) -> Result<Option<VocabDictDto>, FfiError> {
-        let entry = self.blocking(move |core| Ok(core.vocab_lookup(&lemma))).await?;
+        let entry = self
+            .blocking(move |core| Ok(core.vocab_lookup(&lemma)))
+            .await?;
         Ok(entry.map(Into::into))
     }
 

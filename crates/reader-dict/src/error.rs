@@ -16,9 +16,7 @@ pub enum DictError {
 impl From<DictError> for ReaderError {
     fn from(err: DictError) -> Self {
         match err {
-            DictError::Unavailable => {
-                ReaderError::NotFound("dictionary unavailable".to_string())
-            }
+            DictError::Unavailable => ReaderError::NotFound("dictionary unavailable".to_string()),
             DictError::Sqlite(e) => ReaderError::Storage(format!("dict: {e}")),
             DictError::Io(e) => ReaderError::Io(e),
         }

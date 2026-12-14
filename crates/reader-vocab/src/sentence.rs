@@ -155,10 +155,7 @@ fn find_sentence_end(text: &str, from: usize) -> usize {
             let mut end = i + 1;
             while end < bytes.len()
                 && text.is_char_boundary(end)
-                && matches!(
-                    bytes[end],
-                    b'"' | b'\'' | b')' | b']'
-                )
+                && matches!(bytes[end], b'"' | b'\'' | b')' | b']')
             {
                 end += 1;
             }
@@ -189,7 +186,8 @@ fn is_abbreviation_period(text: &str, idx: usize) -> bool {
     if let Some(last) = prev.chars().last() {
         if last.is_ascii_uppercase() {
             let before = prev.chars().rev().nth(1);
-            let at_word_start = before.is_none_or(|c| c.is_whitespace() || c == '(' || c == '"' || c == '\'');
+            let at_word_start =
+                before.is_none_or(|c| c.is_whitespace() || c == '(' || c == '"' || c == '\'');
             if at_word_start {
                 return true;
             }
@@ -269,12 +267,18 @@ mod tests {
 
     #[test]
     fn tokenizes_simple_english_words() {
-        assert_eq!(words("The quick brown fox."), vec!["the", "quick", "brown", "fox"]);
+        assert_eq!(
+            words("The quick brown fox."),
+            vec!["the", "quick", "brown", "fox"]
+        );
     }
 
     #[test]
     fn keeps_apostrophes_and_hyphens_inside_words() {
-        assert_eq!(words("don't stop, well-known thing"), vec!["don't", "stop", "well-known", "thing"]);
+        assert_eq!(
+            words("don't stop, well-known thing"),
+            vec!["don't", "stop", "well-known", "thing"]
+        );
     }
 
     #[test]
@@ -354,7 +358,11 @@ mod tests {
         let text = clause.repeat(40);
         let sentence = sentence_at(&text, 5, 10).unwrap();
         assert!(sentence.chars().count() <= MAX_SENTENCE_CHARS + 1);
-        assert!(sentence.ends_with('…'), "got tail {:?}", &sentence[sentence.len().saturating_sub(20)..]);
+        assert!(
+            sentence.ends_with('…'),
+            "got tail {:?}",
+            &sentence[sentence.len().saturating_sub(20)..]
+        );
     }
 
     #[test]

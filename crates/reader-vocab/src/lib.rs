@@ -144,7 +144,8 @@ mod tests {
             ("rose", "n. 玫瑰", 40),
             ("rise", "v. 上升", 50),
         ] {
-            dict.insert_raw(word, None, translation, None, rank).unwrap();
+            dict.insert_raw(word, None, translation, None, rank)
+                .unwrap();
         }
         for (form, lemma) in [
             ("running", "run"),
@@ -198,7 +199,9 @@ mod tests {
         let dup = vocab.inspect("run", 1, true).unwrap();
         assert!(!dup.can_collect());
 
-        let full = vocab.inspect("run", MAX_VOCAB_ENTRIES_PER_LEMMA, false).unwrap();
+        let full = vocab
+            .inspect("run", MAX_VOCAB_ENTRIES_PER_LEMMA, false)
+            .unwrap();
         assert!(!full.can_collect());
 
         let ok = vocab.inspect("run", 2, false).unwrap();
