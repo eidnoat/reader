@@ -19,6 +19,7 @@ struct TranslationSettingsView: View {
     @State private var testFeedbackIsError = false
 
     @State private var showHeaders = false
+    @State private var hasLoadedInitialConfig = false
 
     private var formEnabled: Bool {
         enabled
@@ -45,7 +46,9 @@ struct TranslationSettingsView: View {
     }
 
     var body: some View {
-        Form {
+        Group {
+            if hasLoadedInitialConfig {
+                Form {
             Section {
                 Toggle(isOn: Binding(
                     get: { enabled },
@@ -326,10 +329,15 @@ struct TranslationSettingsView: View {
                 .listRowBackground(Color.clear)
                 #endif
             }
+                }
+                #if os(macOS)
+                .formStyle(.grouped)
+                #endif
+            } else {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
-        #if os(macOS)
-        .formStyle(.grouped)
-        #endif
         .navigationTitle(L10n.string("translation_settings_title"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -355,6 +363,7 @@ struct TranslationSettingsView: View {
     }
 
     private func reload() async {
+        defer { hasLoadedInitialConfig = true }
         guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
         let cfg = try? await engine.translationLoadConfig()
         let hasEndpoint = !(cfg?.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
