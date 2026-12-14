@@ -309,26 +309,23 @@ struct TranslationSettingsView: View {
             }
 
             Section(L10n.string("translation_default_lang_title")) {
-                Picker(
-                    L10n.string("translation_default_lang_title"),
-                    selection: Binding(
-                        get: { defaultTargetLang },
-                        set: { code in
-                            defaultTargetLang = code
-                            guard let cur = savedConfig, cur.lastTestOk else { return }
-                            Task {
-                                var updated = cur
-                                updated.defaultTargetLang = code
-                                updated.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
-                                _ = try? await ReaderEngineHolder.shared.engine().translationSaveConfig(cfg: updated)
-                                await reload()
+                ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
+                    Button {
+                        selectDefaultTargetLang(code)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(TranslationHelpers.targetLangDisplayName(code))
+                                .foregroundColor(.primary)
+                            Spacer(minLength: 8)
+                            if code == defaultTargetLang {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(.accentColor)
                             }
                         }
-                    )
-                ) {
-                    ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
-                        Text(TranslationHelpers.targetLangDisplayName(code)).tag(code)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -340,6 +337,18 @@ struct TranslationSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task { await reload() }
+    }
+
+    private func selectDefaultTargetLang(_ code: String) {
+        defaultTargetLang = code
+        guard let cur = savedConfig, cur.lastTestOk else { return }
+        Task {
+            var updated = cur
+            updated.defaultTargetLang = code
+            updated.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+            _ = try? await ReaderEngineHolder.shared.engine().translationSaveConfig(cfg: updated)
+            await reload()
+        }
     }
 
     private func reload() async {

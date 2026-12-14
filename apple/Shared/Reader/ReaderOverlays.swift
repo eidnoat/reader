@@ -1241,7 +1241,8 @@ struct TranslationCardView: View {
                             }
                         } label: {
                             HStack {
-                                Text(TranslationHelpers.targetLangDisplayName(code))
+                                Text(TranslationHelpers.targetLangDisplayName(code, isZh: Locale.preferredLanguages.first?.hasPrefix("zh") ?? false))
+                                Spacer(minLength: 0)
                                 if code == card.targetLang {
                                     Image(systemName: "checkmark")
                                 }

@@ -5,7 +5,7 @@ import uniffi.reader_ffi.TranslationFfiException
 
 object TranslationHelpers {
     val COMMON_TARGET_LANGS = listOf(
-        "zh-Hans", "zh-Hant", "en", "ja", "ko", "fr", "de", "es", "ru",
+        "zh-Hans", "en", "ja", "ko", "fr", "de", "es", "ru",
     )
 
     const val OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -59,8 +59,8 @@ object TranslationHelpers {
     }
 
     fun targetLangDisplayName(code: String, isZh: Boolean): String = when (code) {
-        "zh-Hans" -> if (isZh) "中文（简体）" else "Chinese (Simplified)"
-        "zh-Hant" -> if (isZh) "中文（繁體）" else "Chinese (Traditional)"
+        "zh-Hans" -> if (isZh) "中文" else "Chinese"
+        "zh-Hant" -> if (isZh) "繁体中文（已弃用）" else "Traditional Chinese (deprecated)"
         "en" -> if (isZh) "英语" else "English"
         "ja" -> if (isZh) "日语" else "Japanese"
         "ko" -> if (isZh) "韩语" else "Korean"

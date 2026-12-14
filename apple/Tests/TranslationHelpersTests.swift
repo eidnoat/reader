@@ -76,8 +76,10 @@ final class TranslationHelpersTests: XCTestCase {
     }
 
     func testLanguageDisplayNames() {
-        XCTAssertEqual(TranslationHelpers.targetLangDisplayName("zh-Hans", isZh: true), "中文（简体）")
+        XCTAssertEqual(TranslationHelpers.targetLangDisplayName("zh-Hans", isZh: true), "中文")
+        XCTAssertEqual(TranslationHelpers.targetLangDisplayName("zh-Hans", isZh: false), "Chinese")
         XCTAssertEqual(TranslationHelpers.targetLangDisplayName("ja", isZh: false), "Japanese")
+        XCTAssertFalse(TranslationHelpers.commonTargetLangs.contains("zh-Hant"))
     }
 
     func testTranslationCardLayoutCompactWidthForShortText() {

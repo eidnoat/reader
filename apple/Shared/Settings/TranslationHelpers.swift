@@ -2,7 +2,7 @@ import Foundation
 
 enum TranslationHelpers {
     static let commonTargetLangs: [String] = [
-        "zh-Hans", "zh-Hant", "en", "ja", "ko", "fr", "de", "es", "ru",
+        "zh-Hans", "en", "ja", "ko", "fr", "de", "es", "ru",
     ]
 
     static let openAiDefaultBaseUrl = "https://api.openai.com/v1"
@@ -65,8 +65,8 @@ enum TranslationHelpers {
     static func targetLangDisplayName(_ code: String, isZh: Bool? = nil) -> String {
         let zh = isZh ?? (Locale.preferredLanguages.first?.hasPrefix("zh") ?? false)
         switch code {
-        case "zh-Hans": return zh ? "中文（简体）" : "Chinese (Simplified)"
-        case "zh-Hant": return zh ? "中文（繁體）" : "Chinese (Traditional)"
+        case "zh-Hans": return zh ? "中文" : "Chinese"
+        case "zh-Hant": return zh ? "繁体中文（已弃用）" : "Traditional Chinese (deprecated)"
         case "en": return zh ? "英语" : "English"
         case "ja": return zh ? "日语" : "Japanese"
         case "ko": return zh ? "韩语" : "Korean"

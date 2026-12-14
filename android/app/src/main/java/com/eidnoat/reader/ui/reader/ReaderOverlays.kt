@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BorderColor
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -1341,7 +1342,24 @@ fun TranslationCard(
                         ) {
                             com.eidnoat.reader.ui.settings.TranslationHelpers.COMMON_TARGET_LANGS.forEach { code ->
                                 DropdownMenuItem(
-                                    text = { Text(com.eidnoat.reader.ui.settings.TranslationHelpers.targetLangDisplayName(code, isZh)) },
+                                    text = {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                com.eidnoat.reader.ui.settings.TranslationHelpers.targetLangDisplayName(code, isZh),
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (code == card.targetLang) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Check,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    },
                                     onClick = {
                                         showLangMenu = false
                                         if (code != card.targetLang) {
