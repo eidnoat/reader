@@ -599,6 +599,49 @@ fun computeSelectionPillOffset(
     return x to y
 }
 
+fun computeSelectionCardOffset(
+    viewportW: Int,
+    viewportH: Int,
+    cardW: Int,
+    cardH: Int,
+    pillX: Int,
+    pillY: Int,
+    pillW: Int,
+    pillH: Int,
+    anchorNormX: Float,
+    marginPx: Int,
+): Pair<Int, Int> {
+    val safeW = viewportW.coerceAtLeast(1)
+    val safeH = viewportH.coerceAtLeast(1)
+    val maxX = (safeW - cardW - marginPx).coerceAtLeast(marginPx)
+    val x = if (cardW > 0) {
+        val preferredX = if (pillW > 0) {
+            pillX + pillW - cardW
+        } else {
+            ((anchorNormX.coerceIn(0f, 1f) * safeW) - cardW / 2f).roundToInt()
+        }
+        preferredX.coerceIn(marginPx, maxX)
+    } else {
+        marginPx
+    }
+    val maxY = (safeH - cardH - marginPx).coerceAtLeast(marginPx)
+    val y = if (cardH > 0) {
+        val safePillH = pillH.coerceAtLeast(0)
+        val pillTop = pillY.coerceIn(marginPx, (safeH - marginPx).coerceAtLeast(marginPx))
+        val pillBottom = (pillY + safePillH).coerceIn(pillTop, (safeH - marginPx).coerceAtLeast(pillTop))
+        val downwardY = pillTop
+        val upwardY = pillBottom - cardH
+        when {
+            downwardY + cardH <= safeH - marginPx -> downwardY.coerceIn(marginPx, maxY)
+            upwardY >= marginPx -> upwardY.coerceIn(marginPx, maxY)
+            else -> (((pillTop + pillBottom) / 2) - cardH / 2).coerceIn(marginPx, maxY)
+        }
+    } else {
+        marginPx
+    }
+    return x to y
+}
+
 fun computeFootnotePopoverOffset(
     viewportW: Int,
     viewportH: Int,

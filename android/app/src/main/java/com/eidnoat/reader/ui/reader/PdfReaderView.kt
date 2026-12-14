@@ -438,6 +438,7 @@ fun PdfReaderView(
     activeSelection: PdfActiveSelection? = null,
     onSelectionChanged: (PdfActiveSelection?) -> Unit = {},
     onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    onSelectionMenuDismissed: () -> Unit = {},
     onHighlightTap: (String) -> Unit = {},
     onPageSelected: (Int) -> Unit,
     onPrevPage: () -> Unit = {},
@@ -756,6 +757,7 @@ fun PdfReaderView(
                                 panOffset = activePan,
                                 onSelectionChanged = onSelectionChanged,
                                 onSelectionMenuRequested = onSelectionMenuRequested,
+                                onSelectionMenuDismissed = onSelectionMenuDismissed,
                                 onSelectingStateChanged = { isSelecting = it },
                                 onSelectionGestureFinished = { lastSelectionGestureEndMs = SystemClock.uptimeMillis() },
                                 onPageBoundsChanged = { pIdx, b -> pageBoundsMap[pIdx] = b },
@@ -781,6 +783,7 @@ fun PdfReaderView(
                                 panOffset = activePan,
                                 onSelectionChanged = onSelectionChanged,
                                 onSelectionMenuRequested = onSelectionMenuRequested,
+                                onSelectionMenuDismissed = onSelectionMenuDismissed,
                                 onSelectingStateChanged = { isSelecting = it },
                                 onSelectionGestureFinished = { lastSelectionGestureEndMs = SystemClock.uptimeMillis() },
                                 onPageBoundsChanged = { pIdx, b -> pageBoundsMap[pIdx] = b },
@@ -810,6 +813,7 @@ fun PdfReaderView(
                             panOffset = if (isActiveSpread) offset else Offset.Zero,
                             onSelectionChanged = onSelectionChanged,
                             onSelectionMenuRequested = onSelectionMenuRequested,
+                            onSelectionMenuDismissed = onSelectionMenuDismissed,
                             onSelectingStateChanged = { isSelecting = it },
                             onSelectionGestureFinished = { lastSelectionGestureEndMs = SystemClock.uptimeMillis() },
                             onPageBoundsChanged = { pIdx, b -> pageBoundsMap[pIdx] = b },
@@ -903,6 +907,7 @@ private fun PdfSinglePageCanvas(
     panOffset: Offset = Offset.Zero,
     onSelectionChanged: (PdfActiveSelection?) -> Unit = {},
     onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    onSelectionMenuDismissed: () -> Unit = {},
     onSelectingStateChanged: (Boolean) -> Unit = {},
     onSelectionGestureFinished: () -> Unit = {},
     onPageBoundsChanged: (Int, Rect) -> Unit = { _, _ -> },
@@ -997,6 +1002,7 @@ private fun PdfSinglePageCanvas(
     val latestPageSize by rememberUpdatedState(pageSizePx)
     val latestOnSelectionChanged by rememberUpdatedState(onSelectionChanged)
     val latestOnSelectionMenuRequested by rememberUpdatedState(onSelectionMenuRequested)
+    val latestOnSelectionMenuDismissed by rememberUpdatedState(onSelectionMenuDismissed)
     val pageSel = activeSelection?.takeIf { it.pageIndex == pageIndex }
     val latestPageSel by rememberUpdatedState(pageSel)
 
@@ -1178,10 +1184,8 @@ private fun PdfSinglePageCanvas(
                     }
                     .pointerInput(bookId, pageIndex, cropInsets, isInteractive) {
                         if (!isInteractive) return@pointerInput
-                        var didDragExtend = false
                         detectDragGesturesAfterLongPress(
                             onDragStart = { startOffset ->
-                                didDragExtend = false
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onSelectingStateChanged(true)
                                 dragAnchorRange = null
@@ -1192,7 +1196,6 @@ private fun PdfSinglePageCanvas(
                                 }
                             },
                             onDrag = { change, _ ->
-                                didDragExtend = true
                                 change.consume()
                                 val pos = change.position
                                 val sz = latestPageSize
@@ -1201,19 +1204,11 @@ private fun PdfSinglePageCanvas(
                                 }
                             },
                             onDragEnd = {
-                                val extended = didDragExtend
-                                didDragExtend = false
                                 onSelectingStateChanged(false)
                                 onSelectionGestureFinished()
                                 dragAnchorRange = null
-                                if (extended) {
-                                    latestPageSel?.let { sel ->
-                                        latestOnSelectionMenuRequested(sel.anchorNormX, sel.topNormY, sel.bottomNormY)
-                                    }
-                                }
                             },
                             onDragCancel = {
-                                didDragExtend = false
                                 onSelectingStateChanged(false)
                                 onSelectionGestureFinished()
                                 dragAnchorRange = null
@@ -1335,6 +1330,7 @@ private fun PdfSinglePageCanvas(
                                 var dragYOffset = 0f
                                 detectDragGestures(
                                     onDragStart = { startOffset ->
+                                        latestOnSelectionMenuDismissed()
                                         coalescer.reset()
                                         onSelectingStateChanged(true)
                                         fixedEnd = latestPageSel?.endChar
@@ -1417,6 +1413,7 @@ private fun PdfSinglePageCanvas(
                                 var dragYOffset = 0f
                                 detectDragGestures(
                                     onDragStart = { startOffset ->
+                                        latestOnSelectionMenuDismissed()
                                         coalescer.reset()
                                         onSelectingStateChanged(true)
                                         fixedStart = latestPageSel?.startChar

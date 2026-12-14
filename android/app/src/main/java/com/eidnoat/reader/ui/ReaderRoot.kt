@@ -205,20 +205,22 @@ fun ReaderRoot(
         isTransitioningBook = true
         activeBookOrigin = origin
         readerPaperBg = resolveBookPaperBg(book.bookId)
-        mountReader = true
+        mountReader = false
         readerContentReady = false
         activeBook = book
         scope.launch {
             heroProgress.snapTo(0f)
             curtainAlpha.snapTo(1f)
-            // Phase 1: Calm, fluid pure-GPU cover expansion (420ms) while ReaderScreen loads behind Layer 0.
+            // Phase 1: Pure-GPU cover expansion (420ms) with zero main-thread WebView/Reader
+            // composition contention (crucial on cold start when Chromium initializes).
             heroProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = 420, easing = heroEasing),
             )
-            // Phase 2: Wait until WebView/PDF first paint is actually ready before revealing.
+            // Phase 2: Mount ReaderScreen behind the opaque paper curtain and wait for first paint.
+            mountReader = true
             var waitedMs = 0
-            while (!readerContentReady && waitedMs < 750) {
+            while (!readerContentReady && waitedMs < 1200) {
                 delay(16)
                 waitedMs += 16
             }

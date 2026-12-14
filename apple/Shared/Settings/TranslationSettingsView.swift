@@ -19,6 +19,7 @@ struct TranslationSettingsView: View {
     @State private var testFeedbackIsError = false
 
     @State private var showHeaders = false
+    @State private var hasLoadedInitialConfig = false
 
     private var formEnabled: Bool {
         enabled
@@ -45,7 +46,9 @@ struct TranslationSettingsView: View {
     }
 
     var body: some View {
-        Form {
+        Group {
+            if hasLoadedInitialConfig {
+                Form {
             Section {
                 Toggle(isOn: Binding(
                     get: { enabled },
@@ -145,8 +148,9 @@ struct TranslationSettingsView: View {
                 }
                 .pickerStyle(.segmented)
 
-                TextField(
-                    L10n.string("translation_base_url_label"),
+                translationField(
+                    title: L10n.string("translation_base_url_label"),
+                    placeholder: preset == "azure" ? TranslationHelpers.azureDefaultBaseUrl : TranslationHelpers.openAiDefaultBaseUrl,
                     text: Binding(
                         get: { baseUrl },
                         set: {
@@ -155,17 +159,13 @@ struct TranslationSettingsView: View {
                             testFeedback = nil
                         }
                     ),
-                    prompt: Text(preset == "azure" ? TranslationHelpers.azureDefaultBaseUrl : TranslationHelpers.openAiDefaultBaseUrl)
+                    isUrl: true
                 )
-                #if os(iOS)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                #endif
-                .autocorrectionDisabled()
 
                 if preset == "azure" {
-                    TextField(
-                        L10n.string("translation_region_label"),
+                    translationField(
+                        title: L10n.string("translation_region_label"),
+                        placeholder: "eastasia",
                         text: Binding(
                             get: { region },
                             set: {
@@ -173,16 +173,12 @@ struct TranslationSettingsView: View {
                                 testedOkForDraft = false
                                 testFeedback = nil
                             }
-                        ),
-                        prompt: Text("eastasia")
+                        )
                     )
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
                 } else {
-                    TextField(
-                        L10n.string("translation_model_label"),
+                    translationField(
+                        title: L10n.string("translation_model_label"),
+                        placeholder: TranslationHelpers.openAiDefaultModel,
                         text: Binding(
                             get: { model },
                             set: {
@@ -190,17 +186,14 @@ struct TranslationSettingsView: View {
                                 testedOkForDraft = false
                                 testFeedback = nil
                             }
-                        ),
-                        prompt: Text(TranslationHelpers.openAiDefaultModel)
+                        )
                     )
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
                 }
 
-                SecureField(
-                    L10n.string(preset == "azure" ? "translation_azure_key_label" : "translation_api_key_optional_label"),
+                let keyTitle = L10n.string(preset == "azure" ? "translation_azure_key_label" : "translation_api_key_optional_label")
+                translationField(
+                    title: keyTitle,
+                    placeholder: keyTitle,
                     text: Binding(
                         get: { apiKey },
                         set: {
@@ -208,8 +201,29 @@ struct TranslationSettingsView: View {
                             testedOkForDraft = false
                             testFeedback = nil
                         }
-                    )
+                    ),
+                    isSecure: true
                 )
+
+                // Sits above Optional Request Headers so the target language is configured
+                // right alongside the main endpoint credentials.
+                Picker(
+                    L10n.string("translation_default_lang_title"),
+                    selection: Binding(
+                        get: { defaultTargetLang },
+                        set: { selectDefaultTargetLang($0) }
+                    )
+                ) {
+                    ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
+                        Text(TranslationHelpers.targetLangDisplayName(code, isZh: isZhLocale))
+                            .tag(code)
+                    }
+                }
+                #if os(macOS)
+                .pickerStyle(.menu)
+                #else
+                .pickerStyle(.navigationLink)
+                #endif
 
                 DisclosureRow(L10n.string("translation_headers_title"), isExpanded: $showHeaders) {
                     ForEach(Array(headers.enumerated()), id: \.offset) { idx, item in
@@ -256,7 +270,6 @@ struct TranslationSettingsView: View {
                         .font(.footnote)
                         .foregroundColor(testFeedbackIsError ? .red : .green)
                 }
-
             }
             .disabled(!formEnabled)
 
@@ -278,16 +291,20 @@ struct TranslationSettingsView: View {
                 Button {
                     Task { await performSave() }
                 } label: {
-                    HStack(spacing: 6) {
-                        if busy {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(.white)
-                        }
+                    HStack(spacing: 8) {
+                        Color.clear.frame(width: 16, height: 16)
                         Text(L10n.string("action_save"))
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
+                        if busy {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                                .frame(width: 16, height: 16)
+                        } else {
+                            Color.clear.frame(width: 16, height: 16)
+                        }
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -307,34 +324,15 @@ struct TranslationSettingsView: View {
                 .listRowBackground(Color.clear)
                 #endif
             }
-
-            Section(L10n.string("translation_default_lang_title")) {
-                Picker(
-                    L10n.string("translation_default_lang_title"),
-                    selection: Binding(
-                        get: { defaultTargetLang },
-                        set: { code in
-                            defaultTargetLang = code
-                            guard let cur = savedConfig, cur.lastTestOk else { return }
-                            Task {
-                                var updated = cur
-                                updated.defaultTargetLang = code
-                                updated.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
-                                _ = try? await ReaderEngineHolder.shared.engine().translationSaveConfig(cfg: updated)
-                                await reload()
-                            }
-                        }
-                    )
-                ) {
-                    ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
-                        Text(TranslationHelpers.targetLangDisplayName(code)).tag(code)
-                    }
                 }
+                #if os(macOS)
+                .formStyle(.grouped)
+                #endif
+            } else {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        #if os(macOS)
-        .formStyle(.grouped)
-        #endif
         .navigationTitle(L10n.string("translation_settings_title"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -342,7 +340,72 @@ struct TranslationSettingsView: View {
         .task { await reload() }
     }
 
+    private func selectDefaultTargetLang(_ code: String) {
+        guard code != defaultTargetLang else { return }
+        defaultTargetLang = code
+        guard let cur = savedConfig, cur.lastTestOk else { return }
+        Task {
+            var updated = cur
+            updated.defaultTargetLang = code
+            updated.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+            _ = try? await ReaderEngineHolder.shared.engine().translationSaveConfig(cfg: updated)
+            await reload()
+        }
+    }
+
+    private var isZhLocale: Bool {
+        Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
+    }
+
+    @ViewBuilder
+    private func translationField(
+        title: String,
+        placeholder: String,
+        text: Binding<String>,
+        isSecure: Bool = false,
+        isUrl: Bool = false
+    ) -> some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            if isSecure {
+                SecureField("", text: text, prompt: Text(placeholder))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+            } else {
+                TextField("", text: text, prompt: Text(placeholder))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+            }
+        }
+        .padding(.vertical, 3)
+        #else
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundColor(.secondary)
+            if isSecure {
+                SecureField(placeholder, text: text)
+            } else if isUrl {
+                TextField(placeholder, text: text)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } else {
+                TextField(placeholder, text: text)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+        }
+        .padding(.vertical, 2)
+        #endif
+    }
+
     private func reload() async {
+        defer { hasLoadedInitialConfig = true }
         guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
         let cfg = try? await engine.translationLoadConfig()
         let hasEndpoint = !(cfg?.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)

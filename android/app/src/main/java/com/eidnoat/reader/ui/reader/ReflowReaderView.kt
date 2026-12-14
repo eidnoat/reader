@@ -19,6 +19,7 @@ import android.view.Menu
 import android.view.MenuInflater
 import android.view.MotionEvent
 import android.view.ScrollCaptureTarget
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -424,6 +425,7 @@ class NativeJsCallbacks(
     private val onUserNavigateCallback: () -> Unit = {},
     private val onTtsMarkVisibleCallback: () -> Unit = {},
     private val onSelectionMenuRequestedCallback: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    private val onSelectionMenuDismissedCallback: () -> Unit = {},
     private val onBootReadyCallback: (Int) -> Unit = {},
     private val onFirstPaintReadyCallback: () -> Unit = {},
 ) {
@@ -442,6 +444,7 @@ class NativeJsCallbacks(
         onUserNavigateCallback: () -> Unit = {},
         onTtsMarkVisibleCallback: () -> Unit = {},
         onSelectionMenuRequestedCallback: (Float, Float, Float) -> Unit = { _, _, _ -> },
+        onSelectionMenuDismissedCallback: () -> Unit = {},
         onBootReadyCallback: (Int) -> Unit = {},
         onFirstPaintReadyCallback: () -> Unit = {},
     ) : this(
@@ -459,6 +462,7 @@ class NativeJsCallbacks(
         onUserNavigateCallback = onUserNavigateCallback,
         onTtsMarkVisibleCallback = onTtsMarkVisibleCallback,
         onSelectionMenuRequestedCallback = onSelectionMenuRequestedCallback,
+        onSelectionMenuDismissedCallback = onSelectionMenuDismissedCallback,
         onBootReadyCallback = onBootReadyCallback,
         onFirstPaintReadyCallback = onFirstPaintReadyCallback,
     )
@@ -529,6 +533,11 @@ class NativeJsCallbacks(
                 normBottom.toFloat(),
             )
         }
+    }
+
+    @JavascriptInterface
+    fun onSelectionMenuDismissed() {
+        dispatch { onSelectionMenuDismissedCallback() }
     }
 
     @JavascriptInterface
@@ -878,15 +887,15 @@ private fun interceptLocalRequest(
         when {
             path == "/bridge/bridge.css" -> {
                 val bytes = BridgeAssetCache.getOrLoad(appCtx, "reader_bridge/bridge.css")
-                localResponse("text/css", bytes, cacheControl = "public, max-age=31536000, immutable")
+                localResponse("text/css", bytes, cacheControl = "no-store")
             }
             path == "/bridge/bridge.js" -> {
                 val bytes = BridgeAssetCache.getOrLoad(appCtx, "reader_bridge/bridge.js")
-                localResponse("application/javascript", bytes, cacheControl = "public, max-age=31536000, immutable")
+                localResponse("application/javascript", bytes, cacheControl = "no-store")
             }
             path == "/bridge/measure.html" -> {
                 val bytes = BridgeAssetCache.getOrLoad(appCtx, "reader_bridge/measure.html")
-                localResponse("text/html", bytes, cacheControl = "public, max-age=31536000, immutable")
+                localResponse("text/html", bytes, cacheControl = "no-store")
             }
             path == "/bridge/fonts/lxgw-wenkai.css" -> {
                 val bytes = BridgeAssetCache.getOrLoad(appCtx, "reader_bridge/fonts/lxgw-wenkai.css")
@@ -998,6 +1007,7 @@ private class ReaderWebView(context: Context) : WebView(context) {
     var bridgeReadyProvider: () -> Boolean = { false }
     var fallbackTapHandler: (Float, Float) -> Unit = { _, _ -> }
     var requestReloadHandler: () -> Unit = {}
+    var suppressNextCancelRecovery: Boolean = false
 
     private var pointerStreamActive = false
     private var suppressUntilStreamEnds = false
@@ -1068,6 +1078,7 @@ private class ReaderWebView(context: Context) : WebView(context) {
                 dispatchSyntheticCancel()
             }
             suppressUntilStreamEnds = false
+            suppressNextCancelRecovery = false
             pointerStreamActive = true
             gestureValidSinglePointer = true
             gestureDownTimeMs = event.eventTime
@@ -1097,9 +1108,13 @@ private class ReaderWebView(context: Context) : WebView(context) {
         if (action == MotionEvent.ACTION_CANCEL) {
             pointerStreamActive = false
             gestureValidSinglePointer = false
+            val shouldRecover = !suppressNextCancelRecovery
+            suppressNextCancelRecovery = false
             val handled = super.onTouchEvent(event)
-            post {
-                evaluateJavascript("window.ReaderBridge && window.ReaderBridge.recoverInputState()", null)
+            if (shouldRecover) {
+                post {
+                    evaluateJavascript("window.ReaderBridge && window.ReaderBridge.recoverInputState()", null)
+                }
             }
             return handled
         }
@@ -1228,6 +1243,9 @@ private class WebViewSlot(val webView: ReaderWebView) {
     var initialAnchor: String = "char:0"
     var appliedConfig: String = ""
     var appliedNotesJson: String = ""
+    var lastBaseConfigJson: String = ""
+    var lastTotalSections: Int = -1
+    var lastNotesRef: List<BookNoteDto>? = null
     var bootId: Int = 0
     var bootedConfig: String = ""
     var bootedNotesJson: String = ""
@@ -1275,6 +1293,7 @@ internal class ReflowPagerContainer(
     private var onPositionChanged: (Int, Int, Double, String) -> Unit = { _, _, _, _ -> }
     private var onSelectionChanged: (Boolean, Float, Float, Float) -> Unit = { _, _, _, _ -> }
     private var onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> }
+    private var onSelectionMenuDismissed: () -> Unit = {}
     private var onHighlightTap: (String) -> Unit = {}
     private var onImageTap: (String) -> Unit = {}
     private var onFootnoteTap: (String, String, Float, Float, Float) -> Unit = { _, _, _, _, _ -> }
@@ -1319,6 +1338,7 @@ internal class ReflowPagerContainer(
     private var isDraggingBoundary = false
     private var dragDir = 0
     private var interceptOriginX = 0f
+    private var velocityTracker: VelocityTracker? = null
     private data class PendingInitialLoad(
         val sectionIndex: Int,
         val url: String,
@@ -1399,6 +1419,9 @@ internal class ReflowPagerContainer(
         slot.isPainted = false
         slot.appliedConfig = ""
         slot.appliedNotesJson = ""
+        slot.lastBaseConfigJson = ""
+        slot.lastTotalSections = -1
+        slot.lastNotesRef = null
         runCatching {
             slot.webView.stopLoading()
             slot.webView.loadUrl("about:blank")
@@ -1466,7 +1489,7 @@ internal class ReflowPagerContainer(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
-            setBackgroundColor(Color.TRANSPARENT)
+            setBackgroundColor(parseAndroidHexColor(bgHex, 0xFFF6EFE1.toInt()))
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             bridgeReadyProvider = { !destroyed && slot === activeSlot && slot.isReady }
@@ -1503,6 +1526,9 @@ internal class ReflowPagerContainer(
                 },
                 onSelectionMenuRequestedCallback = { ax, ty, by ->
                     if (!destroyed && slot === activeSlot) onSelectionMenuRequested(ax, ty, by)
+                },
+                onSelectionMenuDismissedCallback = {
+                    if (!destroyed && slot === activeSlot) onSelectionMenuDismissed()
                 },
                 onHighlightTapCallback = { id ->
                     if (!destroyed && slot === activeSlot) onHighlightTap(id)
@@ -1593,6 +1619,9 @@ internal class ReflowPagerContainer(
         slot.isReady = true
         slot.appliedConfig = slot.bootedConfig
         slot.appliedNotesJson = slot.bootedNotesJson
+        slot.lastBaseConfigJson = configJson
+        slot.lastTotalSections = totalSections
+        slot.lastNotesRef = notes
 
         if (currentConfig != slot.appliedConfig) {
             slot.appliedConfig = currentConfig
@@ -1669,6 +1698,9 @@ internal class ReflowPagerContainer(
         slot.isReady = true
         slot.appliedConfig = slotConfig
         slot.appliedNotesJson = controller.encodeNotesJson(slotNotes)
+        slot.lastBaseConfigJson = configJson
+        slot.lastTotalSections = totalSections
+        slot.lastNotesRef = notes
 
         if (slot === activeSlot) {
             controller.bridgeReady = true
@@ -1805,6 +1837,7 @@ internal class ReflowPagerContainer(
         onUserNavigate: () -> Unit = {},
         onTtsMarkVisible: () -> Unit = {},
         onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> },
+        onSelectionMenuDismissed: () -> Unit = {},
     ) {
         if (destroyed) return
         val wasPaginated = this.isHorizontalPaginated
@@ -1842,10 +1875,12 @@ internal class ReflowPagerContainer(
         this.onUserNavigate = onUserNavigate
         this.onTtsMarkVisible = onTtsMarkVisible
         this.onSelectionMenuRequested = onSelectionMenuRequested
+        this.onSelectionMenuDismissed = onSelectionMenuDismissed
 
         if (bgChanged) {
-            setBackgroundColor(Color.TRANSPARENT)
-            allSlots().forEach { it.webView.setBackgroundColor(Color.TRANSPARENT) }
+            val solidBg = parseAndroidHexColor(bgHex, 0xFFF6EFE1.toInt())
+            setBackgroundColor(solidBg)
+            allSlots().forEach { it.webView.setBackgroundColor(solidBg) }
         }
 
         val targetUrl = buildChapterUrl(
@@ -1857,8 +1892,10 @@ internal class ReflowPagerContainer(
             chineseConversion = chineseConversion,
             contentRevision = contentRevision,
         )
+        val activeSectionChanged =
+            targetUrl != null && (activeSlot.sectionIndex != sectionIndex || activeSlot.loadedUrl != targetUrl)
 
-        if (targetUrl != null && (activeSlot.sectionIndex != sectionIndex || activeSlot.loadedUrl != targetUrl)) {
+        if (activeSectionChanged && targetUrl != null) {
             cancelTransitionOnly()
             val canPromoteNext = isHorizontalPaginated &&
                 nextSlot?.sectionIndex == sectionIndex &&
@@ -1902,19 +1939,29 @@ internal class ReflowPagerContainer(
             }
         }
 
-        // Propagate updated view settings and section notes to all ready slots.
+        // Propagate updated view settings and section notes to all ready slots, avoiding redundant work per page turn.
         allSlots().forEach { slot ->
             if (slot.isReady && slot.sectionIndex >= 0) {
-                val slotConfig = configForSection(slot.sectionIndex)
-                if (slot.appliedConfig != slotConfig) {
-                    slot.appliedConfig = slotConfig
-                    controller.applySettingsJsonOn(slot.webView, slotConfig)
+                if (slot.lastBaseConfigJson != configJson ||
+                    slot.lastTotalSections != this.totalSections ||
+                    slot.appliedConfig.isEmpty()
+                ) {
+                    slot.lastBaseConfigJson = configJson
+                    slot.lastTotalSections = this.totalSections
+                    val slotConfig = configForSection(slot.sectionIndex)
+                    if (slot.appliedConfig != slotConfig) {
+                        slot.appliedConfig = slotConfig
+                        controller.applySettingsJsonOn(slot.webView, slotConfig)
+                    }
                 }
-                val slotNotes = notesForSection(slot.sectionIndex)
-                val notesJson = controller.encodeNotesJson(slotNotes)
-                if (slot.appliedNotesJson != notesJson) {
-                    slot.appliedNotesJson = notesJson
-                    controller.renderHighlightsOn(slot.webView, slotNotes)
+                if (slot.lastNotesRef !== notes || slot.appliedNotesJson.isEmpty()) {
+                    slot.lastNotesRef = notes
+                    val slotNotes = notesForSection(slot.sectionIndex)
+                    val notesJson = controller.encodeNotesJson(slotNotes)
+                    if (slot.appliedNotesJson != notesJson) {
+                        slot.appliedNotesJson = notesJson
+                        controller.renderHighlightsOn(slot.webView, slotNotes)
+                    }
                 }
             }
         }
@@ -1928,8 +1975,8 @@ internal class ReflowPagerContainer(
             prevSlot = null
             destroySlot(nextSlot)
             nextSlot = null
-        } else if (activeSlot.isReady) {
-            ensureAdjacentPreloaded()
+        } else if (activeSlot.isReady && (!wasPaginated || activeSectionChanged)) {
+            scheduleAdjacentPreload()
         }
 
         refreshExactPaginationIfNeeded()
@@ -2051,6 +2098,9 @@ internal class ReflowPagerContainer(
         slot.locator = if (slot.initialAnchor == "__LAST__") "__LAST__" else "char:0"
         slot.appliedConfig = ""
         slot.appliedNotesJson = ""
+        slot.lastBaseConfigJson = ""
+        slot.lastTotalSections = -1
+        slot.lastNotesRef = null
 
         val slotConfig = configForSection(sectionIndex)
         val slotNotes = notesForSection(sectionIndex)
@@ -2103,16 +2153,21 @@ internal class ReflowPagerContainer(
         slot.webView.loadUrl(url)
     }
 
-    private fun scheduleAdjacentPreload() {
+    private fun scheduleAdjacentPreload(delayMs: Long = 260L) {
         pendingPreloadRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
             pendingPreloadRunnable = null
-            if (!destroyed && isHorizontalPaginated && activeSlot.isReady) {
+            if (!destroyed &&
+                isHorizontalPaginated &&
+                activeSlot.isReady &&
+                !isDraggingBoundary &&
+                transitionAnimator == null
+            ) {
                 ensureAdjacentPreloaded()
             }
         }
         pendingPreloadRunnable = r
-        mainHandler.post(r)
+        mainHandler.postDelayed(r, delayMs)
     }
 
     private fun ensureAdjacentPreloaded() {
@@ -2249,6 +2304,11 @@ internal class ReflowPagerContainer(
         adj?.webView?.translationX = (if (dir > 0) w else -w) + tx
     }
 
+    private fun recycleVelocityTracker() {
+        velocityTracker?.recycle()
+        velocityTracker = null
+    }
+
     private fun cancelTransitionOnly() {
         transitionAnimator?.let { anim ->
             transitionAnimator = null
@@ -2259,6 +2319,7 @@ internal class ReflowPagerContainer(
         isDraggingBoundary = false
         pointerDown = false
         currentTransitionTx = 0f
+        recycleVelocityTracker()
     }
 
     private fun finishTransitionImmediately() {
@@ -2490,15 +2551,19 @@ internal class ReflowPagerContainer(
                 isDraggingBoundary = false
                 dragDir = 0
                 interceptOriginX = ev.x
+                recycleVelocityTracker()
+                velocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
                 return false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 pointerDown = false
                 childClaimedDrag = true
+                recycleVelocityTracker()
                 return false
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!pointerDown || childClaimedDrag || !activeSlot.isReady) return false
+                velocityTracker?.addMovement(ev)
                 val idx = ev.findPointerIndex(activePointerId)
                 if (idx < 0) return false
                 val curX = ev.getX(idx)
@@ -2549,18 +2614,62 @@ internal class ReflowPagerContainer(
                 }
                 isDraggingBoundary = true
                 dragDir = dir
-                interceptOriginX = curX
+                interceptOriginX = downX + if (dx < 0f) -minDx else minDx
                 prepareTransitionStack(dir)
+                activeSlot.webView.suppressNextCancelRecovery = true
                 parent?.requestDisallowInterceptTouchEvent(true)
+                updateBoundaryDragAt(curX)
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 pointerDown = false
                 childClaimedDrag = false
+                recycleVelocityTracker()
                 return false
             }
         }
         return false
+    }
+
+    private fun updateBoundaryDragAt(curX: Float) {
+        val w = width.toFloat().coerceAtLeast(1f)
+        val rawDx = curX - interceptOriginX
+        val isSinglePageChapter = activeSlot.pageTotal <= 1
+        val canCrossNext = activeSlot.sectionIndex + 1 < totalSections
+        val canCrossPrev = activeSlot.sectionIndex > 0
+
+        if (isSinglePageChapter && rawDx != 0f) {
+            val desiredDir = if (rawDx < 0f) 1 else -1
+            val canCrossDesired = if (desiredDir > 0) canCrossNext else canCrossPrev
+            if (desiredDir != dragDir && canCrossDesired) {
+                val oldAdj = if (dragDir > 0) nextSlot else prevSlot
+                oldAdj?.webView?.translationX = 0f
+                dragDir = desiredDir
+                prepareTransitionStack(dragDir)
+            }
+            val tx = computeCrossChapterDragTranslation(
+                rawDxPx = rawDx,
+                widthPx = w,
+                density = density,
+                canCrossPrev = canCrossPrev,
+                canCrossNext = canCrossNext,
+            )
+            if ((dragDir > 0 && tx <= 0f) || (dragDir < 0 && tx >= 0f)) {
+                updateTransitionTranslations(dragDir, tx)
+            } else {
+                currentTransitionTx = tx
+                activeSlot.webView.translationX = tx
+                val adj = if (dragDir > 0) nextSlot else prevSlot
+                adj?.webView?.translationX = if (dragDir > 0) w else -w
+            }
+        } else {
+            val tx = if (dragDir > 0) {
+                rawDx.coerceIn(-w, 0f)
+            } else {
+                rawDx.coerceIn(0f, w)
+            }
+            updateTransitionTranslations(dragDir, tx)
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -2570,10 +2679,12 @@ internal class ReflowPagerContainer(
             MotionEvent.ACTION_POINTER_DOWN -> {
                 isDraggingBoundary = false
                 pointerDown = false
+                recycleVelocityTracker()
                 animateSettleTransition(dragDir, committed = false, fromTx = currentTransitionTx, isTap = false)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                velocityTracker?.addMovement(event)
                 val idx = event.findPointerIndex(activePointerId)
                 if (idx < 0) return true
                 val curX = event.getX(idx)
@@ -2583,47 +2694,17 @@ internal class ReflowPagerContainer(
                 }
                 lastMoveX = curX
                 lastMoveTimeMs = event.eventTime
-
-                val rawDx = curX - interceptOriginX
-                val isSinglePageChapter = activeSlot.pageTotal <= 1
-                val canCrossNext = activeSlot.sectionIndex + 1 < totalSections
-                val canCrossPrev = activeSlot.sectionIndex > 0
-
-                if (isSinglePageChapter && rawDx != 0f) {
-                    val desiredDir = if (rawDx < 0f) 1 else -1
-                    val canCrossDesired = if (desiredDir > 0) canCrossNext else canCrossPrev
-                    if (desiredDir != dragDir && canCrossDesired) {
-                        val oldAdj = if (dragDir > 0) nextSlot else prevSlot
-                        oldAdj?.webView?.translationX = 0f
-                        dragDir = desiredDir
-                        prepareTransitionStack(dragDir)
-                    }
-                    val tx = computeCrossChapterDragTranslation(
-                        rawDxPx = rawDx,
-                        widthPx = w,
-                        density = density,
-                        canCrossPrev = canCrossPrev,
-                        canCrossNext = canCrossNext,
-                    )
-                    if ((dragDir > 0 && tx <= 0f) || (dragDir < 0 && tx >= 0f)) {
-                        updateTransitionTranslations(dragDir, tx)
-                    } else {
-                        currentTransitionTx = tx
-                        activeSlot.webView.translationX = tx
-                        val adj = if (dragDir > 0) nextSlot else prevSlot
-                        adj?.webView?.translationX = if (dragDir > 0) w else -w
-                    }
-                } else {
-                    val tx = if (dragDir > 0) {
-                        rawDx.coerceIn(-w, 0f)
-                    } else {
-                        rawDx.coerceIn(0f, w)
-                    }
-                    updateTransitionTranslations(dragDir, tx)
-                }
+                updateBoundaryDragAt(curX)
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                velocityTracker?.addMovement(event)
+                val trackerVelDpPerMs = velocityTracker?.let { vt ->
+                    vt.computeCurrentVelocity(1000)
+                    (vt.getXVelocity(activePointerId) / density) / 1000f
+                }
+                recycleVelocityTracker()
+                val effectiveVelDpPerMs = trackerVelDpPerMs ?: dragVelocityDpPerMs
                 val idx = event.findPointerIndex(activePointerId)
                 val curX = if (idx >= 0) event.getX(idx) else lastMoveX
                 val totalDx = curX - downX
@@ -2636,7 +2717,7 @@ internal class ReflowPagerContainer(
                 val committed = validDirection && shouldCommitHorizontalPageTurn(
                     dir = dir,
                     totalDxDp = totalDx / density,
-                    velocityDpPerMs = dragVelocityDpPerMs,
+                    velocityDpPerMs = effectiveVelDpPerMs,
                     widthDp = w / density,
                     durationMs = dt,
                 )
@@ -2644,6 +2725,7 @@ internal class ReflowPagerContainer(
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                recycleVelocityTracker()
                 val dir = dragDir
                 val tx = currentTransitionTx
                 isDraggingBoundary = false
@@ -2658,6 +2740,7 @@ internal class ReflowPagerContainer(
     fun destroyAll() {
         if (destroyed) return
         destroyed = true
+        recycleVelocityTracker()
         pendingPreloadRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingPreloadRunnable = null
         pendingMeasureRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -2717,6 +2800,7 @@ fun ReflowReaderView(
     onUserNavigate: () -> Unit = {},
     onTtsMarkVisible: () -> Unit = {},
     onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    onSelectionMenuDismissed: () -> Unit = {},
 ) {
     val latestOnTap by rememberUpdatedState(onTap)
     val latestOnBoundary by rememberUpdatedState(onChapterBoundary)
@@ -2735,6 +2819,7 @@ fun ReflowReaderView(
     val latestOnUserNavigate by rememberUpdatedState(onUserNavigate)
     val latestOnTtsMarkVisible by rememberUpdatedState(onTtsMarkVisible)
     val latestOnSelectionMenuRequested by rememberUpdatedState(onSelectionMenuRequested)
+    val latestOnSelectionMenuDismissed by rememberUpdatedState(onSelectionMenuDismissed)
 
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val pagerContainerHolder = remember { arrayOfNulls<ReflowPagerContainer>(1) }
@@ -2797,7 +2882,7 @@ fun ReflowReaderView(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 )
-                container.setBackgroundColor(Color.TRANSPARENT)
+                container.setBackgroundColor(parseAndroidHexColor(bgHex, 0xFFF6EFE1.toInt()))
                 pagerContainerHolder[0] = container
             }
         },
@@ -2836,6 +2921,7 @@ fun ReflowReaderView(
                 onUserNavigate = latestOnUserNavigate,
                 onTtsMarkVisible = latestOnTtsMarkVisible,
                 onSelectionMenuRequested = latestOnSelectionMenuRequested,
+                onSelectionMenuDismissed = latestOnSelectionMenuDismissed,
             )
         },
     )

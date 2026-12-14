@@ -37,6 +37,7 @@ struct MacLibraryView: View {
     @State private var selectedSidebar: MacLibrarySidebarItem = .all
     @State private var showSidebar: Bool = true
     @State private var isDropTargeted = false
+    @State private var showSortPopover = false
 
     private var allSnapshot: [BookSummaryDto] {
         vm.allBooksSnapshot.isEmpty ? vm.books : vm.allBooksSnapshot
@@ -132,25 +133,42 @@ struct MacLibraryView: View {
             ToolbarItemGroup(placement: .automatic) {
                 macToolbarSearchField
 
-                Menu {
-                    Picker(
-                        L10n.string("library_sort"),
-                        selection: Binding(
-                            get: { vm.sortMode },
-                            set: { vm.onSortModeChanged($0) }
-                        )
-                    ) {
-                        ForEach(macSortOptions, id: \.key) { opt in
-                            Text(L10n.string(opt.l10nKey)).tag(opt.key)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
+                Button {
+                    showSortPopover.toggle()
                 } label: {
                     Image(systemName: "arrow.up.arrow.down")
                         .foregroundStyle(controlActiveState == .inactive ? Color.secondary : Color.primary)
                 }
-                .menuIndicator(.hidden)
+                .popover(isPresented: $showSortPopover, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(macSortOptions, id: \.key) { opt in
+                            let isSelected = vm.sortMode == opt.key
+                            Button {
+                                showSortPopover = false
+                                vm.onSortModeChanged(opt.key)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text(L10n.string(opt.l10nKey))
+                                        .font(.system(size: 13))
+                                        .foregroundColor(.primary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    if isSelected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .foregroundColor(.accentColor)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .frame(minWidth: 140, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(6)
+                }
                 .help(L10n.string("library_sort"))
 
                 Button {

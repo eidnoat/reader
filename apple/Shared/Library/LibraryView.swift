@@ -13,7 +13,10 @@ private let sortOptions: [(key: String, l10nKey: String)] = [
 
 private var supportedImportTypes: [UTType] {
     var types: [UTType] = [.plainText, .pdf]
-    if let epub = UTType(filenameExtension: "epub") {
+    if let epubContainer = UTType("org.idpf.epub-container"), !types.contains(epubContainer) {
+        types.append(epubContainer)
+    }
+    if let epub = UTType(filenameExtension: "epub"), !types.contains(epub) {
         types.append(epub)
     }
     return types
@@ -32,6 +35,9 @@ struct LibraryView: View {
     @State private var showOverflowPopover = false
     @State private var showPadGroupPopover = false
     @State private var showPadSortPopover = false
+    #else
+    @State private var showMacGroupPopover = false
+    @State private var showMacSortPopover = false
     #endif
 
     private var isMacOS: Bool {
@@ -448,83 +454,139 @@ struct LibraryView: View {
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
         }
+        #if os(iOS)
+        .background(
+            IosDocumentPickerPresenter(
+                isPresented: $showFileImporter,
+                contentTypes: supportedImportTypes,
+                allowsMultipleSelection: true
+            ) { urls in
+                vm.importUrls(urls)
+            }
+        )
+        #else
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: supportedImportTypes,
             allowsMultipleSelection: true
         ) { result in
+            showFileImporter = false
             if case .success(let urls) = result {
                 vm.importUrls(urls)
             }
         }
-        .sheet(item: Binding(
-            get: { vm.editingBook.map { IdentifiableBook($0) } },
-            set: { if $0 == nil { vm.editingBook = nil } }
-        )) { wrap in
-            EditBookMetaSheet(
-                book: wrap.book,
-                existingGroups: vm.groups,
-                onPickCover: { url in vm.updateCover(bookId: wrap.book.bookId, imageUrl: url) },
-                onSave: { t, a, d, g in vm.saveBookMetadata(bookId: wrap.book.bookId, title: t, author: a, description: d, groupName: g) },
-                onDismiss: { vm.editingBook = nil }
-            )
-        }
-        .sheet(item: Binding(
-            get: { vm.deletingBook.map { IdentifiableBook($0) } },
-            set: { if $0 == nil { vm.deletingBook = nil } }
-        )) { wrap in
-            DeleteBookSheet(
-                book: wrap.book,
-                showDeleteCloudOption: vm.cloudSyncEnabled,
-                onConfirm: { delLocal, delCloud in
-                    vm.confirmDeleteBook(wrap.book, deleteLocalFile: delLocal, deleteCloudFile: delCloud)
+        #endif
+        .background(
+            Color.clear.sheet(item: Binding(
+                get: {
+                    if ReaderEngineHolder.isTabletLike || vm.previewBook == nil {
+                        return vm.editingBook.map { IdentifiableBook($0) }
+                    }
+                    return nil
                 },
-                onDismiss: { vm.deletingBook = nil }
-            )
-        }
-        .sheet(item: Binding(
-            get: {
-                if !ReaderEngineHolder.isTabletLike, let pb = vm.previewBook {
-                    return IdentifiableBook(pb)
-                }
-                return nil
-            },
-            set: { if $0 == nil { vm.previewBook = nil } }
-        )) { wrap in
-            NavigationStack {
-                BookDetailView(
-                    book: wrap.book,
-                    onOpen: {
-                        vm.previewBook = nil
-                        vm.openOrDownloadBook(wrap.book, onReady: onOpenBook)
-                    },
-                    onEdit: { vm.editingBook = wrap.book },
-                    onDismiss: { vm.previewBook = nil }
-                )
-            }
-            .sheet(item: Binding(
-                get: { vm.editingBook.map { IdentifiableBook($0) } },
                 set: { if $0 == nil { vm.editingBook = nil } }
-            )) { editWrap in
+            )) { wrap in
                 EditBookMetaSheet(
-                    book: editWrap.book,
+                    book: wrap.book,
                     existingGroups: vm.groups,
-                    onPickCover: { url in vm.updateCover(bookId: editWrap.book.bookId, imageUrl: url) },
-                    onSave: { t, a, d, g in vm.saveBookMetadata(bookId: editWrap.book.bookId, title: t, author: a, description: d, groupName: g) },
+                    onPickCover: { url in vm.updateCover(bookId: wrap.book.bookId, imageUrl: url) },
+                    onSave: { t, a, d, g in vm.saveBookMetadata(bookId: wrap.book.bookId, title: t, author: a, description: d, groupName: g) },
                     onDismiss: { vm.editingBook = nil }
                 )
             }
-        }
-        #if os(iOS)
-        .sheet(item: $vm.pendingExportFile) { exported in
-            IosBookShareSheet(url: exported.url) { completed in
-                vm.finishIosExport(file: exported, completed: completed)
+        )
+        .background(
+            Color.clear.sheet(item: Binding(
+                get: { vm.deletingBook.map { IdentifiableBook($0) } },
+                set: { if $0 == nil { vm.deletingBook = nil } }
+            )) { wrap in
+                DeleteBookSheet(
+                    book: wrap.book,
+                    showDeleteCloudOption: vm.cloudSyncEnabled,
+                    onConfirm: { delLocal, delCloud in
+                        vm.confirmDeleteBook(wrap.book, deleteLocalFile: delLocal, deleteCloudFile: delCloud)
+                    },
+                    onDismiss: { vm.deletingBook = nil }
+                )
             }
-        }
+        )
+        .background(
+            Color.clear.sheet(item: Binding(
+                get: {
+                    if !ReaderEngineHolder.isTabletLike, let pb = vm.previewBook {
+                        return IdentifiableBook(pb)
+                    }
+                    return nil
+                },
+                set: { if $0 == nil { vm.previewBook = nil } }
+            )) { wrap in
+                NavigationStack {
+                    BookDetailView(
+                        book: wrap.book,
+                        onOpen: {
+                            vm.previewBook = nil
+                            vm.openOrDownloadBook(wrap.book, onReady: onOpenBook)
+                        },
+                        onEdit: { vm.editingBook = wrap.book },
+                        onDismiss: { vm.previewBook = nil }
+                    )
+                }
+                .sheet(item: Binding(
+                    get: { vm.editingBook.map { IdentifiableBook($0) } },
+                    set: { if $0 == nil { vm.editingBook = nil } }
+                )) { editWrap in
+                    EditBookMetaSheet(
+                        book: editWrap.book,
+                        existingGroups: vm.groups,
+                        onPickCover: { url in vm.updateCover(bookId: editWrap.book.bookId, imageUrl: url) },
+                        onSave: { t, a, d, g in vm.saveBookMetadata(bookId: editWrap.book.bookId, title: t, author: a, description: d, groupName: g) },
+                        onDismiss: { vm.editingBook = nil }
+                    )
+                }
+            }
+        )
+        #if os(iOS)
+        .background(
+            Color.clear.sheet(item: $vm.pendingExportFile) { exported in
+                IosBookShareSheet(url: exported.url) { completed in
+                    vm.finishIosExport(file: exported, completed: completed)
+                }
+            }
+        )
         #endif
     }
 
     private var groupFilterMenu: some View {
+        #if os(macOS)
+        Button {
+            showMacGroupPopover.toggle()
+        } label: {
+            macToolbarIcon(vm.groupFilter != nil ? "folder.fill" : "folder")
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showMacGroupPopover, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                macPopoverOptionRow(
+                    title: L10n.string("filter_all"),
+                    isSelected: vm.groupFilter == nil
+                ) {
+                    showMacGroupPopover = false
+                    vm.onGroupFilterSelected(nil)
+                }
+                ForEach(vm.groups, id: \.self) { grp in
+                    macPopoverOptionRow(
+                        title: grp,
+                        isSelected: vm.groupFilter == grp
+                    ) {
+                        showMacGroupPopover = false
+                        vm.onGroupFilterSelected(grp)
+                    }
+                }
+            }
+            .padding(6)
+        }
+        .accessibilityLabel(L10n.string("library_shelf_filter_desc"))
+        #else
         Menu {
             Button {
                 vm.onGroupFilterSelected(nil)
@@ -553,9 +615,33 @@ struct LibraryView: View {
         }
         .readerToolbarMenuStyle()
         .accessibilityLabel(L10n.string("library_shelf_filter_desc"))
+        #endif
     }
 
     private var sortMenu: some View {
+        #if os(macOS)
+        Button {
+            showMacSortPopover.toggle()
+        } label: {
+            macToolbarIcon("arrow.up.arrow.down")
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showMacSortPopover, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(sortOptions, id: \.key) { opt in
+                    macPopoverOptionRow(
+                        title: L10n.string(opt.l10nKey),
+                        isSelected: vm.sortMode == opt.key
+                    ) {
+                        showMacSortPopover = false
+                        vm.onSortModeChanged(opt.key)
+                    }
+                }
+            }
+            .padding(6)
+        }
+        .accessibilityLabel(L10n.string("library_sort"))
+        #else
         Menu {
             ForEach(sortOptions, id: \.key) { opt in
                 Button {
@@ -573,6 +659,7 @@ struct LibraryView: View {
         }
         .readerToolbarMenuStyle()
         .accessibilityLabel(L10n.string("library_sort"))
+        #endif
     }
 
     #if os(macOS)
@@ -618,6 +705,28 @@ struct LibraryView: View {
             .font(.system(size: 15, weight: .regular))
             .frame(width: 32, height: 32)
             .contentShape(Rectangle())
+    }
+
+    private func macPopoverOptionRow(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(.accentColor)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(minWidth: 140, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var macToolbarActions: some View {
@@ -786,6 +895,141 @@ private struct BookCover3DPressStyle: ButtonStyle {
 }
 
 #if os(iOS)
+/// Presents UIKit's `UIDocumentPickerViewController` directly so sibling `.sheet` modifiers
+/// and swipe-dismissal edge cases never shadow or wedge SwiftUI's file importer on iOS.
+struct IosDocumentPickerPresenter: UIViewControllerRepresentable {
+    @Binding var isPresented: Bool
+    let contentTypes: [UTType]
+    let allowsMultipleSelection: Bool
+    let onPick: ([URL]) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIViewController(context: Context) -> PickerHostController {
+        PickerHostController()
+    }
+
+    func updateUIViewController(_ uiViewController: PickerHostController, context: Context) {
+        context.coordinator.parent = self
+        if isPresented {
+            context.coordinator.presentIfNeeded(from: uiViewController)
+        } else if context.coordinator.isPresenting, let active = context.coordinator.activePicker, active.presentingViewController != nil {
+            active.dismiss(animated: true)
+            context.coordinator.finishPresentation(urls: nil)
+        }
+    }
+
+    final class PickerHostController: UIViewController {
+        override func loadView() {
+            let v = UIView()
+            v.backgroundColor = .clear
+            v.isUserInteractionEnabled = false
+            self.view = v
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+        var parent: IosDocumentPickerPresenter
+        var isPresenting = false
+        weak var activePicker: UIDocumentPickerViewController?
+        private var pendingRetryWork: DispatchWorkItem?
+
+        init(parent: IosDocumentPickerPresenter) {
+            self.parent = parent
+        }
+
+        func presentIfNeeded(from host: UIViewController, allowRetry: Bool = true) {
+            guard parent.isPresented, !isPresenting else { return }
+            guard host.view.window != nil else {
+                if allowRetry {
+                    scheduleRetry(from: host, delay: 0.15)
+                } else {
+                    parent.isPresented = false
+                }
+                return
+            }
+
+            var top = host
+            while let presented = top.presentedViewController {
+                if presented.isBeingDismissed {
+                    if allowRetry {
+                        scheduleRetry(from: host, delay: 0.25)
+                    } else {
+                        parent.isPresented = false
+                    }
+                    return
+                }
+                if presented === activePicker {
+                    return
+                }
+                top = presented
+            }
+
+            pendingRetryWork?.cancel()
+            pendingRetryWork = nil
+
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: parent.contentTypes, asCopy: true)
+            picker.allowsMultipleSelection = parent.allowsMultipleSelection
+            picker.delegate = self
+            picker.presentationController?.delegate = self
+
+            isPresenting = true
+            activePicker = picker
+            top.present(picker, animated: true)
+
+            if picker.presentingViewController == nil {
+                finishPresentation(urls: nil)
+            }
+        }
+
+        private func scheduleRetry(from host: UIViewController, delay: TimeInterval) {
+            pendingRetryWork?.cancel()
+            let work = DispatchWorkItem { [weak self, weak host] in
+                guard let self, let host else { return }
+                self.pendingRetryWork = nil
+                self.presentIfNeeded(from: host, allowRetry: false)
+            }
+            pendingRetryWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+
+        func finishPresentation(urls: [URL]?) {
+            pendingRetryWork?.cancel()
+            pendingRetryWork = nil
+            let picked = urls
+            isPresenting = false
+            activePicker = nil
+            if parent.isPresented {
+                parent.isPresented = false
+            }
+            if let picked, !picked.isEmpty {
+                parent.onPick(picked)
+            }
+        }
+
+        nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            Task { @MainActor [weak self] in
+                self?.finishPresentation(urls: urls)
+            }
+        }
+
+        nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            Task { @MainActor [weak self] in
+                self?.finishPresentation(urls: nil)
+            }
+        }
+
+        nonisolated func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+            Task { @MainActor [weak self] in
+                self?.finishPresentation(urls: nil)
+            }
+        }
+    }
+}
+
 private struct IosBookShareSheet: UIViewControllerRepresentable {
     let url: URL
     var onComplete: (Bool) -> Void

@@ -3,6 +3,7 @@ package com.eidnoat.reader.ui.settings
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,8 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -104,7 +103,6 @@ fun SettingsScreen(
     val pad = if (isTablet) 24.dp else 16.dp
 
     var snapshot by remember { mutableStateOf(SettingsScreenCache.main ?: SettingsMainSnapshot()) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
 
     val ttsStats = snapshot.ttsStats
     val translationStats = snapshot.translationStats
@@ -138,14 +136,6 @@ fun SettingsScreen(
 
     LaunchedEffect(isTablet) { reload() }
 
-    LaunchedEffect(statusMessage) {
-        val msg = statusMessage ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(3500L)
-        if (statusMessage == msg) {
-            statusMessage = null
-        }
-    }
-
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -153,12 +143,6 @@ fun SettingsScreen(
             .padding(horizontal = pad, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        statusMessage?.let { msg ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Text(msg, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
-            }
-        }
-
         val selectedLang by AppLocaleManager.languageFlow.collectAsState()
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -328,7 +312,11 @@ fun SettingsScreen(
                                 val transRemoved = runCatching { engine.clearTranslationCache() }.getOrDefault(0u).toInt()
                                 ttsRemoved + transRemoved
                             }
-                            statusMessage = ctx.getString(R.string.settings_cache_cleared_fmt, removed)
+                            Toast.makeText(
+                                ctx,
+                                ctx.getString(R.string.settings_cache_cleared_fmt, removed),
+                                Toast.LENGTH_SHORT,
+                            ).show()
                             reload()
                         }
                     },
@@ -347,7 +335,6 @@ fun DefaultReadingLayoutScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
     val isTablet = layoutClass.isTabletLike()
     val globalScope = if (isTablet) "global:tablet" else "global:phone"
 
@@ -401,12 +388,6 @@ fun DefaultReadingLayoutScreen(
             isTablet = isTablet,
             modifier = Modifier.fillMaxSize(),
             onUpdateSettings = ::updateGlobal,
-        )
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
         )
     }
 }

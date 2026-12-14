@@ -73,14 +73,6 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            if let statusMessage {
-                Section {
-                    Label(statusMessage, systemImage: "checkmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                }
-            }
-
             Section(L10n.string("settings_section_general")) {
                 HStack(spacing: 12) {
                     SettingsRowIcon(systemName: "globe", color: .blue)
@@ -188,32 +180,34 @@ struct SettingsView: View {
             Section(L10n.string("settings_section_storage")) {
                 let totalEntries = Int(ttsStats?.entryCount ?? 0) + Int(translationStats?.entryCount ?? 0)
                 let totalBytes = Int64(ttsStats?.totalBytes ?? 0) + Int64(translationStats?.totalBytes ?? 0)
+                let sizeText = (ttsStats != nil || translationStats != nil)
+                    ? formatFileSize(totalBytes)
+                    : L10n.string("settings_cache_loading")
                 HStack(spacing: 12) {
                     SettingsRowIcon(systemName: "internaldrive", color: .purple)
-                    LabeledContent(L10n.string("settings_cache_title")) {
-                        Text(
-                            (ttsStats != nil || translationStats != nil)
-                                ? L10n.format("settings_cache_stats_fmt", formatFileSize(totalBytes), totalEntries)
-                                : L10n.string("settings_cache_loading")
-                        )
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(L10n.string("settings_cache_title"))
+                        Text(sizeText)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                     }
-                }
-
-                Button(role: .destructive) {
-                    Task {
-                        let engine = try? ReaderEngineHolder.shared.engine()
-                        let ttsRemoved = (try? await engine?.clearTtsCache()) ?? 0
-                        let transRemoved = (try? await engine?.clearTranslationCache()) ?? 0
-                        statusMessage = L10n.format("settings_cache_cleared_fmt", Int(ttsRemoved) + Int(transRemoved))
-                        await reload()
+                    Spacer(minLength: 8)
+                    Button(role: .destructive) {
+                        Task {
+                            let engine = try? ReaderEngineHolder.shared.engine()
+                            let ttsRemoved = (try? await engine?.clearTtsCache()) ?? 0
+                            let transRemoved = (try? await engine?.clearTranslationCache()) ?? 0
+                            statusMessage = L10n.format("settings_cache_cleared_fmt", Int(ttsRemoved) + Int(transRemoved))
+                            await reload()
+                        }
+                    } label: {
+                        Text(L10n.string("settings_cache_clear"))
                     }
-                } label: {
-                    Text(L10n.string("settings_cache_clear"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    #if os(iOS)
+                    .buttonStyle(.borderless)
+                    #endif
+                    .disabled(totalEntries == 0)
                 }
-                .disabled(totalEntries == 0)
             }
         }
         #if os(macOS)
@@ -231,17 +225,8 @@ struct SettingsView: View {
             }
         }
         #endif
+        .readerToast(message: $statusMessage, duration: 2.4, bottomPadding: 16)
         .task { await reload() }
-        .task(id: statusMessage) {
-            guard let current = statusMessage else { return }
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard !Task.isCancelled else { return }
-            if statusMessage == current {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    statusMessage = nil
-                }
-            }
-        }
     }
 
     private func reload() async {

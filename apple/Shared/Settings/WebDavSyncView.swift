@@ -6,7 +6,9 @@ struct WebDavSyncView: View {
     var onLibraryChanged: () -> Void
 
     var body: some View {
-        Form {
+        Group {
+            if vm.loaded {
+                Form {
             Section {
                 Toggle(isOn: Binding(
                     get: { vm.config.enabled },
@@ -149,19 +151,24 @@ struct WebDavSyncView: View {
             Section {
                 let btnHeight: CGFloat = isMacOS ? 34 : 44
                 let btnRadius: CGFloat = isMacOS ? 8 : 12
+                let saveAllowed = vm.config.enabled && !vm.busy
                 Button {
                     vm.save(onSynced: onLibraryChanged)
                 } label: {
-                    HStack(spacing: 6) {
-                        if vm.activeAction == .save {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(.white)
-                        }
+                    HStack(spacing: 8) {
+                        Color.clear.frame(width: 16, height: 16)
                         Text(L10n.string("action_save"))
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
+                        if vm.activeAction == .save {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                                .frame(width: 16, height: 16)
+                        } else {
+                            Color.clear.frame(width: 16, height: 16)
+                        }
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -173,20 +180,25 @@ struct WebDavSyncView: View {
                     .contentShape(RoundedRectangle(cornerRadius: btnRadius, style: .continuous))
                 }
                 .buttonStyle(WebDavCompactButtonStyle())
-                .disabled(!vm.config.enabled || vm.busy)
-                .opacity(vm.config.enabled ? 1.0 : 0.45)
+                .disabled(!saveAllowed)
+                .opacity(saveAllowed ? 1.0 : 0.45)
                 .animation(nil, value: vm.activeAction)
                 #if os(iOS)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 .listRowBackground(Color.clear)
                 #endif
             }
+                }
+                #if os(macOS)
+                .formStyle(.grouped)
+                .toggleStyle(.switch)
+                .tint(.accentColor)
+                #endif
+            } else {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
-        #if os(macOS)
-        .formStyle(.grouped)
-        .toggleStyle(.switch)
-        .tint(.accentColor)
-        #endif
         .navigationTitle(L10n.string("cloud_sync_title"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

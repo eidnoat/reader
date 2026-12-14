@@ -384,7 +384,11 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
                     || result.mimeType == "application/javascript"
                     || result.mimeType == "application/xhtml+xml"
                 let contentType = isText ? "\(result.mimeType); charset=utf-8" : result.mimeType
-                let isImmutableAsset = url.path.hasPrefix("/bridge/")
+                let isImmutableAsset = (
+                    url.path.hasPrefix("/bridge/")
+                        && url.path != "/bridge/bridge.css"
+                        && url.path != "/bridge/bridge.js"
+                )
                     || url.path.hasPrefix("/assets/font/")
                     || url.path.hasPrefix("/assets/texture/")
                 let cacheControl = isImmutableAsset
@@ -678,18 +682,25 @@ private func platformThemeColor(hex: String) -> UIColor {
 
 private final class ReaderPlatformWebView: WKWebView {
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        // Suppress system floating Callout menu so custom SelectionActionPill handles highlight/note/copy.
+        // Custom JS selection + SelectionActionPill replace all native iOS edit/learn actions.
         return false
     }
 
     override func buildMenu(with builder: UIMenuBuilder) {
         super.buildMenu(with: builder)
-        // Remove system edit menus (including "Speak" / "朗读") on iOS 16+ UIEditMenuInteraction.
+        guard builder.system == .context else { return }
+        builder.remove(menu: .learn)
         builder.remove(menu: .speech)
         builder.remove(menu: .lookup)
         builder.remove(menu: .share)
         builder.remove(menu: .replace)
         builder.remove(menu: .standardEdit)
+        builder.remove(menu: .format)
+        builder.remove(menu: .find)
+        if #available(iOS 17.0, *) {
+            builder.remove(menu: .autoFill)
+        }
+        builder.replaceChildren(ofMenu: .root) { _ in [] }
     }
 }
 
@@ -1167,6 +1178,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private var onPositionChanged: (Int, Int, Double, String) -> Void = { _, _, _, _ in }
     private var onSelectionChanged: (Bool, Float, Float, Float) -> Void = { _, _, _, _ in }
     private var onSelectionMenuRequested: (Float, Float, Float) -> Void = { _, _, _ in }
+    private var onSelectionMenuDismissed: () -> Void = {}
     private var onSelectionContextMenu: (Float, Float) -> Void = { _, _ in }
     private var onHighlightTap: (String) -> Void = { _ in }
     private var onImageTap: (String) -> Void = { _ in }
@@ -1383,6 +1395,11 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         let prefs = WKWebpagePreferences()
         prefs.allowsContentJavaScript = true
         config.defaultWebpagePreferences = prefs
+        #if os(iOS)
+        // Custom JS selection handles text highlighting, handle dragging, and menu placement on iOS,
+        // preventing UIKit UITextInteraction/UIEditMenuInteraction ("Learn...") and multi-column selection bugs.
+        config.preferences.isTextInteractionEnabled = false
+        #endif
 
         let wv = PlatformSlotWebView(frame: containerView?.bounds ?? .zero, configuration: config)
         wv.allowsBackForwardNavigationGestures = false
@@ -1394,7 +1411,12 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         wv.scrollView.backgroundColor = .clear
         wv.underPageBackgroundColor = .clear
         wv.alpha = 0
+        wv.allowsLinkPreview = false
         wv.scrollView.bounces = false
+        wv.scrollView.alwaysBounceHorizontal = false
+        wv.scrollView.alwaysBounceVertical = false
+        wv.scrollView.showsHorizontalScrollIndicator = false
+        wv.scrollView.showsVerticalScrollIndicator = false
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.scrollView.isScrollEnabled = !isHorizontalPaginated
         #else
@@ -1501,6 +1523,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         onPositionChanged: @escaping (Int, Int, Double, String) -> Void,
         onSelectionChanged: @escaping (Bool, Float, Float, Float) -> Void,
         onSelectionMenuRequested: @escaping (Float, Float, Float) -> Void = { _, _, _ in },
+        onSelectionMenuDismissed: @escaping () -> Void = {},
         onSelectionContextMenu: @escaping (Float, Float) -> Void = { _, _ in },
         onHighlightTap: @escaping (String) -> Void,
         onImageTap: @escaping (String) -> Void,
@@ -1543,6 +1566,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         self.onPositionChanged = onPositionChanged
         self.onSelectionChanged = onSelectionChanged
         self.onSelectionMenuRequested = onSelectionMenuRequested
+        self.onSelectionMenuDismissed = onSelectionMenuDismissed
         self.onSelectionContextMenu = onSelectionContextMenu
         self.onHighlightTap = onHighlightTap
         self.onImageTap = onImageTap
@@ -1564,13 +1588,17 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         if bgChanged {
             applyThemeBackground(hex: paletteBgHex)
         }
-        for slot in allSlots() {
-            #if os(iOS)
-            slot.webView.scrollView.isScrollEnabled = !isHorizontalPaginated
-            #else
-            slot.webView.isPaginated = isHorizontalPaginated
-            #endif
+        #if os(iOS)
+        if wasPaginated != isHorizontalPaginated {
+            for slot in allSlots() {
+                slot.webView.scrollView.isScrollEnabled = !isHorizontalPaginated
+            }
         }
+        #else
+        for slot in allSlots() {
+            slot.webView.isPaginated = isHorizontalPaginated
+        }
+        #endif
 
         let targetUrl = buildAppleChapterUrl(
             bookId: bookId,
@@ -2387,8 +2415,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     }
 
     func canBeginIosSelectionRetap() -> Bool {
-        guard !destroyed, activeSlot != nil else { return false }
-        return hasTextSelection
+        // With isTextInteractionEnabled == false, DOM touch events reach bridge.js directly.
+        return false
     }
 
     func handleIosSelectionRetap(_ tap: UITapGestureRecognizer) {
@@ -2610,6 +2638,14 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             let top = (args.count > 1 ? (args[1] as? NSNumber)?.floatValue : nil) ?? 0.0
             let bot = (args.count > 2 ? (args[2] as? NSNumber)?.floatValue : nil) ?? 0.0
             onSelectionMenuRequested(nx, top, bot)
+        case "onSelectionMenuDismissed":
+            guard slot === activeSlot else { return }
+            onSelectionMenuDismissed()
+        case "onSelectionHaptic":
+            #if os(iOS)
+            guard slot === activeSlot else { return }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            #endif
         case "onHighlightTap":
             guard slot === activeSlot else { return }
             if let noteId = args.first as? String {
@@ -2905,6 +2941,7 @@ struct ReflowWebView: View {
     var onPositionChanged: (Int, Int, Double, String) -> Void
     var onSelectionChanged: (Bool, Float, Float, Float) -> Void
     var onSelectionMenuRequested: (Float, Float, Float) -> Void = { _, _, _ in }
+    var onSelectionMenuDismissed: () -> Void = {}
     var onSelectionContextMenu: (Float, Float) -> Void = { _, _ in }
     var onHighlightTap: (String) -> Void
     var onImageTap: (String) -> Void
@@ -2945,6 +2982,7 @@ struct ReflowWebView: View {
             onPositionChanged: onPositionChanged,
             onSelectionChanged: onSelectionChanged,
             onSelectionMenuRequested: onSelectionMenuRequested,
+            onSelectionMenuDismissed: onSelectionMenuDismissed,
             onSelectionContextMenu: onSelectionContextMenu,
             onHighlightTap: onHighlightTap,
             onImageTap: onImageTap,
@@ -2989,6 +3027,7 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
     var onPositionChanged: (Int, Int, Double, String) -> Void
     var onSelectionChanged: (Bool, Float, Float, Float) -> Void
     var onSelectionMenuRequested: (Float, Float, Float) -> Void = { _, _, _ in }
+    var onSelectionMenuDismissed: () -> Void = {}
     var onSelectionContextMenu: (Float, Float) -> Void = { _, _ in }
     var onHighlightTap: (String) -> Void
     var onImageTap: (String) -> Void
@@ -3038,6 +3077,7 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
             onPositionChanged: onPositionChanged,
             onSelectionChanged: onSelectionChanged,
             onSelectionMenuRequested: onSelectionMenuRequested,
+            onSelectionMenuDismissed: onSelectionMenuDismissed,
             onSelectionContextMenu: onSelectionContextMenu,
             onHighlightTap: onHighlightTap,
             onImageTap: onImageTap,
@@ -3085,6 +3125,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     var onPositionChanged: (Int, Int, Double, String) -> Void
     var onSelectionChanged: (Bool, Float, Float, Float) -> Void
     var onSelectionMenuRequested: (Float, Float, Float) -> Void = { _, _, _ in }
+    var onSelectionMenuDismissed: () -> Void = {}
     var onSelectionContextMenu: (Float, Float) -> Void = { _, _ in }
     var onHighlightTap: (String) -> Void
     var onImageTap: (String) -> Void
@@ -3134,6 +3175,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
             onPositionChanged: onPositionChanged,
             onSelectionChanged: onSelectionChanged,
             onSelectionMenuRequested: onSelectionMenuRequested,
+            onSelectionMenuDismissed: onSelectionMenuDismissed,
             onSelectionContextMenu: onSelectionContextMenu,
             onHighlightTap: onHighlightTap,
             onImageTap: onImageTap,

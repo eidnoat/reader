@@ -9,6 +9,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -74,8 +75,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -118,6 +117,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
@@ -158,11 +159,12 @@ fun ReaderScreen(
     val isLandscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
     val hingeGapDp = rememberFoldableHingeGapDp()
     val webController = remember(book.bookId, book.createdAt) { ReflowWebController() }
-    val snackbarHostState = remember { SnackbarHostState() }
     val isPdf = book.format.equals("PDF", ignoreCase = true)
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var pillSize by remember { mutableStateOf(IntSize.Zero) }
+    var expandedCardSize by remember { mutableStateOf(IntSize.Zero) }
+    var showExpandedSelectionCard by remember(book.bookId, book.createdAt) { mutableStateOf(false) }
     var quickColorBarSize by remember { mutableStateOf(IntSize.Zero) }
     var pdfSelection by remember(book.bookId, book.createdAt) { mutableStateOf<PdfActiveSelection?>(null) }
     val density = LocalDensity.current
@@ -392,12 +394,8 @@ fun ReaderScreen(
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage ?: return@LaunchedEffect
-        snackbarHostState.currentSnackbarData?.dismiss()
-        try {
-            snackbarHostState.showSnackbar(msg)
-        } finally {
-            viewModel.clearSnackbar(msg)
-        }
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        viewModel.clearSnackbar(msg)
     }
 
     // Keep system status and navigation bars always visible, matching the reading theme's icon contrast.
@@ -547,6 +545,12 @@ fun ReaderScreen(
         }
     }
 
+    LaunchedEffect(state.showSelectionMenu, state.hasTextSelection) {
+        if (!state.showSelectionMenu || !state.hasTextSelection) {
+            showExpandedSelectionCard = false
+        }
+    }
+
     val activePdfCropForEffects = state.pdfCropPaginated
     LaunchedEffect(isPdf, state.pdfPageIndex, activePdfCropForEffects) {
         if (isPdf && pdfSelection != null) {
@@ -561,6 +565,7 @@ fun ReaderScreen(
             state.fullscreenImageUrl != null -> viewModel.dismissFullscreenImage()
             state.footnotePopup != null -> viewModel.dismissFootnote()
             state.pendingNoteEdit != null -> viewModel.dismissNoteEditor()
+            showExpandedSelectionCard -> showExpandedSelectionCard = false
             state.hasTextSelection -> clearActiveSelection()
             state.quickHighlightMenu != null -> viewModel.dismissQuickHighlightMenu()
             state.showSettings -> viewModel.setShowSettings(false)
@@ -697,6 +702,10 @@ fun ReaderScreen(
                                 activeSelection = pdfSelection,
                                 onSelectionChanged = { pdfSelection = it },
                                 onSelectionMenuRequested = viewModel::onSelectionMenuRequested,
+                                onSelectionMenuDismissed = {
+                                    showExpandedSelectionCard = false
+                                    viewModel.dismissSelectionMenu()
+                                },
                                 onHighlightTap = viewModel::onHighlightTap,
                                 onPageSelected = { page ->
                                     val liveTts = TtsPlayer.state.value
@@ -770,6 +779,10 @@ fun ReaderScreen(
                                 onUserNavigate = pauseAutoFollowIfTtsActive,
                                 onTtsMarkVisible = resumeAutoFollowIfOnTtsPage,
                                 onSelectionMenuRequested = viewModel::onSelectionMenuRequested,
+                                onSelectionMenuDismissed = {
+                                    showExpandedSelectionCard = false
+                                    viewModel.dismissSelectionMenu()
+                                },
                             )
                         }
 
@@ -803,6 +816,82 @@ fun ReaderScreen(
                         }
 
                         if (state.hasTextSelection && state.showSelectionMenu && state.translationCard == null) {
+                            val handleQuickHighlight: () -> Unit = {
+                                showExpandedSelectionCard = false
+                                val anchorX = state.selectionAnchorX
+                                val topY = state.selectionTopY
+                                val botY = state.selectionBottomY
+                                extractActiveSelection { payload ->
+                                    if (payload != null) {
+                                        viewModel.createQuickHighlight(payload, anchorX, topY, botY)
+                                        clearActiveSelection()
+                                    }
+                                }
+                            }
+                            val handleAddNote: () -> Unit = {
+                                showExpandedSelectionCard = false
+                                extractActiveSelection { payload ->
+                                    if (payload != null) {
+                                        viewModel.openNoteCreator(payload)
+                                        clearActiveSelection()
+                                    }
+                                }
+                            }
+                            val handleReadFromHere: (() -> Unit)? = if (isPdf) null else {
+                                {
+                                    showExpandedSelectionCard = false
+                                    extractActiveSelection { payload ->
+                                        if (payload != null) {
+                                            val ttsSettings = TtsPlayer.loadBookSettings(context, book.bookId)
+                                            val snippet = payload.readSnippet.ifBlank { payload.quote }
+                                            val targetSection = payload.sectionIndex ?: state.sectionIndex
+                                            clearActiveSelection()
+                                            TtsPlayer.start(
+                                                context,
+                                                book.bookId,
+                                                book.title,
+                                                targetSection,
+                                                ttsSettings,
+                                                snippet,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            val handleCopy: () -> Unit = {
+                                showExpandedSelectionCard = false
+                                extractActiveSelection { payload ->
+                                    if (payload != null) {
+                                        copyToClipboard(context, payload.quote)
+                                        clearActiveSelection()
+                                    }
+                                }
+                            }
+                            val handleTranslate: () -> Unit = {
+                                showExpandedSelectionCard = false
+                                val anchorX = state.selectionAnchorX
+                                val topY = state.selectionTopY
+                                val botY = state.selectionBottomY
+                                extractActiveSelection { payload ->
+                                    if (payload != null) {
+                                        viewModel.translateSelection(
+                                            text = payload.quote,
+                                            isPdf = isPdf,
+                                            normX = anchorX,
+                                            normTop = topY,
+                                            normBottom = botY,
+                                        )
+                                    }
+                                }
+                            }
+                            val handleDeleteHighlight: () -> Unit = {
+                                showExpandedSelectionCard = false
+                                if (overlappingSelectionNotes.isNotEmpty()) {
+                                    viewModel.deleteNotes(overlappingSelectionNotes)
+                                    clearActiveSelection()
+                                }
+                            }
+
                             val gapPx = with(density) { 14.dp.roundToPx() }
                             val handleClearancePx = with(density) { 36.dp.roundToPx() }
                             val marginPx = with(density) { 8.dp.roundToPx() }
@@ -818,88 +907,93 @@ fun ReaderScreen(
                                 handleClearancePx = handleClearancePx,
                                 marginPx = marginPx,
                             )
-                            Box(
-                                modifier = Modifier
-                                    .offset { IntOffset(pillPos.first, pillPos.second) }
-                                    .onSizeChanged { pillSize = it }
-                                    .graphicsLayer { alpha = if (pillSize.width > 0) 1f else 0f },
-                            ) {
-                                SelectionActionPill(
-                                    containerColor = surfaceHighColor,
-                                    contentColor = fgColor,
-                                    hasOverlappingHighlight = overlappingSelectionNotes.isNotEmpty(),
-                                    translationAvailable = state.translationAvailable,
-                                    onQuickHighlight = {
-                                        val anchorX = state.selectionAnchorX
-                                        val topY = state.selectionTopY
-                                        val botY = state.selectionBottomY
-                                        extractActiveSelection { payload ->
-                                            if (payload != null) {
-                                                viewModel.createQuickHighlight(payload, anchorX, topY, botY)
-                                                clearActiveSelection()
-                                            }
-                                        }
-                                    },
-                                    onAddNote = {
-                                        extractActiveSelection { payload ->
-                                            if (payload != null) {
-                                                viewModel.openNoteCreator(payload)
-                                                clearActiveSelection()
-                                            }
-                                        }
-                                    },
-                                    onReadFromHere = if (isPdf) null else {
-                                        {
-                                            extractActiveSelection { payload ->
-                                                if (payload != null) {
-                                                    val ttsSettings = TtsPlayer.loadBookSettings(context, book.bookId)
-                                                    val snippet = payload.readSnippet.ifBlank { payload.quote }
-                                                    val targetSection = payload.sectionIndex ?: state.sectionIndex
-                                                    clearActiveSelection()
-                                                    TtsPlayer.start(
-                                                        context,
-                                                        book.bookId,
-                                                        book.title,
-                                                        targetSection,
-                                                        ttsSettings,
-                                                        snippet,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    },
-                                    onCopy = {
-                                        extractActiveSelection { payload ->
-                                            if (payload != null) {
-                                                copyToClipboard(context, payload.quote)
-                                                clearActiveSelection()
-                                            }
-                                        }
-                                    },
-                                    onTranslate = {
-                                        val anchorX = state.selectionAnchorX
-                                        val topY = state.selectionTopY
-                                        val botY = state.selectionBottomY
-                                        extractActiveSelection { payload ->
-                                            if (payload != null) {
-                                                viewModel.translateSelection(
-                                                    text = payload.quote,
-                                                    isPdf = isPdf,
-                                                    normX = anchorX,
-                                                    normTop = topY,
-                                                    normBottom = botY,
-                                                )
-                                            }
-                                        }
-                                    },
-                                    onDeleteHighlight = {
-                                        if (overlappingSelectionNotes.isNotEmpty()) {
-                                            viewModel.deleteNotes(overlappingSelectionNotes)
-                                            clearActiveSelection()
-                                        }
-                                    },
-                                    onDismiss = { clearActiveSelection() },
+
+                            if (showExpandedSelectionCard) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { showExpandedSelectionCard = false },
+                                        ),
                                 )
+                                val cardMarginPx = with(density) { 12.dp.roundToPx() }
+                                val cardPos = computeSelectionCardOffset(
+                                    viewportW = viewportSize.width.coerceAtLeast(1),
+                                    viewportH = viewportSize.height.coerceAtLeast(1),
+                                    cardW = expandedCardSize.width,
+                                    cardH = expandedCardSize.height,
+                                    pillX = pillPos.first,
+                                    pillY = pillPos.second,
+                                    pillW = pillSize.width,
+                                    pillH = pillSize.height,
+                                    anchorNormX = state.selectionAnchorX,
+                                    marginPx = cardMarginPx,
+                                )
+                                val maxCardHeightDp = with(density) {
+                                    (viewportSize.height - cardMarginPx * 2).coerceAtLeast(160).toDp()
+                                }
+                                Popup(
+                                    alignment = Alignment.TopStart,
+                                    offset = IntOffset(cardPos.first, cardPos.second),
+                                    properties = PopupProperties(
+                                        focusable = false,
+                                        dismissOnBackPress = false,
+                                        dismissOnClickOutside = false,
+                                    ),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .onSizeChanged { expandedCardSize = it }
+                                            .graphicsLayer { alpha = if (expandedCardSize.width > 0) 1f else 0f },
+                                    ) {
+                                        SelectionFullActionsCard(
+                                            containerColor = surfaceHighColor,
+                                            contentColor = fgColor,
+                                            hasOverlappingHighlight = overlappingSelectionNotes.isNotEmpty(),
+                                            translationAvailable = state.translationAvailable,
+                                            onQuickHighlight = handleQuickHighlight,
+                                            onAddNote = handleAddNote,
+                                            onReadFromHere = handleReadFromHere,
+                                            onCopy = handleCopy,
+                                            onTranslate = handleTranslate,
+                                            onDeleteHighlight = handleDeleteHighlight,
+                                            maxHeightDp = maxCardHeightDp,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Popup(
+                                    alignment = Alignment.TopStart,
+                                    offset = IntOffset(pillPos.first, pillPos.second),
+                                    properties = PopupProperties(
+                                        focusable = false,
+                                        dismissOnBackPress = false,
+                                        dismissOnClickOutside = false,
+                                    ),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .onSizeChanged { pillSize = it }
+                                            .graphicsLayer { alpha = if (pillSize.width > 0) 1f else 0f },
+                                    ) {
+                                        SelectionActionPill(
+                                            containerColor = surfaceHighColor,
+                                            contentColor = fgColor,
+                                            hasOverlappingHighlight = overlappingSelectionNotes.isNotEmpty(),
+                                            translationAvailable = state.translationAvailable,
+                                            onQuickHighlight = handleQuickHighlight,
+                                            onAddNote = handleAddNote,
+                                            onReadFromHere = handleReadFromHere,
+                                            onCopy = handleCopy,
+                                            onTranslate = handleTranslate,
+                                            onDeleteHighlight = handleDeleteHighlight,
+                                            onDismiss = { clearActiveSelection() },
+                                            onShowAllActions = { showExpandedSelectionCard = true },
+                                        )
+                                    }
+                                }
                             }
                         } else if (state.quickHighlightMenu != null) {
                             val quickMenu = state.quickHighlightMenu!!
@@ -1107,14 +1201,6 @@ fun ReaderScreen(
                             .padding(start = 18.dp, bottom = ttsBottomPadding),
                     )
                 }
-
-                SnackbarHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(bottom = 16.dp),
-                )
             }
         }
 

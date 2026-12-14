@@ -174,14 +174,18 @@ struct RadioOptionRow: View {
 
 extension View {
     @ViewBuilder
-    func noTopScrollBleed() -> some View {
+    func noTopScrollBleed(enabled: Bool = true) -> some View {
         #if os(iOS)
-        if #available(iOS 26.0, *) {
-            self
-                .clipped()
-                .scrollEdgeEffectHidden(true, for: .top)
+        if enabled {
+            if #available(iOS 26.0, *) {
+                self
+                    .clipped()
+                    .scrollEdgeEffectHidden(true, for: .top)
+            } else {
+                self.clipped()
+            }
         } else {
-            self.clipped()
+            self
         }
         #else
         self

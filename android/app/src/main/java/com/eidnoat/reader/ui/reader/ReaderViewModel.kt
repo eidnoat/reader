@@ -2034,6 +2034,10 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun dismissSelectionMenu() {
+        _uiState.update { it.copy(showSelectionMenu = false) }
+    }
+
     fun onHighlightTap(noteId: String) {
         val note = _uiState.value.notes.firstOrNull { it.noteId == noteId } ?: return
         _uiState.update { it.copy(quickHighlightMenu = null, pendingNoteEdit = Triple(null, note, false)) }

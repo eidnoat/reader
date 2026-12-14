@@ -123,9 +123,7 @@ fn default_target_lang() -> String {
 }
 
 /// 常用目标语言白名单（PRD 约束：仅常用语言）
-pub const COMMON_TARGET_LANGS: &[&str] = &[
-    "zh-Hans", "zh-Hant", "en", "ja", "ko", "fr", "de", "es", "ru",
-];
+pub const COMMON_TARGET_LANGS: &[&str] = &["zh-Hans", "en", "ja", "ko", "fr", "de", "es", "ru"];
 
 pub fn normalize_target_lang(code: &str) -> &'static str {
     let trimmed = code.trim();
@@ -181,7 +179,9 @@ mod tests {
     #[test]
     fn target_lang_normalization_falls_back_to_zh_hans() {
         assert_eq!(normalize_target_lang("ja"), "ja");
-        assert_eq!(normalize_target_lang(" zh-Hant "), "zh-Hant");
+        // Traditional Chinese is no longer offered as a preset target language.
+        assert_eq!(normalize_target_lang(" zh-Hant "), "zh-Hans");
+        assert!(!COMMON_TARGET_LANGS.contains(&"zh-Hant"));
         assert_eq!(normalize_target_lang("unknown"), "zh-Hans");
         assert_eq!(target_lang_prompt_name("ja"), "Japanese (ja)");
     }

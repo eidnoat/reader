@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 let HIGHLIGHT_COLORS: [(id: String, color: Color)] = [
     ("yellow", Color(hex: "#FFD54F")),
@@ -534,6 +539,56 @@ private struct SelectionPillAction: Identifiable {
     let action: () -> Void
 }
 
+internal struct SelectionActionsCardLayout: Equatable {
+    let originX: CGFloat
+    let originY: CGFloat
+    let cardWidth: CGFloat
+    let maxCardHeight: CGFloat
+
+    static func compute(
+        viewportSize: CGSize,
+        pillRect: CGRect,
+        cardWidth: CGFloat = 224,
+        estimatedCardHeight: CGFloat,
+        margin: CGFloat = 12
+    ) -> SelectionActionsCardLayout {
+        let vw = max(1, viewportSize.width)
+        let vh = max(1, viewportSize.height)
+        let effectiveW = min(cardWidth, max(160, vw - margin * 2))
+        let maxCardH = max(120, vh - margin * 2)
+        let clampedEstH = min(maxCardH, max(80, estimatedCardHeight))
+
+        let maxX = max(margin, vw - effectiveW - margin)
+        let preferredX: CGFloat = pillRect.width > 0
+            ? (pillRect.maxX - effectiveW)
+            : ((vw - effectiveW) / 2)
+        let originX = min(max(margin, preferredX), maxX)
+
+        let maxY = max(margin, vh - clampedEstH - margin)
+        let pillTop = min(max(margin, pillRect.minY), max(margin, vh - margin))
+        let pillBottom = min(max(pillTop, pillRect.maxY), max(pillTop, vh - margin))
+        let downwardY = pillTop
+        let upwardY = pillBottom - clampedEstH
+
+        let originY: CGFloat
+        if downwardY + clampedEstH <= vh - margin {
+            originY = min(maxY, max(margin, downwardY))
+        } else if upwardY >= margin {
+            originY = min(maxY, max(margin, upwardY))
+        } else {
+            let centeredOnPill = ((pillTop + pillBottom) / 2) - clampedEstH / 2
+            originY = min(maxY, max(margin, centeredOnPill))
+        }
+
+        return SelectionActionsCardLayout(
+            originX: originX,
+            originY: originY,
+            cardWidth: effectiveW,
+            maxCardHeight: maxCardH
+        )
+    }
+}
+
 struct SelectionActionPillView: View {
     let containerColor: Color
     let contentColor: Color
@@ -546,6 +601,7 @@ struct SelectionActionPillView: View {
     var onTranslate: () -> Void = {}
     var onDeleteHighlight: () -> Void = {}
     var onDismiss: () -> Void
+    var onShowAllActions: () -> Void = {}
 
     private var orderedActions: [SelectionPillAction] {
         var list: [SelectionPillAction] = [
@@ -568,61 +624,32 @@ struct SelectionActionPillView: View {
     var body: some View {
         let actions = orderedActions
         let hasOverflow = actions.count > 4
-        let primaryActions = hasOverflow ? Array(actions.prefix(3)) : actions
-        let overflowActions = hasOverflow ? Array(actions.dropFirst(3)) : []
+        let primaryActions = Array(actions.prefix(4))
 
         HStack(spacing: 0) {
             ForEach(Array(primaryActions.enumerated()), id: \.element.id) { index, item in
                 if index > 0 {
                     pillDivider
                 }
-                if item.isDestructive {
-                    Button(role: .destructive, action: item.action) {
-                        HStack(spacing: 4) {
-                            Image(systemName: item.icon)
-                                .font(.system(size: 12, weight: .medium))
-                            Text(item.title)
-                                .font(.system(size: 13, weight: .medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundColor(.red)
-                        .padding(.horizontal, 9.5)
+                pillActionButton(
+                    icon: item.icon,
+                    title: item.title,
+                    isDestructive: item.isDestructive,
+                    action: item.action
+                )
+            }
+            if hasOverflow {
+                pillDivider
+                Button(action: onShowAllActions) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(contentColor.opacity(0.85))
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 10)
                         .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    pillActionButton(icon: item.icon, title: item.title, action: item.action)
-                }
-            }
-            if !overflowActions.isEmpty {
-                pillDivider
-                Menu {
-                    ForEach(overflowActions) { item in
-                        if item.isDestructive {
-                            Button(role: .destructive, action: item.action) {
-                                Label(item.title, systemImage: item.icon)
-                            }
-                        } else {
-                            Button(action: item.action) {
-                                Label(item.title, systemImage: item.icon)
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 12, weight: .medium))
-                        Text(L10n.string("selection_more"))
-                            .font(.system(size: 13, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundColor(contentColor)
-                    .padding(.horizontal, 9.5)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.string("selection_more"))
             }
         }
         .background(
@@ -640,21 +667,110 @@ struct SelectionActionPillView: View {
             .frame(width: 0.75, height: 18)
     }
 
-    private func pillActionButton(icon: String, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
+    private func pillActionButton(
+        icon: String,
+        title: String,
+        isDestructive: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(role: isDestructive ? .destructive : nil, action: action) {
+            HStack(spacing: 3.5) {
                 Image(systemName: icon)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                 Text(title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundColor(contentColor)
-            .padding(.horizontal, 9.5)
+            .foregroundColor(isDestructive ? .red : contentColor)
+            .padding(.horizontal, 8.5)
             .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+struct SelectionFullActionsCardView: View {
+    let containerColor: Color
+    let contentColor: Color
+    var hasOverlappingHighlight: Bool = false
+    var translationAvailable: Bool = false
+    var onQuickHighlight: () -> Void
+    var onAddNote: () -> Void
+    var onReadFromHere: (() -> Void)? = nil
+    var onCopy: () -> Void
+    var onTranslate: () -> Void = {}
+    var onDeleteHighlight: () -> Void = {}
+    var cardWidth: CGFloat = 224
+    var maxHeight: CGFloat = 380
+
+    static func estimatedHeight(actionCount: Int) -> CGFloat {
+        CGFloat(max(1, actionCount)) * 42 + 12
+    }
+
+    private var actions: [SelectionPillAction] {
+        var list: [SelectionPillAction] = [
+            SelectionPillAction(id: "highlight", icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight),
+            SelectionPillAction(id: "note", icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote),
+        ]
+        if translationAvailable {
+            list.append(SelectionPillAction(id: "translate", icon: "character.bubble", title: L10n.string("selection_translate"), action: onTranslate))
+        }
+        list.append(SelectionPillAction(id: "copy", icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy))
+        if let onReadFromHere {
+            list.append(SelectionPillAction(id: "tts", icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere))
+        }
+        if hasOverlappingHighlight {
+            list.append(SelectionPillAction(id: "delete", icon: "trash", title: L10n.string("selection_delete_highlight"), isDestructive: true, action: onDeleteHighlight))
+        }
+        return list
+    }
+
+    @ViewBuilder
+    private var cardContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(actions) { item in
+                Button(role: item.isDestructive ? .destructive : nil, action: item.action) {
+                    HStack(spacing: 12) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 15, weight: .medium))
+                            .frame(width: 22, alignment: .center)
+                        Text(item.title)
+                            .font(.system(size: 15, weight: .regular))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundColor(item.isDestructive ? .red : contentColor)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11.5)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    var body: some View {
+        ClampedHeightLayout(maxHeight: max(120, maxHeight - 12)) {
+            ViewThatFits(in: .vertical) {
+                cardContent
+                    .fixedSize(horizontal: false, vertical: true)
+
+                ScrollView(.vertical, showsIndicators: true) {
+                    cardContent
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .frame(width: cardWidth)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(containerColor)
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(contentColor.opacity(0.14), lineWidth: 0.75))
+                .shadow(color: Color.black.opacity(0.22), radius: 16, y: 6)
+        )
+        .foregroundColor(contentColor)
     }
 }
 
@@ -894,6 +1010,168 @@ struct NoteEditorSheet: View {
     }
 }
 
+internal struct TranslationCardLayout: Equatable {
+    enum Placement: Equatable {
+        case below
+        case above
+        case fallback
+    }
+
+    let cardWidth: CGFloat
+    let startX: CGFloat
+    let placement: Placement
+    let topPad: CGFloat
+    let bottomPad: CGFloat
+    let maxBodyHeight: CGFloat
+
+    static func compute(
+        viewportSize: CGSize,
+        anchorX: Float,
+        anchorTopY: Float,
+        anchorBottomY: Float,
+        measuredTextWidth: CGFloat?,
+        margin: CGFloat = 16,
+        gap: CGFloat,
+        horizontalPadding: CGFloat = 28,
+        textWidthBuffer: CGFloat = 12,
+        minCardWidthCap: CGFloat = 240,
+        maxCardWidthCap: CGFloat = 380,
+        headerOverhead: CGFloat = 76,
+        minPreferredSpace: CGFloat = 188,
+        minViableSpace: CGFloat = 132
+    ) -> TranslationCardLayout {
+        let vw = max(1, viewportSize.width)
+        let vh = max(1, viewportSize.height)
+        let availableMaxW = max(160, vw - margin * 2)
+        let maxCardW = min(maxCardWidthCap, availableMaxW)
+        let minCardW = min(maxCardW, minCardWidthCap)
+
+        let cardWidth: CGFloat
+        if let w = measuredTextWidth, w > 0 {
+            cardWidth = min(maxCardW, max(minCardW, ceil(w) + horizontalPadding + textWidthBuffer))
+        } else {
+            cardWidth = minCardW
+        }
+
+        let ax = CGFloat(min(1, max(0, anchorX))) * vw
+        let startX = min(max(margin, ax - cardWidth / 2), max(margin, vw - cardWidth - margin))
+
+        let clampedTop = CGFloat(min(1, max(0, anchorTopY)))
+        let clampedBottom = CGFloat(min(1, max(Float(clampedTop), anchorBottomY)))
+        let anchorTop = clampedTop * vh
+        let anchorBottom = clampedBottom * vh
+
+        let spaceBelow = max(0, vh - margin - (anchorBottom + gap))
+        let spaceAbove = max(0, (anchorTop - gap) - margin)
+
+        let placeBelow = spaceBelow >= minPreferredSpace || (spaceBelow >= minViableSpace && spaceBelow >= spaceAbove)
+        let placeAbove = !placeBelow && spaceAbove >= minViableSpace
+
+        let bodyCapByViewport = vh >= 700 ? min(260, floor(vh * 0.40)) : min(240, floor(vh * 0.38))
+        let maxBodyCap = max(72, bodyCapByViewport)
+
+        if placeBelow {
+            let topPad = min(max(margin, anchorBottom + gap), max(margin, vh - margin - minViableSpace))
+            let bottomPad = margin
+            let availableH = max(0, vh - topPad - bottomPad)
+            let maxBodyHeight = max(44, min(maxBodyCap, availableH - headerOverhead))
+            return TranslationCardLayout(
+                cardWidth: cardWidth,
+                startX: startX,
+                placement: .below,
+                topPad: topPad,
+                bottomPad: bottomPad,
+                maxBodyHeight: maxBodyHeight
+            )
+        } else if placeAbove {
+            let bottomEdge = min(max(margin + minViableSpace, anchorTop - gap), max(margin + minViableSpace, vh - margin))
+            let bottomPad = max(margin, vh - bottomEdge)
+            let topPad = margin
+            let availableH = max(0, vh - topPad - bottomPad)
+            let maxBodyHeight = max(44, min(maxBodyCap, availableH - headerOverhead))
+            return TranslationCardLayout(
+                cardWidth: cardWidth,
+                startX: startX,
+                placement: .above,
+                topPad: topPad,
+                bottomPad: bottomPad,
+                maxBodyHeight: maxBodyHeight
+            )
+        } else {
+            let topPad = margin
+            let bottomPad = margin
+            let availableH = max(0, vh - topPad - bottomPad)
+            let maxBodyHeight = max(44, min(maxBodyCap, availableH - headerOverhead))
+            return TranslationCardLayout(
+                cardWidth: cardWidth,
+                startX: startX,
+                placement: .fallback,
+                topPad: topPad,
+                bottomPad: bottomPad,
+                maxBodyHeight: maxBodyHeight
+            )
+        }
+    }
+}
+
+private func measureTranslationLongestLineWidth(
+    _ text: String,
+    isError: Bool,
+    stopThreshold: CGFloat
+) -> CGFloat {
+    guard !text.isEmpty else { return 0 }
+    #if os(macOS)
+    let font = NSFont.systemFont(ofSize: isError ? 12 : 14.5)
+    #else
+    let font = UIFont.preferredFont(forTextStyle: isError ? .footnote : .subheadline)
+    #endif
+    let attrs: [NSAttributedString.Key: Any] = [.font: font]
+    var maxW: CGFloat = 0
+    var measuredCount = 0
+    for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        let trimmedLine = rawLine.last == "\r" ? rawLine.dropLast() : rawLine
+        if trimmedLine.isEmpty { continue }
+        let sample = String(trimmedLine.prefix(120))
+        let w = (sample as NSString).size(withAttributes: attrs).width
+        if w > maxW {
+            maxW = w
+        }
+        if maxW >= stopThreshold {
+            return maxW
+        }
+        measuredCount += 1
+        if measuredCount >= 20 {
+            break
+        }
+    }
+    return maxW
+}
+
+private struct ClampedHeightLayout: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let safeMaxH = max(0, maxHeight)
+        let cappedHeight: CGFloat = (proposal.height.flatMap { $0.isFinite ? $0 : nil })
+            .map { max(0, min($0, safeMaxH)) } ?? safeMaxH
+        let childSize = subview.sizeThatFits(ProposedViewSize(width: proposal.width, height: cappedHeight))
+        return CGSize(
+            width: childSize.width,
+            height: max(0, min(ceil(childSize.height), cappedHeight))
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
 struct TranslationCardView: View {
     let card: TranslationCardState
     let isOffline: Bool
@@ -904,68 +1182,144 @@ struct TranslationCardView: View {
     var onCopy: (String) -> Void
     var onRetry: () -> Void
     var onDismiss: () -> Void
+    @State private var showLangPopover = false
+
+    /// Resolved once per body evaluation instead of once per menu row.
+    private var isZhLocale: Bool {
+        Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
+    }
+
+    @ViewBuilder
+    private func translationBodyText(_ text: String) -> some View {
+        Text(text)
+            #if os(macOS)
+            .font(.system(size: 14.5))
+            .lineSpacing(4)
+            #else
+            .font(.subheadline)
+            #endif
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func errorBodyText(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundColor(.red)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
     var body: some View {
-        let viewportW = max(1, viewportSize.width)
-        let viewportH = max(1, viewportSize.height)
-        let margin: CGFloat = 16
+        #if os(macOS)
         let gap: CGFloat = 12
-        let minPreferred: CGFloat = 180
-        let minViable: CGFloat = 120
-        let headerOverhead: CGFloat = 64
+        #else
+        let gap: CGFloat = 16
+        #endif
 
-        let cardWidth: CGFloat = min(380, max(240, viewportW - margin * 2))
-        let anchorX = CGFloat(min(1, max(0, card.anchorX))) * viewportW
-        let startX = min(max(margin, anchorX - cardWidth / 2), max(margin, viewportW - cardWidth - margin))
-        let anchorTop = CGFloat(min(1, max(0, card.anchorTopY))) * viewportH
-        let anchorBottom = CGFloat(min(1, max(0, card.anchorBottomY))) * viewportH
-        let spaceBelow = viewportH - margin - (anchorBottom + gap)
-        let spaceAbove = (anchorTop - gap) - margin
-
-        let placeBelow = spaceBelow >= minPreferred || (spaceBelow >= minViable && spaceBelow >= spaceAbove)
-        let placeAbove = !placeBelow && spaceAbove >= minViable
-        let maxBodyH: CGFloat = {
-            if placeBelow {
-                return min(220, max(72, spaceBelow - headerOverhead))
-            } else if placeAbove {
-                return min(220, max(72, spaceAbove - headerOverhead))
-            } else {
-                return min(200, max(80, viewportH - 40 - headerOverhead))
-            }
-        }()
+        let displayError = isOffline ? L10n.string("translation_offline_msg") : (card.errorMessage ?? "")
+        let measureText: String = card.translatedText ?? (card.errorMessage != nil ? displayError : card.sourceText)
+        let isErrorMeasure = (card.translatedText == nil && card.errorMessage != nil)
+        let maxInnerW = max(1, min(380, max(160, max(1, viewportSize.width) - 32)) - 28)
+        let measuredW = measureTranslationLongestLineWidth(
+            measureText,
+            isError: isErrorMeasure,
+            stopThreshold: maxInnerW
+        )
+        let layout = TranslationCardLayout.compute(
+            viewportSize: viewportSize,
+            anchorX: card.anchorX,
+            anchorTopY: card.anchorTopY,
+            anchorBottomY: card.anchorBottomY,
+            measuredTextWidth: measuredW > 0 ? measuredW : nil,
+            gap: gap
+        )
 
         // Non-modal & edge-anchored near the source text: the edge facing the selection never jumps across states.
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Menu {
-                    ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
-                        Button {
-                            if code != card.targetLang {
-                                onSelectTargetLang(code)
-                            }
-                        } label: {
-                            HStack {
-                                Text(TranslationHelpers.targetLangDisplayName(code))
-                                if code == card.targetLang {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
+                Button {
+                    showLangPopover.toggle()
                 } label: {
                     HStack(spacing: 4) {
-                        Text(TranslationHelpers.targetLangDisplayName(card.targetLang))
+                        Text(TranslationHelpers.targetLangDisplayName(card.targetLang, isZh: isZhLocale))
                             .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
                         Image(systemName: "chevron.down")
                             .font(.caption2.weight(.semibold))
                     }
                     .foregroundColor(.accentColor)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .disabled(card.isLoading)
-                #if os(macOS)
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                #endif
+                .popover(isPresented: $showLangPopover, arrowEdge: .bottom) {
+                    #if os(macOS)
+                    let langFontSize: CGFloat = 13
+                    let checkFontSize: CGFloat = 11.5
+                    let rowPadH: CGFloat = 10
+                    let rowPadV: CGFloat = 6
+                    let minRowW: CGFloat = 132
+                    #else
+                    let langFontSize: CGFloat = 15
+                    let checkFontSize: CGFloat = 13
+                    let rowPadH: CGFloat = 12
+                    let rowPadV: CGFloat = 9
+                    let minRowW: CGFloat = 148
+                    #endif
+                    let langRows = VStack(alignment: .leading, spacing: 2) {
+                        ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
+                            let isCurrent = code == card.targetLang
+                            Button {
+                                showLangPopover = false
+                                if !isCurrent {
+                                    onSelectTargetLang(code)
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text(TranslationHelpers.targetLangDisplayName(code, isZh: isZhLocale))
+                                        .font(.system(size: langFontSize))
+                                        .foregroundColor(.primary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    if isCurrent {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: checkFontSize, weight: .semibold))
+                                            .foregroundColor(.accentColor)
+                                    }
+                                }
+                                .padding(.horizontal, rowPadH)
+                                .padding(.vertical, rowPadV)
+                                .frame(minWidth: minRowW, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    let maxPopoverH = min(300, max(160, viewportSize.height * 0.42))
+                    let popoverBody = ClampedHeightLayout(maxHeight: maxPopoverH) {
+                        ViewThatFits(in: .vertical) {
+                            langRows
+                                .fixedSize(horizontal: false, vertical: true)
+                            ScrollView(.vertical, showsIndicators: true) {
+                                langRows
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .padding(6)
+
+                    #if os(iOS)
+                    if #available(iOS 16.4, *) {
+                        popoverBody.presentationCompactAdaptation(.popover)
+                    } else {
+                        popoverBody
+                    }
+                    #else
+                    popoverBody
+                    #endif
+                }
 
                 Spacer()
 
@@ -999,83 +1353,69 @@ struct TranslationCardView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 18)
-            } else if let errorMsg = card.errorMessage {
+            } else if card.errorMessage != nil {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(isOffline ? L10n.string("translation_offline_msg") : errorMsg)
-                        .font(.footnote)
-                        .foregroundColor(.red)
+                    ClampedHeightLayout(maxHeight: max(44, layout.maxBodyHeight - 36)) {
+                        ViewThatFits(in: .vertical) {
+                            errorBodyText(displayError)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            ScrollView(.vertical, showsIndicators: true) {
+                                errorBodyText(displayError)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .id(card.requestId)
                     Button(L10n.string("translation_retry_btn"), action: onRetry)
                         .font(.footnote.weight(.semibold))
                         .disabled(isOffline)
                 }
             } else if let translated = card.translatedText {
-                ScrollView {
-                    Text(translated)
-                        #if os(macOS)
-                        .font(.system(size: 14.5))
-                        .lineSpacing(4)
-                        #else
-                        .font(.subheadline)
-                        #endif
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                ClampedHeightLayout(maxHeight: layout.maxBodyHeight) {
+                    ViewThatFits(in: .vertical) {
+                        translationBodyText(translated)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        ScrollView(.vertical, showsIndicators: true) {
+                            translationBodyText(translated)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
-                .frame(maxHeight: maxBodyH)
+                .id(card.requestId)
             }
         }
         .foregroundColor(contentColor)
         .padding(14)
-        .frame(width: cardWidth)
+        .frame(width: layout.cardWidth)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(containerColor)
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(contentColor.opacity(0.16), lineWidth: 1))
                 .shadow(color: Color.black.opacity(0.24), radius: 10, y: 4)
         )
-        .modifier(TranslationCardPlacementModifier(
-            placeBelow: placeBelow,
-            placeAbove: placeAbove,
-            startX: startX,
-            viewportH: viewportH,
-            margin: margin,
-            gap: gap,
-            minViable: minViable,
-            anchorTop: anchorTop,
-            anchorBottom: anchorBottom
-        ))
+        .modifier(TranslationCardPlacementModifier(layout: layout))
     }
 }
 
 private struct TranslationCardPlacementModifier: ViewModifier {
-    let placeBelow: Bool
-    let placeAbove: Bool
-    let startX: CGFloat
-    let viewportH: CGFloat
-    let margin: CGFloat
-    let gap: CGFloat
-    let minViable: CGFloat
-    let anchorTop: CGFloat
-    let anchorBottom: CGFloat
+    let layout: TranslationCardLayout
 
     func body(content: Content) -> some View {
-        if placeBelow {
-            let topPad = min(max(margin, anchorBottom + gap), max(margin, viewportH - margin - minViable))
+        switch layout.placement {
+        case .below:
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(.leading, startX)
-                .padding(.top, topPad)
-        } else if placeAbove {
-            let bottomEdge = min(max(margin + minViable, anchorTop - gap), max(margin + minViable, viewportH - margin))
-            let bottomPad = max(margin, viewportH - bottomEdge)
+                .padding(.leading, layout.startX)
+                .padding(.top, layout.topPad)
+                .padding(.bottom, layout.bottomPad)
+        case .above, .fallback:
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                .padding(.leading, startX)
-                .padding(.bottom, bottomPad)
-        } else {
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                .padding(.leading, startX)
-                .padding(.bottom, 20)
+                .padding(.leading, layout.startX)
+                .padding(.top, layout.topPad)
+                .padding(.bottom, layout.bottomPad)
         }
     }
 }

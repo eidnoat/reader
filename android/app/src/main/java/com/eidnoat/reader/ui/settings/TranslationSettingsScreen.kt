@@ -2,6 +2,12 @@ package com.eidnoat.reader.ui.settings
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,27 +20,34 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -68,7 +82,7 @@ import uniffi.reader_ffi.TranslationConfigDto
 import uniffi.reader_ffi.TranslationHeaderDto
 import uniffi.reader_ffi.TranslationSecretsDto
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun TranslationSettingsScreen(
     modifier: Modifier = Modifier,
@@ -97,6 +111,7 @@ fun TranslationSettingsScreen(
     var testErrorText by remember { mutableStateOf<String?>(null) }
 
     var showHeaders by remember { mutableStateOf(false) }
+    var showLangMenu by remember { mutableStateOf(false) }
 
     fun headerSig(list: List<SecureCredentialStore.TranslationHeaderData>): String =
         list.joinToString("|") { "${it.name.trim()}=${it.value.trim()}" }
@@ -129,6 +144,24 @@ fun TranslationSettingsScreen(
         testedOkForDraft = cfg.lastTestOk
         showTestPassedBanner = false
         testErrorText = null
+    }
+
+    // Declared as a suspend local fun placed after `reload()` so it can call it, and
+    // launched from the UI through `scope` at the call site.
+    suspend fun selectDefaultTargetLang(code: String) {
+        if (code == defaultTargetLang) return
+        defaultTargetLang = code
+        val cur = savedConfig
+        if (cur == null || !cur.lastTestOk) return
+        withContext(Dispatchers.IO) {
+            ReaderCoreHolder.engine().translationSaveConfig(
+                cur.copy(
+                    defaultTargetLang = code,
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+        reload()
     }
 
     LaunchedEffect(Unit) { reload() }
@@ -227,8 +260,6 @@ fun TranslationSettingsScreen(
             .padding(horizontal = pad, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -419,77 +450,140 @@ fun TranslationSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = formEnabled) { showHeaders = !showHeaders }
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    // Placed above Optional Request Headers so the target language sits directly
+                    // with the primary endpoint fields.
+                    ExposedDropdownMenuBox(
+                        expanded = showLangMenu,
+                        onExpandedChange = { if (formEnabled) showLangMenu = it },
                     ) {
-                        Text(
-                            stringResource(R.string.translation_headers_title),
-                            style = MaterialTheme.typography.titleSmall,
+                        OutlinedTextField(
+                            value = TranslationHelpers.targetLangDisplayName(defaultTargetLang, isZh),
+                            onValueChange = {},
+                            readOnly = true,
+                            enabled = formEnabled,
+                            label = { Text(stringResource(R.string.translation_default_lang_title)) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showLangMenu) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable),
                         )
-                        Icon(
-                            imageVector = if (showHeaders) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                            contentDescription = null,
-                        )
+                        ExposedDropdownMenu(
+                            expanded = showLangMenu,
+                            onDismissRequest = { showLangMenu = false },
+                        ) {
+                            TranslationHelpers.COMMON_TARGET_LANGS.forEach { code ->
+                                DropdownMenuItem(
+                                    text = { Text(TranslationHelpers.targetLangDisplayName(code, isZh)) },
+                                    onClick = {
+                                        showLangMenu = false
+                                        scope.launch { selectDefaultTargetLang(code) }
+                                    },
+                                )
+                            }
+                        }
                     }
 
-                    AnimatedVisibility(visible = showHeaders) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            headers.forEachIndexed { idx, h ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                    val headerChevronRotation by animateFloatAsState(
+                        targetValue = if (showHeaders) 180f else 0f,
+                        label = "translationHeadersChevron",
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                        border = BorderStroke(
+                            0.75.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        ),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = formEnabled) { showHeaders = !showHeaders }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.translation_headers_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.ExpandMore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.rotate(headerChevronRotation),
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = showHeaders,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut(),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    OutlinedTextField(
-                                        value = h.name,
-                                        onValueChange = { v ->
-                                            headers = headers.toMutableList().also { it[idx] = h.copy(name = v) }
-                                            testedOkForDraft = false
-                                            showTestPassedBanner = false
-                                        },
-                                        enabled = formEnabled,
-                                        label = { Text(stringResource(R.string.translation_header_name)) },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    OutlinedTextField(
-                                        value = h.value,
-                                        onValueChange = { v ->
-                                            headers = headers.toMutableList().also { it[idx] = h.copy(value = v) }
-                                            testedOkForDraft = false
-                                            showTestPassedBanner = false
-                                        },
-                                        enabled = formEnabled,
-                                        label = { Text(stringResource(R.string.translation_header_value)) },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    IconButton(
+                                    headers.forEachIndexed { idx, h ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            OutlinedTextField(
+                                                value = h.name,
+                                                onValueChange = { v ->
+                                                    headers = headers.toMutableList().also { it[idx] = h.copy(name = v) }
+                                                    testedOkForDraft = false
+                                                    showTestPassedBanner = false
+                                                },
+                                                enabled = formEnabled,
+                                                label = { Text(stringResource(R.string.translation_header_name)) },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            OutlinedTextField(
+                                                value = h.value,
+                                                onValueChange = { v ->
+                                                    headers = headers.toMutableList().also { it[idx] = h.copy(value = v) }
+                                                    testedOkForDraft = false
+                                                    showTestPassedBanner = false
+                                                },
+                                                enabled = formEnabled,
+                                                label = { Text(stringResource(R.string.translation_header_value)) },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            IconButton(
+                                                enabled = formEnabled,
+                                                onClick = {
+                                                    headers = headers.toMutableList().also { it.removeAt(idx) }
+                                                    testedOkForDraft = false
+                                                    showTestPassedBanner = false
+                                                },
+                                            ) {
+                                                Icon(Icons.Outlined.Delete, contentDescription = null)
+                                            }
+                                        }
+                                    }
+                                    OutlinedButton(
                                         enabled = formEnabled,
                                         onClick = {
-                                            headers = headers.toMutableList().also { it.removeAt(idx) }
-                                            testedOkForDraft = false
-                                            showTestPassedBanner = false
+                                            headers = headers + SecureCredentialStore.TranslationHeaderData("", "")
                                         },
                                     ) {
-                                        Icon(Icons.Outlined.Delete, contentDescription = null)
+                                        Icon(Icons.Outlined.Add, contentDescription = null)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(stringResource(R.string.translation_header_add))
                                     }
                                 }
-                            }
-                            OutlinedButton(
-                                enabled = formEnabled,
-                                onClick = {
-                                    headers = headers + SecureCredentialStore.TranslationHeaderData("", "")
-                                },
-                            ) {
-                                Icon(Icons.Outlined.Add, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.translation_header_add))
                             }
                         }
                     }
@@ -508,7 +602,10 @@ fun TranslationSettingsScreen(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         val saveAllowed = !busy && formEnabled && TranslationHelpers.canSaveDraft(
                             draftPreset = preset,
                             draftBaseUrl = baseUrl,
@@ -522,41 +619,12 @@ fun TranslationSettingsScreen(
                         ) {
                             Text(stringResource(R.string.action_save))
                         }
-                    }
-                }
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    stringResource(R.string.translation_default_lang_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TranslationHelpers.COMMON_TARGET_LANGS.forEach { code ->
-                        FilterChip(
-                            selected = defaultTargetLang == code,
-                            onClick = {
-                                defaultTargetLang = code
-                                val cur = savedConfig
-                                if (cur != null && cur.lastTestOk) {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            ReaderCoreHolder.engine().translationSaveConfig(
-                                                cur.copy(
-                                                    defaultTargetLang = code,
-                                                    updatedAt = System.currentTimeMillis(),
-                                                ),
-                                            )
-                                        }
-                                        reload()
-                                    }
-                                }
-                            },
-                            label = { Text(TranslationHelpers.targetLangDisplayName(code, isZh)) },
-                        )
+                        if (busy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        }
                     }
                 }
             }

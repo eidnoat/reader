@@ -21,9 +21,16 @@
 
   let stageEl = null;
   let clipEl = null;
+  let trackEl = null;
   let contentEl = null;
+  let spineClipEl = null;
   let spineEl = null;
+  let selLayerEl = null;
+  let selRectsEl = null;
+  let selStartHandleEl = null;
+  let selEndHandleEl = null;
   let scrollHintEl = null;
+  let maxClipScrollLeft = 0;
   let currentCfg = null;
   let pageIndex = 0;
   let pageTotal = 1;
@@ -45,9 +52,14 @@
   let touchStartY = 0;
   let touchStartTime = 0;
   let lastMoveX = 0;
+  let lastMoveY = 0;
   let lastMoveTime = 0;
   let dragVelocity = 0;
   let dragRawDx = 0;
+  let dragDeadZoneOffset = 0;
+  let dragSamples = [];
+  let dragRafId = null;
+  let pendingDragVisualDx = null;
   let hadSelectionAtTouchStart = false;
   let isPointerDown = false;
   let dragMode = null; // null | "hscroll"
@@ -60,6 +72,10 @@
   let animRafId = null;
   let animWatchdogId = null;
   let activeAnimFinalize = null;
+  let activeTrackAnim = null;
+  let activeSpineAnim = null;
+  let pendingPositionNotify = false;
+  let touchHeartbeatTimer = null;
   let boundaryInFlight = false;
   let boundaryTimerId = null;
   let pendingRelayout = false;
@@ -74,13 +90,29 @@
   let selectionTimer = null;
   let selectionMenuTimer = null;
   let wasSelectionActive = false;
-  let selectionCreatedAt = 0;
   let lastSelectionSig = "";
+  let menuDismissedForHandleDrag = false;
   let touchStartedInsideSelection = false;
   let savedRetapRange = null;
   let lastRetapRange = null;
   let lastActiveSelectionRange = null;
   let lastRetapSelectionMs = 0;
+  let customSelActive = false;
+  let customSelStart = 0;
+  let customSelEnd = 0;
+  let customRenderedRects = [];
+  let customStartHandleGeom = null;
+  let customEndHandleGeom = null;
+  let customDragHandle = null; // null | "start" | "end" | "longpress"
+  let customDragAnchorStart = 0;
+  let customDragAnchorEnd = 0;
+  let customDragOffsetY = 0;
+  let customLongPressTimer = null;
+  let customLongPressActive = false;
+  let customTapInsideSel = false;
+  let customSuppressClickUntil = 0;
+  let pageCharCache = null;
+  let cachedWordSegmenter = null;
   let mediaRelayoutTimer = null;
   let lastTtsNormIdx = 0;
   let lastTtsEndNormIdx = 0;
@@ -157,12 +189,28 @@
     spineEl.style.transform = "translate3d(" + px + "px, 0, 0)";
   }
 
+  function isAnimationRunning() {
+    return animRafId !== null || activeTrackAnim !== null;
+  }
+
+  function schedulePendingPositionFlush() {
+    if (!pendingPositionNotify) return;
+    setTimeout(() => {
+      if (pendingPositionNotify && !isPointerDown && !isAnimationRunning()) {
+        notifyPosition();
+      }
+    }, 0);
+  }
+
   function setContentTx(tx, snap) {
     const val = snap ? Math.round(tx) : tx;
     currentContentTx = val;
-    if (contentEl) {
+    if (trackEl) {
       const px = snap ? val : Number(val.toFixed(2));
-      contentEl.style.transform = "translate3d(" + px + "px, 0, 0)";
+      trackEl.style.transform = "translate3d(" + px + "px, 0, 0)";
+    }
+    if (snap) {
+      pageCharCache = null;
     }
     updateSpineTransform(val, snap);
   }
@@ -238,7 +286,7 @@
   }
 
   function ensureStage() {
-    if (!stageEl || !clipEl || !contentEl) {
+    if (!stageEl || !clipEl || !trackEl || !contentEl) {
       stageEl = document.createElement("div");
       stageEl.id = "reader-stage";
       resetShellBox(stageEl);
@@ -250,6 +298,10 @@
       clipEl = document.createElement("div");
       clipEl.id = "reader-clip";
       resetShellBox(clipEl);
+
+      trackEl = document.createElement("div");
+      trackEl.id = "reader-track";
+      resetShellBox(trackEl);
 
       contentEl = document.createElement("div");
       contentEl.id = "reader-content";
@@ -268,13 +320,53 @@
         }
       }
 
-      clipEl.appendChild(contentEl);
+      trackEl.appendChild(contentEl);
+      clipEl.appendChild(trackEl);
+      spineClipEl = document.createElement("div");
+      spineClipEl.id = "reader-spine-clip";
+      resetShellBox(spineClipEl);
       spineEl = document.createElement("div");
       spineEl.id = "reader-spine";
       resetShellBox(spineEl);
-      clipEl.appendChild(spineEl);
+      spineClipEl.appendChild(spineEl);
       stageEl.appendChild(texEl);
       stageEl.appendChild(clipEl);
+      stageEl.appendChild(spineClipEl);
+
+      selLayerEl = document.createElement("div");
+      selLayerEl.id = "reader-sel-layer";
+      resetShellBox(selLayerEl);
+      selRectsEl = document.createElement("div");
+      selRectsEl.id = "reader-sel-rects";
+      resetShellBox(selRectsEl);
+
+      selStartHandleEl = document.createElement("div");
+      selStartHandleEl.id = "reader-sel-handle-start";
+      selStartHandleEl.className = "reader-sel-handle reader-sel-handle-start";
+      resetShellBox(selStartHandleEl);
+      const startBar = document.createElement("div");
+      startBar.className = "reader-sel-handle-bar";
+      const startKnob = document.createElement("div");
+      startKnob.className = "reader-sel-handle-knob";
+      selStartHandleEl.appendChild(startBar);
+      selStartHandleEl.appendChild(startKnob);
+
+      selEndHandleEl = document.createElement("div");
+      selEndHandleEl.id = "reader-sel-handle-end";
+      selEndHandleEl.className = "reader-sel-handle reader-sel-handle-end";
+      resetShellBox(selEndHandleEl);
+      const endBar = document.createElement("div");
+      endBar.className = "reader-sel-handle-bar";
+      const endKnob = document.createElement("div");
+      endKnob.className = "reader-sel-handle-knob";
+      selEndHandleEl.appendChild(endBar);
+      selEndHandleEl.appendChild(endKnob);
+
+      selLayerEl.appendChild(selRectsEl);
+      selLayerEl.appendChild(selStartHandleEl);
+      selLayerEl.appendChild(selEndHandleEl);
+      stageEl.appendChild(selLayerEl);
+
       document.body.appendChild(stageEl);
     }
     if (!scrollHintEl) {
@@ -1035,6 +1127,7 @@
       parent.removeChild(m);
       parent.normalize();
     }
+    invalidatePageCharCache();
   }
 
   function wrapCharRange(startChar, endChar, className, noteId) {
@@ -1060,6 +1153,7 @@
       target.parentNode.replaceChild(mark, target);
       mark.appendChild(target);
     }
+    invalidatePageCharCache();
   }
 
   function renderHighlightsInternal(notes) {
@@ -1077,6 +1171,10 @@
         " style-" +
         (item.style || "highlight");
       wrapCharRange(startChar, endChar, cls, item.noteId);
+    }
+    invalidatePageCharCache();
+    if (isCustomSelectionMode() && customSelActive) {
+      renderCustomSelectionOverlay();
     }
   }
 
@@ -1113,7 +1211,801 @@
     }
   }
 
+  function isCustomSelectionMode() {
+    return Boolean(currentCfg && currentCfg.customSelection);
+  }
+
+  function invalidatePageCharCache() {
+    pageCharCache = null;
+  }
+
+  function clearCustomLongPressTimer() {
+    if (customLongPressTimer) {
+      clearTimeout(customLongPressTimer);
+      customLongPressTimer = null;
+    }
+  }
+
+  function hideCustomSelectionOverlay() {
+    if (selLayerEl) selLayerEl.style.display = "none";
+    if (selRectsEl) selRectsEl.innerHTML = "";
+    customRenderedRects = [];
+    customStartHandleGeom = null;
+    customEndHandleGeom = null;
+  }
+
+  function findEnclosingBlock(node) {
+    let cur = node && node.nodeType === 3 ? node.parentElement : node;
+    while (cur && cur !== contentEl) {
+      if (
+        cur.matches &&
+        cur.matches("p, li, dd, dt, h1, h2, h3, h4, h5, h6, blockquote, pre, aside, figcaption, td, th, div.reader-leaf-div")
+      ) {
+        return cur;
+      }
+      if (
+        cur.tagName === "DIV" &&
+        cur.querySelector &&
+        !cur.querySelector("p, div, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, section, article")
+      ) {
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+    return contentEl;
+  }
+
+  function getVisibleContentBounds() {
+    const isVertical = currentCfg && currentCfg.writingMode === "vertical-rl";
+    const paginated = currentCfg && currentCfg.readingFlow === "paginated" && !isVertical;
+    const vw = winWidthPx || window.innerWidth || 360;
+    const vh = winHeightPx || window.innerHeight || 640;
+    if (paginated) {
+      const tolX = Math.min(4, Math.max(1, Math.floor((gapPx || 16) * 0.25)));
+      return {
+        paginated: true,
+        visLeft: clipLeftPx - tolX,
+        visRight: clipLeftPx + clipWidthPx + tolX,
+        visTop: clipTopPx - 8,
+        visBottom: clipTopPx + clipHeightPx + 12,
+        colMidX: clipLeftPx + colWidthPx + gapPx * 0.5,
+      };
+    }
+    return {
+      paginated: false,
+      visLeft: 0,
+      visRight: vw,
+      visTop: 0,
+      visBottom: vh,
+      colMidX: vw * 0.5,
+    };
+  }
+
+  function safeCharStartInNode(str, idx) {
+    if (idx > 0 && idx < str.length) {
+      const code = str.charCodeAt(idx);
+      const prev = str.charCodeAt(idx - 1);
+      if (code >= 0xDC00 && code <= 0xDFFF && prev >= 0xD800 && prev <= 0xDBFF) {
+        return idx - 1;
+      }
+    }
+    return idx;
+  }
+
+  function safeCharEndInNode(str, idx) {
+    const code = str.charCodeAt(idx);
+    if (code >= 0xD800 && code <= 0xDBFF && idx + 1 < str.length) {
+      const next = str.charCodeAt(idx + 1);
+      if (next >= 0xDC00 && next <= 0xDFFF) return idx + 2;
+    }
+    return idx + 1;
+  }
+
+  function ensurePageCharCache() {
+    if (!contentEl) return null;
+    const key = pageIndex + ":" + currentContentTx + ":" + activeCols + ":" + winWidthPx + "x" + winHeightPx + ":" + (window.scrollY || 0);
+    if (pageCharCache && pageCharCache.key === key) {
+      return pageCharCache;
+    }
+
+    const bounds = getVisibleContentBounds();
+    const nodes = collectTextNodes(contentEl);
+    const fullNodes = [];
+    let acc = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      const len = n.nodeValue.length;
+      fullNodes.push({
+        node: n,
+        start: acc,
+        end: acc + len,
+        block: findEnclosingBlock(n),
+      });
+      acc += len;
+    }
+
+    const chars = [];
+    const nr = document.createRange();
+    const chRange = document.createRange();
+
+    for (let i = 0; i < fullNodes.length; i++) {
+      const item = fullNodes[i];
+      const s = item.node.nodeValue;
+      const len = s.length;
+      if (len === 0) continue;
+
+      nr.selectNodeContents(item.node);
+      const nrRect = nr.getBoundingClientRect();
+      if (!nrRect || (nrRect.width === 0 && nrRect.height === 0)) continue;
+
+      if (bounds.paginated) {
+        if (
+          nrRect.right < bounds.visLeft ||
+          nrRect.left > bounds.visRight ||
+          nrRect.bottom < bounds.visTop ||
+          nrRect.top > bounds.visBottom
+        ) {
+          continue;
+        }
+      } else {
+        if (nrRect.bottom < 0 || nrRect.top > winHeightPx) {
+          continue;
+        }
+      }
+
+      const measureNodeChar = (k) => {
+        const startIdx = safeCharStartInNode(s, k);
+        const endIdx = safeCharEndInNode(s, startIdx);
+        chRange.setStart(item.node, startIdx);
+        chRange.setEnd(item.node, endIdx);
+        return { rect: firstNonZeroRangeRect(chRange), startIdx, endIdx };
+      };
+
+      let visStart = 0;
+      let visEnd = len;
+
+      if (bounds.paginated && len > 32) {
+        if (nrRect.left < bounds.visLeft) {
+          let lo = 0;
+          let hi = len;
+          while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            let k = mid;
+            if (k > 0 && k < hi && safeCharStartInNode(s, k) < k && k + 1 < hi) {
+              k += 1;
+            }
+            let q = -1;
+            let qRect = null;
+            while (k < hi) {
+              const m = measureNodeChar(k);
+              if (m.rect) {
+                q = Math.max(mid, m.startIdx);
+                qRect = m.rect;
+                break;
+              }
+              k = Math.max(k + 1, m.endIdx);
+            }
+            if (q < 0) {
+              hi = mid;
+            } else if (qRect.right < bounds.visLeft) {
+              lo = Math.max(mid + 1, safeCharEndInNode(s, safeCharStartInNode(s, q)));
+            } else {
+              hi = q;
+            }
+          }
+          visStart = safeCharStartInNode(s, Math.max(0, lo - 4));
+        }
+
+        if (nrRect.right > bounds.visRight && visStart < len) {
+          let lo = visStart;
+          let hi = len;
+          while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            let k = mid;
+            if (k > 0 && k < hi && safeCharStartInNode(s, k) < k && k + 1 < hi) {
+              k += 1;
+            }
+            let q = -1;
+            let qRect = null;
+            while (k < hi) {
+              const m = measureNodeChar(k);
+              if (m.rect) {
+                q = Math.max(mid, m.startIdx);
+                qRect = m.rect;
+                break;
+              }
+              k = Math.max(k + 1, m.endIdx);
+            }
+            if (q < 0) {
+              hi = mid;
+            } else if (qRect.left > bounds.visRight) {
+              hi = q;
+            } else {
+              lo = Math.max(mid + 1, safeCharEndInNode(s, safeCharStartInNode(s, q)));
+            }
+          }
+          visEnd = Math.min(len, safeCharEndInNode(s, Math.min(len - 1, lo + 4)));
+        }
+      }
+
+      for (let idx = visStart; idx < visEnd; ) {
+        const startIdx = safeCharStartInNode(s, idx);
+        const endIdx = safeCharEndInNode(s, startIdx);
+        idx = endIdx;
+        chRange.setStart(item.node, startIdx);
+        chRange.setEnd(item.node, endIdx);
+        const cr = firstNonZeroRangeRect(chRange);
+        if (!cr || cr.width <= 0 || cr.height <= 0) continue;
+
+        if (bounds.paginated) {
+          if (cr.right < bounds.visLeft || cr.left > bounds.visRight || cr.bottom < bounds.visTop || cr.top > bounds.visBottom) {
+            continue;
+          }
+        } else {
+          if (cr.bottom < 0 || cr.top > winHeightPx) {
+            continue;
+          }
+        }
+
+        const midX = (cr.left + cr.right) * 0.5;
+        const col = activeCols === 2 && midX >= bounds.colMidX ? 1 : 0;
+        chars.push({
+          startChar: item.start + startIdx,
+          endChar: item.start + endIdx,
+          text: s.slice(startIdx, endIdx),
+          left: cr.left,
+          right: cr.right,
+          top: cr.top,
+          bottom: cr.bottom,
+          midX: midX,
+          midY: (cr.top + cr.bottom) * 0.5,
+          col: col,
+          block: item.block,
+        });
+      }
+    }
+
+    const lines = [];
+    let curLine = null;
+    for (let i = 0; i < chars.length; i++) {
+      const c = chars[i];
+      if (!curLine || c.col !== curLine.col) {
+        curLine = {
+          col: c.col,
+          top: c.top,
+          bottom: c.bottom,
+          midY: c.midY,
+          left: c.left,
+          right: c.right,
+          chars: [c],
+        };
+        lines.push(curLine);
+        continue;
+      }
+      const lineH = Math.max(8, curLine.bottom - curLine.top);
+      const cH = Math.max(8, c.bottom - c.top);
+      const overlapY = Math.min(curLine.bottom, c.bottom) - Math.max(curLine.top, c.top);
+      const wrappedDown = c.midY > curLine.midY + Math.max(6, lineH * 0.38) && c.left < curLine.right - 10;
+      const sameLine =
+        (overlapY > 0 || Math.abs(c.midY - curLine.midY) <= Math.max(6, Math.min(lineH, cH) * 0.45)) &&
+        !wrappedDown;
+      if (sameLine) {
+        curLine.chars.push(c);
+        curLine.top = Math.min(curLine.top, c.top);
+        curLine.bottom = Math.max(curLine.bottom, c.bottom);
+        curLine.left = Math.min(curLine.left, c.left);
+        curLine.right = Math.max(curLine.right, c.right);
+        curLine.midY = (curLine.top + curLine.bottom) * 0.5;
+      } else {
+        curLine = {
+          col: c.col,
+          top: c.top,
+          bottom: c.bottom,
+          midY: c.midY,
+          left: c.left,
+          right: c.right,
+          chars: [c],
+        };
+        lines.push(curLine);
+      }
+    }
+
+    const minChar = chars.length > 0 ? chars[0].startChar : 0;
+    const maxChar = chars.length > 0 ? chars[chars.length - 1].endChar : 0;
+    pageCharCache = {
+      key: key,
+      fullNodes: fullNodes,
+      chars: chars,
+      lines: lines,
+      minChar: minChar,
+      maxChar: maxChar,
+      colMidX: bounds.colMidX,
+    };
+    return pageCharCache;
+  }
+
+  function findCharAtPoint(clientX, clientY, allowFar) {
+    const cache = ensurePageCharCache();
+    if (!cache || cache.lines.length === 0) return null;
+
+    let targetLines = cache.lines;
+    if (activeCols === 2) {
+      const pointerCol = clientX >= cache.colMidX ? 1 : 0;
+      const colLines = cache.lines.filter((l) => l.col === pointerCol);
+      if (colLines.length > 0) {
+        targetLines = colLines;
+      }
+    }
+
+    let bestLine = null;
+    let bestLineDist = Infinity;
+    for (let i = 0; i < targetLines.length; i++) {
+      const l = targetLines[i];
+      if (clientY >= l.top - 4 && clientY <= l.bottom + 4) {
+        const d = Math.abs(clientY - l.midY);
+        if (d < bestLineDist) {
+          bestLineDist = d;
+          bestLine = l;
+        }
+      }
+    }
+
+    if (!bestLine) {
+      let minVertGap = Infinity;
+      for (let i = 0; i < targetLines.length; i++) {
+        const l = targetLines[i];
+        const gap = clientY < l.top ? l.top - clientY : clientY - l.bottom;
+        if (gap < minVertGap) {
+          minVertGap = gap;
+          bestLine = l;
+        }
+      }
+      if (!allowFar && (!bestLine || minVertGap > 18)) {
+        return null;
+      }
+    }
+
+    if (!bestLine || bestLine.chars.length === 0) return null;
+    if (!allowFar) {
+      if (clientX < bestLine.left - 18 || clientX > bestLine.right + 18) {
+        return null;
+      }
+    }
+
+    const lineChars = bestLine.chars;
+    const firstC = lineChars[0];
+    const lastC = lineChars[lineChars.length - 1];
+    if (clientX <= firstC.left) {
+      return {
+        char: firstC,
+        caret: firstC.startChar,
+        inside: firstC.left - clientX <= 18,
+      };
+    }
+    if (clientX >= lastC.right) {
+      return {
+        char: lastC,
+        caret: lastC.endChar,
+        inside: clientX - lastC.right <= 18,
+      };
+    }
+
+    let bestChar = firstC;
+    let bestCharDist = Infinity;
+    for (let i = 0; i < lineChars.length; i++) {
+      const c = lineChars[i];
+      if (clientX >= c.left && clientX <= c.right) {
+        bestChar = c;
+        bestCharDist = 0;
+        break;
+      }
+      const d = clientX < c.left ? c.left - clientX : clientX - c.right;
+      if (d < bestCharDist) {
+        bestCharDist = d;
+        bestChar = c;
+      }
+    }
+
+    const caret = clientX <= bestChar.midX ? bestChar.startChar : bestChar.endChar;
+    return {
+      char: bestChar,
+      caret: caret,
+      inside: allowFar || bestCharDist <= 18,
+    };
+  }
+
+  function blockLocalToGlobal(blockNodes, localPos, isEnd) {
+    let acc = 0;
+    for (let i = 0; i < blockNodes.length; i++) {
+      const bn = blockNodes[i];
+      const len = bn.end - bn.start;
+      if (isEnd ? localPos <= acc + len : localPos < acc + len) {
+        return bn.start + Math.max(0, localPos - acc);
+      }
+      acc += len;
+    }
+    const last = blockNodes[blockNodes.length - 1];
+    return last ? last.end : 0;
+  }
+
+  function clampRangeToVisiblePage(startChar, endChar, cache) {
+    if (!cache || cache.chars.length === 0) return { start: startChar, end: endChar };
+    let visStart = -1;
+    let visEnd = -1;
+    for (let i = 0; i < cache.chars.length; i++) {
+      const c = cache.chars[i];
+      if (c.endChar <= startChar || c.startChar >= endChar) continue;
+      if (!/\S/.test(c.text)) continue;
+      const cs = Math.max(startChar, c.startChar);
+      const ce = Math.min(endChar, c.endChar);
+      if (visStart < 0) visStart = cs;
+      visEnd = ce;
+    }
+    if (visStart >= 0 && visEnd > visStart) {
+      return { start: visStart, end: visEnd };
+    }
+    return null;
+  }
+
+  function expandCharToWord(charObj) {
+    const cache = ensurePageCharCache();
+    if (!cache || !charObj) return null;
+    const charIdx = charObj.startChar;
+    const targetBlock = charObj.block || contentEl;
+    const blockNodes = cache.fullNodes.filter((n) => n.block === targetBlock);
+    if (blockNodes.length === 0) {
+      return /\S/.test(charObj.text) ? { start: charObj.startChar, end: charObj.endChar } : null;
+    }
+
+    let localTarget = -1;
+    let acc = 0;
+    const parts = [];
+    for (let i = 0; i < blockNodes.length; i++) {
+      const bn = blockNodes[i];
+      const len = bn.end - bn.start;
+      if (localTarget < 0 && charIdx >= bn.start && charIdx < bn.end) {
+        localTarget = acc + (charIdx - bn.start);
+      }
+      parts.push(bn.node.nodeValue);
+      acc += len;
+    }
+    if (localTarget < 0) {
+      return /\S/.test(charObj.text) ? { start: charObj.startChar, end: charObj.endChar } : null;
+    }
+
+    const fullText = parts.join("");
+    const winStart = Math.max(0, localTarget - 200);
+    const winEnd = Math.min(fullText.length, localTarget + 200);
+    const slice = fullText.slice(winStart, winEnd);
+    const relTarget = localTarget - winStart;
+
+    let segLocalStart = relTarget;
+    let segLocalEnd = relTarget + (charObj.endChar - charObj.startChar);
+    let foundSeg = false;
+
+    if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+      try {
+        if (!cachedWordSegmenter) {
+          cachedWordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+        }
+        const segs = Array.from(cachedWordSegmenter.segment(slice));
+        let hitIdx = -1;
+        for (let i = 0; i < segs.length; i++) {
+          const seg = segs[i];
+          const nextIdx = seg.index + seg.segment.length;
+          if (relTarget >= seg.index && relTarget < nextIdx) {
+            hitIdx = i;
+            break;
+          }
+        }
+        if (hitIdx >= 0) {
+          let chosen = segs[hitIdx];
+          if (!/\S/.test(chosen.segment)) {
+            let alt = null;
+            for (let d = 1; d <= 2 && !alt; d++) {
+              if (hitIdx + d < segs.length && /\S/.test(segs[hitIdx + d].segment)) alt = segs[hitIdx + d];
+              else if (hitIdx - d >= 0 && /\S/.test(segs[hitIdx - d].segment)) alt = segs[hitIdx - d];
+            }
+            if (alt) chosen = alt;
+          }
+          if (/\S/.test(chosen.segment)) {
+            segLocalStart = chosen.index;
+            segLocalEnd = chosen.index + chosen.segment.length;
+            foundSeg = true;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!foundSeg) {
+      const ch = slice[relTarget] || "";
+      if (/[A-Za-z0-9_'\u00C0-\u024F]/.test(ch)) {
+        let s = relTarget;
+        let e = relTarget + 1;
+        while (s > 0 && /[A-Za-z0-9_'\u00C0-\u024F]/.test(slice[s - 1])) s--;
+        while (e < slice.length && /[A-Za-z0-9_'\u00C0-\u024F]/.test(slice[e])) e++;
+        segLocalStart = s;
+        segLocalEnd = e;
+      } else if (!/\S/.test(ch)) {
+        return null;
+      }
+    }
+
+    const gStart = blockLocalToGlobal(blockNodes, winStart + segLocalStart, false);
+    const gEnd = blockLocalToGlobal(blockNodes, winStart + segLocalEnd, true);
+    return clampRangeToVisiblePage(gStart, gEnd, cache);
+  }
+
+  function extractCustomSelectionQuote(startChar, endChar) {
+    const cache = ensurePageCharCache();
+    if (!cache || endChar <= startChar) return "";
+    const blocks = [];
+    let curBlock = null;
+    let curParts = [];
+    let curInPre = false;
+
+    const flushBlock = () => {
+      if (curParts.length === 0) return;
+      let joined = curParts.join("");
+      if (!curInPre) {
+        joined = joined.replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ");
+      }
+      if (joined.trim().length > 0) {
+        blocks.push(joined.trim());
+      }
+      curParts = [];
+    };
+
+    for (let i = 0; i < cache.fullNodes.length; i++) {
+      const item = cache.fullNodes[i];
+      if (item.end <= startChar) continue;
+      if (item.start >= endChar) break;
+      const s = Math.max(0, startChar - item.start);
+      const e = Math.min(item.node.nodeValue.length, endChar - item.start);
+      if (e <= s) continue;
+      const piece = item.node.nodeValue.slice(s, e);
+      if (item.block === contentEl && !/\S/.test(piece)) continue;
+      const inPre = Boolean(item.node.parentElement && item.node.parentElement.closest && item.node.parentElement.closest("pre, code"));
+      if (curBlock !== null && item.block !== curBlock) {
+        flushBlock();
+      }
+      curBlock = item.block;
+      curInPre = curInPre || inPre;
+      curParts.push(piece);
+    }
+    flushBlock();
+    return blocks.join("\n").trim();
+  }
+
+  function getCustomSelectionAnchor() {
+    const w = Math.max(1, winWidthPx || window.innerWidth);
+    const h = Math.max(1, winHeightPx || window.innerHeight);
+    if (!customRenderedRects || customRenderedRects.length === 0) {
+      return { cx: 0.5, topY: 0.45, bottomY: 0.52 };
+    }
+    let minL = Infinity;
+    let minT = Infinity;
+    let maxR = -Infinity;
+    let maxB = -Infinity;
+    for (let i = 0; i < customRenderedRects.length; i++) {
+      const r = customRenderedRects[i];
+      if (r.left < minL) minL = r.left;
+      if (r.top < minT) minT = r.top;
+      if (r.right > maxR) maxR = r.right;
+      if (r.bottom > maxB) maxB = r.bottom;
+    }
+    const cx = Math.max(0, Math.min(1, (minL + maxR) / 2 / w));
+    const topY = Math.max(0, Math.min(1, minT / h));
+    const bottomY = Math.max(topY, Math.min(1, maxB / h));
+    return { cx, topY, bottomY };
+  }
+
+  function renderCustomSelectionOverlay() {
+    ensureStage();
+    if (!isCustomSelectionMode() || !customSelActive || customSelEnd <= customSelStart) {
+      hideCustomSelectionOverlay();
+      return false;
+    }
+    const cache = ensurePageCharCache();
+    if (!cache || cache.lines.length === 0) {
+      window.ReaderBridge.clearSelection();
+      return false;
+    }
+
+    const lineGapSplit = Math.max(24, (Number(currentCfg && currentCfg.fontSizeSp) || 20) * 1.6);
+    const mergedRects = [];
+    for (let li = 0; li < cache.lines.length; li++) {
+      const line = cache.lines[li];
+      let curRect = null;
+      for (let ci = 0; ci < line.chars.length; ci++) {
+        const c = line.chars[ci];
+        if (c.endChar <= customSelStart || c.startChar >= customSelEnd) continue;
+        if (!curRect) {
+          curRect = { left: c.left, right: c.right, top: c.top, bottom: c.bottom, col: line.col };
+        } else if (c.left - curRect.right > lineGapSplit) {
+          mergedRects.push(curRect);
+          curRect = { left: c.left, right: c.right, top: c.top, bottom: c.bottom, col: line.col };
+        } else {
+          curRect.left = Math.min(curRect.left, c.left);
+          curRect.right = Math.max(curRect.right, c.right);
+          curRect.top = Math.min(curRect.top, c.top);
+          curRect.bottom = Math.max(curRect.bottom, c.bottom);
+        }
+      }
+      if (curRect) mergedRects.push(curRect);
+    }
+
+    if (mergedRects.length === 0) {
+      window.ReaderBridge.clearSelection();
+      return false;
+    }
+
+    customRenderedRects = mergedRects;
+    const sr = stageEl ? stageEl.getBoundingClientRect() : { left: 0, top: 0 };
+
+    if (selRectsEl) {
+      selRectsEl.innerHTML = "";
+      for (let i = 0; i < mergedRects.length; i++) {
+        const r = mergedRects[i];
+        const div = document.createElement("div");
+        div.className = "reader-sel-rect";
+        div.style.left = (r.left - sr.left) + "px";
+        div.style.top = (r.top - sr.top) + "px";
+        div.style.width = Math.max(2, r.right - r.left) + "px";
+        div.style.height = Math.max(10, r.bottom - r.top) + "px";
+        selRectsEl.appendChild(div);
+      }
+    }
+
+    const firstR = mergedRects[0];
+    const lastR = mergedRects[mergedRects.length - 1];
+    customStartHandleGeom = {
+      barX: firstR.left,
+      top: firstR.top,
+      bottom: firstR.bottom,
+      col: firstR.col,
+    };
+    customEndHandleGeom = {
+      barX: lastR.right,
+      top: lastR.top,
+      bottom: lastR.bottom,
+      col: lastR.col,
+    };
+
+    if (selStartHandleEl) {
+      selStartHandleEl.style.left = (firstR.left - sr.left) + "px";
+      selStartHandleEl.style.top = (firstR.top - sr.top) + "px";
+      selStartHandleEl.style.height = Math.max(10, firstR.bottom - firstR.top) + "px";
+    }
+    if (selEndHandleEl) {
+      selEndHandleEl.style.left = (lastR.right - sr.left) + "px";
+      selEndHandleEl.style.top = (lastR.top - sr.top) + "px";
+      selEndHandleEl.style.height = Math.max(10, lastR.bottom - lastR.top) + "px";
+    }
+    if (selLayerEl) {
+      selLayerEl.style.display = "block";
+    }
+    return true;
+  }
+
+  function isPointInsideCustomSelection(clientX, clientY, padPx) {
+    const pad = padPx || 14;
+    for (let i = 0; i < customRenderedRects.length; i++) {
+      const r = customRenderedRects[i];
+      if (
+        clientX >= r.left - pad &&
+        clientX <= r.right + pad &&
+        clientY >= r.top - pad &&
+        clientY <= r.bottom + pad
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function hitTestCustomHandles(clientX, clientY) {
+    if (!customSelActive || !customStartHandleGeom || !customEndHandleGeom) return null;
+    const sameSingleLine =
+      customRenderedRects.length === 1 &&
+      customStartHandleGeom.col === customEndHandleGeom.col;
+    const spanW = sameSingleLine ? Math.max(0, customEndHandleGeom.barX - customStartHandleGeom.barX) : 999;
+    const barHalf = sameSingleLine ? Math.min(14, Math.max(8, spanW * 0.25)) : 18;
+
+    const candidates = [];
+    const check = (which, g, knobY) => {
+      const lineMidY = (g.top + g.bottom) * 0.5;
+      const knobDist = Math.hypot(clientX - g.barX, clientY - knobY);
+      const inKnob = knobDist <= 30;
+      const clampedBarY = Math.max(g.top, Math.min(g.bottom, clientY));
+      const barDist = Math.hypot(clientX - g.barX, clientY - clampedBarY);
+      const inBar = Math.abs(clientX - g.barX) <= barHalf && clientY >= g.top - 10 && clientY <= g.bottom + 10;
+      if (inKnob || inBar) {
+        const offsetY = Math.max(-18, Math.min(18, lineMidY - clientY));
+        candidates.push({ which, dist: inKnob ? knobDist : barDist + 6, offsetY });
+      }
+    };
+
+    check("start", customStartHandleGeom, customStartHandleGeom.top - 4);
+    check("end", customEndHandleGeom, customEndHandleGeom.bottom + 4);
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => a.dist - b.dist);
+    return { which: candidates[0].which, offsetY: candidates[0].offsetY };
+  }
+
+  function prevVisibleCharStart(pos, cache) {
+    if (!cache || cache.chars.length === 0) return Math.max(0, pos - 1);
+    for (let i = cache.chars.length - 1; i >= 0; i--) {
+      if (cache.chars[i].startChar < pos) return cache.chars[i].startChar;
+    }
+    return cache.chars[0].startChar;
+  }
+
+  function nextVisibleCharEnd(pos, cache) {
+    if (!cache || cache.chars.length === 0) return pos + 1;
+    for (let i = 0; i < cache.chars.length; i++) {
+      if (cache.chars[i].endChar > pos) return cache.chars[i].endChar;
+    }
+    return cache.chars[cache.chars.length - 1].endChar;
+  }
+
+  function updateCustomDragSelection(clientX, clientY) {
+    if (!customDragHandle) return;
+    const cache = ensurePageCharCache();
+    if (!cache || cache.chars.length === 0) return;
+
+    const queryY = customDragHandle === "longpress" ? clientY : (clientY + customDragOffsetY);
+    const hit = findCharAtPoint(clientX, queryY, true);
+    if (!hit) return;
+
+    let nextStart = customSelStart;
+    let nextEnd = customSelEnd;
+
+    if (customDragHandle === "longpress") {
+      if (hit.char.endChar <= customDragAnchorStart) {
+        nextStart = hit.char.startChar;
+        nextEnd = customDragAnchorEnd;
+      } else if (hit.char.startChar >= customDragAnchorStart) {
+        nextStart = customDragAnchorStart;
+        nextEnd = Math.max(customDragAnchorEnd, hit.char.endChar);
+      } else {
+        nextStart = customDragAnchorStart;
+        nextEnd = customDragAnchorEnd;
+      }
+    } else if (customDragHandle === "start") {
+      const anchor = customSelEnd;
+      if (hit.char.startChar >= anchor || (hit.caret > anchor && hit.char.endChar > anchor)) {
+        customDragHandle = "end";
+        nextStart = anchor;
+        nextEnd = Math.max(nextVisibleCharEnd(anchor, cache), hit.char.endChar);
+      } else {
+        nextStart = Math.min(hit.caret, prevVisibleCharStart(anchor, cache));
+        nextEnd = anchor;
+      }
+    } else if (customDragHandle === "end") {
+      const anchor = customSelStart;
+      if (hit.char.endChar <= anchor || (hit.caret < anchor && hit.char.startChar < anchor)) {
+        customDragHandle = "start";
+        nextStart = Math.min(prevVisibleCharStart(anchor, cache), hit.char.startChar);
+        nextEnd = anchor;
+      } else {
+        nextStart = anchor;
+        nextEnd = Math.max(hit.caret, nextVisibleCharEnd(anchor, cache));
+      }
+    }
+
+    if (nextEnd <= nextStart) return;
+    if (nextStart !== customSelStart || nextEnd !== customSelEnd) {
+      customSelStart = nextStart;
+      customSelEnd = nextEnd;
+      renderCustomSelectionOverlay();
+    }
+  }
+
   function hasNonEmptySelection() {
+    if (isCustomSelectionMode()) {
+      return customSelActive && customSelEnd > customSelStart;
+    }
     const sel = window.getSelection();
     return !!(sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.toString().trim().length > 0);
   }
@@ -1195,6 +2087,12 @@
   }
 
   function requestSelectionMenu() {
+    if (isCustomSelectionMode()) {
+      if (!hasNonEmptySelection()) return;
+      const anchor = getCustomSelectionAnchor();
+      callNative("onSelectionMenuRequested", anchor.cx, anchor.topY, anchor.bottomY);
+      return;
+    }
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !sel.toString().trim()) {
       return;
@@ -1203,7 +2101,26 @@
     callNative("onSelectionMenuRequested", anchor.cx, anchor.topY, anchor.bottomY);
   }
 
+  function scheduleSelectionMenu() {
+    if (selectionMenuTimer) clearTimeout(selectionMenuTimer);
+    selectionMenuTimer = setTimeout(() => {
+      selectionMenuTimer = null;
+      if (hasNonEmptySelection()) {
+        requestSelectionMenu();
+      }
+    }, 140);
+  }
+
   function notifySelectionState() {
+    if (isCustomSelectionMode()) {
+      if (!hasNonEmptySelection()) {
+        callNative("onSelectionChanged", false, 0.5, 0.0, 0.0);
+        return;
+      }
+      const anchor = getCustomSelectionAnchor();
+      callNative("onSelectionChanged", true, anchor.cx, anchor.topY, anchor.bottomY);
+      return;
+    }
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !sel.toString().trim()) {
       lastActiveSelectionRange = null;
@@ -1244,7 +2161,48 @@
     scrollHintEl.style.opacity = pulledPx >= 64 ? "0.95" : "0.55";
   }
 
-  function cancelOngoingAnimation() {
+  function cancelDragRaf() {
+    if (dragRafId !== null) {
+      cancelAnimationFrame(dragRafId);
+      dragRafId = null;
+    }
+    pendingDragVisualDx = null;
+  }
+
+  function flushPendingDrag() {
+    if (dragRafId !== null) {
+      cancelAnimationFrame(dragRafId);
+      dragRafId = null;
+    }
+    if (pendingDragVisualDx !== null) {
+      const vdx = pendingDragVisualDx;
+      pendingDragVisualDx = null;
+      applyHorizontalDragOffset(vdx);
+    }
+  }
+
+  function clearActiveWaapiAnimations() {
+    if (activeTrackAnim) {
+      const tAnim = activeTrackAnim;
+      activeTrackAnim = null;
+      try {
+        tAnim.onfinish = null;
+        tAnim.oncancel = null;
+        tAnim.cancel();
+      } catch (_) {}
+    }
+    if (activeSpineAnim) {
+      const sAnim = activeSpineAnim;
+      activeSpineAnim = null;
+      try {
+        sAnim.onfinish = null;
+        sAnim.oncancel = null;
+        sAnim.cancel();
+      } catch (_) {}
+    }
+  }
+
+  function cancelOngoingAnimation(interrupted) {
     if (animRafId !== null) {
       cancelAnimationFrame(animRafId);
       animRafId = null;
@@ -1256,16 +2214,20 @@
     if (activeAnimFinalize) {
       const fin = activeAnimFinalize;
       activeAnimFinalize = null;
-      fin();
+      fin(Boolean(interrupted));
+    } else {
+      clearActiveWaapiAnimations();
     }
   }
 
   function animateContentTo(fromTx, toTx, durationMs, onDone) {
+    cancelDragRaf();
     const startTx = fromTx;
     const endTx = Math.round(toTx);
     if (Math.abs(endTx - startTx) <= 1 || durationMs <= 0) {
+      clearActiveWaapiAnimations();
       setContentTx(endTx, true);
-      onDone();
+      onDone(false);
       if (pendingRelayout && !isPointerDown && currentCfg) {
         pendingRelayout = false;
         recalcLayout(true, false);
@@ -1275,13 +2237,15 @@
     const duration = Math.max(80, durationMs);
     let startTs = null;
 
-    activeAnimFinalize = () => {
+    activeAnimFinalize = (wasInterrupted) => {
       if (animWatchdogId !== null) {
         clearTimeout(animWatchdogId);
         animWatchdogId = null;
       }
+      // Write final inline transform BEFORE cancelling forwards-filling animations to avoid a 1-frame flash.
       setContentTx(endTx, true);
-      onDone();
+      clearActiveWaapiAnimations();
+      onDone(Boolean(wasInterrupted));
       if (pendingRelayout && !isPointerDown && currentCfg) {
         pendingRelayout = false;
         recalcLayout(true, false);
@@ -1290,9 +2254,53 @@
 
     animWatchdogId = setTimeout(() => {
       if (activeAnimFinalize) {
-        cancelOngoingAnimation();
+        cancelOngoingAnimation(false);
       }
-    }, duration + 180);
+    }, duration + 160);
+
+    if (trackEl && typeof trackEl.animate === "function") {
+      try {
+        setContentTx(startTx, false);
+        const fromPx = Number(startTx.toFixed(2));
+        const anim = trackEl.animate(
+          [
+            { transform: "translate3d(" + fromPx + "px, 0, 0)" },
+            { transform: "translate3d(" + endTx + "px, 0, 0)" },
+          ],
+          {
+            duration,
+            easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+            fill: "forwards",
+          }
+        );
+        activeTrackAnim = anim;
+        if (spineEl && activeCols === 2 && stridePx > 0) {
+          const endBase = Math.round(-endTx / stridePx);
+          const fromSpine = Number((startTx + endBase * stridePx).toFixed(2));
+          const endSpine = Math.round(endTx + endBase * stridePx);
+          activeSpineAnim = spineEl.animate(
+            [
+              { transform: "translate3d(" + fromSpine + "px, 0, 0)" },
+              { transform: "translate3d(" + endSpine + "px, 0, 0)" },
+            ],
+            {
+              duration,
+              easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+              fill: "forwards",
+            }
+          );
+        }
+        anim.onfinish = () => {
+          if (activeTrackAnim !== anim) return;
+          const fin = activeAnimFinalize;
+          activeAnimFinalize = null;
+          if (fin) fin(false);
+        };
+        return;
+      } catch (_) {
+        clearActiveWaapiAnimations();
+      }
+    }
 
     const tick = (now) => {
       if (startTs === null) startTs = now;
@@ -1305,7 +2313,7 @@
         animRafId = null;
         const fin = activeAnimFinalize;
         activeAnimFinalize = null;
-        if (fin) fin();
+        if (fin) fin(false);
       }
     };
     animRafId = requestAnimationFrame(tick);
@@ -1313,6 +2321,7 @@
 
   function recalcLayout(preserveOffset, silent, fromResize) {
     if (!currentCfg || !clipEl || !contentEl) return;
+    invalidatePageCharCache();
     cancelOngoingAnimation();
     hideScrollHint();
     let anchor = -1;
@@ -1400,21 +2409,25 @@
       );
       const clipBandTop = topPx - topExtra;
       const clipBandH = Math.min(winH - clipBandTop, exactClipH + topExtra + bottomExtra);
+      const clipElLeft = useFullBleedClip ? 0 : leftPx;
+      const clipElWidth = useFullBleedClip ? winW : exactClipW;
+      contentLeftPx = useFullBleedClip ? leftPx : 0;
       clipEl.style.setProperty("position", "absolute", "important");
       clipEl.style.setProperty("top", clipBandTop + "px", "important");
       clipEl.style.setProperty("height", clipBandH + "px", "important");
-      if (useFullBleedClip) {
-        clipEl.style.setProperty("left", "0px", "important");
-        clipEl.style.setProperty("width", winW + "px", "important");
-        contentLeftPx = leftPx;
-      } else {
-        clipEl.style.setProperty("left", leftPx + "px", "important");
-        clipEl.style.setProperty("width", exactClipW + "px", "important");
-        contentLeftPx = 0;
-      }
+      clipEl.style.setProperty("left", clipElLeft + "px", "important");
+      clipEl.style.setProperty("width", clipElWidth + "px", "important");
       clipEl.style.removeProperty("right");
       clipEl.style.removeProperty("bottom");
 
+      maxClipScrollLeft = 0;
+      clipEl.scrollLeft = 0;
+      if (trackEl) {
+        trackEl.style.setProperty("width", clipElWidth + "px", "important");
+        trackEl.style.setProperty("height", clipBandH + "px", "important");
+      }
+
+      contentEl.style.transform = "";
       contentEl.style.setProperty("margin", "0", "important");
       contentEl.style.setProperty("left", contentLeftPx + "px", "important");
       contentEl.style.setProperty("top", topExtra + "px", "important");
@@ -1446,7 +2459,34 @@
         Math.round((contentEl.scrollWidth + gapPx) / nominalColStride)
       );
       stridePx = activeCols === 1 ? nominalColStride : (exactClipW + gapPx);
+      pageTotal = Math.max(1, Math.ceil(totalCols / activeCols));
 
+      const fullContentW = Math.max(
+        exactClipW,
+        totalCols * colWidthPx + Math.max(0, totalCols - 1) * gapPx
+      );
+      const trackW = Math.max(clipElWidth, (pageTotal - 1) * stridePx + clipElWidth);
+      maxClipScrollLeft = Math.max(0, trackW - clipElWidth);
+      if (trackEl) {
+        trackEl.style.setProperty("width", trackW + "px", "important");
+      }
+      if (totalCols > activeCols) {
+        contentEl.style.columnCount = String(totalCols);
+        contentEl.style.webkitColumnCount = String(totalCols);
+        contentEl.style.setProperty("width", fullContentW + "px", "important");
+      }
+
+      if (spineClipEl) {
+        if (activeCols === 2) {
+          spineClipEl.style.display = "block";
+          spineClipEl.style.left = clipElLeft + "px";
+          spineClipEl.style.top = clipBandTop + "px";
+          spineClipEl.style.width = clipElWidth + "px";
+          spineClipEl.style.height = clipBandH + "px";
+        } else {
+          spineClipEl.style.display = "none";
+        }
+      }
       if (spineEl) {
         if (activeCols === 2) {
           const halfW = Math.floor(exactClipW / 2);
@@ -1465,7 +2505,6 @@
           spineEl.style.transform = "";
         }
       }
-      pageTotal = Math.max(1, Math.ceil(totalCols / activeCols));
       lastRelayoutMetricsKey = winW + "x" + winH + ":" + contentEl.scrollWidth + ":" + fontSizePx;
       lastRelayoutLoadedFontCount = countLoadedFonts();
 
@@ -1494,6 +2533,16 @@
     } else {
       activeCols = 1;
       contentLeftPx = 0;
+      maxClipScrollLeft = 0;
+      clipEl.scrollLeft = 0;
+      if (trackEl) {
+        trackEl.style.transform = "";
+        trackEl.style.removeProperty("width");
+        trackEl.style.removeProperty("height");
+      }
+      if (spineClipEl) {
+        spineClipEl.style.display = "none";
+      }
       if (spineEl) {
         spineEl.style.display = "none";
       }
@@ -1514,7 +2563,7 @@
       contentEl.style.columnWidth = "auto";
       contentEl.style.webkitColumnWidth = "auto";
       contentEl.style.columnGap = "normal";
-      contentEl.style.transform = "none";
+      contentEl.style.transform = "";
       currentContentTx = 0;
       contentEl.style.setProperty("max-width", "none", "important");
       contentEl.style.setProperty("padding", mTop + "px " + mRightBase + "px " + mBottom + "px " + mLeftBase + "px", "important");
@@ -1530,23 +2579,33 @@
       if (restoreLocator) {
         applyRestoreLocatorScrolled(restoreLocator);
       }
+      invalidatePageCharCache();
+      if (isCustomSelectionMode() && customSelActive) {
+        renderCustomSelectionOverlay();
+      }
       if (!silent) notifyPosition();
     }
   }
 
   function applyPageTransform(silent) {
     if (!contentEl) return;
-    if (clipEl) clipEl.scrollLeft = 0;
     if (stageEl) stageEl.scrollLeft = 0;
     window.scrollTo(0, 0);
     pageIndex = Math.max(0, Math.min(pageTotal - 1, pageIndex));
     setContentTx(-Math.round(pageIndex * stridePx), true);
+    invalidatePageCharCache();
+    if (isCustomSelectionMode() && customSelActive) {
+      renderCustomSelectionOverlay();
+    }
     if (!silent) notifyPosition();
   }
 
   function turnPaginatedPage(dir) {
     clearMarks("reader-search-hit");
-    cancelOngoingAnimation();
+    if (isCustomSelectionMode() && customSelActive) {
+      window.ReaderBridge.clearSelection();
+    }
+    cancelOngoingAnimation(true);
     pinnedToLast = false;
     pinnedRestoreAnchor = "";
     resizeAnchor = -1;
@@ -1579,12 +2638,10 @@
     const fromTx = currentContentTx;
     const toTx = -Math.round(targetPage * stridePx);
     pageIndex = targetPage;
-    animateContentTo(fromTx, toTx, animDur, () => {
-      applyPageTransform(false);
+    pendingPositionNotify = true;
+    animateContentTo(fromTx, toTx, animDur, (wasInterrupted) => {
+      applyPageTransform(Boolean(wasInterrupted));
     });
-    if (animRafId !== null) {
-      notifyPosition();
-    }
   }
 
   function isTtsMarkVisibleInViewport() {
@@ -1628,6 +2685,7 @@
   }
 
   function notifyPosition() {
+    pendingPositionNotify = false;
     let frac = 0;
     let cur = 1;
     let tot = pageTotal;
@@ -1645,7 +2703,7 @@
     const charOffset = currentAnchorOffset(pageIndex);
     const locator = charOffset >= 0 ? "char:" + charOffset : "frac:" + frac.toFixed(6);
     callNative("onPositionChanged", cur, tot, frac, locator);
-    if (!isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
+    if (!isPointerDown && !isAnimationRunning() && isTtsMarkVisibleInViewport()) {
       callNative("onTtsMarkVisible");
     }
   }
@@ -1706,10 +2764,12 @@
     root.setProperty("--reader-texture-opacity", String(cfg.backgroundTextureOpacity ?? 0.35));
 
     const body = document.body;
+    const isPaginatedMode = cfg.readingFlow === "paginated" && cfg.writingMode !== "vertical-rl";
+    document.documentElement.classList.toggle("mode-paginated", isPaginatedMode);
     body.classList.toggle("is-txt", !!cfg.isTxt);
     body.classList.toggle("is-dark-theme", !!cfg.isDark);
-    body.classList.toggle("mode-paginated", cfg.readingFlow === "paginated" && cfg.writingMode !== "vertical-rl");
-    body.classList.toggle("mode-scrolled", cfg.readingFlow !== "paginated" || cfg.writingMode === "vertical-rl");
+    body.classList.toggle("mode-paginated", isPaginatedMode);
+    body.classList.toggle("mode-scrolled", !isPaginatedMode);
     body.classList.toggle("writing-vertical-rl", cfg.writingMode === "vertical-rl");
     body.classList.toggle("override-font", !!cfg.overrideBookFont || !!cfg.isTxt);
     const overrideLayout = !!cfg.overrideBookLayout || !!cfg.isTxt;
@@ -1876,6 +2936,9 @@
   }
 
   function goToAnchorInternal(locator, silent) {
+    if (isCustomSelectionMode() && customSelActive) {
+      window.ReaderBridge.clearSelection();
+    }
     cancelOngoingAnimation();
     resizeAnchor = -1;
     pinnedToLast = locator === "__LAST__";
@@ -2072,13 +3135,35 @@
             jumpToRangeInternal(r, silent);
           }
         }
-      } else if (!isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
+      } else if (!isPointerDown && !isAnimationRunning() && isTtsMarkVisibleInViewport()) {
         callNative("onTtsMarkVisible");
       }
     }
   }
 
   function handleTouchCancel() {
+    clearCustomLongPressTimer();
+    if (isCustomSelectionMode()) {
+      const wasDragHandle = customDragHandle;
+      const wasTapInside = customTapInsideSel;
+      const dt = Date.now() - touchStartTime;
+      const moved = Math.hypot(lastMoveX - touchStartX, lastMoveY - touchStartY);
+      customDragHandle = null;
+      customLongPressActive = false;
+      customTapInsideSel = false;
+      abortDragAndRestore();
+      if (wasDragHandle && customSelActive) {
+        lastTouchEndMs = Date.now();
+        notifySelectionState();
+        if (wasDragHandle === "start" || wasDragHandle === "end") {
+          requestSelectionMenu();
+        }
+      } else if (wasTapInside && customSelActive && dt < 360 && moved < 12) {
+        lastTouchEndMs = Date.now();
+        requestSelectionMenu();
+      }
+      return;
+    }
     const startedInsideSel = touchStartedInsideSelection;
     const retapRange = savedRetapRange;
     const dt = Date.now() - touchStartTime;
@@ -2093,6 +3178,7 @@
   }
 
   function resetDragState() {
+    cancelDragRaf();
     isPointerDown = false;
     activeTouchId = null;
     touchStartX = 0;
@@ -2102,21 +3188,29 @@
     dragAxisLocked = false;
     dragIsHorizontal = false;
     dragRawDx = 0;
+    dragDeadZoneOffset = 0;
+    dragSamples = [];
     dragVelocity = 0;
   }
 
   function abortDragAndRestore() {
+    clearCustomLongPressTimer();
+    cancelDragRaf();
+    customDragHandle = null;
+    customLongPressActive = false;
+    customTapInsideSel = false;
     const wasHDrag = dragMode === "hscroll" || macDragActive;
     const orig = dragStartPage;
     macDragActive = false;
     macDragRawDx = 0;
     hideScrollHint();
-    cancelOngoingAnimation();
+    cancelOngoingAnimation(true);
     if (wasHDrag) {
       pageIndex = Math.max(0, Math.min(pageTotal - 1, orig));
       applyPageTransform(true);
     }
     resetDragState();
+    schedulePendingPositionFlush();
   }
 
   function applyHorizontalDragOffset(dx) {
@@ -2203,14 +3297,13 @@
         pinnedRestoreAnchor = "";
         resizeAnchor = -1;
         pageIndex = targetPage;
+        pendingPositionNotify = true;
       }
-      animateContentTo(currentContentTx, toTx, dur, () => {
+      animateContentTo(currentContentTx, toTx, dur, (wasInterrupted) => {
         pageIndex = targetPage;
-        applyPageTransform(!committed);
+        const shouldNotify = committed || pendingPositionNotify;
+        applyPageTransform(Boolean(wasInterrupted) || !shouldNotify);
       });
-      if (committed && animRafId !== null) {
-        notifyPosition();
-      }
       return;
     }
 
@@ -2273,7 +3366,12 @@
 
   function setupListeners() {
     document.addEventListener("touchstart", (e) => {
-      callNative("onTouchHeartbeat");
+      if (touchHeartbeatTimer === null) {
+        touchHeartbeatTimer = setTimeout(() => {
+          touchHeartbeatTimer = null;
+          callNative("onTouchHeartbeat");
+        }, 0);
+      }
       const now = Date.now();
       if (e.touches.length > 1) {
         if (e.changedTouches.length !== 1 || (isPointerDown && now - lastMoveTime <= 1200)) {
@@ -2284,12 +3382,75 @@
       } else if (isPointerDown) {
         abortDragAndRestore();
       }
-      cancelOngoingAnimation();
+      cancelOngoingAnimation(true);
       hideScrollHint();
 
       const t = e.touches.length > 1 ? e.changedTouches[0] : e.touches[0];
       if (!t) return;
       activeTouchId = t.identifier;
+      touchStartX = t.clientX;
+      touchStartY = t.clientY;
+      touchStartTime = now;
+      lastMoveX = t.clientX;
+      lastMoveY = t.clientY;
+      lastMoveTime = now;
+      dragVelocity = 0;
+      dragRawDx = 0;
+      dragDeadZoneOffset = 0;
+      dragSamples = [{ x: t.clientX, t: performance.now() }];
+      cancelDragRaf();
+      dragStartPage = pageIndex;
+      isPointerDown = true;
+      dragMode = null;
+      dragAxisLocked = false;
+      dragIsHorizontal = false;
+
+      if (isCustomSelectionMode()) {
+        clearCustomLongPressTimer();
+        customDragHandle = null;
+        customLongPressActive = false;
+        customTapInsideSel = false;
+        hadSelectionAtTouchStart = hasNonEmptySelection();
+        touchStartedInsideSelection = false;
+        savedRetapRange = null;
+
+        if (e.touches.length === 1) {
+          const handleHit = customSelActive ? hitTestCustomHandles(t.clientX, t.clientY) : null;
+          if (handleHit) {
+            customDragHandle = handleHit.which;
+            customDragOffsetY = handleHit.offsetY;
+            callNative("onSelectionMenuDismissed");
+          } else if (customSelActive && isPointInsideCustomSelection(t.clientX, t.clientY, 14)) {
+            customTapInsideSel = true;
+          } else if (!customSelActive) {
+            customLongPressTimer = setTimeout(() => {
+              customLongPressTimer = null;
+              if (!isPointerDown || !isCustomSelectionMode() || customSelActive) return;
+              if (Math.hypot(lastMoveX - touchStartX, lastMoveY - touchStartY) > 10) return;
+              const hit = findCharAtPoint(lastMoveX, lastMoveY, false);
+              if (!hit || !hit.inside) return;
+              const wordRange = expandCharToWord(hit.char);
+              if (!wordRange || wordRange.end <= wordRange.start) return;
+              const quote = extractCustomSelectionQuote(wordRange.start, wordRange.end);
+              if (!quote) return;
+              customSelActive = true;
+              customSelStart = wordRange.start;
+              customSelEnd = wordRange.end;
+              customLongPressActive = true;
+              customDragHandle = "longpress";
+              customDragAnchorStart = wordRange.start;
+              customDragAnchorEnd = wordRange.end;
+              customDragOffsetY = 0;
+              if (renderCustomSelectionOverlay()) {
+                callNative("onSelectionHaptic");
+                notifySelectionState();
+              }
+            }, 350);
+          }
+        }
+        return;
+      }
+
       hadSelectionAtTouchStart = hasNonEmptySelection();
       if (hadSelectionAtTouchStart && isPointInsideSelection(t.clientX, t.clientY, 16)) {
         touchStartedInsideSelection = true;
@@ -2303,18 +3464,6 @@
         touchStartedInsideSelection = false;
         savedRetapRange = null;
       }
-      touchStartX = t.clientX;
-      touchStartY = t.clientY;
-      touchStartTime = now;
-      lastMoveX = t.clientX;
-      lastMoveTime = now;
-      dragVelocity = 0;
-      dragRawDx = 0;
-      dragStartPage = pageIndex;
-      isPointerDown = true;
-      dragMode = null;
-      dragAxisLocked = false;
-      dragIsHorizontal = false;
     }, { passive: true });
 
     document.addEventListener("touchmove", (e) => {
@@ -2333,6 +3482,20 @@
       const curY = touch.clientY;
       const dx = curX - touchStartX;
       const dy = curY - touchStartY;
+
+      if (isCustomSelectionMode()) {
+        if (customLongPressTimer && Math.hypot(dx, dy) > 10) {
+          clearCustomLongPressTimer();
+        }
+        if (customDragHandle) {
+          lastMoveX = curX;
+          lastMoveY = curY;
+          lastMoveTime = Date.now();
+          updateCustomDragSelection(curX, curY);
+          return;
+        }
+      }
+
       const isVertical = currentCfg.writingMode === "vertical-rl";
       const isPaginated = currentCfg.readingFlow === "paginated" && !isVertical;
 
@@ -2380,19 +3543,27 @@
         return;
       }
 
-      const now = Date.now();
-      const dtMove = now - lastMoveTime;
+      const nowMs = Date.now();
+      const nowPerf = performance.now();
+      const dtMove = nowMs - lastMoveTime;
       if (dtMove > 0 && dtMove < 120) {
         dragVelocity = (curX - lastMoveX) / dtMove;
       }
       lastMoveX = curX;
-      lastMoveTime = now;
+      lastMoveY = curY;
+      lastMoveTime = nowMs;
+
+      dragSamples.push({ x: curX, t: nowPerf });
+      while (dragSamples.length > 2 && nowPerf - dragSamples[0].t > 80) {
+        dragSamples.shift();
+      }
 
       if (!dragAxisLocked) {
-        if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+        if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
         dragAxisLocked = true;
         dragIsHorizontal = Math.abs(dx) > Math.abs(dy) * 1.1;
         if (!dragIsHorizontal) return;
+        dragDeadZoneOffset = dx >= 0 ? 6 : -6;
       }
       if (!dragIsHorizontal) return;
 
@@ -2407,7 +3578,18 @@
       }
 
       dragRawDx = dx;
-      applyHorizontalDragOffset(dx);
+      const visualDx = dx - dragDeadZoneOffset;
+      pendingDragVisualDx = visualDx;
+      if (dragRafId === null) {
+        dragRafId = requestAnimationFrame(() => {
+          dragRafId = null;
+          if (pendingDragVisualDx !== null && dragMode === "hscroll") {
+            const vdx = pendingDragVisualDx;
+            pendingDragVisualDx = null;
+            applyHorizontalDragOffset(vdx);
+          }
+        });
+      }
     }, { passive: true });
 
     document.addEventListener("touchend", (e) => {
@@ -2423,12 +3605,31 @@
         }
         return;
       }
+      flushPendingDrag();
       const dx = touch.clientX - touchStartX;
       const dy = touch.clientY - touchStartY;
       const dt = Date.now() - touchStartTime;
       const hadHDrag = dragMode === "hscroll";
       const curRawDx = hadHDrag ? dragRawDx : dx;
-      const curVel = dragVelocity;
+      const endNow = performance.now();
+      let curVel = dragVelocity;
+      if (dragSamples.length >= 2) {
+        const lastS = dragSamples[dragSamples.length - 1];
+        if (endNow - lastS.t > 70) {
+          curVel = 0;
+        } else {
+          let firstS = dragSamples[0];
+          for (let i = dragSamples.length - 2; i >= 0; i--) {
+            if (endNow - dragSamples[i].t <= 80) {
+              firstS = dragSamples[i];
+            } else {
+              break;
+            }
+          }
+          const dtSample = Math.max(8, lastS.t - firstS.t);
+          curVel = (lastS.x - firstS.x) / dtSample;
+        }
+      }
       const curOrig = dragStartPage;
       const hadSelAtStart = hadSelectionAtTouchStart;
       const startedInsideSel = touchStartedInsideSelection;
@@ -2437,8 +3638,46 @@
       savedRetapRange = null;
       const pullDir = scrollPullDir;
       const pullAmt = scrollPullAmount;
+      const wasDragHandle = customDragHandle;
+      const wasTapInsideSel = customTapInsideSel;
+      clearCustomLongPressTimer();
+      customDragHandle = null;
+      customLongPressActive = false;
+      customTapInsideSel = false;
       resetDragState();
       hideScrollHint();
+
+      if (isCustomSelectionMode()) {
+        if (wasDragHandle) {
+          customSuppressClickUntil = Date.now() + 450;
+          if (customSelActive) {
+            notifySelectionState();
+            if (wasDragHandle === "start" || wasDragHandle === "end") {
+              requestSelectionMenu();
+            }
+          }
+          return;
+        }
+        if (customSelActive) {
+          if (hadHDrag && curOrig >= 0) {
+            pageIndex = Math.max(0, Math.min(pageTotal - 1, curOrig));
+            applyPageTransform(true);
+          }
+          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3 && dt < 900) {
+            window.ReaderBridge.clearSelection();
+          } else if (wasTapInsideSel && Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 360) {
+            customSuppressClickUntil = Date.now() + 450;
+            requestSelectionMenu();
+            return;
+          } else if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 380) {
+            customSuppressClickUntil = Date.now() + 450;
+            window.ReaderBridge.clearSelection();
+            return;
+          } else {
+            return;
+          }
+        }
+      }
 
       if (startedInsideSel && Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 360) {
         if (triggerSelectionRetap(retapRange)) {
@@ -2471,6 +3710,20 @@
         if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3 && dt < 900) {
           window.ReaderBridge.clearSelection();
         } else {
+          if (!hadSelAtStart) {
+            if (selectionTimer) {
+              clearTimeout(selectionTimer);
+              selectionTimer = null;
+            }
+            if (selectionMenuTimer) {
+              clearTimeout(selectionMenuTimer);
+              selectionMenuTimer = null;
+            }
+            const curSel = window.getSelection();
+            wasSelectionActive = true;
+            lastSelectionSig = curSel ? getSelectionSignature(curSel) : "";
+            menuDismissedForHandleDrag = false;
+          }
           notifySelectionState();
           return;
         }
@@ -2486,7 +3739,7 @@
         }
       }
 
-      if (!paginated && !isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
+      if (!paginated && !isPointerDown && !isAnimationRunning() && isTtsMarkVisibleInViewport()) {
         callNative("onTtsMarkVisible");
       }
 
@@ -2532,6 +3785,7 @@
         const ny = touch.clientY / Math.max(1, window.innerHeight);
         callNative("onTap", nx, ny);
       }
+      schedulePendingPositionFlush();
     }, { passive: true });
 
     document.addEventListener("touchcancel", handleTouchCancel, { passive: true });
@@ -2542,7 +3796,10 @@
     });
 
     document.addEventListener("click", (e) => {
-      if (Date.now() - lastRetapSelectionMs < 400) {
+      if (
+        Date.now() - lastRetapSelectionMs < 400 ||
+        (isCustomSelectionMode() && (customSelActive || Date.now() < customSuppressClickUntil))
+      ) {
         e.preventDefault();
         e.stopPropagation();
         return;
@@ -2669,6 +3926,7 @@
     }, { passive: true });
 
     document.addEventListener("selectionchange", () => {
+      if (isCustomSelectionMode()) return;
       if (Date.now() - lastRetapSelectionMs < 600 && lastRetapRange && !hasNonEmptySelection()) {
         try {
           const sel = window.getSelection();
@@ -2679,6 +3937,25 @@
         } catch (_) {}
         if (hasNonEmptySelection()) {
           return;
+        }
+      }
+      if (
+        wasSelectionActive &&
+        Date.now() - lastRetapSelectionMs >= 600 &&
+        (!isPointerDown || hadSelectionAtTouchStart) &&
+        !touchStartedInsideSelection
+      ) {
+        const curSel = window.getSelection();
+        const curSig = curSel && !curSel.isCollapsed && curSel.rangeCount > 0 ? getSelectionSignature(curSel) : "";
+        if (curSig && curSig !== lastSelectionSig) {
+          if (selectionMenuTimer) {
+            clearTimeout(selectionMenuTimer);
+            selectionMenuTimer = null;
+          }
+          if (!menuDismissedForHandleDrag) {
+            menuDismissedForHandleDrag = true;
+            callNative("onSelectionMenuDismissed");
+          }
         }
       }
       if (selectionTimer) clearTimeout(selectionTimer);
@@ -2700,6 +3977,7 @@
           lastRetapSelectionMs = 0;
           wasSelectionActive = false;
           lastSelectionSig = "";
+          menuDismissedForHandleDrag = false;
           if (selectionMenuTimer) {
             clearTimeout(selectionMenuTimer);
             selectionMenuTimer = null;
@@ -2708,22 +3986,19 @@
           return;
         }
         const sig = getSelectionSignature(sel);
-        if (!wasSelectionActive) {
+        const isHandleAdjust =
+          wasSelectionActive &&
+          Date.now() - lastRetapSelectionMs >= 600 &&
+          (!isPointerDown || hadSelectionAtTouchStart) &&
+          !touchStartedInsideSelection &&
+          (sig !== lastSelectionSig || menuDismissedForHandleDrag);
+        if (!wasSelectionActive || sig !== lastSelectionSig || menuDismissedForHandleDrag) {
           wasSelectionActive = true;
-          selectionCreatedAt = Date.now();
           lastSelectionSig = sig;
+          menuDismissedForHandleDrag = false;
           notifySelectionState();
-        } else if (sig !== lastSelectionSig) {
-          lastSelectionSig = sig;
-          notifySelectionState();
-          if (Date.now() - selectionCreatedAt >= 320) {
-            if (selectionMenuTimer) clearTimeout(selectionMenuTimer);
-            selectionMenuTimer = setTimeout(() => {
-              selectionMenuTimer = null;
-              if (hasNonEmptySelection()) {
-                requestSelectionMenu();
-              }
-            }, 220);
+          if (isHandleAdjust) {
+            scheduleSelectionMenu();
           }
         }
       }, 90);
@@ -2742,6 +4017,10 @@
             resizeAnchor = -1;
             notifyUserNavigate();
           }
+        }
+        if (isCustomSelectionMode() && customSelActive) {
+          invalidatePageCharCache();
+          renderCustomSelectionOverlay();
         }
         if (scrollTimer) clearTimeout(scrollTimer);
         scrollTimer = setTimeout(notifyPosition, 150);
@@ -2826,6 +4105,15 @@
       macDragActive = false;
       macDragRawDx = 0;
       lastAppliedConfigStr = "";
+      clearCustomLongPressTimer();
+      customSelActive = false;
+      customSelStart = 0;
+      customSelEnd = 0;
+      customDragHandle = null;
+      customLongPressActive = false;
+      customTapInsideSel = false;
+      invalidatePageCharCache();
+      hideCustomSelectionOverlay();
       markProgrammaticScroll(500);
       lastScrollBoundaryMs = Date.now();
       lastScrollMoveMs = 0;
@@ -2890,6 +4178,9 @@
     },
 
     goToLastPage() {
+      if (isCustomSelectionMode() && customSelActive) {
+        window.ReaderBridge.clearSelection();
+      }
       pinnedRestoreAnchor = "";
       resizeAnchor = -1;
       recalcLayout(false, true);
@@ -2899,6 +4190,9 @@
 
     goToFraction(frac) {
       clearMarks("reader-search-hit");
+      if (isCustomSelectionMode() && customSelActive) {
+        window.ReaderBridge.clearSelection();
+      }
       pinnedToLast = false;
       pinnedRestoreAnchor = "";
       resizeAnchor = -1;
@@ -2938,6 +4232,17 @@
     },
 
     getSelectionJson() {
+      if (isCustomSelectionMode()) {
+        if (!customSelActive || customSelEnd <= customSelStart) return "";
+        const quote = extractCustomSelectionQuote(customSelStart, customSelEnd);
+        if (!quote) return "";
+        return JSON.stringify({
+          quote,
+          startChar: customSelStart,
+          endChar: customSelEnd,
+          readSnippet: extractReadSnippetAtChar(customSelStart) || quote,
+        });
+      }
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || sel.rangeCount === 0) return "";
       const quote = sel.toString().trim();
@@ -2975,6 +4280,14 @@
     },
 
     clearSelection() {
+      clearCustomLongPressTimer();
+      customSelActive = false;
+      customSelStart = 0;
+      customSelEnd = 0;
+      customDragHandle = null;
+      customLongPressActive = false;
+      customTapInsideSel = false;
+      hideCustomSelectionOverlay();
       const sel = window.getSelection();
       if (sel) sel.removeAllRanges();
       hadSelectionAtTouchStart = false;
@@ -2985,6 +4298,7 @@
       lastRetapSelectionMs = 0;
       wasSelectionActive = false;
       lastSelectionSig = "";
+      menuDismissedForHandleDrag = false;
       if (selectionMenuTimer) {
         clearTimeout(selectionMenuTimer);
         selectionMenuTimer = null;
@@ -3030,6 +4344,15 @@
       hideScrollHint();
       clearMarks("reader-search-hit");
       clearMarks("reader-tts-active");
+      clearCustomLongPressTimer();
+      customSelActive = false;
+      customSelStart = 0;
+      customSelEnd = 0;
+      customDragHandle = null;
+      customLongPressActive = false;
+      customTapInsideSel = false;
+      invalidatePageCharCache();
+      hideCustomSelectionOverlay();
       const sel = window.getSelection();
       if (sel && !sel.isCollapsed) {
         sel.removeAllRanges();
@@ -3039,6 +4362,9 @@
       savedRetapRange = null;
       lastRetapRange = null;
       lastRetapSelectionMs = 0;
+      wasSelectionActive = false;
+      lastSelectionSig = "";
+      menuDismissedForHandleDrag = false;
       pinnedToLast = !!pinToLast;
       pinnedRestoreAnchor = "";
       resizeAnchor = -1;
@@ -3093,8 +4419,8 @@
         return;
       }
       if (cancelled) {
-        animateContentTo(currentContentTx, -Math.round(pageIndex * stridePx), 160, () => {
-          applyPageTransform(true);
+        animateContentTo(currentContentTx, -Math.round(pageIndex * stridePx), 160, (wasInterrupted) => {
+          applyPageTransform(Boolean(wasInterrupted) || !pendingPositionNotify);
         });
         return;
       }

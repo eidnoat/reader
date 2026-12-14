@@ -118,8 +118,10 @@ class TranslationStateTest {
 
     @Test
     fun mapsTargetLangNamesAndErrorCodes() {
-        assertEquals("中文（简体）", TranslationHelpers.targetLangDisplayName("zh-Hans", isZh = true))
+        assertEquals("中文", TranslationHelpers.targetLangDisplayName("zh-Hans", isZh = true))
+        assertEquals("Chinese", TranslationHelpers.targetLangDisplayName("zh-Hans", isZh = false))
         assertEquals("Japanese", TranslationHelpers.targetLangDisplayName("ja", isZh = false))
+        assertFalse(TranslationHelpers.COMMON_TARGET_LANGS.contains("zh-Hant"))
         assertEquals("auth", TranslationHelpers.mapErrorCode(TranslationFfiException.Auth("bad")))
         assertEquals("quota", TranslationHelpers.mapErrorCode(TranslationFfiException.Quota("429")))
         assertEquals("badPassphrase", TranslationHelpers.mapErrorCode(TranslationFfiException.BadPassphrase("bad")))

@@ -63,6 +63,23 @@ html, body {
   background-color: transparent !important;
 }
 
+#reader-spine-clip {
+  position: absolute !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  float: none !important;
+  box-sizing: border-box !important;
+  pointer-events: none !important;
+  overflow: hidden !important;
+  z-index: 2 !important;
+  display: none;
+}
+
 #reader-spine {
   position: absolute !important;
   top: 0;
@@ -101,14 +118,32 @@ html, body {
   box-sizing: border-box !important;
 }
 
+#reader-track {
+  display: block !important;
+  position: relative !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  float: none !important;
+  text-indent: 0 !important;
+  box-sizing: border-box !important;
+}
+
+html.mode-paginated,
 body.mode-paginated {
   overflow: hidden !important;
+}
+
+body.mode-paginated {
   touch-action: none;
 }
 
 body.mode-paginated #reader-stage {
-  position: fixed !important;
-  inset: 0 !important;
+  position: relative !important;
   width: 100% !important;
   height: 100% !important;
   overflow: hidden !important;
@@ -119,6 +154,12 @@ body.mode-paginated #reader-clip {
   overflow: hidden !important;
   z-index: 1 !important;
   box-sizing: border-box !important;
+}
+
+body.mode-paginated #reader-track {
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 body.mode-paginated #reader-content {
@@ -135,9 +176,6 @@ body.mode-paginated #reader-content {
   box-sizing: border-box !important;
   column-fill: auto !important;
   -webkit-column-fill: auto !important;
-  will-change: transform;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
 }
 
 body.mode-scrolled {
@@ -194,6 +232,25 @@ body.writing-vertical-rl #reader-clip {
   -webkit-hyphens: var(--reader-hyphens);
   overflow-wrap: break-word;
   word-break: break-word;
+}
+
+#reader-content,
+#reader-content * {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  column-span: none !important;
+  -webkit-column-span: none !important;
+}
+
+#reader-content a,
+#reader-content img {
+  -webkit-touch-callout: none !important;
+}
+
+#reader-content img,
+#reader-content svg {
+  -webkit-user-select: none !important;
+  user-select: none !important;
 }
 
 #reader-content p,
@@ -538,4 +595,113 @@ mark.reader-tts-active {
 body.is-dark-theme mark.reader-tts-active {
   background: rgba(255, 255, 255, 0.15);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.30);
+}
+
+#reader-sel-layer {
+  position: absolute !important;
+  inset: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  float: none !important;
+  text-indent: 0 !important;
+  pointer-events: none !important;
+  z-index: 20 !important;
+  overflow: hidden !important;
+  display: none;
+  background-color: transparent !important;
+  box-sizing: border-box !important;
+}
+
+#reader-sel-rects {
+  position: absolute !important;
+  inset: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  pointer-events: none !important;
+  background-color: transparent !important;
+}
+
+.reader-sel-rect {
+  position: absolute !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  float: none !important;
+  pointer-events: none !important;
+  background-color: rgba(0, 122, 255, 0.24) !important;
+  border-radius: 2px !important;
+  box-sizing: border-box !important;
+}
+
+body.is-dark-theme .reader-sel-rect {
+  background-color: rgba(10, 132, 255, 0.34) !important;
+}
+
+.reader-sel-handle {
+  position: absolute !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  float: none !important;
+  pointer-events: none !important;
+  z-index: 21 !important;
+  background-color: transparent !important;
+}
+
+.reader-sel-handle-bar {
+  position: absolute !important;
+  left: -1px !important;
+  top: 0 !important;
+  width: 2px !important;
+  height: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background-color: #007AFF !important;
+  border-radius: 1px !important;
+}
+
+body.is-dark-theme .reader-sel-handle-bar {
+  background-color: #0A84FF !important;
+}
+
+.reader-sel-handle-knob {
+  position: absolute !important;
+  left: -5.5px !important;
+  width: 11px !important;
+  height: 11px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 50% !important;
+  background-color: #007AFF !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22) !important;
+  box-sizing: border-box !important;
+}
+
+body.is-dark-theme .reader-sel-handle-knob {
+  background-color: #0A84FF !important;
+}
+
+.reader-sel-handle-start .reader-sel-handle-knob {
+  top: -9px !important;
+}
+
+.reader-sel-handle-end .reader-sel-handle-knob {
+  bottom: -9px !important;
 }
