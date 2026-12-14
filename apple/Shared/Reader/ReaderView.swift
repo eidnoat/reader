@@ -1324,7 +1324,7 @@ struct ReaderView: View {
                     },
                     onDeleteEntry: { entryId in
                         Task {
-                            _ = try? await ReaderCoreHolder.engine().vocabRemoveEntry(entryId: entryId)
+                            _ = try? await ReaderEngineHolder.shared.engine().vocabRemoveEntry(entryId: entryId)
                             vm.refreshVocabLexicon()
                         }
                     }

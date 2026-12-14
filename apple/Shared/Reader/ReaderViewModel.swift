@@ -1580,7 +1580,7 @@ final class ReaderViewModel: ObservableObject {
         // PDF markers are a separate, page-scoped query.
         refreshPdfVocabMarks()
         Task {
-            let lexicon = (try? ReaderCoreHolder.engine().vocabMarkLexicon()) ?? []
+            let lexicon = (try? ReaderEngineHolder.shared.engine().vocabMarkLexicon()) ?? []
             let items: [[String: Any]] = lexicon.map { item in
                 [
                     "lemma": item.lemma,
@@ -1600,7 +1600,7 @@ final class ReaderViewModel: ObservableObject {
             vocabCollectible = nil
             return
         }
-        vocabCollectible = try? ReaderCoreHolder.engine().vocabInspect(
+        vocabCollectible = try? ReaderEngineHolder.shared.engine().vocabInspect(
             bookId: bookId,
             sectionIndex: UInt32(sectionIndex),
             locator: locator,
@@ -1624,7 +1624,7 @@ final class ReaderViewModel: ObservableObject {
         contextEnd: UInt32?
     ) -> Bool {
         guard let bookId = book?.bookId else { return false }
-        let added = (try? ReaderCoreHolder.engine().vocabAddEntry(
+        let added = (try? ReaderEngineHolder.shared.engine().vocabAddEntry(
             bookId: bookId,
             sectionIndex: UInt32(sectionIndex),
             locator: locator,
@@ -1650,7 +1650,7 @@ final class ReaderViewModel: ObservableObject {
         }
         let page = UInt32(max(0, pdfPageIndex))
         Task {
-            let marks = (try? await ReaderCoreHolder.engine().vocabPdfMarks(
+            let marks = (try? await ReaderEngineHolder.shared.engine().vocabPdfMarks(
                 bookId: bookId,
                 pageIndex: page
             )) ?? []

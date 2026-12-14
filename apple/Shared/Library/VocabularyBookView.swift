@@ -45,7 +45,7 @@ struct VocabularyBookView: View {
                     lemma: lemma,
                     onDeleteEntry: { entryId in
                         Task {
-                            _ = try? await ReaderCoreHolder.engine().vocabRemoveEntry(entryId: entryId)
+                            _ = try? await ReaderEngineHolder.shared.engine().vocabRemoveEntry(entryId: entryId)
                             await reload()
                         }
                     }
@@ -56,7 +56,7 @@ struct VocabularyBookView: View {
     }
 
     private func reload() async {
-        let engine = ReaderCoreHolder.engine()
+        guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
         isAvailable = engine.vocabIsAvailable()
         words = (try? await engine.vocabList()) ?? []
         // Drop a stale selection once the word has no sources left.

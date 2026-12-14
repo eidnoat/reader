@@ -117,7 +117,7 @@ struct WordDetailSheet: View {
             }
         }
         .task {
-            let engine = ReaderCoreHolder.engine()
+            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
             dict = try? await engine.vocabLookup(lemma: lemma)
             entries = (try? await engine.vocabEntries(lemma: lemma)) ?? []
             isLoaded = true
