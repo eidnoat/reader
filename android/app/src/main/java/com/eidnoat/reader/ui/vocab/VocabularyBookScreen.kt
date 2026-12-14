@@ -227,8 +227,9 @@ fun WordDetail(
                 Text("词典不可用", style = MaterialTheme.typography.bodyMedium)
             }
         } else {
-            items(senses.size) { index ->
-                val sense = senses[index]
+            // `items(List)` avoids relying on the indexed overload, which needs
+            // an explicit import and tripped Kotlin's overload resolution.
+            items(senses, key = { it.pos + it.meanings.joinToString() }) { sense ->
                 Column(Modifier.padding(bottom = 10.dp)) {
                     Text(sense.pos, fontWeight = FontWeight.SemiBold)
                     sense.meanings.forEach { meaning ->
@@ -244,8 +245,7 @@ fun WordDetail(
             item {
                 Text("词典例句", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
             }
-            items(examples.size) { index ->
-                val example = examples[index]
+            items(examples, key = { it.en }) { example ->
                 Column(Modifier.padding(top = 6.dp)) {
                     Text(example.en, style = MaterialTheme.typography.bodyMedium)
                     example.zh?.let {
