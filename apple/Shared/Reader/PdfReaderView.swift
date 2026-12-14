@@ -694,7 +694,7 @@ struct PdfReaderView: View {
                                 )
                             }
                     )
-                    .onChange(of: curIdx) { _ in
+                    .onChange(of: curIdx) { _, _ in
                         zoomScale = 1.0
                         macPanOffset = .zero
                         macPanDragStart = nil
@@ -784,6 +784,7 @@ struct PdfReaderView: View {
                 highlightQuery: highlightQuery,
                 cropInsets: cropInsets,
                 notes: notes,
+                vocabMarks: (spread.leftPage == currentPage ? vocabMarks : []),
                 viewportSize: viewportSize,
                 isInteractive: isInteractive,
                 isZoomed: isZoomed,
@@ -811,6 +812,7 @@ struct PdfReaderView: View {
                     highlightQuery: highlightQuery,
                     cropInsets: cropInsets,
                     notes: notes,
+                    vocabMarks: (right == currentPage ? vocabMarks : []),
                     viewportSize: viewportSize,
                     isInteractive: isInteractive,
                     isZoomed: isZoomed,
@@ -1059,6 +1061,8 @@ private struct PdfSinglePageView: View {
     let highlightQuery: String?
     var cropInsets: PdfCropInsets = .zero
     var notes: [BookNoteDto] = []
+    /// Vocabulary underlines for this page only.
+    var vocabMarks: [PdfVocabMarkDto] = []
     var viewportSize: CGSize = .zero
     var isInteractive: Bool = true
     var isZoomed: Bool = false

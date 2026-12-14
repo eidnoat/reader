@@ -233,7 +233,7 @@ struct ReaderView: View {
                                     highlightQuery: vm.pendingSearchQuery,
                                     cropInsets: vm.activePdfCrop,
                                     notes: vm.notes,
-                                    vocabMarks: pdfVocabMarks,
+                                    vocabMarks: vm.pdfVocabMarks,
                                     activeSelection: $pdfSelection,
                                     macZoomScale: {
                                         #if os(macOS)
