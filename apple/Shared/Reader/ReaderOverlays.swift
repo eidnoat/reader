@@ -539,6 +539,55 @@ private struct SelectionPillAction: Identifiable {
     let action: () -> Void
 }
 
+internal struct SelectionActionsCardLayout: Equatable {
+    let originX: CGFloat
+    let originY: CGFloat
+    let cardWidth: CGFloat
+    let maxCardHeight: CGFloat
+
+    static func compute(
+        viewportSize: CGSize,
+        anchorX: Float,
+        anchorTopY: Float,
+        anchorBottomY: Float,
+        cardWidth: CGFloat = 224,
+        estimatedCardHeight: CGFloat,
+        margin: CGFloat = 14,
+        gap: CGFloat = 16
+    ) -> SelectionActionsCardLayout {
+        let vw = max(1, viewportSize.width)
+        let vh = max(1, viewportSize.height)
+        let effectiveW = min(cardWidth, max(160, vw - margin * 2))
+        let maxCardH = max(120, vh - margin * 2)
+        let clampedEstH = min(maxCardH, max(80, estimatedCardHeight))
+
+        let ax = CGFloat(min(1, max(0, anchorX))) * vw
+        let originX = min(max(margin, ax - effectiveW / 2), max(margin, vw - effectiveW - margin))
+
+        let topPx = CGFloat(min(1, max(0, anchorTopY))) * vh
+        let botPx = CGFloat(min(1, max(anchorTopY, anchorBottomY))) * vh
+        let belowY = botPx + gap
+        let aboveY = topPx - gap - clampedEstH
+        let maxY = max(margin, vh - clampedEstH - margin)
+
+        let originY: CGFloat
+        if belowY + clampedEstH <= vh - margin {
+            originY = max(margin, belowY)
+        } else if aboveY >= margin {
+            originY = min(maxY, aboveY)
+        } else {
+            originY = min(maxY, max(margin, (vh - clampedEstH) / 2))
+        }
+
+        return SelectionActionsCardLayout(
+            originX: originX,
+            originY: originY,
+            cardWidth: effectiveW,
+            maxCardHeight: maxCardH
+        )
+    }
+}
+
 struct SelectionActionPillView: View {
     let containerColor: Color
     let contentColor: Color
@@ -551,6 +600,7 @@ struct SelectionActionPillView: View {
     var onTranslate: () -> Void = {}
     var onDeleteHighlight: () -> Void = {}
     var onDismiss: () -> Void
+    var onShowAllActions: () -> Void = {}
 
     private var orderedActions: [SelectionPillAction] {
         var list: [SelectionPillAction] = [
@@ -573,61 +623,32 @@ struct SelectionActionPillView: View {
     var body: some View {
         let actions = orderedActions
         let hasOverflow = actions.count > 4
-        let primaryActions = hasOverflow ? Array(actions.prefix(3)) : actions
-        let overflowActions = hasOverflow ? Array(actions.dropFirst(3)) : []
+        let primaryActions = Array(actions.prefix(4))
 
         HStack(spacing: 0) {
             ForEach(Array(primaryActions.enumerated()), id: \.element.id) { index, item in
                 if index > 0 {
                     pillDivider
                 }
-                if item.isDestructive {
-                    Button(role: .destructive, action: item.action) {
-                        HStack(spacing: 4) {
-                            Image(systemName: item.icon)
-                                .font(.system(size: 12, weight: .medium))
-                            Text(item.title)
-                                .font(.system(size: 13, weight: .medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundColor(.red)
-                        .padding(.horizontal, 9.5)
+                pillActionButton(
+                    icon: item.icon,
+                    title: item.title,
+                    isDestructive: item.isDestructive,
+                    action: item.action
+                )
+            }
+            if hasOverflow {
+                pillDivider
+                Button(action: onShowAllActions) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(contentColor.opacity(0.85))
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 10)
                         .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    pillActionButton(icon: item.icon, title: item.title, action: item.action)
-                }
-            }
-            if !overflowActions.isEmpty {
-                pillDivider
-                Menu {
-                    ForEach(overflowActions) { item in
-                        if item.isDestructive {
-                            Button(role: .destructive, action: item.action) {
-                                Label(item.title, systemImage: item.icon)
-                            }
-                        } else {
-                            Button(action: item.action) {
-                                Label(item.title, systemImage: item.icon)
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 12, weight: .medium))
-                        Text(L10n.string("selection_more"))
-                            .font(.system(size: 13, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundColor(contentColor)
-                    .padding(.horizontal, 9.5)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.string("selection_more"))
             }
         }
         .background(
@@ -645,21 +666,128 @@ struct SelectionActionPillView: View {
             .frame(width: 0.75, height: 18)
     }
 
-    private func pillActionButton(icon: String, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
+    private func pillActionButton(
+        icon: String,
+        title: String,
+        isDestructive: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(role: isDestructive ? .destructive : nil, action: action) {
+            HStack(spacing: 3.5) {
                 Image(systemName: icon)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                 Text(title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundColor(contentColor)
-            .padding(.horizontal, 9.5)
+            .foregroundColor(isDestructive ? .red : contentColor)
+            .padding(.horizontal, 8.5)
             .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+struct SelectionFullActionsCardView: View {
+    let containerColor: Color
+    let contentColor: Color
+    var hasOverlappingHighlight: Bool = false
+    var translationAvailable: Bool = false
+    var onQuickHighlight: () -> Void
+    var onAddNote: () -> Void
+    var onReadFromHere: (() -> Void)? = nil
+    var onCopy: () -> Void
+    var onTranslate: () -> Void = {}
+    var onDeleteHighlight: () -> Void = {}
+    var cardWidth: CGFloat = 224
+    var maxHeight: CGFloat = 380
+
+    static func estimatedHeight(actionCount: Int, groupCount: Int) -> CGFloat {
+        CGFloat(max(1, actionCount)) * 44 + CGFloat(max(0, groupCount - 1)) * 9 + 12
+    }
+
+    private var actionGroups: [[SelectionPillAction]] {
+        var groups: [[SelectionPillAction]] = []
+        groups.append([
+            SelectionPillAction(id: "highlight", icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight),
+            SelectionPillAction(id: "note", icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote),
+        ])
+        var middle: [SelectionPillAction] = []
+        if translationAvailable {
+            middle.append(SelectionPillAction(id: "translate", icon: "character.bubble", title: L10n.string("selection_translate"), action: onTranslate))
+        }
+        middle.append(SelectionPillAction(id: "copy", icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy))
+        groups.append(middle)
+
+        var tail: [SelectionPillAction] = []
+        if let onReadFromHere {
+            tail.append(SelectionPillAction(id: "tts", icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere))
+        }
+        if hasOverlappingHighlight {
+            tail.append(SelectionPillAction(id: "delete", icon: "trash", title: L10n.string("selection_delete_highlight"), isDestructive: true, action: onDeleteHighlight))
+        }
+        if !tail.isEmpty {
+            groups.append(tail)
+        }
+        return groups
+    }
+
+    @ViewBuilder
+    private var cardContent: some View {
+        let groups = actionGroups
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(groups.enumerated()), id: \.offset) { gIdx, items in
+                if gIdx > 0 {
+                    Rectangle()
+                        .fill(contentColor.opacity(0.12))
+                        .frame(height: 0.5)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                }
+                ForEach(items) { item in
+                    Button(role: item.isDestructive ? .destructive : nil, action: item.action) {
+                        HStack(spacing: 12) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 15, weight: .medium))
+                                .frame(width: 22, alignment: .center)
+                            Text(item.title)
+                                .font(.system(size: 15, weight: .regular))
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundColor(item.isDestructive ? .red : contentColor)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11.5)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        ClampedHeightLayout(maxHeight: max(120, maxHeight - 12)) {
+            ViewThatFits(in: .vertical) {
+                cardContent
+                    .fixedSize(horizontal: false, vertical: true)
+
+                ScrollView(.vertical, showsIndicators: true) {
+                    cardContent
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .frame(width: cardWidth)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(containerColor)
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(contentColor.opacity(0.14), lineWidth: 0.75))
+                .shadow(color: Color.black.opacity(0.22), radius: 16, y: 6)
+        )
+        .foregroundColor(contentColor)
     }
 }
 

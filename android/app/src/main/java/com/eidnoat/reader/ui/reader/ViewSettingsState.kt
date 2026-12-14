@@ -599,6 +599,42 @@ fun computeSelectionPillOffset(
     return x to y
 }
 
+fun computeSelectionCardOffset(
+    viewportW: Int,
+    viewportH: Int,
+    cardW: Int,
+    cardH: Int,
+    anchorNormX: Float,
+    selTopNormY: Float,
+    selBottomNormY: Float,
+    gapPx: Int,
+    marginPx: Int,
+): Pair<Int, Int> {
+    val safeW = viewportW.coerceAtLeast(1)
+    val safeH = viewportH.coerceAtLeast(1)
+    val maxX = (safeW - cardW - marginPx).coerceAtLeast(marginPx)
+    val x = if (cardW > 0) {
+        ((anchorNormX.coerceIn(0f, 1f) * safeW) - cardW / 2f).roundToInt().coerceIn(marginPx, maxX)
+    } else {
+        marginPx
+    }
+    val topPx = (selTopNormY.coerceIn(0f, 1f) * safeH).roundToInt()
+    val botPx = (selBottomNormY.coerceIn(selTopNormY.coerceIn(0f, 1f), 1f) * safeH).roundToInt()
+    val maxY = (safeH - cardH - marginPx).coerceAtLeast(marginPx)
+    val y = if (cardH > 0) {
+        val belowY = botPx + gapPx
+        val aboveY = topPx - cardH - gapPx
+        when {
+            belowY + cardH <= safeH - marginPx -> belowY.coerceAtLeast(marginPx)
+            aboveY >= marginPx -> aboveY.coerceAtMost(maxY)
+            else -> ((safeH - cardH) / 2).coerceIn(marginPx, maxY)
+        }
+    } else {
+        marginPx
+    }
+    return x to y
+}
+
 fun computeFootnotePopoverOffset(
     viewportW: Int,
     viewportH: Int,

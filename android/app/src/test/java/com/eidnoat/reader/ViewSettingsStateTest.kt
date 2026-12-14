@@ -10,6 +10,7 @@ import com.eidnoat.reader.ui.reader.ViewSettingsState
 import com.eidnoat.reader.ui.reader.computeFootnotePopoverOffset
 import com.eidnoat.reader.ui.reader.computePaginationLayoutKey
 import com.eidnoat.reader.ui.reader.computePdfChapterRemainingPages
+import com.eidnoat.reader.ui.reader.computeSelectionCardOffset
 import com.eidnoat.reader.ui.reader.computeSelectionPillOffset
 import com.eidnoat.reader.ui.reader.estimateWholeBookPagination
 import com.eidnoat.reader.ui.reader.findCurrentTocIndex
@@ -158,6 +159,7 @@ class ViewSettingsStateTest {
         var fnBottomY = 0f
         var linkHref = ""
         var touchHeartbeats = 0
+        var menuDismissedCount = 0
 
         val cb = NativeJsCallbacks(
             dispatch = { it() },
@@ -187,6 +189,7 @@ class ViewSettingsStateTest {
             },
             onInternalLinkCallback = { linkHref = it },
             onTouchHeartbeatCallback = { touchHeartbeats += 1 },
+            onSelectionMenuDismissedCallback = { menuDismissedCount += 1 },
         )
 
         cb.onBridgeReady()
@@ -194,6 +197,7 @@ class ViewSettingsStateTest {
         cb.onChapterBoundary(1)
         cb.onPositionChanged(3, 10, 0.222, "char:120")
         cb.onSelectionChanged(true, 0.45, 0.60, 0.66)
+        cb.onSelectionMenuDismissed()
         cb.onHighlightTap("note-42")
         cb.onImageTap("https://reader.local/a.png")
         cb.onFootnoteTap("fn", "detail", 0.35, 0.40, 0.44)
@@ -221,6 +225,7 @@ class ViewSettingsStateTest {
         assertEquals(0.44f, fnBottomY, 1e-4f)
         assertEquals("ch2.xhtml#s1", linkHref)
         assertEquals(1, touchHeartbeats)
+        assertEquals(1, menuDismissedCount)
     }
 
     @Test
@@ -512,5 +517,50 @@ class ViewSettingsStateTest {
         assertEquals(10, computePdfChapterRemainingPages(130, 141, 3, toc))
         assertEquals(null, computePdfChapterRemainingPages(2, 141, -1, toc.take(2)))
         assertEquals(null, computePdfChapterRemainingPages(10, 141, -1, emptyList()))
+    }
+
+    @Test
+    fun selectionCardOffsetPrefersBelowThenAboveThenCentered() {
+        val below = computeSelectionCardOffset(
+            viewportW = 1080,
+            viewportH = 2200,
+            cardW = 600,
+            cardH = 660,
+            anchorNormX = 0.96f,
+            selTopNormY = 0.18f,
+            selBottomNormY = 0.24f,
+            gapPx = 40,
+            marginPx = 36,
+        )
+        assertEquals(1080 - 600 - 36, below.first)
+        assertEquals((0.24f * 2200f).toInt() + 40, below.second)
+
+        val above = computeSelectionCardOffset(
+            viewportW = 1080,
+            viewportH = 2200,
+            cardW = 600,
+            cardH = 660,
+            anchorNormX = 0.04f,
+            selTopNormY = 0.72f,
+            selBottomNormY = 0.80f,
+            gapPx = 40,
+            marginPx = 36,
+        )
+        assertEquals(36, above.first)
+        assertEquals((0.72f * 2200f).toInt() - 660 - 40, above.second)
+
+        val fallback = computeSelectionCardOffset(
+            viewportW = 1080,
+            viewportH = 2200,
+            cardW = 600,
+            cardH = 700,
+            anchorNormX = 0.5f,
+            selTopNormY = 0.20f,
+            selBottomNormY = 0.80f,
+            gapPx = 40,
+            marginPx = 36,
+        )
+        assertTrue(fallback.second >= 36)
+        assertTrue(fallback.second + 700 <= 2200 - 36)
     }
 }

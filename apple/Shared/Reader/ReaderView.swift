@@ -29,6 +29,9 @@ struct ReaderView: View {
     @State private var pdfSelection: PdfActiveSelection? = nil
     @State private var didNotifyContentReady = false
     @State private var contentViewportSize: CGSize = .zero
+    #if os(iOS)
+    @State private var showExpandedSelectionCard = false
+    #endif
     /// Bumped when the OS appearance changes, so a reader in System mode re-resolves
     /// its palette even though its own preferredColorScheme overrides the environment.
     @State private var systemAppearanceTick = 0
@@ -259,6 +262,12 @@ struct ReaderView: View {
                                         vm.requestSelectionMenu(normX: nx, normTop: top, normBottom: bot)
                                         #endif
                                     },
+                                    onSelectionMenuDismissed: {
+                                        #if os(iOS)
+                                        showExpandedSelectionCard = false
+                                        vm.dismissSelectionMenu()
+                                        #endif
+                                    },
                                     onSelectionContextMenu: { nx, ny in
                                         #if os(macOS)
                                         vm.openSelectionContextMenu(normX: nx, normY: ny)
@@ -326,6 +335,7 @@ struct ReaderView: View {
                                     },
                                     onSelectionMenuDismissed: {
                                         #if os(iOS)
+                                        showExpandedSelectionCard = false
                                         vm.dismissSelectionMenu()
                                         #endif
                                     },
@@ -475,43 +485,112 @@ struct ReaderView: View {
                                 }
                                 #else
                                 if vm.translationCard == nil {
-                                    let selectionPill = SelectionActionPillView(
-                                        containerColor: surfaceHighColor,
-                                        contentColor: fgColor,
-                                        hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
-                                        translationAvailable: vm.translationAvailable,
-                                        onQuickHighlight: {
-                                            let anchorX = vm.selectionAnchorX
-                                            let topY = vm.selectionTopY
-                                            let botY = vm.selectionBottomY
-                                            extractActiveSelection { payload in
-                                                guard let payload else { return }
-                                                vm.createQuickHighlight(
-                                                    payload: payload,
-                                                    anchorX: anchorX,
-                                                    topY: topY,
-                                                    bottomY: botY
-                                                )
-                                                clearActiveSelection()
+                                    let handleQuickHighlight: () -> Void = {
+                                        showExpandedSelectionCard = false
+                                        let anchorX = vm.selectionAnchorX
+                                        let topY = vm.selectionTopY
+                                        let botY = vm.selectionBottomY
+                                        extractActiveSelection { payload in
+                                            guard let payload else { return }
+                                            vm.createQuickHighlight(
+                                                payload: payload,
+                                                anchorX: anchorX,
+                                                topY: topY,
+                                                bottomY: botY
+                                            )
+                                            clearActiveSelection()
+                                        }
+                                    }
+                                    if showExpandedSelectionCard {
+                                        let effectiveViewport = (contentViewportSize.width > 1 && contentViewportSize.height > 1)
+                                            ? contentViewportSize
+                                            : geo.size
+                                        let actionCount = 3
+                                            + (vm.translationAvailable ? 1 : 0)
+                                            + (!isPdf ? 1 : 0)
+                                            + (!overlappingSelectionNotes.isEmpty ? 1 : 0)
+                                        let groupCount = 2 + ((!isPdf || !overlappingSelectionNotes.isEmpty) ? 1 : 0)
+                                        let cardLayout = SelectionActionsCardLayout.compute(
+                                            viewportSize: effectiveViewport,
+                                            anchorX: vm.selectionAnchorX,
+                                            anchorTopY: vm.selectionTopY,
+                                            anchorBottomY: vm.selectionBottomY,
+                                            estimatedCardHeight: SelectionFullActionsCardView.estimatedHeight(
+                                                actionCount: actionCount,
+                                                groupCount: groupCount
+                                            )
+                                        )
+                                        ZStack(alignment: .topLeading) {
+                                            Color.black.opacity(0.001)
+                                                .contentShape(Rectangle())
+                                                .onTapGesture {
+                                                    withAnimation(.easeOut(duration: 0.14)) {
+                                                        showExpandedSelectionCard = false
+                                                    }
+                                                }
+                                            SelectionFullActionsCardView(
+                                                containerColor: surfaceHighColor,
+                                                contentColor: fgColor,
+                                                hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
+                                                translationAvailable: vm.translationAvailable,
+                                                onQuickHighlight: handleQuickHighlight,
+                                                onAddNote: {
+                                                    showExpandedSelectionCard = false
+                                                    handleAddNote()
+                                                },
+                                                onReadFromHere: handleReadFromHere.map { readAction in
+                                                    {
+                                                        showExpandedSelectionCard = false
+                                                        readAction()
+                                                    }
+                                                },
+                                                onCopy: {
+                                                    showExpandedSelectionCard = false
+                                                    handleCopy()
+                                                },
+                                                onTranslate: {
+                                                    showExpandedSelectionCard = false
+                                                    handleTranslate()
+                                                },
+                                                onDeleteHighlight: {
+                                                    showExpandedSelectionCard = false
+                                                    handleDeleteHighlight()
+                                                },
+                                                cardWidth: cardLayout.cardWidth,
+                                                maxHeight: cardLayout.maxCardHeight
+                                            )
+                                            .offset(x: cardLayout.originX, y: cardLayout.originY)
+                                        }
+                                    } else {
+                                        let selectionPill = SelectionActionPillView(
+                                            containerColor: surfaceHighColor,
+                                            contentColor: fgColor,
+                                            hasOverlappingHighlight: !overlappingSelectionNotes.isEmpty,
+                                            translationAvailable: vm.translationAvailable,
+                                            onQuickHighlight: handleQuickHighlight,
+                                            onAddNote: handleAddNote,
+                                            onReadFromHere: handleReadFromHere,
+                                            onCopy: handleCopy,
+                                            onTranslate: handleTranslate,
+                                            onDeleteHighlight: handleDeleteHighlight,
+                                            onDismiss: { clearActiveSelection() },
+                                            onShowAllActions: {
+                                                withAnimation(.easeOut(duration: 0.16)) {
+                                                    showExpandedSelectionCard = true
+                                                }
                                             }
-                                        },
-                                        onAddNote: handleAddNote,
-                                        onReadFromHere: handleReadFromHere,
-                                        onCopy: handleCopy,
-                                        onTranslate: handleTranslate,
-                                        onDeleteHighlight: handleDeleteHighlight,
-                                        onDismiss: { clearActiveSelection() }
-                                    )
-                                    let selViewportH = contentViewportSize.height > 1 ? contentViewportSize.height : geo.size.height
-                                    let pillY = mobileSelectionPillY(
-                                        topNorm: vm.selectionTopY,
-                                        bottomNorm: vm.selectionBottomY,
-                                        viewportHeight: selViewportH
-                                    )
-                                    VStack {
-                                        selectionPill
-                                            .padding(.top, pillY)
-                                        Spacer()
+                                        )
+                                        let selViewportH = contentViewportSize.height > 1 ? contentViewportSize.height : geo.size.height
+                                        let pillY = mobileSelectionPillY(
+                                            topNorm: vm.selectionTopY,
+                                            bottomNorm: vm.selectionBottomY,
+                                            viewportHeight: selViewportH
+                                        )
+                                        VStack {
+                                            selectionPill
+                                                .padding(.top, pillY)
+                                            Spacer()
+                                        }
                                     }
                                 }
                                 #endif
@@ -1012,9 +1091,21 @@ struct ReaderView: View {
         .onChange(of: vm.errorMessage) { _ in
             checkContentReady()
         }
-        .onChange(of: vm.hasTextSelection) { _ in
+        .onChange(of: vm.hasTextSelection) { hasSel in
+            #if os(iOS)
+            if !hasSel {
+                showExpandedSelectionCard = false
+            }
+            #endif
             refreshOverlappingSelectionNotes()
         }
+        #if os(iOS)
+        .onChange(of: vm.showSelectionMenu) { shown in
+            if !shown {
+                showExpandedSelectionCard = false
+            }
+        }
+        #endif
         .onChange(of: vm.selectionTopY) { _ in
             refreshOverlappingSelectionNotes()
         }

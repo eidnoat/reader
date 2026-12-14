@@ -189,4 +189,41 @@ final class TranslationHelpersTests: XCTestCase {
         XCTAssertEqual(fallbackLayout.cardWidth, 358, accuracy: 0.01)
         XCTAssertLessThanOrEqual(fallbackLayout.maxBodyHeight, 260)
     }
+
+    func testSelectionActionsCardLayoutPlacementAndClamping() {
+        let viewport = CGSize(width: 390, height: 780)
+        // Top-half selection prefers below anchor and centers around anchorX clamped inside horizontal margins
+        let below = SelectionActionsCardLayout.compute(
+            viewportSize: viewport,
+            anchorX: 0.95,
+            anchorTopY: 0.18,
+            anchorBottomY: 0.24,
+            estimatedCardHeight: 240
+        )
+        XCTAssertEqual(below.cardWidth, 224, accuracy: 0.01)
+        XCTAssertEqual(below.originX, 390 - 224 - 14, accuracy: 0.01)
+        XCTAssertEqual(below.originY, 0.24 * 780 + 16, accuracy: 0.01)
+
+        // Bottom-half selection flips neatly above selection
+        let above = SelectionActionsCardLayout.compute(
+            viewportSize: viewport,
+            anchorX: 0.05,
+            anchorTopY: 0.72,
+            anchorBottomY: 0.80,
+            estimatedCardHeight: 240
+        )
+        XCTAssertEqual(above.originX, 14, accuracy: 0.01)
+        XCTAssertEqual(above.originY, 0.72 * 780 - 16 - 240, accuracy: 0.01)
+
+        // Tight middle selection falls back cleanly within safe viewport margins
+        let fallback = SelectionActionsCardLayout.compute(
+            viewportSize: viewport,
+            anchorX: 0.5,
+            anchorTopY: 0.20,
+            anchorBottomY: 0.78,
+            estimatedCardHeight: 280
+        )
+        XCTAssertGreaterThanOrEqual(fallback.originY, 14)
+        XCTAssertLessThanOrEqual(fallback.originY + 280, viewport.height - 14 + 0.01)
+    }
 }

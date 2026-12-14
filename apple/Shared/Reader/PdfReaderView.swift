@@ -139,6 +139,7 @@ struct PdfReaderView: View {
     var onTap: (_ normX: Float, _ normY: Float) -> Void
     var onHighlightTap: ((String) -> Void)? = nil
     var onSelectionMenuRequested: ((_ normX: Float, _ topY: Float, _ bottomY: Float) -> Void)? = nil
+    var onSelectionMenuDismissed: (() -> Void)? = nil
     var onSelectionContextMenu: ((_ normX: Float, _ normY: Float) -> Void)? = nil
 
     @Environment(\.displayScale) private var displayScale
@@ -783,7 +784,8 @@ struct PdfReaderView: View {
                 onHighlightsLoaded: { pIdx, items in
                     pageRenderedHighlights[pIdx] = items
                 },
-                onSelectionMenuRequested: onSelectionMenuRequested
+                onSelectionMenuRequested: onSelectionMenuRequested,
+                onSelectionMenuDismissed: onSelectionMenuDismissed
             )
             if let right = spread.rightPage {
                 PdfSinglePageView(
@@ -809,7 +811,8 @@ struct PdfReaderView: View {
                     onHighlightsLoaded: { pIdx, items in
                         pageRenderedHighlights[pIdx] = items
                     },
-                    onSelectionMenuRequested: onSelectionMenuRequested
+                    onSelectionMenuRequested: onSelectionMenuRequested,
+                    onSelectionMenuDismissed: onSelectionMenuDismissed
                 )
             }
         }
@@ -1053,6 +1056,7 @@ private struct PdfSinglePageView: View {
     var onPageFrameChanged: (Int, CGRect) -> Void = { _, _ in }
     var onHighlightsLoaded: (Int, [PdfRenderedHighlight]) -> Void = { _, _ in }
     var onSelectionMenuRequested: ((_ normX: Float, _ topY: Float, _ bottomY: Float) -> Void)? = nil
+    var onSelectionMenuDismissed: (() -> Void)? = nil
 
     @State private var image: CGImage?
     @State private var loadedPageKey: String
@@ -1067,10 +1071,6 @@ private struct PdfSinglePageView: View {
     @State private var handleDragFixedChar: Int? = nil
     @State private var isDraggingHandle = false
     @State private var handleDragYOffset: CGFloat = 0
-    #if os(iOS)
-    @State private var didPublishSelectionInCurrentGesture = false
-    @State private var pendingIosMenuOnSelectionPublish = false
-    #endif
     #if os(macOS)
     @State private var macHoverLocation: CGPoint? = nil
     @State private var macHoverCharIndex: Int? = nil
@@ -1103,7 +1103,8 @@ private struct PdfSinglePageView: View {
         lastSelectionEndUptime: Binding<TimeInterval> = .constant(0),
         onPageFrameChanged: @escaping (Int, CGRect) -> Void = { _, _ in },
         onHighlightsLoaded: @escaping (Int, [PdfRenderedHighlight]) -> Void = { _, _ in },
-        onSelectionMenuRequested: ((_ normX: Float, _ topY: Float, _ bottomY: Float) -> Void)? = nil
+        onSelectionMenuRequested: ((_ normX: Float, _ topY: Float, _ bottomY: Float) -> Void)? = nil,
+        onSelectionMenuDismissed: (() -> Void)? = nil
     ) {
         self.bookId = bookId
         self.pageIndex = pageIndex
@@ -1124,6 +1125,7 @@ private struct PdfSinglePageView: View {
         self.onPageFrameChanged = onPageFrameChanged
         self.onHighlightsLoaded = onHighlightsLoaded
         self.onSelectionMenuRequested = onSelectionMenuRequested
+        self.onSelectionMenuDismissed = onSelectionMenuDismissed
         let themeKey = isDarkTheme ? "\(darkBgHex)|\(darkFgHex)" : "light"
         let key = "\(bookId):\(pageIndex)@\(renderWidthPx):\(themeKey)"
         let initialImg = PdfBitmapCache.shared.get(key: key)
@@ -1227,6 +1229,9 @@ private struct PdfSinglePageView: View {
                             isDraggingHandle = true
                             isPdfSelecting = true
                             if handleDragFixedChar == nil {
+                                #if os(iOS)
+                                onSelectionMenuDismissed?()
+                                #endif
                                 selectionCoalescer.reset()
                                 handleDragFixedChar = selection.endChar
                                 let lineCenterY = startTopY + startLineH * 0.5
@@ -1278,6 +1283,9 @@ private struct PdfSinglePageView: View {
                             isDraggingHandle = true
                             isPdfSelecting = true
                             if handleDragFixedChar == nil {
+                                #if os(iOS)
+                                onSelectionMenuDismissed?()
+                                #endif
                                 selectionCoalescer.reset()
                                 handleDragFixedChar = selection.startChar
                                 let lineCenterY = endTopY + endLineH * 0.5
@@ -1338,13 +1346,6 @@ private struct PdfSinglePageView: View {
             topNormY: anchor.topY,
             bottomNormY: anchor.bottomY
         )
-        #if os(iOS)
-        didPublishSelectionInCurrentGesture = true
-        if pendingIosMenuOnSelectionPublish {
-            pendingIosMenuOnSelectionPublish = false
-            onSelectionMenuRequested?(anchor.anchorX, anchor.topY, anchor.bottomY)
-        }
-        #endif
     }
 
     @MainActor
@@ -1689,8 +1690,6 @@ private struct PdfSinglePageView: View {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     isPdfSelecting = true
                     hasTriggeredWordForGesture = true
-                    didPublishSelectionInCurrentGesture = false
-                    pendingIosMenuOnSelectionPublish = false
                     dragAnchorRange = nil
                     selectionCoalescer.reset()
                     let effectiveSize = sz.width > 1 ? sz : (currentPageLocalSize.width > 1 ? currentPageLocalSize : currentPageFrame.size)
@@ -1709,12 +1708,6 @@ private struct PdfSinglePageView: View {
                     hasTriggeredWordForGesture = false
                     dragAnchorRange = nil
                     lastSelectionEndUptime = ProcessInfo.processInfo.systemUptime
-                    if didPublishSelectionInCurrentGesture, let sel = activeSelection?.wrappedValue {
-                        pendingIosMenuOnSelectionPublish = false
-                        onSelectionMenuRequested?(sel.anchorNormX, sel.topNormY, sel.bottomNormY)
-                    } else {
-                        pendingIosMenuOnSelectionPublish = true
-                    }
                 }
             )
             .allowsHitTesting(false)

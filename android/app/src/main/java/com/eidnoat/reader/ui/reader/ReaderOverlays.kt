@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.Close
@@ -43,7 +44,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Translate
@@ -57,7 +57,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -94,6 +93,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.eidnoat.reader.ui.adaptive.isTabletLike
@@ -587,8 +587,8 @@ fun SelectionActionPill(
     onTranslate: () -> Unit = {},
     onDeleteHighlight: () -> Unit = {},
     onDismiss: () -> Unit,
+    onShowAllActions: () -> Unit = {},
 ) {
-    var showMoreMenu by remember { mutableStateOf(false) }
     val actions = buildList {
         add(
             SelectionPillAction(
@@ -641,8 +641,7 @@ fun SelectionActionPill(
         }
     }
     val hasOverflow = actions.size > 4
-    val primaryActions = if (hasOverflow) actions.take(3) else actions
-    val overflowActions = if (hasOverflow) actions.drop(3) else emptyList()
+    val primaryActions = actions.take(4)
 
     Surface(
         shape = CircleShape,
@@ -666,45 +665,142 @@ fun SelectionActionPill(
                     onClick = action.onClick,
                 )
             }
-            if (overflowActions.isNotEmpty()) {
+            if (hasOverflow) {
                 SelectionPillDivider(contentColor)
-                Box {
-                    SelectionPillActionItem(
-                        icon = Icons.Outlined.MoreHoriz,
-                        label = stringResource(R.string.selection_more),
-                        contentColor = contentColor,
-                        onClick = { showMoreMenu = true },
+                Box(
+                    modifier = Modifier
+                        .clickable(onClick = onShowAllActions)
+                        .padding(horizontal = 7.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = stringResource(R.string.selection_more),
+                        tint = contentColor.copy(alpha = 0.85f),
+                        modifier = Modifier.size(18.dp),
                     )
-                    DropdownMenu(
-                        expanded = showMoreMenu,
-                        onDismissRequest = { showMoreMenu = false },
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SelectionFullActionsCard(
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    hasOverlappingHighlight: Boolean = false,
+    translationAvailable: Boolean = false,
+    onQuickHighlight: () -> Unit,
+    onAddNote: () -> Unit,
+    onReadFromHere: (() -> Unit)? = null,
+    onCopy: () -> Unit,
+    onTranslate: () -> Unit = {},
+    onDeleteHighlight: () -> Unit = {},
+    maxHeightDp: Dp = 380.dp,
+) {
+    val group1 = listOf(
+        SelectionPillAction(
+            icon = Icons.Outlined.BorderColor,
+            label = stringResource(R.string.selection_highlight),
+            onClick = onQuickHighlight,
+        ),
+        SelectionPillAction(
+            icon = Icons.Outlined.EditNote,
+            label = stringResource(R.string.selection_add_note),
+            onClick = onAddNote,
+        ),
+    )
+    val group2 = buildList {
+        if (translationAvailable) {
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.Translate,
+                    label = stringResource(R.string.selection_translate),
+                    onClick = onTranslate,
+                ),
+            )
+        }
+        add(
+            SelectionPillAction(
+                icon = Icons.Outlined.ContentCopy,
+                label = stringResource(R.string.selection_copy),
+                onClick = onCopy,
+            ),
+        )
+    }
+    val group3 = buildList {
+        if (onReadFromHere != null) {
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.RecordVoiceOver,
+                    label = stringResource(R.string.selection_read_from_here),
+                    onClick = onReadFromHere,
+                ),
+            )
+        }
+        if (hasOverlappingHighlight) {
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.Delete,
+                    label = stringResource(R.string.selection_delete_highlight),
+                    isDestructive = true,
+                    onClick = onDeleteHighlight,
+                ),
+            )
+        }
+    }
+    val groups = buildList {
+        add(group1)
+        add(group2)
+        if (group3.isNotEmpty()) add(group3)
+    }
+
+    Surface(
+        modifier = Modifier.width(224.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(0.75.dp, contentColor.copy(alpha = 0.12f)),
+        tonalElevation = 6.dp,
+        shadowElevation = 12.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .heightIn(max = maxHeightDp.coerceAtLeast(120.dp))
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 6.dp),
+        ) {
+            groups.forEachIndexed { gIdx, items ->
+                if (gIdx > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        thickness = 0.5.dp,
+                        color = contentColor.copy(alpha = 0.12f),
+                    )
+                }
+                items.forEach { action ->
+                    val itemColor = if (action.isDestructive) MaterialTheme.colorScheme.error else contentColor
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = action.onClick)
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        overflowActions.forEach { action ->
-                            val itemColor = if (action.isDestructive) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                LocalContentColor.current
-                            }
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = action.icon,
-                                        contentDescription = null,
-                                        tint = itemColor,
-                                    )
-                                },
-                                text = {
-                                    Text(
-                                        text = action.label,
-                                        color = itemColor,
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    action.onClick()
-                                },
-                            )
-                        }
+                        Icon(
+                            imageVector = action.icon,
+                            contentDescription = null,
+                            tint = itemColor,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = action.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = itemColor,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -790,15 +886,15 @@ private fun SelectionPillActionItem(
     Row(
         modifier = Modifier
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = contentColor,
-            modifier = Modifier.size(15.dp),
+            modifier = Modifier.size(14.dp),
         )
         Text(
             text = label,

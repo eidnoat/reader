@@ -91,6 +91,7 @@
   let selectionMenuTimer = null;
   let wasSelectionActive = false;
   let lastSelectionSig = "";
+  let menuDismissedForHandleDrag = false;
   let touchStartedInsideSelection = false;
   let savedRetapRange = null;
   let lastRetapRange = null;
@@ -2107,7 +2108,7 @@
       if (hasNonEmptySelection()) {
         requestSelectionMenu();
       }
-    }, 220);
+    }, 140);
   }
 
   function notifySelectionState() {
@@ -3154,7 +3155,9 @@
       if (wasDragHandle && customSelActive) {
         lastTouchEndMs = Date.now();
         notifySelectionState();
-        requestSelectionMenu();
+        if (wasDragHandle === "start" || wasDragHandle === "end") {
+          requestSelectionMenu();
+        }
       } else if (wasTapInside && customSelActive && dt < 360 && moved < 12) {
         lastTouchEndMs = Date.now();
         requestSelectionMenu();
@@ -3649,7 +3652,9 @@
           customSuppressClickUntil = Date.now() + 450;
           if (customSelActive) {
             notifySelectionState();
-            requestSelectionMenu();
+            if (wasDragHandle === "start" || wasDragHandle === "end") {
+              requestSelectionMenu();
+            }
           }
           return;
         }
@@ -3705,14 +3710,21 @@
         if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3 && dt < 900) {
           window.ReaderBridge.clearSelection();
         } else {
-          notifySelectionState();
           if (!hadSelAtStart) {
+            if (selectionTimer) {
+              clearTimeout(selectionTimer);
+              selectionTimer = null;
+            }
             if (selectionMenuTimer) {
               clearTimeout(selectionMenuTimer);
               selectionMenuTimer = null;
             }
-            requestSelectionMenu();
+            const curSel = window.getSelection();
+            wasSelectionActive = true;
+            lastSelectionSig = curSel ? getSelectionSignature(curSel) : "";
+            menuDismissedForHandleDrag = false;
           }
+          notifySelectionState();
           return;
         }
       }
@@ -3927,6 +3939,25 @@
           return;
         }
       }
+      if (
+        wasSelectionActive &&
+        Date.now() - lastRetapSelectionMs >= 600 &&
+        (!isPointerDown || hadSelectionAtTouchStart) &&
+        !touchStartedInsideSelection
+      ) {
+        const curSel = window.getSelection();
+        const curSig = curSel && !curSel.isCollapsed && curSel.rangeCount > 0 ? getSelectionSignature(curSel) : "";
+        if (curSig && curSig !== lastSelectionSig) {
+          if (selectionMenuTimer) {
+            clearTimeout(selectionMenuTimer);
+            selectionMenuTimer = null;
+          }
+          if (!menuDismissedForHandleDrag) {
+            menuDismissedForHandleDrag = true;
+            callNative("onSelectionMenuDismissed");
+          }
+        }
+      }
       if (selectionTimer) clearTimeout(selectionTimer);
       selectionTimer = setTimeout(() => {
         const sel = window.getSelection();
@@ -3946,6 +3977,7 @@
           lastRetapSelectionMs = 0;
           wasSelectionActive = false;
           lastSelectionSig = "";
+          menuDismissedForHandleDrag = false;
           if (selectionMenuTimer) {
             clearTimeout(selectionMenuTimer);
             selectionMenuTimer = null;
@@ -3954,11 +3986,20 @@
           return;
         }
         const sig = getSelectionSignature(sel);
-        if (!wasSelectionActive || sig !== lastSelectionSig) {
+        const isHandleAdjust =
+          wasSelectionActive &&
+          Date.now() - lastRetapSelectionMs >= 600 &&
+          (!isPointerDown || hadSelectionAtTouchStart) &&
+          !touchStartedInsideSelection &&
+          (sig !== lastSelectionSig || menuDismissedForHandleDrag);
+        if (!wasSelectionActive || sig !== lastSelectionSig || menuDismissedForHandleDrag) {
           wasSelectionActive = true;
           lastSelectionSig = sig;
+          menuDismissedForHandleDrag = false;
           notifySelectionState();
-          scheduleSelectionMenu();
+          if (isHandleAdjust) {
+            scheduleSelectionMenu();
+          }
         }
       }, 90);
     });
@@ -4257,6 +4298,7 @@
       lastRetapSelectionMs = 0;
       wasSelectionActive = false;
       lastSelectionSig = "";
+      menuDismissedForHandleDrag = false;
       if (selectionMenuTimer) {
         clearTimeout(selectionMenuTimer);
         selectionMenuTimer = null;
@@ -4320,6 +4362,9 @@
       savedRetapRange = null;
       lastRetapRange = null;
       lastRetapSelectionMs = 0;
+      wasSelectionActive = false;
+      lastSelectionSig = "";
+      menuDismissedForHandleDrag = false;
       pinnedToLast = !!pinToLast;
       pinnedRestoreAnchor = "";
       resizeAnchor = -1;
