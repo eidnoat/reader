@@ -104,28 +104,6 @@ fun TranslationSettingsScreen(
     var showHeaders by remember { mutableStateOf(false) }
     var showLangMenu by remember { mutableStateOf(false) }
 
-    // Declared as a lambda, not a local fun: it calls `reload()`, which is declared below,
-    // and a local fun cannot forward-reference a later local declaration.
-    val selectDefaultTargetLang: (String) -> Unit = { code ->
-        if (code != defaultTargetLang) {
-            defaultTargetLang = code
-            val cur = savedConfig
-            if (cur != null && cur.lastTestOk) {
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        ReaderCoreHolder.engine().translationSaveConfig(
-                            cur.copy(
-                                defaultTargetLang = code,
-                                updatedAt = System.currentTimeMillis(),
-                            ),
-                        )
-                    }
-                    reload()
-                }
-            }
-        }
-    }
-
     fun headerSig(list: List<SecureCredentialStore.TranslationHeaderData>): String =
         list.joinToString("|") { "${it.name.trim()}=${it.value.trim()}" }
 
@@ -157,6 +135,24 @@ fun TranslationSettingsScreen(
         testedOkForDraft = cfg.lastTestOk
         showTestPassedBanner = false
         testErrorText = null
+    }
+
+    // Declared as a suspend local fun placed after `reload()` so it can call it, and
+    // launched from the UI through `scope` at the call site.
+    suspend fun selectDefaultTargetLang(code: String) {
+        if (code == defaultTargetLang) return
+        defaultTargetLang = code
+        val cur = savedConfig
+        if (cur == null || !cur.lastTestOk) return
+        withContext(Dispatchers.IO) {
+            ReaderCoreHolder.engine().translationSaveConfig(
+                cur.copy(
+                    defaultTargetLang = code,
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+        reload()
     }
 
     LaunchedEffect(Unit) { reload() }
@@ -564,7 +560,7 @@ fun TranslationSettingsScreen(
                                     text = { Text(TranslationHelpers.targetLangDisplayName(code, isZh)) },
                                     onClick = {
                                         showLangMenu = false
-                                        selectDefaultTargetLang(code)
+                                        scope.launch { selectDefaultTargetLang(code) }
                                     },
                                 )
                             }
