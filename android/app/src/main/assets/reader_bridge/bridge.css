@@ -571,6 +571,31 @@ mark.reader-hl.style-underline.hl-blue { border-bottom-color: #1e88e5; }
 mark.reader-hl.style-underline.hl-pink { border-bottom-color: #e91e63; }
 mark.reader-hl.style-underline.hl-purple { border-bottom-color: #8e24aa; }
 
+/* Vocabulary book markers: a thin underline whose darkness tracks how many
+   sources the word has (1..3). `<mark>` must not show its default yellow. */
+mark.reader-vocab {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  border-radius: 0;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+mark.reader-vocab.vocab-d1 { text-decoration-color: var(--vocab-c1, rgba(220, 38, 38, 0.35)); }
+mark.reader-vocab.vocab-d2 { text-decoration-color: var(--vocab-c2, rgba(220, 38, 38, 0.65)); }
+mark.reader-vocab.vocab-d3 { text-decoration-color: var(--vocab-c3, rgba(220, 38, 38, 0.95)); }
+
+/* Lighten the tints when the reader is in a dark appearance. The reader themes
+   set colours inline, so this uses the system preference as the signal. */
+@media (prefers-color-scheme: dark) {
+  mark.reader-vocab.vocab-d1 { text-decoration-color: rgba(248, 113, 113, 0.45); }
+  mark.reader-vocab.vocab-d2 { text-decoration-color: rgba(248, 113, 113, 0.72); }
+  mark.reader-vocab.vocab-d3 { text-decoration-color: rgba(248, 113, 113, 1); }
+}
+
 mark.reader-search-hit {
   background: rgba(0, 0, 0, 0.16);
   color: inherit;

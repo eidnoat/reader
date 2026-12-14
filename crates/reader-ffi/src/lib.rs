@@ -5,7 +5,7 @@ use reader_model::{
     AssetKind, Book, BookFormat, BookNote, BookProgress, ChineseConversionMode, CustomAsset,
     DeviceFormFactor, HighlightStyle, NoteType, PdfCropInsets, ReaderError, ReaderResult,
     ReadingStatus, TranslationConfig, TranslationHeader, TranslationSecrets, TranslationSyncState,
-    ViewSettings,
+    ViewSettings, VocabEntry, VocabLexiconItem, VocabWord,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -165,14 +165,6 @@ pub struct PdfPageTextDto {
     pub segments: Vec<PdfTextSegmentDto>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct PdfNormalizedRectDto {
-    pub left: f32,
-    pub top: f32,
-    pub right: f32,
-    pub bottom: f32,
-}
-
 impl From<CorePdfNormalizedRect> for PdfNormalizedRectDto {
     fn from(r: CorePdfNormalizedRect) -> Self {
         Self {
@@ -275,6 +267,171 @@ impl From<BookNote> for BookNoteDto {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct VocabCollectibleDto {
+    pub lemma: String,
+    pub word_form: String,
+    pub already_collected: bool,
+    pub limit_reached: bool,
+    /// True when the UI should show the collect action.
+    pub can_collect: bool,
+}
+
+impl From<reader_vocab::CollectibleInfo> for VocabCollectibleDto {
+    fn from(info: reader_vocab::CollectibleInfo) -> Self {
+        Self {
+            can_collect: info.can_collect(),
+            lemma: info.lemma,
+            word_form: info.word_form,
+            already_collected: info.already_collected,
+            limit_reached: info.limit_reached,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VocabEntryDto {
+    pub entry_id: String,
+    pub lemma: String,
+    pub word_form: String,
+    pub book_id: String,
+    /// Book title resolved at read time; empty when the book is gone.
+    pub book_title: String,
+    pub section_index: u32,
+    pub locator: String,
+    pub sentence: String,
+    pub created_at: i64,
+}
+
+impl From<VocabEntry> for VocabEntryDto {
+    fn from(e: VocabEntry) -> Self {
+        Self {
+            entry_id: e.entry_id,
+            lemma: e.lemma,
+            word_form: e.word_form,
+            book_id: e.book_id,
+            book_title: String::new(),
+            section_index: e.section_index,
+            locator: e.locator,
+            sentence: e.sentence,
+            created_at: e.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VocabWordDto {
+    pub lemma: String,
+    pub count: u32,
+    /// 1..=3, drives the underline darkness.
+    pub depth: u8,
+    pub last_created_at: i64,
+}
+
+impl From<VocabWord> for VocabWordDto {
+    fn from(w: VocabWord) -> Self {
+        Self {
+            depth: w.depth(),
+            lemma: w.lemma,
+            count: w.count,
+            last_created_at: w.last_created_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VocabLexiconDto {
+    pub lemma: String,
+    pub depth: u8,
+    pub forms: Vec<String>,
+}
+
+impl From<VocabLexiconItem> for VocabLexiconDto {
+    fn from(i: VocabLexiconItem) -> Self {
+        Self {
+            lemma: i.lemma,
+            depth: i.depth,
+            forms: i.forms,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfVocabMarkDto {
+    pub start_char: u32,
+    pub end_char: u32,
+    pub lemma: String,
+    pub depth: u8,
+    /// Normalized rects for drawing and hit-testing.
+    pub rects: Vec<PdfNormalizedRectDto>,
+}
+
+impl From<reader_core::VocabPdfMark> for PdfVocabMarkDto {
+    fn from(m: reader_core::VocabPdfMark) -> Self {
+        Self {
+            start_char: m.start_char,
+            end_char: m.end_char,
+            lemma: m.lemma,
+            depth: m.depth,
+            rects: m.rects.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfNormalizedRectDto {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VocabDictSenseDto {
+    pub pos: String,
+    pub meanings: Vec<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VocabDictExampleDto {
+    pub en: String,
+    pub zh: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VocabDictDto {
+    pub word: String,
+    pub phonetic: Option<String>,
+    /// All senses, grouped by part of speech, in dictionary order.
+    pub senses: Vec<VocabDictSenseDto>,
+    pub examples: Vec<VocabDictExampleDto>,
+}
+
+impl From<reader_dict::DictEntry> for VocabDictDto {
+    fn from(e: reader_dict::DictEntry) -> Self {
+        Self {
+            word: e.word,
+            phonetic: e.phonetic,
+            senses: e
+                .senses
+                .into_iter()
+                .map(|s| VocabDictSenseDto {
+                    pos: s.pos,
+                    meanings: s.meanings,
+                })
+                .collect(),
+            examples: e
+                .examples
+                .into_iter()
+                .map(|x| VocabDictExampleDto {
+                    en: x.en,
+                    zh: x.zh,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct PdfCropInsetsDto {
     pub top: f64,
     pub bottom: f64,
@@ -360,10 +517,28 @@ impl ReaderEngine {
         cache_dir: String,
         native_lib_dir: Option<String>,
     ) -> Result<Arc<Self>, FfiError> {
+        Self::open_with_dict(data_dir, cache_dir, native_lib_dir, None)
+    }
+
+    /// Opens the engine and loads the offline dictionary from `dict_path`.
+    ///
+    /// On Android the asset must be extracted from the APK to a real file
+    /// first; passing `None`, a missing file, or a corrupt database simply
+    /// disables the vocabulary book instead of failing startup.
+    #[uniffi::constructor]
+    pub fn open_with_dict(
+        data_dir: String,
+        cache_dir: String,
+        native_lib_dir: Option<String>,
+        dict_path: Option<String>,
+    ) -> Result<Arc<Self>, FfiError> {
         let native_dir = native_lib_dir
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from);
-        let core = AppCore::open(data_dir, cache_dir, native_dir)?;
+        let dict = dict_path
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        let core = AppCore::open_with_dict(data_dir, cache_dir, native_dir, dict)?;
         Ok(Arc::new(Self {
             core: Arc::new(core),
         }))
@@ -777,6 +952,106 @@ impl ReaderEngine {
         Ok(p.into())
     }
 
+    // ----- Vocabulary book -------------------------------------------------
+
+    /// Whether the offline dictionary loaded; when false, no word can be
+    /// collected and the UI should hide the action entirely.
+    pub fn vocab_is_available(&self) -> bool {
+        self.core.vocab_is_available()
+    }
+
+    pub fn vocab_lexicon_version(&self) -> u64 {
+        self.core.vocab_lexicon_version()
+    }
+
+    /// Returns `None` when the selection must not offer a "collect" action.
+    pub fn vocab_inspect(
+        &self,
+        book_id: String,
+        section_index: u32,
+        locator: String,
+        selected_text: String,
+    ) -> Option<VocabCollectibleDto> {
+        self.core
+            .vocab_inspect(&book_id, section_index, &locator, &selected_text)
+            .map(Into::into)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn vocab_add_entry(
+        &self,
+        book_id: String,
+        section_index: u32,
+        locator: String,
+        selected_text: String,
+        context_text: Option<String>,
+        context_start: Option<u32>,
+        context_end: Option<u32>,
+    ) -> Result<VocabEntryDto, FfiError> {
+        self.blocking(move |core| {
+            core.vocab_add_entry(
+                &book_id,
+                section_index,
+                &locator,
+                &selected_text,
+                context_text.as_deref(),
+                context_start,
+                context_end,
+            )
+        })
+        .await
+        .map(Into::into)
+    }
+
+    pub async fn vocab_remove_entry(&self, entry_id: String) -> Result<bool, FfiError> {
+        self.blocking(move |core| core.vocab_remove_entry(&entry_id))
+            .await
+    }
+
+    pub async fn vocab_list(&self) -> Result<Vec<VocabWordDto>, FfiError> {
+        let words = self.blocking(|core| core.vocab_list()).await?;
+        Ok(words.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn vocab_entries(&self, lemma: String) -> Result<Vec<VocabEntryDto>, FfiError> {
+        let entries = self
+            .blocking(move |core| core.vocab_entries(&lemma))
+            .await?;
+        Ok(entries.into_iter().map(Into::into).collect())
+    }
+
+    /// Dictionary meaning for a lemma. `None` when absent or unavailable.
+    pub async fn vocab_lookup(&self, lemma: String) -> Result<Option<VocabDictDto>, FfiError> {
+        let entry = self.blocking(move |core| Ok(core.vocab_lookup(&lemma))).await?;
+        Ok(entry.map(Into::into))
+    }
+
+    /// Global marker lexicon: every collected lemma with depth and forms.
+    pub async fn vocab_mark_lexicon(&self) -> Result<Vec<VocabLexiconDto>, FfiError> {
+        let lexicon = self.blocking(|core| core.vocab_mark_lexicon()).await?;
+        Ok(lexicon.into_iter().map(Into::into).collect())
+    }
+
+    /// Vocabulary underlines for one PDF page.
+    ///
+    /// Matching happens in the core against the page's own character stream, so
+    /// the returned rects are ready to draw without another round trip.
+    pub async fn vocab_pdf_marks(
+        &self,
+        book_id: String,
+        page_index: u32,
+    ) -> Result<Vec<PdfVocabMarkDto>, FfiError> {
+        let marks = self
+            .blocking(move |core| core.vocab_pdf_marks(&book_id, page_index))
+            .await?;
+        Ok(marks.into_iter().map(Into::into).collect())
+    }
+
+    /// Trims every lemma back to three sources; returns removed entry ids.
+    pub async fn vocab_enforce_limits(&self) -> Result<Vec<String>, FfiError> {
+        self.blocking(|core| core.vocab_enforce_limits()).await
+    }
+
     pub async fn list_notes(&self, book_id: String) -> Result<Vec<BookNoteDto>, FfiError> {
         let notes = self.blocking(move |core| core.list_notes(&book_id)).await?;
         Ok(notes.into_iter().map(Into::into).collect())
@@ -975,6 +1250,7 @@ pub struct WebDavConfigDto {
     pub sync_bookmarks: bool,
     pub sync_notes: bool,
     pub sync_shelf: bool,
+    pub sync_vocabulary: bool,
     pub sync_books: bool,
     /// "silent" | "prompt" | "send" | "receive"
     pub conflict_policy: String,
@@ -999,6 +1275,7 @@ impl From<reader_model::WebDavConfig> for WebDavConfigDto {
             sync_bookmarks: c.sync_bookmarks,
             sync_notes: c.sync_notes,
             sync_shelf: c.sync_shelf,
+            sync_vocabulary: c.sync_vocabulary,
             sync_books: c.sync_books,
             conflict_policy: match c.conflict_policy {
                 reader_model::ConflictPolicy::Silent => "silent",
@@ -1034,6 +1311,7 @@ impl From<WebDavConfigDto> for reader_model::WebDavConfig {
             sync_bookmarks: c.sync_bookmarks,
             sync_notes: c.sync_notes,
             sync_shelf: c.sync_shelf,
+            sync_vocabulary: c.sync_vocabulary,
             sync_books: c.sync_books,
             conflict_policy: match c.conflict_policy.as_str() {
                 "prompt" => reader_model::ConflictPolicy::Prompt,

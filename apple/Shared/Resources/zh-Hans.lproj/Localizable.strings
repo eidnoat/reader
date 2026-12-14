@@ -1,6 +1,8 @@
 "app_name" = "Reader";
 "nav_library" = "书架";
 "nav_settings" = "设置";
+"nav_vocabulary_book" = "单词本";
+"selection_collect_word" = "收藏单词";
 "cloud_sync_title" = "云同步";
 "default_reading_settings_title" = "默认阅读排版";
 "action_back" = "返回";

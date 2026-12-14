@@ -47,6 +47,9 @@
   let contentLeftPx = 0;
   let currentContentTx = 0;
   let pendingNotes = [];
+  // Vocabulary markers: { lemma -> { depth, forms } } plus the last applied schema.
+  let pendingVocabLexicon = null;
+  let appliedVocabKey = "";
   let activeTouchId = null;
   let touchStartX = 0;
   let touchStartY = 0;
@@ -1154,6 +1157,137 @@
       mark.appendChild(target);
     }
     invalidatePageCharCache();
+  }
+
+  // ----- Vocabulary markers -------------------------------------------------
+  //
+  // Matching runs here, in the renderer, because `book_fts` uses a different
+  // text coordinate system than the DOM (see the design docs). We tokenize the
+  // concatenated text nodes with a constant cost regex and look each token up
+  // in a Map, which keeps cost independent of lexicon size.
+  const VOCAB_TOKEN_RE = /[A-Za-z]+(?:['\u2019\-][A-Za-z]+)*/g;
+  const VOCAB_MARK_CLASS = "reader-vocab";
+
+  // Vocabulary sentences are sliced in Rust, which cannot see the DOM. Hand it
+  // a window of renderer text plus the selection's offset inside that window,
+  // so `sentence_at` can find the real sentence boundaries.
+  const VOCAB_CONTEXT_RADIUS = 600;
+
+  function vocabContextFor(minChar, maxChar) {
+    if (!contentEl) return null;
+    const nodes = collectTextNodes(contentEl);
+    let text = "";
+    for (const n of nodes) text += n.nodeValue;
+    if (!text) return null;
+    const start = Math.max(0, minChar - VOCAB_CONTEXT_RADIUS);
+    const end = Math.min(text.length, maxChar + VOCAB_CONTEXT_RADIUS);
+    // Offsets are character based, which equals UTF-16 units for the BMP text
+    // we care about; the Rust side works on the same string we hand it.
+    return {
+      contextText: text.slice(start, end),
+      contextStart: minChar - start,
+      contextEnd: maxChar - start,
+    };
+  }
+
+  function findVocabMarkAt(target, clientX, clientY) {
+    const rawEl = target && target.nodeType === 3 ? target.parentElement : target;
+    if (rawEl && rawEl.closest) {
+      const direct = rawEl.closest("mark." + VOCAB_MARK_CLASS);
+      if (direct) return direct;
+    }
+    if (document.elementFromPoint && Number.isFinite(clientX) && Number.isFinite(clientY)) {
+      const ptEl = document.elementFromPoint(clientX, clientY);
+      const el = ptEl && ptEl.nodeType === 3 ? ptEl.parentElement : ptEl;
+      if (el && el.closest) {
+        const fromPt = el.closest("mark." + VOCAB_MARK_CLASS);
+        if (fromPt) return fromPt;
+      }
+    }
+    return null;
+  }
+
+  function buildVocabFormMap(lexicon) {
+    const map = new Map();
+    for (const item of lexicon || []) {
+      if (!item || !item.lemma || !item.forms) continue;
+      for (const form of item.forms) {
+        const key = String(form).toLowerCase();
+        // Longest-form-wins is unnecessary because tokens are exact matches.
+        if (!map.has(key)) map.set(key, { lemma: item.lemma, depth: item.depth || 1 });
+      }
+    }
+    return map;
+  }
+
+  function applyVocabMarksInternal(lexicon) {
+    clearMarks(VOCAB_MARK_CLASS);
+    pendingVocabLexicon = lexicon || [];
+    if (!contentEl || pendingVocabLexicon.length === 0) return;
+
+    const formMap = buildVocabFormMap(pendingVocabLexicon);
+    if (formMap.size === 0) return;
+
+    const nodes = collectTextNodes(contentEl);
+    let text = "";
+    const spans = [];
+    for (const node of nodes) {
+      const start = text.length;
+      text += node.nodeValue;
+      spans.push({ start, end: text.length, node });
+    }
+
+    // Collect hits first so the DOM is walked once, right to left.
+    const hits = [];
+    VOCAB_TOKEN_RE.lastIndex = 0;
+    let m;
+    while ((m = VOCAB_TOKEN_RE.exec(text)) !== null) {
+      const entry = formMap.get(m[0].toLowerCase());
+      if (entry) {
+        hits.push({ start: m.index, end: m.index + m[0].length, lemma: entry.lemma, depth: entry.depth });
+      }
+    }
+    if (hits.length === 0) return;
+
+    wrapVocabHits(hits, spans);
+    invalidatePageCharCache();
+  }
+
+  // Wraps hits per text node. Working right-to-left per node keeps earlier
+  // offsets valid while we split text.
+  function wrapVocabHits(hits, spans) {
+    const byNode = new Map();
+    for (const hit of hits) {
+      for (const span of spans) {
+        if (span.end <= hit.start) continue;
+        if (span.start >= hit.end) break;
+        const sliceStart = Math.max(hit.start, span.start) - span.start;
+        const sliceEnd = Math.min(hit.end, span.end) - span.start;
+        if (sliceEnd <= sliceStart) continue;
+        if (!byNode.has(span.node)) byNode.set(span.node, []);
+        byNode.get(span.node).push({ start: sliceStart, end: sliceEnd, depth: hit.depth, lemma: hit.lemma });
+      }
+    }
+
+    for (const [node, ranges] of byNode) {
+      ranges.sort((a, b) => b.start - a.start);
+      let target = node;
+      for (const range of ranges) {
+        if (!target.parentNode) break;
+        const len = target.nodeValue.length;
+        const s = Math.max(0, Math.min(range.start, len));
+        const e = Math.max(0, Math.min(range.end, len));
+        if (e <= s) continue;
+        if (s > 0) target = target.splitText(s);
+        if (e - s < target.nodeValue.length) target.splitText(e - s);
+        const mark = document.createElement("mark");
+        mark.className =
+          VOCAB_MARK_CLASS + " vocab-d" + Math.max(1, Math.min(3, range.depth));
+        mark.dataset.vocabLemma = range.lemma;
+        target.parentNode.replaceChild(mark, target);
+        mark.appendChild(target);
+      }
+    }
   }
 
   function renderHighlightsInternal(notes) {
@@ -3762,6 +3896,14 @@
       if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 380) {
         const rawTarget = e.target;
         const target = rawTarget && rawTarget.nodeType === 3 ? rawTarget.parentElement : rawTarget;
+        // Vocabulary words sit inside (or beside) highlight spans and are more
+        // specific, so they are checked first. Returning here stops the tap
+        // from also reaching onTap (which turns the page).
+        const vocabMark = findVocabMarkAt(rawTarget, touch.clientX, touch.clientY);
+        if (vocabMark) {
+          callNative("onVocabTap", vocabMark.dataset.vocabLemma || "");
+          return;
+        }
         const hl = findHighlightMarkAt(rawTarget, touch.clientX, touch.clientY);
         if (hl && hl.dataset.noteId) {
           callNative("onHighlightTap", hl.dataset.noteId);
@@ -3888,6 +4030,11 @@
       if (target && target.closest && target.closest("a[href]")) return;
       if (hasNonEmptySelection()) return;
 
+      const vocabMark = findVocabMarkAt(rawTarget, e.clientX, e.clientY);
+      if (vocabMark) {
+        callNative("onVocabTap", vocabMark.dataset.vocabLemma || "");
+        return;
+      }
       const hl = findHighlightMarkAt(rawTarget, e.clientX, e.clientY);
       if (hl && hl.dataset.noteId) {
         callNative("onHighlightTap", hl.dataset.noteId);
@@ -4229,6 +4376,26 @@
       ensureStage();
       const notes = typeof notesJson === "string" ? JSON.parse(notesJson) : notesJson;
       renderHighlightsInternal(notes);
+      // Highlight wrappers split text nodes, so vocab marks must be rebuilt
+      // afterwards or they would reference detached nodes.
+      if (pendingVocabLexicon && pendingVocabLexicon.length > 0) {
+        applyVocabMarksInternal(pendingVocabLexicon);
+      }
+    },
+
+    /// Applies vocabulary underlines. `lexiconJson` is
+    /// `[{ lemma, depth, forms: [..] }]` for every collected word.
+    applyVocabMarks(lexiconJson) {
+      ensureStage();
+      const lexicon = typeof lexiconJson === "string" ? JSON.parse(lexiconJson) : lexiconJson;
+      appliedVocabKey = JSON.stringify(lexicon || []);
+      applyVocabMarksInternal(lexicon || []);
+    },
+
+    clearVocabMarks() {
+      pendingVocabLexicon = null;
+      appliedVocabKey = "";
+      clearMarks(VOCAB_MARK_CLASS);
     },
 
     getSelectionJson() {
@@ -4252,11 +4419,13 @@
       const endChar = findCharOffsetOfNode(range.endContainer, range.endOffset);
       const minChar = Math.min(startChar, endChar);
       const maxChar = Math.max(startChar, endChar);
+      const vocabContext = vocabContextFor(minChar, maxChar);
       return JSON.stringify({
         quote,
         startChar: minChar,
         endChar: maxChar,
         readSnippet: extractReadSnippetAtChar(minChar) || quote,
+        ...(vocabContext || {}),
       });
     },
 

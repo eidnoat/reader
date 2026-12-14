@@ -15,6 +15,11 @@ struct SelectionPayload: Equatable {
     let endChar: Int
     let readSnippet: String
     var sectionIndex: Int? = nil
+    /// Renderer text around the selection, used to slice the full sentence in Rust.
+    var contextText: String? = nil
+    /// The selection's offset inside `contextText`.
+    var contextStart: Int? = nil
+    var contextEnd: Int? = nil
 }
 
 @MainActor
@@ -131,6 +136,22 @@ final class ReflowWebController: ObservableObject {
         evalOn(webView, "window.ReaderBridge && window.ReaderBridge.renderHighlights(\(q))")
     }
 
+    /// Applies vocabulary underlines. `lexiconJson` is the JSON array of
+    /// `{lemma, depth, forms}` produced by the core lexicon call.
+    func applyVocabMarks(_ lexiconJson: String) {
+        guard let webView else { return }
+        applyVocabMarksOn(webView, lexiconJson: lexiconJson)
+    }
+
+    func applyVocabMarksOn(_ webView: WKWebView, lexiconJson: String) {
+        let q = jsQuote(lexiconJson)
+        evalOn(webView, "window.ReaderBridge && window.ReaderBridge.applyVocabMarks(\(q))")
+    }
+
+    func clearVocabMarks() {
+        eval("window.ReaderBridge && window.ReaderBridge.clearVocabMarks()")
+    }
+
     func scrollToSearchQuery(_ query: String, nearOffset: Int = -1) {
         let q = jsQuote(query)
         eval("window.ReaderBridge && window.ReaderBridge.scrollToSearchQuery(\(q), \(nearOffset))")
@@ -186,7 +207,20 @@ final class ReflowWebController: ObservableObject {
             let start = (obj["startChar"] as? NSNumber)?.intValue ?? 0
             let end = (obj["endChar"] as? NSNumber)?.intValue ?? 0
             let rawSnippet = (obj["readSnippet"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            completion(SelectionPayload(quote: quote, startChar: start, endChar: end, readSnippet: rawSnippet.isEmpty ? quote : rawSnippet))
+            let contextText = (obj["contextText"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let contextStart = (obj["contextStart"] as? NSNumber)?.intValue
+            let contextEnd = (obj["contextEnd"] as? NSNumber)?.intValue
+            completion(
+                SelectionPayload(
+                    quote: quote,
+                    startChar: start,
+                    endChar: end,
+                    readSnippet: rawSnippet.isEmpty ? quote : rawSnippet,
+                    contextText: contextText,
+                    contextStart: contextStart,
+                    contextEnd: contextEnd
+                )
+            )
         }
     }
 
@@ -1079,6 +1113,8 @@ fileprivate final class WebViewSlot {
     var initialAnchor: String = "char:0"
     var appliedConfig: String = ""
     var appliedNotesJson: String = ""
+    /// Last lexicon pushed to this slot, so redundant re-applies are skipped.
+    var appliedVocabJson: String = ""
     var bootId: Int = 0
     var bootedConfig: String = ""
     var bootedNotesJson: String = ""
@@ -1181,6 +1217,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
     private var onSelectionMenuDismissed: () -> Void = {}
     private var onSelectionContextMenu: (Float, Float) -> Void = { _, _ in }
     private var onHighlightTap: (String) -> Void = { _ in }
+    private var onVocabTap: (String) -> Void = { _ in }
     private var onImageTap: (String) -> Void = { _ in }
     private var onFootnoteTap: (String, String, Float, Float, Float) -> Void = { _, _, _, _, _ in }
     private var onInternalLink: (String) -> Void = { _ in }
@@ -1526,6 +1563,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         onSelectionMenuDismissed: @escaping () -> Void = {},
         onSelectionContextMenu: @escaping (Float, Float) -> Void = { _, _ in },
         onHighlightTap: @escaping (String) -> Void,
+        onVocabTap: @escaping (String) -> Void = { _ in },
         onImageTap: @escaping (String) -> Void,
         onFootnoteTap: @escaping (String, String, Float, Float, Float) -> Void,
         onInternalLink: @escaping (String) -> Void,
@@ -1569,6 +1607,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         self.onSelectionMenuDismissed = onSelectionMenuDismissed
         self.onSelectionContextMenu = onSelectionContextMenu
         self.onHighlightTap = onHighlightTap
+        self.onVocabTap = onVocabTap
         self.onImageTap = onImageTap
         self.onFootnoteTap = onFootnoteTap
         self.onInternalLink = onInternalLink
@@ -1661,6 +1700,12 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             if slot.appliedNotesJson != notesJson {
                 slot.appliedNotesJson = notesJson
                 controller.renderHighlightsOn(slot.webView, notes: slotNotes)
+            }
+            // Vocabulary underlines are applied after highlights because the
+            // highlight wrappers split text nodes.
+            if slot.appliedVocabJson != vocabLexiconJson {
+                slot.appliedVocabJson = vocabLexiconJson
+                controller.applyVocabMarksOn(slot.webView, lexiconJson: vocabLexiconJson)
             }
         }
 
@@ -2651,6 +2696,11 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
             if let noteId = args.first as? String {
                 onHighlightTap(noteId)
             }
+        case "onVocabTap":
+            guard slot === activeSlot else { return }
+            if let lemma = args.first as? String, !lemma.isEmpty {
+                onVocabTap(lemma)
+            }
         case "onImageTap":
             guard slot === activeSlot else { return }
             if let src = args.first as? String {
@@ -2927,6 +2977,8 @@ struct ReflowWebView: View {
     let paletteFgHex: String
     let bridgeConfigJson: String
     let notes: [BookNoteDto]
+    /// Marker lexicon JSON for `applyVocabMarks`.
+    var vocabLexiconJson: String = "[]"
     let pendingAnchor: String?
     let pendingSearchQuery: String?
     let activeTtsText: String?

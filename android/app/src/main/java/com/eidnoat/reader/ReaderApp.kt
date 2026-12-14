@@ -17,5 +17,7 @@ class ReaderApp : Application() {
             cacheDir = cacheDir.resolve("reader_cache").absolutePath,
             nativeLibDir = applicationInfo.nativeLibraryDir,
         )
+        // Extract the offline dictionary from assets so SQLite can open it.
+        ReaderCoreHolder.prepareDictionary(this)
     }
 }

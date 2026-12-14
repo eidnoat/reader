@@ -100,6 +100,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.BookNoteDto
 import uniffi.reader_ffi.PdfCharRangeDto
+import uniffi.reader_ffi.PdfVocabMarkDto
 import uniffi.reader_ffi.PdfTextSelectionDto
 import uniffi.reader_ffi.PdfTextSegmentDto
 import java.nio.ByteBuffer
@@ -435,11 +436,15 @@ fun PdfReaderView(
     highlightQuery: String?,
     cropInsets: PdfCropInsets = PdfCropInsets.Zero,
     notes: List<BookNoteDto> = emptyList(),
+    /// Vocabulary underlines for this page, already resolved by the core.
+    vocabMarks: List<PdfVocabMarkDto> = emptyList(),
     activeSelection: PdfActiveSelection? = null,
     onSelectionChanged: (PdfActiveSelection?) -> Unit = {},
     onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> },
     onSelectionMenuDismissed: () -> Unit = {},
     onHighlightTap: (String) -> Unit = {},
+    /// Fired when a vocabulary underline is tapped.
+    onVocabTap: (String) -> Unit = {},
     onPageSelected: (Int) -> Unit,
     onPrevPage: () -> Unit = {},
     onNextPage: () -> Unit = {},
@@ -473,6 +478,7 @@ fun PdfReaderView(
     val latestOnSelectionChanged by rememberUpdatedState(onSelectionChanged)
     val latestOnSelectionMenuRequested by rememberUpdatedState(onSelectionMenuRequested)
     val latestOnHighlightTap by rememberUpdatedState(onHighlightTap)
+    val latestOnVocabTap by rememberUpdatedState(onVocabTap)
     val latestCrop by rememberUpdatedState(cropInsets)
 
     val colorFilter = remember(isDarkInvert, darkBgColor, darkFgColor) {
@@ -687,6 +693,41 @@ fun PdfReaderView(
                                             }
                                         }
                                     }
+                                    // Vocabulary words take priority over large
+                                    // highlight blocks; they are smaller and more
+                                    // specific. Tested on the page under the tap.
+                                    run {
+                                        val rootPt = Offset(viewportBounds.left + pos.x, viewportBounds.top + pos.y)
+                                        val visiblePages = buildList {
+                                            pageSpread?.let { add(it.leftPage); add(it.rightPage) }
+                                            add(currentPage)
+                                        }
+                                        // `vocabMarks` is loaded for the current page only,
+                                        // so the first page that contains the tap is it.
+                                        for (pIdx in visiblePages) {
+                                            val pRect = pageBoundsMap[pIdx] ?: continue
+                                            if (!pRect.contains(rootPt)) continue
+                                            val localX = rootPt.x - pRect.left
+                                            val localY = rootPt.y - pRect.top
+                                            val hit = vocabMarks.firstOrNull { mark ->
+                                                mark.rects.any { rawRect ->
+                                                    val mapped = mapPdfRectToCroppedView(rawRect, latestCrop)
+                                                        ?: return@any false
+                                                    val left = mapped.left * pRect.width
+                                                    val top = mapped.top * pRect.height
+                                                    // A few px of slack makes thin underlines tappable.
+                                                    val bottom = mapped.bottom * pRect.height + 10.dp.toPx()
+                                                    val right = mapped.right * pRect.width
+                                                    localX in left..right && localY in top..bottom
+                                                }
+                                            }
+                                            if (hit != null) {
+                                                latestOnVocabTap(hit.lemma)
+                                                return@detectTapGestures
+                                            }
+                                        }
+                                    }
+
                                     if (activeSel == null && pageSpread != null) {
                                         val rootPt = Offset(viewportBounds.left + pos.x, viewportBounds.top + pos.y)
                                         val visiblePages = listOfNotNull(pageSpread.leftPage, pageSpread.rightPage)
@@ -1228,7 +1269,11 @@ private fun PdfSinglePageCanvas(
                 val mappedActiveRects = remember(pageSel, cropInsets) {
                     pageSel?.rects?.mapNotNull { mapPdfRectToCroppedView(it, cropInsets) }.orEmpty()
                 }
-                if (renderedHighlights.isNotEmpty() || searchSegments.isNotEmpty() || mappedActiveRects.isNotEmpty()) {
+                if (renderedHighlights.isNotEmpty() ||
+                    searchSegments.isNotEmpty() ||
+                    mappedActiveRects.isNotEmpty() ||
+                    vocabMarks.isNotEmpty()
+                ) {
                     val cornerRadiusPx = with(density) { 2.dp.toPx() }
                     val underlineStrokePx = with(density) { 2.5.dp.toPx() }
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1262,6 +1307,30 @@ private fun PdfSinglePageCanvas(
                                             cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
                                         )
                                     }
+                                }
+                            }
+                        }
+
+                        vocabMarks.forEach { mark ->
+                            val color = when (mark.depth.toInt()) {
+                                1 -> Color(0xFFDC2626).copy(alpha = 0.35f)
+                                2 -> Color(0xFFDC2626).copy(alpha = 0.65f)
+                                else -> Color(0xFFDC2626).copy(alpha = 0.95f)
+                            }
+                            mark.rects.forEach { rect ->
+                                val mapped = mapPdfRectToCroppedView(rect, cropInsets) ?: return@forEach
+                                val left = mapped.left * size.width
+                                val top = mapped.top * size.height
+                                val w = (mapped.right - mapped.left) * size.width
+                                val h = (mapped.bottom - mapped.top) * size.height
+                                if (w > 0f && h > 0f) {
+                                    val lineY = (top + h - underlineStrokePx * 0.4f).coerceAtLeast(top)
+                                    drawLine(
+                                        color = color,
+                                        start = Offset(left, lineY),
+                                        end = Offset(left + w, lineY),
+                                        strokeWidth = underlineStrokePx * 0.6f,
+                                    )
                                 }
                             }
                         }

@@ -139,6 +139,14 @@ final class ReaderViewModel: ObservableObject {
     var exactPaginationLayoutKey: String? = nil
     @Published var isExactPaginationReady: Bool = false
     @Published var notes: [BookNoteDto] = []
+    /// Marker lexicon JSON forwarded to the WebView / PDF renderer.
+    @Published var vocabLexiconJson: String = "[]"
+    /// Non-nil only when the current selection may be collected.
+    @Published var vocabCollectible: VocabCollectibleDto?
+    /// Lemma whose detail sheet is open.
+    @Published var vocabDetailLemma: String?
+    /// Vocabulary underlines for the visible PDF page.
+    @Published var pdfVocabMarks: [PdfVocabMarkDto] = []
     @Published var txtEncoding: String = "UTF-8"
     @Published var txtCustomRegex: String? = nil
     @Published var isTablet: Bool = ReaderEngineHolder.isTabletLike
@@ -925,6 +933,8 @@ final class ReaderViewModel: ObservableObject {
         }
         let frac = pdfPageCount <= 1 ? 1.0 : Double(clamped) / Double(pdfPageCount - 1)
         pdfPageIndex = clamped
+        // Underlines are per page, so refresh whenever the page changes.
+        refreshPdfVocabMarks()
         pageCurrent = clamped + 1
         pageTotal = pdfPageCount
         overallFraction = min(1.0, max(0.0, frac))
@@ -1558,6 +1568,99 @@ final class ReaderViewModel: ObservableObject {
                 self.snackbarMessage = L10n.format("reader_regex_invalid_fmt", error.localizedDescription)
             }
         }
+    }
+
+    // MARK: - Vocabulary book
+
+    /// Reloads the marker lexicon and publishes it for the renderer.
+    func refreshVocabLexicon() {
+        // PDF markers are a separate, page-scoped query.
+        refreshPdfVocabMarks()
+        Task {
+            let lexicon = (try? ReaderCoreHolder.engine().vocabMarkLexicon()) ?? []
+            let items: [[String: Any]] = lexicon.map { item in
+                [
+                    "lemma": item.lemma,
+                    "depth": Int(item.depth),
+                    "forms": item.forms,
+                ]
+            }
+            let data = try? JSONSerialization.data(withJSONObject: items, options: [])
+            let json = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+            await MainActor.run { self.vocabLexiconJson = json }
+        }
+    }
+
+    /// Resolves a selection; `nil` means the collect action must stay hidden.
+    func resolveVocabSelection(selectedText: String, locator: String) {
+        guard let bookId = book?.bookId, !selectedText.isEmpty else {
+            vocabCollectible = nil
+            return
+        }
+        vocabCollectible = try? ReaderCoreHolder.engine().vocabInspect(
+            bookId: bookId,
+            sectionIndex: UInt32(sectionIndex),
+            locator: locator,
+            selectedText: selectedText
+        )
+    }
+
+    func clearVocabSelection() {
+        if vocabCollectible != nil {
+            vocabCollectible = nil
+        }
+    }
+
+    /// Collects a selection, storing the sentence the renderer supplied.
+    @discardableResult
+    func collectVocab(
+        selectedText: String,
+        locator: String,
+        contextText: String?,
+        contextStart: UInt32?,
+        contextEnd: UInt32?
+    ) -> Bool {
+        guard let bookId = book?.bookId else { return false }
+        let added = (try? ReaderCoreHolder.engine().vocabAddEntry(
+            bookId: bookId,
+            sectionIndex: UInt32(sectionIndex),
+            locator: locator,
+            selectedText: selectedText,
+            contextText: contextText,
+            contextStart: contextStart,
+            contextEnd: contextEnd
+        )) != nil
+        if added {
+            vocabCollectible = nil
+            refreshVocabLexicon()
+        }
+        return added
+    }
+
+    /// Reloads PDF underlines for the current page.
+    func refreshPdfVocabMarks() {
+        guard let bookId = book?.bookId,
+              book?.format.caseInsensitiveCompare("PDF") == .orderedSame
+        else {
+            pdfVocabMarks = []
+            return
+        }
+        let page = UInt32(max(0, pdfPageIndex))
+        Task {
+            let marks = (try? await ReaderCoreHolder.engine().vocabPdfMarks(
+                bookId: bookId,
+                pageIndex: page
+            )) ?? []
+            await MainActor.run { self.pdfVocabMarks = marks }
+        }
+    }
+
+    func openVocabDetail(lemma: String) {
+        vocabDetailLemma = lemma
+    }
+
+    func dismissVocabDetail() {
+        vocabDetailLemma = nil
     }
 
     func onHighlightTap(_ noteId: String) {

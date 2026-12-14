@@ -138,6 +138,9 @@ struct PdfReaderView: View {
     var onPrevPage: () -> Void
     var onTap: (_ normX: Float, _ normY: Float) -> Void
     var onHighlightTap: ((String) -> Void)? = nil
+    /// Vocabulary underlines for the visible page, resolved by the core.
+    var vocabMarks: [PdfVocabMarkDto] = []
+    var onVocabTap: ((String) -> Void)? = nil
     var onSelectionMenuRequested: ((_ normX: Float, _ topY: Float, _ bottomY: Float) -> Void)? = nil
     var onSelectionMenuDismissed: (() -> Void)? = nil
     var onSelectionContextMenu: ((_ normX: Float, _ normY: Float) -> Void)? = nil
@@ -571,6 +574,15 @@ struct PdfReaderView: View {
                         SpatialTapGesture(count: 1).onEnded { value in
                             let now = ProcessInfo.processInfo.systemUptime
                             if isPdfSelecting || (now - lastSelectionEndUptime < 0.18) {
+                                return
+                            }
+                            // Vocabulary underlines are smaller than highlight
+                            // blocks, so they win the hit test.
+                            if let vocabLemma = hitTestVocabMark(
+                                viewportPoint: value.location,
+                                pageSize: geo.size
+                            ) {
+                                onVocabTap?(vocabLemma)
                                 return
                             }
                             if activeSelection?.wrappedValue == nil,
@@ -1156,6 +1168,28 @@ private struct PdfSinglePageView: View {
         .allowsHitTesting(false)
     }
 
+    /// Returns the lemma whose underline contains `viewportPoint`, if any.
+    ///
+    /// `vocabMarks` holds only the visible page, so no page bookkeeping is
+    /// needed; a few points of vertical slack keep the thin line tappable.
+    private func hitTestVocabMark(viewportPoint: CGPoint, pageSize: CGSize) -> String? {
+        guard !vocabMarks.isEmpty, pageSize.width > 1, pageSize.height > 1 else { return nil }
+        let nx = Float(viewportPoint.x / pageSize.width)
+        let ny = Float(viewportPoint.y / pageSize.height)
+        let slackY: Float = 10 / Float(max(1, pageSize.height))
+        for mark in vocabMarks {
+            for rawRect in mark.rects {
+                guard let mapped = mapPdfRectToCroppedView(rawRect, crop: cropInsets) else { continue }
+                if nx >= mapped.left, nx <= mapped.right,
+                   ny >= mapped.top, ny <= mapped.bottom + slackY
+                {
+                    return mark.lemma
+                }
+            }
+        }
+        return nil
+    }
+
     @ViewBuilder
     private func savedHighlightsOverlay() -> some View {
         GeometryReader { geo in
@@ -1188,6 +1222,39 @@ private struct PdfSinglePageView: View {
             }
         }
         .allowsHitTesting(false)
+    }
+
+    /// Thin underlines whose darkness tracks how many sources the word has.
+    @ViewBuilder
+    private func vocabMarksOverlay() -> some View {
+        if !vocabMarks.isEmpty {
+            GeometryReader { geo in
+                ForEach(Array(vocabMarks.enumerated()), id: \.offset) { _, mark in
+                    let color = vocabColor(depth: mark.depth)
+                    ForEach(Array(mark.rects.enumerated()), id: \.offset) { _, rawRect in
+                        if let mapped = mapPdfRectToCroppedView(rawRect, crop: cropInsets) {
+                            let x = CGFloat(mapped.left) * geo.size.width
+                            let y = CGFloat(mapped.top) * geo.size.height
+                            let w = max(0, CGFloat(mapped.right - mapped.left) * geo.size.width)
+                            let h = max(0, CGFloat(mapped.bottom - mapped.top) * geo.size.height)
+                            Rectangle()
+                                .fill(color)
+                                .frame(width: w, height: 1.6)
+                                .position(x: x + w / 2, y: y + h - 1.2)
+                        }
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func vocabColor(depth: UInt8) -> Color {
+        switch depth {
+        case 1: return Color(red: 0.86, green: 0.15, blue: 0.15).opacity(0.35)
+        case 2: return Color(red: 0.86, green: 0.15, blue: 0.15).opacity(0.65)
+        default: return Color(red: 0.86, green: 0.15, blue: 0.15).opacity(0.95)
+        }
     }
 
     @ViewBuilder
@@ -1598,6 +1665,10 @@ private struct PdfSinglePageView: View {
 
                 if !renderedHighlights.isEmpty {
                     savedHighlightsOverlay()
+                }
+
+                if !vocabMarks.isEmpty {
+                    vocabMarksOverlay()
                 }
 
                 if !searchSegments.isEmpty {

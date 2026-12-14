@@ -5,6 +5,7 @@ import AppKit
 
 enum AppDestination: Hashable {
     case settings
+    case vocabularyBook
 }
 
 struct BookCoverFramesKey: PreferenceKey {
@@ -60,6 +61,9 @@ struct ReaderRootView: View {
                     onOpenSettings: {
                         navPath.append(.settings)
                     },
+                    onOpenVocabularyBook: {
+                        navPath.append(.vocabularyBook)
+                    },
                     showFileImporter: $showFileImporter
                 )
                 .navigationDestination(for: AppDestination.self) { dest in
@@ -68,6 +72,8 @@ struct ReaderRootView: View {
                         SettingsView(
                             onLibraryChanged: { libraryVM.refreshLibrary(applyRemoteShelfState: true) }
                         )
+                    case .vocabularyBook:
+                        VocabularyBookView()
                     }
                 }
             }

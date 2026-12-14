@@ -25,6 +25,7 @@ final class WebDavViewModel: ObservableObject {
         syncBookmarks: true,
         syncNotes: true,
         syncShelf: true,
+        syncVocabulary: true,
         syncBooks: true,
         conflictPolicy: "silent"
     )

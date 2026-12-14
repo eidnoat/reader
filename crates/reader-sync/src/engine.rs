@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, Weak};
 use reader_model::{
     compute_file_sha256, Book, BookFormat, BookNote, BookProgress, ChineseConversionMode,
     ConflictPolicy, NoteType, PdfCropInsets, ReaderError, ReaderResult, ReadingStatus, ShelfState,
-    SyncResult, TranslationSecrets, WebDavConfig, WebDavEntry,
+    SyncResult, TranslationSecrets, VocabEntry, WebDavConfig, WebDavEntry,
 };
 use reader_storage::{LibraryQuery, Storage};
 use serde::{Deserialize, Serialize};
@@ -86,6 +86,10 @@ pub struct RemoteState {
     pub translation_lang: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub translation_lang_updated_at: i64,
+    /// Collected vocabulary sources for this book. Older clients ignore the
+    /// field because it deserializes with `default`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vocab_entries: Vec<VocabEntry>,
 }
 
 #[derive(Debug, Clone)]
@@ -614,6 +618,77 @@ fn merge_notes(local: &[BookNote], remote: &[BookNote]) -> (Vec<BookNote>, bool,
     }
     let mut merged: Vec<BookNote> = map.into_values().collect();
     merged.sort_by(|a, b| a.note_id.cmp(&b.note_id));
+    (merged, local_changed, remote_changed)
+}
+
+/// Trims every lemma back to three live sources after a merge.
+///
+/// This is a cross-book rule, so it runs once all books have been merged
+/// rather than inside the parallel workers. Returns the distinct book ids that
+/// lost an entry, so the caller can re-upload their state.
+fn enforce_vocab_limits(storage: &Storage) -> ReaderResult<Vec<String>> {
+    let lemmas = storage.vocab_lemmas()?;
+    if lemmas.is_empty() {
+        return Ok(Vec::new());
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let mut affected: Vec<String> = Vec::new();
+    for lemma in lemmas {
+        for (_, book_id) in storage.vocab_enforce_lemma_limit(&lemma, now)? {
+            if !affected.contains(&book_id) {
+                affected.push(book_id);
+            }
+        }
+    }
+    Ok(affected)
+}
+
+/// Last-writer-wins merge for vocabulary sources, mirroring [`merge_notes`].
+///
+/// Returns `(merged, local_changed, remote_changed)`. Soft-deleted rows are
+/// carried through so deletions propagate to other devices.
+fn merge_vocab_entries(
+    local: &[VocabEntry],
+    remote: &[VocabEntry],
+) -> (Vec<VocabEntry>, bool, bool) {
+    let mut map: HashMap<String, VocabEntry> = HashMap::new();
+    let mut local_changed = false;
+    let mut remote_changed = false;
+    let local_ids: HashMap<&str, &VocabEntry> =
+        local.iter().map(|e| (e.entry_id.as_str(), e)).collect();
+    let remote_ids: HashMap<&str, &VocabEntry> =
+        remote.iter().map(|e| (e.entry_id.as_str(), e)).collect();
+
+    for e in local {
+        map.insert(e.entry_id.clone(), e.clone());
+    }
+    for r in remote {
+        match local_ids.get(r.entry_id.as_str()) {
+            None => {
+                map.insert(r.entry_id.clone(), r.clone());
+                local_changed = true;
+            }
+            Some(l) => {
+                if r.updated_at > l.updated_at {
+                    map.insert(r.entry_id.clone(), r.clone());
+                    local_changed = true;
+                } else if r.updated_at < l.updated_at {
+                    remote_changed = true;
+                }
+            }
+        }
+    }
+    for l in local {
+        if !remote_ids.contains_key(l.entry_id.as_str()) {
+            remote_changed = true;
+        }
+    }
+
+    let mut merged: Vec<VocabEntry> = map.into_values().collect();
+    merged.sort_by(|a, b| a.entry_id.cmp(&b.entry_id));
     (merged, local_changed, remote_changed)
 }
 
@@ -1500,10 +1575,11 @@ fn sync_with_options(
         && (cfg.sync_progress
             || cfg.sync_notes
             || cfg.sync_bookmarks
+            || cfg.sync_vocabulary
             || !pending_state_resets.is_empty())
     {
         let state_listing = if active_books.len() >= 2
-            && (cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks)
+            && (cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks || cfg.sync_vocabulary)
         {
             client.list_book_state_etags(&format!("{base}/books"))?
         } else {
@@ -1525,7 +1601,7 @@ fn sync_with_options(
                     },
                 },
             };
-            if cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks {
+            if cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks || cfg.sync_vocabulary {
                 let mut local_out = SyncOutcome::default();
                 let res = sync_state_cached(
                     storage,
@@ -1580,6 +1656,50 @@ fn sync_with_options(
             out.conflicts.extend(local_out.conflicts);
             if let Err(err) = res {
                 out.result.failures.push(format!("{title}: {err}"));
+            }
+        }
+        // Enforce the cross-book "three sources per word" cap only after every
+        // book merged, then re-upload the books whose entries were trimmed so
+        // the deletions reach the remote in this same pass.
+        if cfg.sync_vocabulary {
+            if let Ok(affected) = enforce_vocab_limits(storage) {
+                for book_id in affected {
+                    let Some(book) = active_books.iter().find(|b| b.book_id == book_id) else {
+                        continue;
+                    };
+                    let book_mutex = state_locks.map(|l| l.lock_for(&book.book_id));
+                    let _book_guard = book_mutex
+                        .as_ref()
+                        .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()));
+                    let cached = load_book_state_cache(storage, &scope, &book.book_id);
+                    let mut local_out = SyncOutcome::default();
+                    let res = sync_state_cached(
+                        storage,
+                        cfg,
+                        client,
+                        &base,
+                        book,
+                        false,
+                        cached.as_ref(),
+                        RemoteStateHint::Unknown,
+                        &mut local_out,
+                    );
+                    if let Ok(ref new_entry) = res {
+                        persist_book_state_cache_update(
+                            storage,
+                            &scope,
+                            &book.book_id,
+                            cached.as_ref(),
+                            new_entry.as_ref(),
+                        );
+                    }
+                    out.result.states_uploaded += local_out.result.states_uploaded;
+                    if let Err(err) = res {
+                        out.result
+                            .failures
+                            .push(format!("{}: vocab trim {}", book.title, err));
+                    }
+                }
             }
         }
     } else if !include_states && !pending_state_resets.is_empty() {
@@ -1897,7 +2017,12 @@ pub fn sync_book_state_with_locks(
         .into_iter()
         .collect();
     let reset_remote_state = pending_state_resets.contains(&book.book_id);
-    if !(cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks || reset_remote_state) {
+    if !(cfg.sync_progress
+        || cfg.sync_notes
+        || cfg.sync_bookmarks
+        || cfg.sync_vocabulary
+        || reset_remote_state)
+    {
         return Ok(out);
     }
 
@@ -1906,7 +2031,7 @@ pub fn sync_book_state_with_locks(
     let cached = load_book_state_cache(storage, &scope, &book.book_id);
     out.result.total_books = 1;
 
-    if cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks {
+    if cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks || cfg.sync_vocabulary {
         let new_entry = sync_state_cached(
             storage,
             cfg,
@@ -2508,8 +2633,32 @@ fn finish_notes(
     notes_for_remote.extend(other_for_remote);
     notes_for_remote.sort_by(|a, b| a.note_id.cmp(&b.note_id));
 
+    // Vocabulary sources: LWW merge per book. Trimming to three sources is a
+    // cross-book rule and therefore happens after all books are synced (see
+    // `enforce_vocab_limits`), never here.
+    let vocab_for_remote = if cfg.sync_vocabulary {
+        let local_vocab = storage.vocab_entries_for_book(&book.book_id, true)?;
+        let (merged, local_changed, remote_changed) =
+            merge_vocab_entries(&local_vocab, &remote.vocab_entries);
+        if local_changed {
+            for entry in &merged {
+                storage.vocab_upsert_entry(entry)?;
+            }
+            *downloaded = true;
+        }
+        if remote_changed {
+            *upload = true;
+        }
+        merged
+    } else {
+        remote.vocab_entries.clone()
+    };
+
     if !had_remote
-        && (progress_for_remote.is_some() || !notes_for_remote.is_empty() || prefs.has_any())
+        && (progress_for_remote.is_some()
+            || !notes_for_remote.is_empty()
+            || !vocab_for_remote.is_empty()
+            || prefs.has_any())
     {
         *upload = true;
     }
@@ -2532,6 +2681,7 @@ fn finish_notes(
             pdf_crop_scrolled_updated_at: prefs.pdf_crop_scrolled_updated_at,
             translation_lang: prefs.translation_lang,
             translation_lang_updated_at: prefs.translation_lang_updated_at,
+            vocab_entries: vocab_for_remote,
         };
         uploaded_etag = client.put_with_etag(path, serde_json::to_vec(&state)?)?;
         uploaded_state = Some(state);
@@ -3097,5 +3247,89 @@ mod tests {
         assert!(!etags_match(r#"W/"abc""#, r#""def""#));
         assert!(!etags_match(r#"W/"""#, r#"W/"""#));
         assert!(!etags_match("", r#""abc""#));
+    }
+}
+
+#[cfg(test)]
+mod vocab_sync_tests {
+    use super::*;
+
+    fn entry(id: &str, lemma: &str, book: &str, updated_at: i64, deleted_at: Option<i64>) -> VocabEntry {
+        VocabEntry {
+            entry_id: id.to_string(),
+            lemma: lemma.to_string(),
+            word_form: lemma.to_string(),
+            book_id: book.to_string(),
+            section_index: 0,
+            locator: format!("range:0:{id}"),
+            sentence: format!("Sentence {id}"),
+            created_at: updated_at,
+            updated_at,
+            deleted_at,
+        }
+    }
+
+    #[test]
+    fn merge_pushes_remote_entries_missing_locally() {
+        let local: Vec<VocabEntry> = vec![];
+        let remote = vec![entry("e1", "run", "b1", 10, None)];
+
+        let (merged, local_changed, remote_changed) = merge_vocab_entries(&local, &remote);
+        assert_eq!(merged.len(), 1);
+        assert!(local_changed);
+        assert!(!remote_changed, "no local-only entries, so nothing to upload");
+    }
+
+    #[test]
+    fn newer_updated_at_wins_in_both_directions() {
+        let local = vec![entry("e1", "run", "b1", 20, None)];
+        let remote = vec![entry("e1", "run", "b1", 10, None)];
+
+        let (merged, local_changed, remote_changed) = merge_vocab_entries(&local, &remote);
+        assert_eq!(merged[0].updated_at, 20);
+        assert!(!local_changed);
+        assert!(remote_changed);
+
+        let (merged, local_changed, remote_changed) =
+            merge_vocab_entries(&local, &[entry("e1", "run", "b1", 30, None)]);
+        assert_eq!(merged[0].updated_at, 30);
+        assert!(local_changed);
+        assert!(!remote_changed);
+    }
+
+    #[test]
+    fn soft_deletions_propagate_in_both_directions() {
+        // Remote deleted it; local still has it live.
+        let local = vec![entry("e1", "run", "b1", 10, None)];
+        let remote = vec![entry("e1", "run", "b1", 20, Some(20))];
+        let (merged, local_changed, _) = merge_vocab_entries(&local, &remote);
+        assert_eq!(merged[0].deleted_at, Some(20));
+        assert!(local_changed, "the local copy must be soft-deleted");
+
+        // Local deleted it; remote still live.
+        let (merged, _, remote_changed) =
+            merge_vocab_entries(&remote, &[entry("e1", "run", "b1", 10, None)]);
+        assert_eq!(merged[0].deleted_at, Some(20));
+        assert!(remote_changed);
+    }
+
+    #[test]
+    fn distinct_entries_are_kept_side_by_side() {
+        let local = vec![entry("e1", "run", "b1", 10, None)];
+        let remote = vec![entry("e2", "run", "b2", 10, None)];
+
+        let (merged, local_changed, remote_changed) = merge_vocab_entries(&local, &remote);
+        assert_eq!(merged.len(), 2);
+        assert!(local_changed);
+        assert!(remote_changed);
+    }
+
+    #[test]
+    fn identical_state_requires_no_transfer() {
+        let entries = vec![entry("e1", "run", "b1", 10, None)];
+        let (merged, local_changed, remote_changed) = merge_vocab_entries(&entries, &entries);
+        assert_eq!(merged.len(), 1);
+        assert!(!local_changed);
+        assert!(!remote_changed);
     }
 }

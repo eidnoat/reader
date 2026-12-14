@@ -201,6 +201,26 @@ jobs:
       - name: Fetch PDFium Android shared libraries
         run: PDFIUM_CACHE_DIR="${{ github.workspace }}/.cache/pdfium-android" ./scripts/fetch-pdfium-android.sh
 
+      - name: Restore offline dictionary cache
+        id: dict_cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/dict
+          key: dict-src-${{ hashFiles('scripts/build-dict.py', 'scripts/fetch-dict.sh') }}
+          restore-keys: |
+            dict-src-
+
+      - name: Build offline dictionary
+        env:
+          DICT_LIMIT: "80000"
+        run: |
+          ./scripts/fetch-dict.sh
+          # The dictionary is packaged as a read-only asset for the app.
+          mkdir -p android/app/src/main/assets
+          cp crates/reader-dict/assets/dict.sqlite android/app/src/main/assets/dict.sqlite
+          cp crates/reader-dict/assets/dict.version android/app/src/main/assets/dict.version
+          ls -lh android/app/src/main/assets/dict.sqlite
+
       - name: Restore Rust FFI cache
         id: rust_ffi_cache
         uses: actions/cache/restore@v4
@@ -387,6 +407,19 @@ jobs:
         env:
           PDFIUM_CACHE_DIR: ${{ github.workspace }}/.cache/pdfium-apple
         run: ./scripts/fetch-pdfium-apple.sh
+
+      - name: Restore offline dictionary cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/dict
+          key: dict-src-${{ hashFiles('scripts/build-dict.py', 'scripts/fetch-dict.sh') }}
+          restore-keys: |
+            dict-src-
+
+      - name: Build offline dictionary (Apple bundle resource)
+        env:
+          DICT_LIMIT: "80000"
+        run: ./scripts/fetch-dict.sh
 
       - name: Restore Rust FFI XCFramework cache
         id: rust_ffi_cache

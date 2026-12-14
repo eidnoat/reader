@@ -208,6 +208,11 @@ data class SelectionPayload(
     val endChar: Int,
     val readSnippet: String = quote,
     val sectionIndex: Int? = null,
+    /** Renderer text around the selection, for sentence extraction in Rust. */
+    val contextText: String? = null,
+    /** Selection offset inside [contextText]. */
+    val contextStart: Int? = null,
+    val contextEnd: Int? = null,
 )
 
 class ReflowWebController {
@@ -316,6 +321,22 @@ class ReflowWebController {
         evalOn(webView, "window.ReaderBridge && window.ReaderBridge.renderHighlights($quoted)")
     }
 
+    /** Applies vocabulary underlines. [lexiconJson] is the JSON array of
+     *  `{lemma, depth, forms}` built by the core lexicon call. */
+    fun applyVocabMarks(lexiconJson: String) {
+        val wv = webViewRef?.get() ?: return
+        applyVocabMarksOn(wv, lexiconJson)
+    }
+
+    internal fun applyVocabMarksOn(webView: WebView, lexiconJson: String) {
+        val quoted = JSONObject.quote(lexiconJson)
+        evalOn(webView, "window.ReaderBridge && window.ReaderBridge.applyVocabMarks($quoted)")
+    }
+
+    fun clearVocabMarks() {
+        eval("window.ReaderBridge && window.ReaderBridge.clearVocabMarks()")
+    }
+
     internal fun encodeNotesJson(notes: List<BookNoteDto>): String {
         val arr = JSONArray()
         notes.forEach { n ->
@@ -352,6 +373,9 @@ class ReflowWebController {
                     startChar = obj.optInt("startChar", 0),
                     endChar = obj.optInt("endChar", 0),
                     readSnippet = obj.optString("readSnippet").trim().ifEmpty { quote },
+                    contextText = obj.optString("contextText").takeIf { it.isNotEmpty() },
+                    contextStart = if (obj.has("contextStart")) obj.optInt("contextStart") else null,
+                    contextEnd = if (obj.has("contextEnd")) obj.optInt("contextEnd") else null,
                 )
             }.getOrNull()
             onResult(payload)
@@ -428,6 +452,7 @@ class NativeJsCallbacks(
     private val onSelectionMenuDismissedCallback: () -> Unit = {},
     private val onBootReadyCallback: (Int) -> Unit = {},
     private val onFirstPaintReadyCallback: () -> Unit = {},
+    private val onVocabTapCallback: (String) -> Unit = {},
 ) {
     constructor(
         mainHandler: Handler,
@@ -447,6 +472,7 @@ class NativeJsCallbacks(
         onSelectionMenuDismissedCallback: () -> Unit = {},
         onBootReadyCallback: (Int) -> Unit = {},
         onFirstPaintReadyCallback: () -> Unit = {},
+        onVocabTapCallback: (String) -> Unit = {},
     ) : this(
         dispatch = { block -> mainHandler.post(block) },
         onReadyCallback = onReadyCallback,
@@ -465,6 +491,7 @@ class NativeJsCallbacks(
         onSelectionMenuDismissedCallback = onSelectionMenuDismissedCallback,
         onBootReadyCallback = onBootReadyCallback,
         onFirstPaintReadyCallback = onFirstPaintReadyCallback,
+        onVocabTapCallback = onVocabTapCallback,
     )
 
     @JavascriptInterface
@@ -543,6 +570,12 @@ class NativeJsCallbacks(
     @JavascriptInterface
     fun onHighlightTap(noteId: String) {
         dispatch { onHighlightTapCallback(noteId) }
+    }
+
+    @JavascriptInterface
+    fun onVocabTap(lemma: String) {
+        if (lemma.isBlank()) return
+        dispatch { onVocabTapCallback(lemma) }
     }
 
     @JavascriptInterface

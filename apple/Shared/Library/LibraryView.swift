@@ -28,6 +28,7 @@ struct LibraryView: View {
     var bookZoomNamespace: Namespace.ID
     var onOpenBook: (BookSummaryDto) -> Void
     var onOpenSettings: () -> Void
+    var onOpenVocabularyBook: () -> Void = {}
     @Binding var showFileImporter: Bool
 
     @State private var isDropTargeted = false
@@ -434,6 +435,12 @@ struct LibraryView: View {
                                 showOverflowPopover = false
                             }
                             onOpenSettings()
+                        },
+                        onOpenVocabularyBook: {
+                            withAnimation(.easeOut(duration: 0.12)) {
+                                showOverflowPopover = false
+                            }
+                            onOpenVocabularyBook()
                         }
                     )
                     .iosFloatingMenuSurface()
@@ -1143,6 +1150,7 @@ private struct LibraryOverflowPopoverContent: View {
     var onSelectSort: (String) -> Void
     var onImportBooks: () -> Void
     var onOpenSettings: () -> Void
+    var onOpenVocabularyBook: () -> Void = {}
 
     @State private var expandedSection: ExpandedSection? = nil
 
@@ -1242,6 +1250,23 @@ private struct LibraryOverflowPopoverContent: View {
                         .foregroundStyle(.primary)
                         .frame(width: 20)
                     Text(L10n.string("library_add_books"))
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onOpenVocabularyBook) {
+                HStack(spacing: 10) {
+                    Image(systemName: "book")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 20)
+                    Text(L10n.string("nav_vocabulary_book"))
                         .font(.body)
                         .foregroundStyle(.primary)
                     Spacer(minLength: 8)

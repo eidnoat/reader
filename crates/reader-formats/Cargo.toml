@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+reader-vocab = { path = "../reader-vocab" }
 chardetng.workspace = true
 encoding_rs.workspace = true
 image.workspace = true

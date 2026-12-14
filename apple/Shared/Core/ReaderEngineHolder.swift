@@ -42,10 +42,15 @@ final class ReaderEngineHolder {
         try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
 
         let nativeLibDir = Bundle.main.privateFrameworksPath ?? Bundle.main.bundlePath
-        let opened = try ReaderEngine.open(
+        // The dictionary ships as a read-only bundle resource. When it is absent
+        // (e.g. a build without the generated asset) the vocabulary book simply
+        // stays disabled rather than failing startup.
+        let dictPath = Bundle.main.url(forResource: "dict", withExtension: "sqlite")?.path
+        let opened = try ReaderEngine.openWithDict(
             dataDir: dataDir.path,
             cacheDir: cacheDir.path,
-            nativeLibDir: nativeLibDir
+            nativeLibDir: nativeLibDir,
+            dictPath: dictPath
         )
         cachedEngine = opened
         return opened

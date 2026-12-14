@@ -31,6 +31,8 @@ struct ReaderView: View {
     @State private var contentViewportSize: CGSize = .zero
     #if os(iOS)
     @State private var showExpandedSelectionCard = false
+    /// Lemma whose in-reader detail sheet is open.
+    @State private var vocabDetailLemmaPresented: String?
     @State private var selectionPillSize: CGSize = .zero
     @State private var selectionCardHeight: CGFloat = 0
     #endif
@@ -231,6 +233,7 @@ struct ReaderView: View {
                                     highlightQuery: vm.pendingSearchQuery,
                                     cropInsets: vm.activePdfCrop,
                                     notes: vm.notes,
+                                    vocabMarks: pdfVocabMarks,
                                     activeSelection: $pdfSelection,
                                     macZoomScale: {
                                         #if os(macOS)
@@ -300,6 +303,7 @@ struct ReaderView: View {
                                         isSystemDark: usesDarkSystemAppearance
                                     ),
                                     notes: vm.notes,
+                                    vocabLexiconJson: vm.vocabLexiconJson,
                                     pendingAnchor: vm.pendingWebAnchor,
                                     pendingSearchQuery: vm.pendingSearchQuery,
                                     activeTtsText: activeTtsText,
@@ -329,6 +333,22 @@ struct ReaderView: View {
                                     },
                                     onSelectionChanged: { hasSel, nx, top, bot in
                                         vm.onSelectionChanged(hasSelection: hasSel, normX: nx, normTop: top, normBottom: bot)
+                                        // Resolve the selection so the pill knows
+                                        // whether "collect word" applies.
+                                        if hasSel {
+                                            extractActiveSelection { payload in
+                                                guard let payload else {
+                                                    vm.clearVocabSelection()
+                                                    return
+                                                }
+                                                vm.resolveVocabSelection(
+                                                    selectedText: payload.quote,
+                                                    locator: "range:\(payload.startChar):\(payload.endChar)"
+                                                )
+                                            }
+                                        } else {
+                                            vm.clearVocabSelection()
+                                        }
                                     },
                                     onSelectionMenuRequested: { nx, top, bot in
                                         #if os(iOS)
@@ -348,6 +368,9 @@ struct ReaderView: View {
                                     },
                                     onHighlightTap: { noteId in
                                         vm.onHighlightTap(noteId)
+                                    },
+                                    onVocabTap: { lemma in
+                                        vocabDetailLemmaPresented = lemma
                                     },
                                     onImageTap: { url in
                                         vm.fullscreenImageUrl = url
@@ -450,6 +473,25 @@ struct ReaderView: View {
                                         clearActiveSelection()
                                     }
                                 }
+                                // Collection is gated by `vm.vocabCollectible`,
+                                // which the core fills only for a dictionary word
+                                // that is not already stored and under the cap.
+                                let handleCollectWord: (() -> Void)? =
+                                    (vm.vocabCollectible?.canCollect ?? false)
+                                    ? {
+                                        extractActiveSelection { payload in
+                                            guard let payload else { return }
+                                            vm.collectVocab(
+                                                selectedText: payload.quote,
+                                                locator: "range:\(payload.startChar):\(payload.endChar)",
+                                                contextText: payload.contextText,
+                                                contextStart: payload.contextStart.map(UInt32.init),
+                                                contextEnd: payload.contextEnd.map(UInt32.init)
+                                            )
+                                            clearActiveSelection()
+                                        }
+                                    }
+                                    : nil
 
                                 #if os(macOS)
                                 GeometryReader { contentGeo in
@@ -600,6 +642,7 @@ struct ReaderView: View {
                                             onCopy: handleCopy,
                                             onTranslate: handleTranslate,
                                             onDeleteHighlight: handleDeleteHighlight,
+                                            onCollectWord: handleCollectWord,
                                             onDismiss: { clearActiveSelection() },
                                             onShowAllActions: {
                                                 withAnimation(.easeOut(duration: 0.16)) {
@@ -1258,6 +1301,29 @@ struct ReaderView: View {
             )
             .presentationDragIndicator(.visible)
             .readerSheetAppearance(isDark: palette.isDark, grouped: false)
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { vocabDetailLemmaPresented != nil },
+                set: { if !$0 { vocabDetailLemmaPresented = nil } }
+            )
+        ) {
+            if let lemma = vocabDetailLemmaPresented {
+                WordDetailSheet(
+                    lemma: lemma,
+                    onOpenSource: { sectionIndex, locator in
+                        vocabDetailLemmaPresented = nil
+                        pauseAutoFollowIfTtsActive()
+                        vm.jumpToSection(sectionIndex, pendingAnchor: locator)
+                    },
+                    onDeleteEntry: { entryId in
+                        Task {
+                            _ = try? await ReaderCoreHolder.engine().vocabRemoveEntry(entryId: entryId)
+                            vm.refreshVocabLexicon()
+                        }
+                    }
+                )
+            }
         }
         .sheet(isPresented: $vm.showNotes) {
             ReaderNotesSheet(

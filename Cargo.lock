@@ -1516,12 +1516,14 @@ version = "0.8.1"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
+ "reader-dict",
  "reader-formats",
  "reader-model",
  "reader-storage",
  "reader-sync",
  "reader-translate",
  "reader-tts",
+ "reader-vocab",
  "rustls",
  "serde",
  "serde_json",
@@ -1533,11 +1535,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "reader-dict"
+version = "0.8.1"
+dependencies = [
+ "reader-model",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "reader-ffi"
 version = "0.8.1"
 dependencies = [
  "reader-core",
+ "reader-dict",
  "reader-model",
+ "reader-vocab",
  "serde_json",
  "thiserror",
  "tokio",
@@ -1555,6 +1571,7 @@ dependencies = [
  "percent-encoding",
  "quick-xml",
  "reader-model",
+ "reader-vocab",
  "regex",
  "serde",
  "zhconv",
@@ -1629,6 +1646,18 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "uuid",
+]
+
+[[package]]
+name = "reader-vocab"
+version = "0.8.1"
+dependencies = [
+ "reader-dict",
+ "reader-model",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]

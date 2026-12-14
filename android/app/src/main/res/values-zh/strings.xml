@@ -3,6 +3,7 @@
     <string name="app_name">Reader</string>
     <string name="nav_library">书架</string>
     <string name="nav_settings">设置</string>
+    <string name="nav_vocabulary_book">单词本</string>
     <string name="cloud_sync_title">云同步</string>
     <string name="default_reading_settings_title">默认阅读排版</string>
     <string name="action_back">返回</string>
@@ -164,6 +165,7 @@
     <string name="notes_filter_notes_fmt">笔记 (%1$d)</string>
     <string name="notes_filter_bookmarks_fmt">书签 (%1$d)</string>
     <string name="selection_highlight">高亮</string>
+    <string name="selection_collect_word">收藏单词</string>
     <string name="selection_underline">下划线</string>
     <string name="selection_add_note">笔记</string>
     <string name="selection_copy">拷贝</string>

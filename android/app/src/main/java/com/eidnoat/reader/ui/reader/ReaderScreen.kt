@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -68,6 +69,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -87,9 +89,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -137,6 +141,7 @@ import com.eidnoat.reader.ui.adaptive.rememberFoldableHingeGapDp
 import uniffi.reader_ffi.BookSummaryDto
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -159,6 +164,7 @@ fun ReaderScreen(
     val isLandscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
     val hingeGapDp = rememberFoldableHingeGapDp()
     val webController = remember(book.bookId, book.createdAt) { ReflowWebController() }
+    val vocabScope = rememberCoroutineScope()
     val isPdf = book.format.equals("PDF", ignoreCase = true)
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
@@ -530,6 +536,25 @@ fun ReaderScreen(
         }
     }
 
+    // Re-resolve the selected text whenever a selection appears, so the pill
+    // knows whether to offer "collect word".
+    LaunchedEffect(state.hasTextSelection, state.selectionTopY, state.selectionBottomY) {
+        if (!state.hasTextSelection) {
+            viewModel.clearVocabSelection()
+            return@LaunchedEffect
+        }
+        extractActiveSelection { payload ->
+            if (payload == null) {
+                viewModel.clearVocabSelection()
+            } else {
+                viewModel.resolveVocabSelection(
+                    selectedText = payload.quote,
+                    locator = "range:${payload.startChar}:${payload.endChar}",
+                )
+            }
+        }
+    }
+
     LaunchedEffect(isPdf, pdfSelection) {
         if (!isPdf) return@LaunchedEffect
         val sel = pdfSelection
@@ -699,6 +724,7 @@ fun ReaderScreen(
                                 highlightQuery = state.pendingSearchQuery,
                                 cropInsets = activePdfCrop,
                                 notes = state.notes,
+                                vocabMarks = pdfVocabMarks,
                                 activeSelection = pdfSelection,
                                 onSelectionChanged = { pdfSelection = it },
                                 onSelectionMenuRequested = viewModel::onSelectionMenuRequested,
@@ -707,6 +733,7 @@ fun ReaderScreen(
                                     viewModel.dismissSelectionMenu()
                                 },
                                 onHighlightTap = viewModel::onHighlightTap,
+                                onVocabTap = viewModel::onVocabTap,
                                 onPageSelected = { page ->
                                     val liveTts = TtsPlayer.state.value
                                     if (liveTts.active && liveTts.bookId == book.bookId && page != liveTts.section) {
@@ -783,7 +810,37 @@ fun ReaderScreen(
                                     showExpandedSelectionCard = false
                                     viewModel.dismissSelectionMenu()
                                 },
+                                onVocabTap = viewModel::onVocabTap,
                             )
+                            // Keep the WebView underlines in sync with the lexicon.
+                            LaunchedEffect(state.vocabLexiconJson) {
+                                webController.applyVocabMarks(state.vocabLexiconJson)
+                            }
+                        }
+
+                        LaunchedEffect(state.book?.bookId) {
+                            if (state.book != null) {
+                                viewModel.refreshVocabLexicon()
+                            }
+                        }
+
+                        // Vocabulary underlines for the visible PDF page. Recomputed
+                        // whenever the page, the book or the lexicon version changes.
+                        val pdfVocabMarks by produceState(
+                            initialValue = emptyList<uniffi.reader_ffi.PdfVocabMarkDto>(),
+                            state.vocabLexiconJson,
+                            state.pdfPageIndex,
+                            state.book?.bookId,
+                        ) {
+                            val bookId = state.book?.bookId
+                            value = if (bookId == null) {
+                                emptyList()
+                            } else {
+                                runCatching {
+                                    ReaderCoreHolder.engine()
+                                        .vocabPdfMarks(bookId, state.pdfPageIndex.toUInt())
+                                }.getOrDefault(emptyList())
+                            }
                         }
 
                         var overlappingSelectionNotes by remember {
@@ -884,6 +941,33 @@ fun ReaderScreen(
                                     }
                                 }
                             }
+                            // Collect the selected word. The gate (legal English
+                            // word + present in the offline dictionary + not
+                            // already collected + under the cap) is decided by
+                            // `state.vocabCollectible`, so the action is never
+                            // shown for anything that cannot be stored.
+                            val collectible = state.vocabCollectible
+                            val handleCollectWord: (() -> Unit)? =
+                                collectible?.takeIf { it.canCollect }?.let {
+                                    {
+                                        showExpandedSelectionCard = false
+                                        extractActiveSelection { payload ->
+                                            if (payload != null) {
+                                                vocabScope.launch {
+                                                    viewModel.collectVocab(
+                                                        selectedText = payload.quote,
+                                                        locator = "range:${payload.startChar}:${payload.endChar}",
+                                                        contextText = payload.contextText,
+                                                        contextStart = payload.contextStart?.toUInt(),
+                                                        contextEnd = payload.contextEnd?.toUInt(),
+                                                    )
+                                                }
+                                                clearActiveSelection()
+                                            }
+                                        }
+                                    }
+                                }
+
                             val handleDeleteHighlight: () -> Unit = {
                                 showExpandedSelectionCard = false
                                 if (overlappingSelectionNotes.isNotEmpty()) {
@@ -959,6 +1043,7 @@ fun ReaderScreen(
                                             onCopy = handleCopy,
                                             onTranslate = handleTranslate,
                                             onDeleteHighlight = handleDeleteHighlight,
+                                            onCollectWord = handleCollectWord,
                                             maxHeightDp = maxCardHeightDp,
                                         )
                                     }
@@ -993,6 +1078,43 @@ fun ReaderScreen(
                                             onShowAllActions = { showExpandedSelectionCard = true },
                                         )
                                     }
+                                }
+                            }
+                        } else if (state.vocabDetailLemma != null) {
+                            // In-reader word detail: meanings, examples, and the
+                            // collected sources for the tapped word.
+                            val lemma = state.vocabDetailLemma!!
+                            val vocabDetailState by produceState<VocabDetailState?>(
+                                initialValue = null,
+                                lemma,
+                            ) {
+                                value = loadVocabDetail(lemma)
+                            }
+                            ModalBottomSheet(onDismissRequest = viewModel::dismissVocabDetail) {
+                                val current = vocabDetailState
+                                if (current == null) {
+                                    Box(Modifier.fillMaxWidth().height(160.dp), Alignment.Center) {
+                                        CircularProgressIndicator()
+                                    }
+                                } else {
+                                    WordDetail(
+                                        modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
+                                        state = current,
+                                        onOpenSource = { _, sectionIndex, locator ->
+                                            viewModel.dismissVocabDetail()
+                                            // Within the open book the source is a
+                                            // section + locator jump.
+                                            viewModel.jumpToSection(sectionIndex, locator)
+                                        },
+                                        onDeleteEntry = { entryId ->
+                                            vocabScope.launch {
+                                                runCatching {
+                                                    ReaderCoreHolder.engine().vocabRemoveEntry(entryId)
+                                                }
+                                                viewModel.onVocabChanged()
+                                            }
+                                        },
+                                    )
                                 }
                             }
                         } else if (state.quickHighlightMenu != null) {

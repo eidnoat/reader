@@ -40,3 +40,9 @@ DerivedData/
 .DS_Store
 .idea/
 *.iml
+
+# Generated offline dictionary (build with scripts/fetch-dict.sh)
+crates/reader-dict/assets/dict.sqlite
+crates/reader-dict/assets/dict.sqlite.json
+crates/reader-dict/assets/dict.version
+.cache/dict/

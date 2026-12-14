@@ -40,6 +40,8 @@ import uniffi.reader_ffi.SearchHitDto
 import uniffi.reader_ffi.TocItemDto
 import uniffi.reader_ffi.TranslationHeaderDto
 import uniffi.reader_ffi.TranslationSecretsDto
+import uniffi.reader_ffi.VocabCollectibleDto
+import uniffi.reader_ffi.VocabLexiconDto
 import java.io.File
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -209,6 +211,12 @@ data class ReaderUiState(
     val translationAvailable: Boolean = false,
     val isOffline: Boolean = false,
     val translationCard: TranslationCardState? = null,
+    /** Marker lexicon as JSON, forwarded to the WebView/PDF renderer. */
+    val vocabLexiconJson: String = "[]",
+    /** Selection resolved to a collectible word, shown in the selection menu. */
+    val vocabCollectible: VocabCollectibleDto? = null,
+    /** Lemma whose detail sheet is open, if any. */
+    val vocabDetailLemma: String? = null,
     val fullscreenImageUrl: String? = null,
     val searchQuery: String = "",
     val searchResults: List<SearchHitDto> = emptyList(),
@@ -2036,6 +2044,96 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissSelectionMenu() {
         _uiState.update { it.copy(showSelectionMenu = false) }
+    }
+
+    // ----- Vocabulary book -------------------------------------------------
+
+    /** Reloads the marker lexicon and pushes it to the current renderer. */
+    suspend fun refreshVocabLexicon() {
+        val lexicon: List<VocabLexiconDto> = runCatching { ReaderCoreHolder.engine().vocabMarkLexicon() }
+            .getOrDefault(emptyList())
+        val json = encodeLexiconJson(lexicon)
+        _uiState.update { it.copy(vocabLexiconJson = json) }
+    }
+
+    private fun encodeLexiconJson(lexicon: List<VocabLexiconDto>): String {
+        val arr = org.json.JSONArray()
+        lexicon.forEach { item ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("lemma", item.lemma)
+                    put("depth", item.depth.toInt())
+                    put("forms", org.json.JSONArray(item.forms))
+                },
+            )
+        }
+        return arr.toString()
+    }
+
+    /**
+     * Resolves the current selection and decides whether the "collect" action
+     * may appear. `None` from the core hides it entirely.
+     */
+    fun resolveVocabSelection(selectedText: String, locator: String) {
+        val bookId = _uiState.value.book?.bookId
+        if (bookId == null || selectedText.isBlank()) {
+            _uiState.update { it.copy(vocabCollectible = null) }
+            return
+        }
+        val info = runCatching {
+            ReaderCoreHolder.engine().vocabInspect(bookId, _uiState.value.sectionIndex.toUInt(), locator, selectedText)
+        }.getOrNull()
+        _uiState.update { it.copy(vocabCollectible = info) }
+    }
+
+    /** Clears the transient collectible state when the selection goes away. */
+    fun clearVocabSelection() {
+        if (_uiState.value.vocabCollectible != null) {
+            _uiState.update { it.copy(vocabCollectible = null) }
+        }
+    }
+
+    /** Collects the current selection, capturing the sentence around it. */
+    suspend fun collectVocab(
+        selectedText: String,
+        locator: String,
+        contextText: String?,
+        contextStart: UInt?,
+        contextEnd: UInt?,
+    ): Boolean {
+        val bookId = _uiState.value.book?.bookId ?: return false
+        val ok = runCatching {
+            ReaderCoreHolder.engine().vocabAddEntry(
+                bookId,
+                _uiState.value.sectionIndex.toUInt(),
+                locator,
+                selectedText,
+                contextText,
+                contextStart,
+                contextEnd,
+            )
+        }.isSuccess
+        if (ok) {
+            refreshVocabLexicon()
+            _uiState.update { it.copy(vocabCollectible = null) }
+        }
+        return ok
+    }
+
+    /** Recomputes the collectible state and lexicon, e.g. after a delete. */
+    suspend fun onVocabChanged() {
+        refreshVocabLexicon()
+    }
+
+    /** Opens the detail for a tapped vocabulary word inside the reader. */
+    fun onVocabTap(lemma: String) {
+        // Reuse the note-editor slot shape is wrong here; instead surface a
+        // lightweight detail request the screen can show.
+        _uiState.update { it.copy(vocabDetailLemma = lemma) }
+    }
+
+    fun dismissVocabDetail() {
+        _uiState.update { it.copy(vocabDetailLemma = null) }
     }
 
     fun onHighlightTap(noteId: String) {

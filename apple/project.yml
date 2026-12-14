@@ -30,6 +30,12 @@ targets:
       - path: iOS
         excludes:
           - Info.plist
+      # Offline dictionary for the vocabulary book. Built by
+      # scripts/fetch-dict.sh; absent in a plain checkout, which just disables
+      # the feature at runtime.
+      - path: ../crates/reader-dict/assets
+        type: folder
+        buildPhase: resources
       - path: Generated/reader_ffi.swift
       - path: ../android/app/src/main/assets/reader_bridge
         type: folder
@@ -75,6 +81,9 @@ targets:
       - path: macOS
         excludes:
           - Info.plist
+      - path: ../crates/reader-dict/assets
+        type: folder
+        buildPhase: resources
           - Reader.entitlements
       - path: Generated/reader_ffi.swift
       - path: ../android/app/src/main/assets/reader_bridge

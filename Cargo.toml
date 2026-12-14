@@ -1,6 +1,8 @@
 [workspace]
 members = [
     "crates/reader-model",
+    "crates/reader-dict",
+    "crates/reader-vocab",
     "crates/reader-storage",
     "crates/reader-formats",
     "crates/reader-tts",

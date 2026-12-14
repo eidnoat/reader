@@ -136,6 +136,31 @@ enum PdfCommand {
         ranges: Vec<(u32, u32)>,
         reply: mpsc::SyncSender<ReaderResult<Vec<PdfHighlightRangeRects>>>,
     },
+    /// Matches a form->lemma index against this page's reconstructed character
+    /// stream (the same one `selection_rects` indexes) and returns rects.
+    MatchWords {
+        path: PathBuf,
+        page_index: u32,
+        forms: Vec<(String, String)>,
+        reply: mpsc::SyncSender<ReaderResult<Vec<PdfWordMatch>>>,
+    },
+    /// Returns the page's plain character stream so sentences can be sliced
+    /// with the same offsets the selection uses.
+    PageChars {
+        path: PathBuf,
+        page_index: u32,
+        reply: mpsc::SyncSender<ReaderResult<String>>,
+    },
+}
+
+/// One vocabulary hit found on a PDF page.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfWordMatch {
+    pub start_char: u32,
+    pub end_char: u32,
+    pub lemma: String,
+    pub rects: Vec<PdfNormalizedRect>,
 }
 
 #[derive(Default)]
@@ -1618,6 +1643,61 @@ impl CachedPageText {
         best_same_line.or(best_near).map(|(idx, _)| idx)
     }
 
+    /// Finds every occurrence of the given forms in this page's character
+    /// stream and returns drawable rects.
+    ///
+    /// Matching runs on `self.chars` — the exact sequence `selection_rects`
+    /// indexes — so the returned char offsets are directly drawable.
+    fn match_words(&self, forms: &[(String, String)]) -> Vec<PdfWordMatch> {
+        use std::collections::HashMap;
+
+        if forms.is_empty() {
+            return Vec::new();
+        }
+        let index: HashMap<&str, &str> = forms
+            .iter()
+            .map(|(form, lemma)| (form.as_str(), lemma.as_str()))
+            .collect();
+
+        // Flatten to text while remembering which char index each byte belongs
+        // to, so token offsets can be mapped back to char offsets.
+        let mut text = String::with_capacity(self.chars.len());
+        let mut index_of: Vec<usize> = Vec::with_capacity(self.chars.len());
+        for (idx, c) in self.chars.iter().enumerate() {
+            if let Some(ch) = c.ch {
+                text.push(ch);
+                for _ in 0..ch.len_utf8() {
+                    index_of.push(idx);
+                }
+            }
+        }
+
+        let mut out = Vec::new();
+        for token in reader_vocab::sentence::tokenize(&text) {
+            let Some(lemma) = index.get(token.text.as_str()) else {
+                continue;
+            };
+            let Some(&first) = index_of.get(token.start) else {
+                continue;
+            };
+            let last = token
+                .end
+                .checked_sub(1)
+                .and_then(|pos| index_of.get(pos))
+                .copied()
+                .unwrap_or(first);
+            let start = first;
+            let end = last + 1;
+            out.push(PdfWordMatch {
+                start_char: start as u32,
+                end_char: end as u32,
+                lemma: (*lemma).to_string(),
+                rects: self.selection_rects(start, end),
+            });
+        }
+        out
+    }
+
     fn selection_rects(&self, start: usize, end: usize) -> Vec<PdfNormalizedRect> {
         let s = start.min(self.chars.len());
         let e = end.min(self.chars.len());
@@ -2093,6 +2173,44 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
                 })();
                 let _ = reply.send(res);
             }
+            PdfCommand::PageChars {
+                path,
+                page_index,
+                reply,
+            } => {
+                let res = (|| {
+                    let cached = get_or_load_cached_page_text(
+                        pdfium,
+                        &mut cache,
+                        &mut text_cache,
+                        &path,
+                        page_index,
+                    )?;
+                    Ok(cached.chars.iter().filter_map(|c| c.ch).collect::<String>())
+                })();
+                let _ = reply.send(res);
+            }
+            PdfCommand::MatchWords {
+                path,
+                page_index,
+                forms,
+                reply,
+            } => {
+                let res = (|| {
+                    if forms.is_empty() {
+                        return Ok(Vec::new());
+                    }
+                    let cached = get_or_load_cached_page_text(
+                        pdfium,
+                        &mut cache,
+                        &mut text_cache,
+                        &path,
+                        page_index,
+                    )?;
+                    Ok(cached.match_words(&forms))
+                })();
+                let _ = reply.send(res);
+            }
         }
     }
 }
@@ -2263,6 +2381,35 @@ pub fn pdf_highlight_rects(
         path: p,
         page_index,
         ranges,
+        reply,
+    })
+}
+
+/// Returns one page's character stream, indexed identically to
+/// [`pdf_selection_info`] offsets.
+pub fn pdf_page_chars(path: &Path, page_index: u32) -> ReaderResult<String> {
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::PageChars {
+        path: p,
+        page_index,
+        reply,
+    })
+}
+
+/// Matches vocabulary forms against one PDF page and returns drawable rects.
+pub fn pdf_match_words(
+    path: &Path,
+    page_index: u32,
+    forms: Vec<(String, String)>,
+) -> ReaderResult<Vec<PdfWordMatch>> {
+    if forms.is_empty() {
+        return Ok(Vec::new());
+    }
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::MatchWords {
+        path: p,
+        page_index,
+        forms,
         reply,
     })
 }

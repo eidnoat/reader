@@ -1,0 +1,82 @@
+import SwiftUI
+
+/// Vocabulary book list: collected words plus the selected word's detail.
+struct VocabularyBookView: View {
+    @State private var words: [VocabWordDto] = []
+    @State private var selected: String?
+    @State private var detailLemma: String?
+    @State private var isAvailable = true
+
+    var body: some View {
+        Group {
+            if !isAvailable {
+                ContentUnavailableView("词典不可用", systemImage: "book.closed")
+            } else if words.isEmpty {
+                ContentUnavailableView("还没有收藏的单词", systemImage: "bookmark")
+            } else {
+                List(words, id: \.lemma, selection: $selected) { word in
+                    HStack {
+                        Text(word.lemma)
+                            .fontWeight(selected == word.lemma ? .bold : .regular)
+                        Spacer()
+                        DepthBadge(depth: word.depth)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        selected = word.lemma
+                        detailLemma = word.lemma
+                    }
+                }
+                .listStyle(.inset)
+            }
+        }
+        .navigationTitle("单词本")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .sheet(
+            isPresented: Binding(
+                get: { detailLemma != nil },
+                set: { if !$0 { detailLemma = nil } }
+            )
+        ) {
+            if let lemma = detailLemma {
+                WordDetailSheet(
+                    lemma: lemma,
+                    onDeleteEntry: { entryId in
+                        Task {
+                            _ = try? await ReaderCoreHolder.engine().vocabRemoveEntry(entryId: entryId)
+                            await reload()
+                        }
+                    }
+                )
+            }
+        }
+        .task { await reload() }
+    }
+
+    private func reload() async {
+        let engine = ReaderCoreHolder.engine()
+        isAvailable = engine.vocabIsAvailable()
+        words = (try? await engine.vocabList()) ?? []
+        // Drop a stale selection once the word has no sources left.
+        if let selected, !words.contains(where: { $0.lemma == selected }) {
+            self.selected = words.first?.lemma
+        }
+    }
+}
+
+/// Mirrors the underline depth: one to three filled dots.
+private struct DepthBadge: View {
+    let depth: UInt8
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(0..<Int(max(1, min(3, depth))), id: \.self) { _ in
+                Circle()
+                    .fill(Color.red.opacity(0.8))
+                    .frame(width: 5, height: 5)
+            }
+        }
+    }
+}

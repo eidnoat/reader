@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+reader-dict = { path = "../reader-dict" }
+reader-vocab = { path = "../reader-vocab" }
 base64.workspace = true
 reader-formats = { path = "../reader-formats" }
 reader-model = { path = "../reader-model" }

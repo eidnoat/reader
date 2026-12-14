@@ -600,11 +600,25 @@ struct SelectionActionPillView: View {
     var onCopy: () -> Void
     var onTranslate: () -> Void = {}
     var onDeleteHighlight: () -> Void = {}
+    /// Non-nil only when the selection is a dictionary word that may be
+    /// collected; the action never appears otherwise.
+    var onCollectWord: (() -> Void)? = nil
     var onDismiss: () -> Void
     var onShowAllActions: () -> Void = {}
 
     private var orderedActions: [SelectionPillAction] {
-        var list: [SelectionPillAction] = [
+        var list: [SelectionPillAction] = []
+        if let onCollectWord {
+            list.append(
+                SelectionPillAction(
+                    id: "vocab",
+                    icon: "bookmark",
+                    title: L10n.string("selection_collect_word"),
+                    action: onCollectWord
+                )
+            )
+        }
+        list.append(
             SelectionPillAction(id: "highlight", icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight),
             SelectionPillAction(id: "copy", icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy),
         ]
