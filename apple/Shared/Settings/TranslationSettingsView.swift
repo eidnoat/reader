@@ -361,7 +361,24 @@ struct TranslationSettingsView: View {
         isSecure: Bool = false,
         isUrl: Bool = false
     ) -> some View {
-        #if os(iOS)
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            if isSecure {
+                SecureField("", text: text, prompt: Text(placeholder))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+            } else {
+                TextField("", text: text, prompt: Text(placeholder))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+            }
+        }
+        .padding(.vertical, 3)
+        #else
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.caption)
@@ -380,13 +397,6 @@ struct TranslationSettingsView: View {
             }
         }
         .padding(.vertical, 2)
-        #else
-        if isSecure {
-            SecureField(title, text: text)
-        } else {
-            TextField(title, text: text, prompt: Text(placeholder))
-                .autocorrectionDisabled()
-        }
         #endif
     }
 
