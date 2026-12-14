@@ -291,16 +291,20 @@ struct TranslationSettingsView: View {
                 Button {
                     Task { await performSave() }
                 } label: {
-                    HStack(spacing: 6) {
-                        if busy {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(.white)
-                        }
+                    HStack(spacing: 8) {
+                        Color.clear.frame(width: 16, height: 16)
                         Text(L10n.string("action_save"))
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
+                        if busy {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                                .frame(width: 16, height: 16)
+                        } else {
+                            Color.clear.frame(width: 16, height: 16)
+                        }
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)

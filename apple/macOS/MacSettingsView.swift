@@ -93,14 +93,6 @@ private struct MacStorageSettingsTab: View {
 
     var body: some View {
         Form {
-            if let statusMessage {
-                Section {
-                    Label(statusMessage, systemImage: "checkmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
             Section(L10n.string("settings_section_storage")) {
                 let totalEntries = Int(ttsStats?.entryCount ?? 0) + Int(translationStats?.entryCount ?? 0)
                 let totalBytes = Int64(ttsStats?.totalBytes ?? 0) + Int64(translationStats?.totalBytes ?? 0)
@@ -132,17 +124,8 @@ private struct MacStorageSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .readerToast(message: $statusMessage, duration: 2.4, bottomPadding: 16)
         .task { await reload() }
-        .task(id: statusMessage) {
-            guard let current = statusMessage else { return }
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard !Task.isCancelled else { return }
-            if statusMessage == current {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    statusMessage = nil
-                }
-            }
-        }
     }
 
     private func reload() async {

@@ -3,6 +3,7 @@ package com.eidnoat.reader.ui.settings
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -104,7 +105,6 @@ fun SettingsScreen(
     val pad = if (isTablet) 24.dp else 16.dp
 
     var snapshot by remember { mutableStateOf(SettingsScreenCache.main ?: SettingsMainSnapshot()) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
 
     val ttsStats = snapshot.ttsStats
     val translationStats = snapshot.translationStats
@@ -153,12 +153,6 @@ fun SettingsScreen(
             .padding(horizontal = pad, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        statusMessage?.let { msg ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Text(msg, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
-            }
-        }
-
         val selectedLang by AppLocaleManager.languageFlow.collectAsState()
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -328,7 +322,11 @@ fun SettingsScreen(
                                 val transRemoved = runCatching { engine.clearTranslationCache() }.getOrDefault(0u).toInt()
                                 ttsRemoved + transRemoved
                             }
-                            statusMessage = ctx.getString(R.string.settings_cache_cleared_fmt, removed)
+                            Toast.makeText(
+                                ctx,
+                                ctx.getString(R.string.settings_cache_cleared_fmt, removed),
+                                Toast.LENGTH_SHORT,
+                            ).show()
                             reload()
                         }
                     },

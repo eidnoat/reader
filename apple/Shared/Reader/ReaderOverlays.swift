@@ -1268,7 +1268,7 @@ struct TranslationCardView: View {
                     let rowPadV: CGFloat = 9
                     let minRowW: CGFloat = 148
                     #endif
-                    let popoverBody = VStack(alignment: .leading, spacing: 2) {
+                    let langRows = VStack(alignment: .leading, spacing: 2) {
                         ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
                             let isCurrent = code == card.targetLang
                             Button {
@@ -1295,6 +1295,17 @@ struct TranslationCardView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                        }
+                    }
+                    let maxPopoverH = min(300, max(160, viewportSize.height * 0.42))
+                    let popoverBody = ClampedHeightLayout(maxHeight: maxPopoverH) {
+                        ViewThatFits(in: .vertical) {
+                            langRows
+                                .fixedSize(horizontal: false, vertical: true)
+                            ScrollView(.vertical, showsIndicators: true) {
+                                langRows
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
                     .padding(6)

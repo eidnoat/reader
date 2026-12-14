@@ -71,7 +71,7 @@ struct ViewSettingsEditor: View {
             // card surfaces, no row separators and no insets.
             #if os(iOS)
             .listStyle(.insetGrouped)
-            .noTopScrollBleed()
+            .noTopScrollBleed(enabled: showInlineHeader)
             #else
             .formStyle(.grouped)
             #endif
