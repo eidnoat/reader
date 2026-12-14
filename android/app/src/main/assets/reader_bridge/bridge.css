@@ -156,6 +156,12 @@ body.mode-paginated #reader-clip {
   box-sizing: border-box !important;
 }
 
+body.mode-paginated #reader-track {
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
 body.mode-paginated #reader-content {
   display: block !important;
   position: relative !important;

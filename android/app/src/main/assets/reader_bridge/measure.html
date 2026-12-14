@@ -164,8 +164,8 @@
         }
         results[i] = await measureUrlViaIframe(fallbackIframe, urls[i], configJson, jobId);
       }
-      if ((i + 1) % 10 === 0) {
-        await new Promise(function (r) { setTimeout(r, 0); });
+      if ((i + 1) % 2 === 0) {
+        await new Promise(function (r) { setTimeout(r, 12); });
       }
     }
     if (fallbackIframe) {
@@ -183,7 +183,8 @@
 
   async function measureWithIframePool(jobId, configJson, urls) {
     const results = new Array(urls.length).fill(1);
-    const poolSize = Math.min(2, Math.max(1, urls.length));
+    const maxPool = window.AndroidReaderMeasurer ? 1 : 2;
+    const poolSize = Math.min(maxPool, Math.max(1, urls.length));
     let cursor = 0;
     const workers = [];
 
@@ -199,6 +200,7 @@
             const idx = cursor++;
             if (idx >= urls.length) break;
             results[idx] = await measureUrlViaIframe(iframe, urls[idx], configJson, jobId);
+            await new Promise(function (r) { setTimeout(r, 16); });
           }
           try {
             iframe.src = "about:blank";

@@ -56,6 +56,10 @@
   let lastMoveTime = 0;
   let dragVelocity = 0;
   let dragRawDx = 0;
+  let dragDeadZoneOffset = 0;
+  let dragSamples = [];
+  let dragRafId = null;
+  let pendingDragVisualDx = null;
   let hadSelectionAtTouchStart = false;
   let isPointerDown = false;
   let dragMode = null; // null | "hscroll"
@@ -68,6 +72,10 @@
   let animRafId = null;
   let animWatchdogId = null;
   let activeAnimFinalize = null;
+  let activeTrackAnim = null;
+  let activeSpineAnim = null;
+  let pendingPositionNotify = false;
+  let touchHeartbeatTimer = null;
   let boundaryInFlight = false;
   let boundaryTimerId = null;
   let pendingRelayout = false;
@@ -180,24 +188,28 @@
     spineEl.style.transform = "translate3d(" + px + "px, 0, 0)";
   }
 
+  function isAnimationRunning() {
+    return animRafId !== null || activeTrackAnim !== null;
+  }
+
+  function schedulePendingPositionFlush() {
+    if (!pendingPositionNotify) return;
+    setTimeout(() => {
+      if (pendingPositionNotify && !isPointerDown && !isAnimationRunning()) {
+        notifyPosition();
+      }
+    }, 0);
+  }
+
   function setContentTx(tx, snap) {
     const val = snap ? Math.round(tx) : tx;
     currentContentTx = val;
-    if (contentEl) {
-      contentEl.style.transform = "";
+    if (trackEl) {
+      const px = snap ? val : Number(val.toFixed(2));
+      trackEl.style.transform = "translate3d(" + px + "px, 0, 0)";
     }
     if (snap) {
-      const targetScroll = Math.max(0, Math.min(maxClipScrollLeft, Math.round(-val)));
-      const residualTx = val + targetScroll;
-      if (clipEl) clipEl.scrollLeft = targetScroll;
-      if (trackEl) {
-        trackEl.style.transform = residualTx === 0 ? "" : "translate3d(" + residualTx + "px, 0, 0)";
-      }
       pageCharCache = null;
-    } else if (trackEl) {
-      const curScroll = clipEl ? clipEl.scrollLeft : 0;
-      const relTx = val + curScroll;
-      trackEl.style.transform = "translate3d(" + Number(relTx.toFixed(2)) + "px, 0, 0)";
     }
     updateSpineTransform(val, snap);
   }
@@ -2148,7 +2160,48 @@
     scrollHintEl.style.opacity = pulledPx >= 64 ? "0.95" : "0.55";
   }
 
-  function cancelOngoingAnimation() {
+  function cancelDragRaf() {
+    if (dragRafId !== null) {
+      cancelAnimationFrame(dragRafId);
+      dragRafId = null;
+    }
+    pendingDragVisualDx = null;
+  }
+
+  function flushPendingDrag() {
+    if (dragRafId !== null) {
+      cancelAnimationFrame(dragRafId);
+      dragRafId = null;
+    }
+    if (pendingDragVisualDx !== null) {
+      const vdx = pendingDragVisualDx;
+      pendingDragVisualDx = null;
+      applyHorizontalDragOffset(vdx);
+    }
+  }
+
+  function clearActiveWaapiAnimations() {
+    if (activeTrackAnim) {
+      const tAnim = activeTrackAnim;
+      activeTrackAnim = null;
+      try {
+        tAnim.onfinish = null;
+        tAnim.oncancel = null;
+        tAnim.cancel();
+      } catch (_) {}
+    }
+    if (activeSpineAnim) {
+      const sAnim = activeSpineAnim;
+      activeSpineAnim = null;
+      try {
+        sAnim.onfinish = null;
+        sAnim.oncancel = null;
+        sAnim.cancel();
+      } catch (_) {}
+    }
+  }
+
+  function cancelOngoingAnimation(interrupted) {
     if (animRafId !== null) {
       cancelAnimationFrame(animRafId);
       animRafId = null;
@@ -2160,16 +2213,20 @@
     if (activeAnimFinalize) {
       const fin = activeAnimFinalize;
       activeAnimFinalize = null;
-      fin();
+      fin(Boolean(interrupted));
+    } else {
+      clearActiveWaapiAnimations();
     }
   }
 
   function animateContentTo(fromTx, toTx, durationMs, onDone) {
+    cancelDragRaf();
     const startTx = fromTx;
     const endTx = Math.round(toTx);
     if (Math.abs(endTx - startTx) <= 1 || durationMs <= 0) {
+      clearActiveWaapiAnimations();
       setContentTx(endTx, true);
-      onDone();
+      onDone(false);
       if (pendingRelayout && !isPointerDown && currentCfg) {
         pendingRelayout = false;
         recalcLayout(true, false);
@@ -2179,13 +2236,15 @@
     const duration = Math.max(80, durationMs);
     let startTs = null;
 
-    activeAnimFinalize = () => {
+    activeAnimFinalize = (wasInterrupted) => {
       if (animWatchdogId !== null) {
         clearTimeout(animWatchdogId);
         animWatchdogId = null;
       }
+      // Write final inline transform BEFORE cancelling forwards-filling animations to avoid a 1-frame flash.
       setContentTx(endTx, true);
-      onDone();
+      clearActiveWaapiAnimations();
+      onDone(Boolean(wasInterrupted));
       if (pendingRelayout && !isPointerDown && currentCfg) {
         pendingRelayout = false;
         recalcLayout(true, false);
@@ -2194,9 +2253,53 @@
 
     animWatchdogId = setTimeout(() => {
       if (activeAnimFinalize) {
-        cancelOngoingAnimation();
+        cancelOngoingAnimation(false);
       }
-    }, duration + 180);
+    }, duration + 160);
+
+    if (trackEl && typeof trackEl.animate === "function") {
+      try {
+        setContentTx(startTx, false);
+        const fromPx = Number(startTx.toFixed(2));
+        const anim = trackEl.animate(
+          [
+            { transform: "translate3d(" + fromPx + "px, 0, 0)" },
+            { transform: "translate3d(" + endTx + "px, 0, 0)" },
+          ],
+          {
+            duration,
+            easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+            fill: "forwards",
+          }
+        );
+        activeTrackAnim = anim;
+        if (spineEl && activeCols === 2 && stridePx > 0) {
+          const endBase = Math.round(-endTx / stridePx);
+          const fromSpine = Number((startTx + endBase * stridePx).toFixed(2));
+          const endSpine = Math.round(endTx + endBase * stridePx);
+          activeSpineAnim = spineEl.animate(
+            [
+              { transform: "translate3d(" + fromSpine + "px, 0, 0)" },
+              { transform: "translate3d(" + endSpine + "px, 0, 0)" },
+            ],
+            {
+              duration,
+              easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+              fill: "forwards",
+            }
+          );
+        }
+        anim.onfinish = () => {
+          if (activeTrackAnim !== anim) return;
+          const fin = activeAnimFinalize;
+          activeAnimFinalize = null;
+          if (fin) fin(false);
+        };
+        return;
+      } catch (_) {
+        clearActiveWaapiAnimations();
+      }
+    }
 
     const tick = (now) => {
       if (startTs === null) startTs = now;
@@ -2209,7 +2312,7 @@
         animRafId = null;
         const fin = activeAnimFinalize;
         activeAnimFinalize = null;
-        if (fin) fin();
+        if (fin) fin(false);
       }
     };
     animRafId = requestAnimationFrame(tick);
@@ -2319,7 +2422,6 @@
       maxClipScrollLeft = 0;
       clipEl.scrollLeft = 0;
       if (trackEl) {
-        trackEl.style.transform = "";
         trackEl.style.setProperty("width", clipElWidth + "px", "important");
         trackEl.style.setProperty("height", clipBandH + "px", "important");
       }
@@ -2502,7 +2604,7 @@
     if (isCustomSelectionMode() && customSelActive) {
       window.ReaderBridge.clearSelection();
     }
-    cancelOngoingAnimation();
+    cancelOngoingAnimation(true);
     pinnedToLast = false;
     pinnedRestoreAnchor = "";
     resizeAnchor = -1;
@@ -2535,12 +2637,10 @@
     const fromTx = currentContentTx;
     const toTx = -Math.round(targetPage * stridePx);
     pageIndex = targetPage;
-    animateContentTo(fromTx, toTx, animDur, () => {
-      applyPageTransform(false);
+    pendingPositionNotify = true;
+    animateContentTo(fromTx, toTx, animDur, (wasInterrupted) => {
+      applyPageTransform(Boolean(wasInterrupted));
     });
-    if (animRafId !== null) {
-      notifyPosition();
-    }
   }
 
   function isTtsMarkVisibleInViewport() {
@@ -2584,6 +2684,7 @@
   }
 
   function notifyPosition() {
+    pendingPositionNotify = false;
     let frac = 0;
     let cur = 1;
     let tot = pageTotal;
@@ -2601,7 +2702,7 @@
     const charOffset = currentAnchorOffset(pageIndex);
     const locator = charOffset >= 0 ? "char:" + charOffset : "frac:" + frac.toFixed(6);
     callNative("onPositionChanged", cur, tot, frac, locator);
-    if (!isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
+    if (!isPointerDown && !isAnimationRunning() && isTtsMarkVisibleInViewport()) {
       callNative("onTtsMarkVisible");
     }
   }
@@ -3033,7 +3134,7 @@
             jumpToRangeInternal(r, silent);
           }
         }
-      } else if (!isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
+      } else if (!isPointerDown && !isAnimationRunning() && isTtsMarkVisibleInViewport()) {
         callNative("onTtsMarkVisible");
       }
     }
@@ -3074,6 +3175,7 @@
   }
 
   function resetDragState() {
+    cancelDragRaf();
     isPointerDown = false;
     activeTouchId = null;
     touchStartX = 0;
@@ -3083,11 +3185,14 @@
     dragAxisLocked = false;
     dragIsHorizontal = false;
     dragRawDx = 0;
+    dragDeadZoneOffset = 0;
+    dragSamples = [];
     dragVelocity = 0;
   }
 
   function abortDragAndRestore() {
     clearCustomLongPressTimer();
+    cancelDragRaf();
     customDragHandle = null;
     customLongPressActive = false;
     customTapInsideSel = false;
@@ -3096,12 +3201,13 @@
     macDragActive = false;
     macDragRawDx = 0;
     hideScrollHint();
-    cancelOngoingAnimation();
+    cancelOngoingAnimation(true);
     if (wasHDrag) {
       pageIndex = Math.max(0, Math.min(pageTotal - 1, orig));
       applyPageTransform(true);
     }
     resetDragState();
+    schedulePendingPositionFlush();
   }
 
   function applyHorizontalDragOffset(dx) {
@@ -3188,14 +3294,13 @@
         pinnedRestoreAnchor = "";
         resizeAnchor = -1;
         pageIndex = targetPage;
+        pendingPositionNotify = true;
       }
-      animateContentTo(currentContentTx, toTx, dur, () => {
+      animateContentTo(currentContentTx, toTx, dur, (wasInterrupted) => {
         pageIndex = targetPage;
-        applyPageTransform(!committed);
+        const shouldNotify = committed || pendingPositionNotify;
+        applyPageTransform(Boolean(wasInterrupted) || !shouldNotify);
       });
-      if (committed && animRafId !== null) {
-        notifyPosition();
-      }
       return;
     }
 
@@ -3258,7 +3363,12 @@
 
   function setupListeners() {
     document.addEventListener("touchstart", (e) => {
-      callNative("onTouchHeartbeat");
+      if (touchHeartbeatTimer === null) {
+        touchHeartbeatTimer = setTimeout(() => {
+          touchHeartbeatTimer = null;
+          callNative("onTouchHeartbeat");
+        }, 0);
+      }
       const now = Date.now();
       if (e.touches.length > 1) {
         if (e.changedTouches.length !== 1 || (isPointerDown && now - lastMoveTime <= 1200)) {
@@ -3269,7 +3379,7 @@
       } else if (isPointerDown) {
         abortDragAndRestore();
       }
-      cancelOngoingAnimation();
+      cancelOngoingAnimation(true);
       hideScrollHint();
 
       const t = e.touches.length > 1 ? e.changedTouches[0] : e.touches[0];
@@ -3283,6 +3393,9 @@
       lastMoveTime = now;
       dragVelocity = 0;
       dragRawDx = 0;
+      dragDeadZoneOffset = 0;
+      dragSamples = [{ x: t.clientX, t: performance.now() }];
+      cancelDragRaf();
       dragStartPage = pageIndex;
       isPointerDown = true;
       dragMode = null;
@@ -3427,20 +3540,27 @@
         return;
       }
 
-      const now = Date.now();
-      const dtMove = now - lastMoveTime;
+      const nowMs = Date.now();
+      const nowPerf = performance.now();
+      const dtMove = nowMs - lastMoveTime;
       if (dtMove > 0 && dtMove < 120) {
         dragVelocity = (curX - lastMoveX) / dtMove;
       }
       lastMoveX = curX;
       lastMoveY = curY;
-      lastMoveTime = now;
+      lastMoveTime = nowMs;
+
+      dragSamples.push({ x: curX, t: nowPerf });
+      while (dragSamples.length > 2 && nowPerf - dragSamples[0].t > 80) {
+        dragSamples.shift();
+      }
 
       if (!dragAxisLocked) {
-        if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+        if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
         dragAxisLocked = true;
         dragIsHorizontal = Math.abs(dx) > Math.abs(dy) * 1.1;
         if (!dragIsHorizontal) return;
+        dragDeadZoneOffset = dx >= 0 ? 6 : -6;
       }
       if (!dragIsHorizontal) return;
 
@@ -3455,7 +3575,18 @@
       }
 
       dragRawDx = dx;
-      applyHorizontalDragOffset(dx);
+      const visualDx = dx - dragDeadZoneOffset;
+      pendingDragVisualDx = visualDx;
+      if (dragRafId === null) {
+        dragRafId = requestAnimationFrame(() => {
+          dragRafId = null;
+          if (pendingDragVisualDx !== null && dragMode === "hscroll") {
+            const vdx = pendingDragVisualDx;
+            pendingDragVisualDx = null;
+            applyHorizontalDragOffset(vdx);
+          }
+        });
+      }
     }, { passive: true });
 
     document.addEventListener("touchend", (e) => {
@@ -3471,12 +3602,31 @@
         }
         return;
       }
+      flushPendingDrag();
       const dx = touch.clientX - touchStartX;
       const dy = touch.clientY - touchStartY;
       const dt = Date.now() - touchStartTime;
       const hadHDrag = dragMode === "hscroll";
       const curRawDx = hadHDrag ? dragRawDx : dx;
-      const curVel = dragVelocity;
+      const endNow = performance.now();
+      let curVel = dragVelocity;
+      if (dragSamples.length >= 2) {
+        const lastS = dragSamples[dragSamples.length - 1];
+        if (endNow - lastS.t > 70) {
+          curVel = 0;
+        } else {
+          let firstS = dragSamples[0];
+          for (let i = dragSamples.length - 2; i >= 0; i--) {
+            if (endNow - dragSamples[i].t <= 80) {
+              firstS = dragSamples[i];
+            } else {
+              break;
+            }
+          }
+          const dtSample = Math.max(8, lastS.t - firstS.t);
+          curVel = (lastS.x - firstS.x) / dtSample;
+        }
+      }
       const curOrig = dragStartPage;
       const hadSelAtStart = hadSelectionAtTouchStart;
       const startedInsideSel = touchStartedInsideSelection;
@@ -3577,7 +3727,7 @@
         }
       }
 
-      if (!paginated && !isPointerDown && animRafId === null && isTtsMarkVisibleInViewport()) {
+      if (!paginated && !isPointerDown && !isAnimationRunning() && isTtsMarkVisibleInViewport()) {
         callNative("onTtsMarkVisible");
       }
 
@@ -3623,6 +3773,7 @@
         const ny = touch.clientY / Math.max(1, window.innerHeight);
         callNative("onTap", nx, ny);
       }
+      schedulePendingPositionFlush();
     }, { passive: true });
 
     document.addEventListener("touchcancel", handleTouchCancel, { passive: true });
@@ -4223,8 +4374,8 @@
         return;
       }
       if (cancelled) {
-        animateContentTo(currentContentTx, -Math.round(pageIndex * stridePx), 160, () => {
-          applyPageTransform(true);
+        animateContentTo(currentContentTx, -Math.round(pageIndex * stridePx), 160, (wasInterrupted) => {
+          applyPageTransform(Boolean(wasInterrupted) || !pendingPositionNotify);
         });
         return;
       }
