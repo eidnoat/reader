@@ -586,9 +586,17 @@ final class ReaderViewModel: ObservableObject {
         let isTxt = book?.format.caseInsensitiveCompare("TXT") == .orderedSame
         let effCols = resolveEffectiveColumnCount(settings, isTabletOrDesktop: isTablet, isWideViewport: isWideViewport)
         let totalSections = book.map { sectionCountFor($0, spine: epubSpine, toc: toc) } ?? 1
+        let useCustomSelection: Bool = {
+            #if os(iOS)
+            return true
+            #else
+            return false
+            #endif
+        }()
 
         let dict: [String: Any] = [
             "isTxt": isTxt,
+            "customSelection": useCustomSelection,
             "hasPrevChapter": sectionIndex > 0,
             "hasNextChapter": sectionIndex + 1 < totalSections,
             "bgHex": palette.bgHex,

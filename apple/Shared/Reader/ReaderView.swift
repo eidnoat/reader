@@ -28,6 +28,7 @@ struct ReaderView: View {
     @State private var overlappingSelectionNotes: [BookNoteDto] = []
     @State private var pdfSelection: PdfActiveSelection? = nil
     @State private var didNotifyContentReady = false
+    @State private var contentViewportHeight: CGFloat = 0
     /// Bumped when the OS appearance changes, so a reader in System mode re-resolves
     /// its palette even though its own preferredColorScheme overrides the environment.
     @State private var systemAppearanceTick = 0
@@ -323,6 +324,11 @@ struct ReaderView: View {
                                         vm.requestSelectionMenu(normX: nx, normTop: top, normBottom: bot)
                                         #endif
                                     },
+                                    onSelectionMenuDismissed: {
+                                        #if os(iOS)
+                                        vm.dismissSelectionMenu()
+                                        #endif
+                                    },
                                     onSelectionContextMenu: { nx, ny in
                                         #if os(macOS)
                                         vm.openSelectionContextMenu(normX: nx, normY: ny)
@@ -496,10 +502,11 @@ struct ReaderView: View {
                                         onDeleteHighlight: handleDeleteHighlight,
                                         onDismiss: { clearActiveSelection() }
                                     )
+                                    let selViewportH = contentViewportHeight > 1 ? contentViewportHeight : geo.size.height
                                     let pillY = mobileSelectionPillY(
                                         topNorm: vm.selectionTopY,
                                         bottomNorm: vm.selectionBottomY,
-                                        viewportHeight: geo.size.height
+                                        viewportHeight: selViewportH
                                     )
                                     VStack {
                                         selectionPill
@@ -512,10 +519,11 @@ struct ReaderView: View {
 
                             #if os(iOS)
                             if let quickMenu = vm.quickHighlightMenu {
+                                let selViewportH = contentViewportHeight > 1 ? contentViewportHeight : geo.size.height
                                 let barY = mobileSelectionPillY(
                                     topNorm: quickMenu.topY,
                                     bottomNorm: quickMenu.bottomY,
-                                    viewportHeight: geo.size.height
+                                    viewportHeight: selViewportH
                                 )
                                 VStack {
                                     QuickHighlightColorBarView(
@@ -564,6 +572,17 @@ struct ReaderView: View {
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(
+                            GeometryReader { contentGeo in
+                                Color.clear
+                                    .onAppear {
+                                        contentViewportHeight = contentGeo.size.height
+                                    }
+                                    .onChange(of: contentGeo.size.height) { nextH in
+                                        contentViewportHeight = nextH
+                                    }
+                            }
+                        )
 
                         if vm.settings.showFooter {
                             let leftText: String = {
@@ -1237,7 +1256,7 @@ struct ReaderView: View {
     private func mobileSelectionPillY(topNorm: Float, bottomNorm: Float, viewportHeight: CGFloat) -> CGFloat {
         let topPx = CGFloat(topNorm) * viewportHeight
         let botPx = CGFloat(bottomNorm) * viewportHeight
-        return topPx >= 96 ? max(24, topPx - 64) : min(max(24, viewportHeight - 90), botPx + 24)
+        return topPx >= 78 ? max(8, topPx - 66) : min(max(8, viewportHeight - 52), botPx + 26)
     }
     #endif
 

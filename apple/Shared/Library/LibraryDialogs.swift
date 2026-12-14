@@ -99,16 +99,31 @@ struct EditBookMetaSheet: View {
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            .fileImporter(
+        }
+        #if os(iOS)
+        .background(
+            IosDocumentPickerPresenter(
                 isPresented: $showCoverPicker,
-                allowedContentTypes: [.image],
+                contentTypes: [.image],
                 allowsMultipleSelection: false
-            ) { result in
-                if case .success(let urls) = result, let first = urls.first {
+            ) { urls in
+                if let first = urls.first {
                     onPickCover(first)
                 }
             }
+        )
+        #else
+        .fileImporter(
+            isPresented: $showCoverPicker,
+            allowedContentTypes: [.image],
+            allowsMultipleSelection: false
+        ) { result in
+            showCoverPicker = false
+            if case .success(let urls) = result, let first = urls.first {
+                onPickCover(first)
+            }
         }
+        #endif
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 480)
         #endif
