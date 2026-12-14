@@ -33,9 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.core.ReaderCoreHolder
-import com.eidnoat.reader.ffi.VocabDictDto
-import com.eidnoat.reader.ffi.VocabEntryDto
-import com.eidnoat.reader.ffi.VocabWordDto
+import uniffi.reader_ffi.VocabDictDto
+import uniffi.reader_ffi.VocabEntryDto
+import uniffi.reader_ffi.VocabWordDto
 import kotlinx.coroutines.launch
 
 /**

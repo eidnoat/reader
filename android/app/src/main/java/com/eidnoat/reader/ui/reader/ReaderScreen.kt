@@ -732,6 +732,25 @@ fun ReaderScreen(
                                 darkFgColor = fgColor,
                                 highlightQuery = state.pendingSearchQuery,
                                 cropInsets = activePdfCrop,
+                        // Vocabulary underlines for the visible PDF page. Recomputed
+                        // whenever the page, the book or the lexicon version changes.
+                        val pdfVocabMarks by produceState(
+                            initialValue = emptyList<uniffi.reader_ffi.PdfVocabMarkDto>(),
+                            state.vocabLexiconJson,
+                            state.pdfPageIndex,
+                            state.book?.bookId,
+                        ) {
+                            val bookId = state.book?.bookId
+                            value = if (bookId == null) {
+                                emptyList()
+                            } else {
+                                runCatching {
+                                    ReaderCoreHolder.engine()
+                                        .vocabPdfMarks(bookId, state.pdfPageIndex.toUInt())
+                                }.getOrDefault(emptyList())
+                            }
+                        }
+
                                 notes = state.notes,
                                 vocabMarks = pdfVocabMarks,
                                 activeSelection = pdfSelection,
@@ -819,7 +838,7 @@ fun ReaderScreen(
                                     showExpandedSelectionCard = false
                                     viewModel.dismissSelectionMenu()
                                 },
-                                onVocabTap = viewModel::onVocabTap,
+                                onVocabTapCallback = viewModel::onVocabTap,
                             )
                             // Keep the WebView underlines in sync with the lexicon.
                             LaunchedEffect(state.vocabLexiconJson) {
@@ -830,25 +849,6 @@ fun ReaderScreen(
                         LaunchedEffect(state.book?.bookId) {
                             if (state.book != null) {
                                 viewModel.refreshVocabLexicon()
-                            }
-                        }
-
-                        // Vocabulary underlines for the visible PDF page. Recomputed
-                        // whenever the page, the book or the lexicon version changes.
-                        val pdfVocabMarks by produceState(
-                            initialValue = emptyList<uniffi.reader_ffi.PdfVocabMarkDto>(),
-                            state.vocabLexiconJson,
-                            state.pdfPageIndex,
-                            state.book?.bookId,
-                        ) {
-                            val bookId = state.book?.bookId
-                            value = if (bookId == null) {
-                                emptyList()
-                            } else {
-                                runCatching {
-                                    ReaderCoreHolder.engine()
-                                        .vocabPdfMarks(bookId, state.pdfPageIndex.toUInt())
-                                }.getOrDefault(emptyList())
                             }
                         }
 
