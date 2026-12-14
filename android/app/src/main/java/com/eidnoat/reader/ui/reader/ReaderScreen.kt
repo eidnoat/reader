@@ -879,11 +879,11 @@ fun ReaderScreen(
                                 extractActiveSelection { payload ->
                                     if (payload != null) {
                                         viewModel.translateSelection(
-                                            text: payload.quote,
-                                            isPdf: isPdf,
-                                            normX: anchorX,
-                                            normTop: topY,
-                                            normBottom: botY,
+                                            text = payload.quote,
+                                            isPdf = isPdf,
+                                            normX = anchorX,
+                                            normTop = topY,
+                                            normBottom = botY,
                                         )
                                     }
                                 }

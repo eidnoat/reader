@@ -533,7 +533,7 @@ class ViewSettingsStateTest {
             marginPx = 36,
         )
         assertEquals(1080 - 600 - 36, below.first)
-        assertEquals((0.24f * 2200f).toInt() + 40, below.second)
+        assertEquals(528 + 40, below.second)
 
         val above = computeSelectionCardOffset(
             viewportW = 1080,
@@ -547,7 +547,7 @@ class ViewSettingsStateTest {
             marginPx = 36,
         )
         assertEquals(36, above.first)
-        assertEquals((0.72f * 2200f).toInt() - 660 - 40, above.second)
+        assertEquals(1584 - 660 - 40, above.second)
 
         val fallback = computeSelectionCardOffset(
             viewportW = 1080,
