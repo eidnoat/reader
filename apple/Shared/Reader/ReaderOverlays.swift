@@ -618,10 +618,8 @@ struct SelectionActionPillView: View {
                 )
             )
         }
-        list.append(
-            SelectionPillAction(id: "highlight", icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight),
-            SelectionPillAction(id: "copy", icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy),
-        ]
+        list.append(SelectionPillAction(id: "highlight", icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight))
+        list.append(SelectionPillAction(id: "copy", icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy))
         if translationAvailable {
             list.append(SelectionPillAction(id: "translate", icon: "character.bubble", title: L10n.string("selection_translate"), action: onTranslate))
         }
