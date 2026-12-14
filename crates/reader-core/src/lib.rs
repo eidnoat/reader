@@ -146,6 +146,28 @@ pub struct AppCore {
     vocab_lexicon_version: std::sync::atomic::AtomicU64,
 }
 
+/// Maps a character index in a page stream to its UTF-8 byte offset.
+///
+/// PDF selection offsets count characters of the reconstructed page text, not
+/// bytes, so they cannot be used as slice indices directly.
+fn pdf_char_index_to_byte(text: &str, char_index: usize) -> Option<usize> {
+    if char_index == 0 {
+        return Some(0);
+    }
+    let mut seen = 0usize;
+    for (byte_idx, _) in text.char_indices() {
+        if seen == char_index {
+            return Some(byte_idx);
+        }
+        seen += 1;
+    }
+    if seen == char_index {
+        Some(text.len())
+    } else {
+        None
+    }
+}
+
 /// Parses `range:{start}:{end}` (also `pdf:{page}:{start}:{end}`) into char
 /// offsets. Returns `None` when the locator is not a char range.
 fn parse_pdf_char_range(locator: &str) -> Option<(usize, usize)> {
@@ -1639,8 +1661,10 @@ impl AppCore {
         //      as the selection reported by `pdf_selection_info`;
         //   3. the bare selection, so collecting never fails for lack of context.
         let mut sentence = match (context_text, context_start, context_end) {
+            // The renderer reports UTF-16 code-unit offsets from a JS string,
+            // so they must be converted rather than used as byte offsets.
             (Some(text), Some(start), Some(end)) => {
-                reader_vocab::sentence::sentence_at(text, start as usize, end as usize)
+                reader_vocab::sentence::sentence_at_utf16(text, start as usize, end as usize)
             }
             _ => None,
         };
@@ -1688,7 +1712,11 @@ impl AppCore {
         let (start, end) = parse_pdf_char_range(locator)?;
         let path = self.require_local_pdf(book_id).ok()?;
         let chars = pdf_page_chars(&path, section_index).ok()?;
-        reader_vocab::sentence::sentence_at(&chars, start, end)
+        // `start`/`end` index the page's character array, which drops gaps and
+        // may hold multi-byte characters. Map them onto byte offsets first.
+        let byte_start = pdf_char_index_to_byte(&chars, start)?;
+        let byte_end = pdf_char_index_to_byte(&chars, end)?;
+        reader_vocab::sentence::sentence_at(&chars, byte_start, byte_end)
     }
 
     /// Soft-deletes one source and refreshes the marker version.
@@ -3753,5 +3781,31 @@ mod vocab_locator_tests {
     fn parses_pdf_page_prefixed_ranges_ignoring_the_page() {
         // The page is supplied separately (it is the PDF section index).
         assert_eq!(parse_pdf_char_range("pdf:3:10:17"), Some((10, 17)));
+    }
+
+    #[test]
+    fn maps_pdf_char_indices_to_byte_offsets() {
+        use super::pdf_char_index_to_byte;
+
+        // ASCII: indices and byte offsets coincide.
+        let ascii = "abc def";
+        assert_eq!(pdf_char_index_to_byte(ascii, 0), Some(0));
+        assert_eq!(pdf_char_index_to_byte(ascii, 4), Some(4));
+        assert_eq!(pdf_char_index_to_byte(ascii, 7), Some(7));
+
+        // Multi-byte characters shift the byte offsets.
+        let cjk = "页 run";
+        let run_index = cjk.chars().position(|c| c == 'r').unwrap();
+        assert_eq!(
+            pdf_char_index_to_byte(cjk, run_index),
+            Some(cjk.find('r').unwrap())
+        );
+        assert_eq!(
+            pdf_char_index_to_byte(cjk, cjk.chars().count()),
+            Some(cjk.len())
+        );
+
+        // Out of range reports None instead of a wrong slice.
+        assert_eq!(pdf_char_index_to_byte(ascii, 99), None);
     }
 }

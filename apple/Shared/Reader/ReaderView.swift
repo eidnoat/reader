@@ -1202,8 +1202,14 @@ struct ReaderView: View {
                     normBottom: nextSel.bottomNormY
                 )
                 refreshOverlappingSelectionNotes()
+                // PDF selections skip the WebView path, so resolve the word here.
+                vm.resolveVocabSelection(
+                    selectedText: nextSel.text,
+                    locator: "range:\(nextSel.startChar):\(nextSel.endChar)"
+                )
             } else if isPdf {
                 vm.onSelectionChanged(hasSelection: false, normX: 0.5, normTop: 0, normBottom: 0)
+                vm.clearVocabSelection()
                 overlappingSelectionNotes = []
             }
         }

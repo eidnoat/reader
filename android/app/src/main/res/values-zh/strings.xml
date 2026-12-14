@@ -288,6 +288,7 @@
     <string name="sync_active_backend_fmt">当前生效：%1$s</string>
     <string name="sync_inactive_backend_fmt">已关闭（%1$s）</string>
     <string name="sync_enable_cloud">启用云同步</string>
+    <string name="sync_vocabulary_label">同步单词本</string>
     <string name="sync_enable_webdav">启用 WebDAV 云同步</string>
     <string name="sync_server_url_label">服务器地址 (https://host/dav)</string>
     <string name="sync_username_label">用户名</string>

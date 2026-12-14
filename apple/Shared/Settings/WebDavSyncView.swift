@@ -148,6 +148,18 @@ struct WebDavSyncView: View {
             }
             .disabled(!vm.config.enabled)
 
+            Section(L10n.string("sync_vocabulary_label")) {
+                Toggle(isOn: Binding(
+                    get: { vm.config.syncVocabulary },
+                    set: { newValue in
+                        vm.updateAndPersistConfig { $0.syncVocabulary = newValue }
+                    }
+                )) {
+                    Text(L10n.string("sync_vocabulary_label"))
+                }
+                .disabled(!vm.config.enabled)
+            }
+
             Section {
                 let btnHeight: CGFloat = isMacOS ? 34 : 44
                 let btnRadius: CGFloat = isMacOS ? 8 : 12

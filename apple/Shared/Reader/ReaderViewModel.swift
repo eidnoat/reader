@@ -933,6 +933,9 @@ final class ReaderViewModel: ObservableObject {
         }
         let frac = pdfPageCount <= 1 ? 1.0 : Double(clamped) / Double(pdfPageCount - 1)
         pdfPageIndex = clamped
+        // PDF pages double as sections: sentence extraction fetches the page's
+        // character stream by this index.
+        sectionIndex = clamped
         // Underlines are per page, so refresh whenever the page changes.
         refreshPdfVocabMarks()
         pageCurrent = clamped + 1

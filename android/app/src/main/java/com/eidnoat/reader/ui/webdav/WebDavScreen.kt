@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -306,6 +307,13 @@ fun WebDavScreen(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    SwitchRow(
+                        stringResource(R.string.sync_vocabulary_label),
+                        cfg.syncVocabulary,
+                    ) { v ->
+                        vm.updateConfig { it.copy(syncVocabulary = v) }
                     }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),

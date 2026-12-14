@@ -565,8 +565,14 @@ fun ReaderScreen(
                 normTop = sel.topNormY,
                 normBottom = sel.bottomNormY,
             )
+            // PDF selections bypass the WebView path, so resolve the word here.
+            viewModel.resolveVocabSelection(
+                selectedText = sel.text,
+                locator = "range:${sel.startChar}:${sel.endChar}",
+            )
         } else {
             viewModel.onSelectionChanged(hasSelection = false)
+            viewModel.clearVocabSelection()
         }
     }
 

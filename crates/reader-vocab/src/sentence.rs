@@ -89,6 +89,28 @@ pub fn tokenize(text: &str) -> Vec<Token> {
     tokens
 }
 
+/// Converts a UTF-16 code-unit offset (what JavaScript reports) into a UTF-8
+/// byte offset in `text`.
+///
+/// Renderers hand us offsets from JS strings, where each surrogate pair counts
+/// as two units. Rust slices by bytes, so a non-ASCII character before the
+/// selection would otherwise shift or invalidate the range. Offsets past the
+/// end clamp to `text.len()`.
+pub fn utf16_offset_to_byte(text: &str, utf16_offset: usize) -> usize {
+    let mut units = 0usize;
+    for (byte_idx, ch) in text.char_indices() {
+        if units >= utf16_offset {
+            return byte_idx;
+        }
+        units += ch.len_utf16();
+        if units >= utf16_offset {
+            // Land on the boundary after this code point.
+            return byte_idx + ch.len_utf8();
+        }
+    }
+    text.len()
+}
+
 /// Extracts the sentence surrounding the selection.
 ///
 /// * `text` — a window of renderer text containing the selection.
@@ -96,6 +118,23 @@ pub fn tokenize(text: &str) -> Vec<Token> {
 ///
 /// Returns the trimmed sentence, or `None` when the offsets are invalid.
 pub fn sentence_at(text: &str, sel_start: usize, sel_end: usize) -> Option<String> {
+    // Offsets here are UTF-8 byte offsets. Use `sentence_at_utf16` when the
+    // caller has JavaScript-style code-unit offsets.
+    sentence_at_bytes(text, sel_start, sel_end)
+}
+
+/// Like [`sentence_at`] but takes UTF-16 code-unit offsets, as reported by the
+/// renderer (and by PDF pages whose char stream contains non-ASCII text).
+pub fn sentence_at_utf16(text: &str, sel_start: usize, sel_end: usize) -> Option<String> {
+    if sel_start > sel_end {
+        return None;
+    }
+    let start = utf16_offset_to_byte(text, sel_start);
+    let end = utf16_offset_to_byte(text, sel_end);
+    sentence_at_bytes(text, start, end)
+}
+
+fn sentence_at_bytes(text: &str, sel_start: usize, sel_end: usize) -> Option<String> {
     if sel_start > sel_end || sel_end > text.len() {
         return None;
     }
@@ -117,21 +156,37 @@ pub fn sentence_at(text: &str, sel_start: usize, sel_end: usize) -> Option<Strin
 }
 
 /// Walks backwards to the previous sentence terminator.
+/// Characters that terminate a sentence, including the CJK forms so a mixed
+/// Chinese/English page does not bleed one sentence into the next.
+fn is_sentence_terminator(ch: char) -> bool {
+    matches!(ch, '.' | '!' | '?' | '。' | '！' | '？')
+}
+
+/// Skips closing quotes and brackets that belong to the sentence just ended,
+/// so the next sentence starts at its first word.
+fn skip_closing_marks(text: &str, mut idx: usize) -> usize {
+    while let Some(ch) = text[idx..].chars().next() {
+        if matches!(ch, '"' | '\'' | ')' | ']' | '”' | '’' | '」' | '』' | '）') {
+            idx += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    idx
+}
+
 fn find_sentence_start(text: &str, from: usize) -> usize {
-    let bytes = text.as_bytes();
-    let mut i = from;
-    while i > 0 {
-        i -= 1;
-        if !text.is_char_boundary(i) {
-            continue;
-        }
-        let ch = bytes[i];
+    let prefix = &text[..from];
+    let bytes = prefix.as_bytes();
+
+    // Walk backwards by code point so multi-byte terminators are handled.
+    for (idx, ch) in prefix.char_indices().rev() {
         // A blank line also ends a sentence.
-        if ch == b'\n' && i > 0 && bytes[i - 1] == b'\n' {
-            return i + 1;
+        if ch == '\n' && idx > 0 && bytes[idx - 1] == b'\n' {
+            return idx + 1;
         }
-        if matches!(ch, b'.' | b'!' | b'?') && !is_abbreviation_period(text, i) {
-            return i + 1;
+        if is_sentence_terminator(ch) && !is_abbreviation_period(text, idx) {
+            return skip_closing_marks(prefix, idx + ch.len_utf8());
         }
     }
     0
@@ -146,13 +201,14 @@ fn find_sentence_end(text: &str, from: usize) -> usize {
             i += 1;
             continue;
         }
-        let ch = bytes[i];
-        if ch == b'\n' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+        let ch = text[i..].chars().next().unwrap_or('\0');
+        let width = ch.len_utf8();
+        if ch == '\n' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
             return i;
         }
-        if matches!(ch, b'.' | b'!' | b'?') && !is_abbreviation_period(text, i) {
+        if is_sentence_terminator(ch) && !is_abbreviation_period(text, i) {
             // Swallow closing quotes/brackets so they stay with the sentence.
-            let mut end = i + 1;
+            let mut end = i + width;
             while end < bytes.len()
                 && text.is_char_boundary(end)
                 && matches!(bytes[end], b'"' | b'\'' | b')' | b']')
@@ -169,7 +225,7 @@ fn find_sentence_end(text: &str, from: usize) -> usize {
             }
             return end;
         }
-        i += 1;
+        i += width;
     }
     bytes.len()
 }
@@ -378,5 +434,79 @@ mod tests {
         let text = "Short text.";
         assert!(sentence_at(text, 50, 60).is_none());
         assert!(sentence_at(text, 5, 2).is_none());
+    }
+}
+
+#[cfg(test)]
+mod utf16_tests {
+    use super::*;
+
+    #[test]
+    fn converts_utf16_offsets_past_multibyte_characters() {
+        // The curly quote and em dash before "run" are multi-byte in UTF-8 but
+        // single UTF-16 units, so byte and unit offsets diverge.
+        let text = "“So—” he said, run fast.";
+        let utf16_start = text
+            .encode_utf16()
+            .collect::<Vec<_>>()
+            .windows(3)
+            .position(|w| w == "run".encode_utf16().collect::<Vec<_>>())
+            .unwrap();
+        let byte_start = text.find("run").unwrap();
+        assert_ne!(
+            utf16_start, byte_start,
+            "the two offset systems differ here"
+        );
+
+        assert_eq!(utf16_offset_to_byte(text, utf16_start), byte_start);
+        assert_eq!(utf16_offset_to_byte(text, utf16_start + 3), byte_start + 3);
+    }
+
+    #[test]
+    fn extracts_the_sentence_from_utf16_offsets() {
+        let text = "“一句话。” He was running fast. 结束。";
+        let utf16_start = text
+            .encode_utf16()
+            .collect::<Vec<_>>()
+            .windows(7)
+            .position(|w| w == "running".encode_utf16().collect::<Vec<_>>())
+            .unwrap();
+        let sentence = sentence_at_utf16(text, utf16_start, utf16_start + 7).unwrap();
+        assert_eq!(sentence, "He was running fast.");
+    }
+
+    #[test]
+    fn surrogate_pairs_count_as_two_units() {
+        // An emoji before the word makes unit offsets skip two per code point.
+        let text = "😀 then run.";
+        let utf16_start = text
+            .encode_utf16()
+            .collect::<Vec<_>>()
+            .windows(3)
+            .position(|w| w == "run".encode_utf16().collect::<Vec<_>>())
+            .unwrap();
+        let byte_start = text.find("run").unwrap();
+        assert_eq!(utf16_offset_to_byte(text, utf16_start), byte_start);
+        assert_eq!(
+            sentence_at_utf16(text, utf16_start, utf16_start + 3).unwrap(),
+            "😀 then run."
+        );
+    }
+
+    #[test]
+    fn out_of_range_offsets_clamp() {
+        let text = "short";
+        assert_eq!(utf16_offset_to_byte(text, 999), text.len());
+    }
+
+    #[test]
+    fn byte_offsets_still_work_through_sentence_at() {
+        // ASCII-only text keeps byte and unit offsets identical.
+        let text = "One. Two run three.";
+        let start = text.find("run").unwrap();
+        assert_eq!(
+            sentence_at(text, start, start + 3).unwrap(),
+            "Two run three."
+        );
     }
 }

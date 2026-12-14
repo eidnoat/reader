@@ -288,6 +288,7 @@
     <string name="sync_active_backend_fmt">Active: %1$s</string>
     <string name="sync_inactive_backend_fmt">Disabled (%1$s)</string>
     <string name="sync_enable_cloud">Enable Cloud Sync</string>
+    <string name="sync_vocabulary_label">Sync vocabulary book</string>
     <string name="sync_enable_webdav">Enable Cloud Sync (WebDAV)</string>
     <string name="sync_server_url_label">Server URL (https://host/dav)</string>
     <string name="sync_username_label">Username</string>

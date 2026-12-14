@@ -1118,6 +1118,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.update {
             it.copy(
                 pdfPageIndex = clamped,
+                // PDF pages double as sections: sentence extraction fetches the
+                // page's character stream by this index.
+                sectionIndex = clamped,
                 pageCurrent = clamped + 1,
                 pageTotal = state.pdfPageCount,
                 overallFraction = frac.coerceIn(0.0, 1.0),

@@ -3,6 +3,7 @@
 "nav_settings" = "Settings";
 "nav_vocabulary_book" = "Vocabulary book";
 "selection_collect_word" = "Collect word";
+"sync_vocabulary_label" = "Sync vocabulary book";
 "cloud_sync_title" = "Cloud Sync";
 "default_reading_settings_title" = "Default Reading Layout";
 "action_back" = "Back";
