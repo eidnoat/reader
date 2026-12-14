@@ -1580,7 +1580,8 @@ final class ReaderViewModel: ObservableObject {
         // PDF markers are a separate, page-scoped query.
         refreshPdfVocabMarks()
         Task {
-            let lexicon = (try? ReaderEngineHolder.shared.engine().vocabMarkLexicon()) ?? []
+            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+            let lexicon = (try? await engine.vocabMarkLexicon()) ?? []
             let items: [[String: Any]] = lexicon.map { item in
                 [
                     "lemma": item.lemma,
@@ -1600,7 +1601,11 @@ final class ReaderViewModel: ObservableObject {
             vocabCollectible = nil
             return
         }
-        vocabCollectible = try? ReaderEngineHolder.shared.engine().vocabInspect(
+        guard let engine = try? ReaderEngineHolder.shared.engine() else {
+            vocabCollectible = nil
+            return
+        }
+        vocabCollectible = engine.vocabInspect(
             bookId: bookId,
             sectionIndex: UInt32(sectionIndex),
             locator: locator,
@@ -1622,9 +1627,11 @@ final class ReaderViewModel: ObservableObject {
         contextText: String?,
         contextStart: UInt32?,
         contextEnd: UInt32?
-    ) -> Bool {
-        guard let bookId = book?.bookId else { return false }
-        let added = (try? ReaderEngineHolder.shared.engine().vocabAddEntry(
+    ) async -> Bool {
+        guard let bookId = book?.bookId,
+              let engine = try? ReaderEngineHolder.shared.engine()
+        else { return false }
+        let added = (try? await engine.vocabAddEntry(
             bookId: bookId,
             sectionIndex: UInt32(sectionIndex),
             locator: locator,
@@ -1650,7 +1657,8 @@ final class ReaderViewModel: ObservableObject {
         }
         let page = UInt32(max(0, pdfPageIndex))
         Task {
-            let marks = (try? await ReaderEngineHolder.shared.engine().vocabPdfMarks(
+            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+            let marks = (try? await engine.vocabPdfMarks(
                 bookId: bookId,
                 pageIndex: page
             )) ?? []

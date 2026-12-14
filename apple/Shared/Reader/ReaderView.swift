@@ -29,10 +29,11 @@ struct ReaderView: View {
     @State private var pdfSelection: PdfActiveSelection? = nil
     @State private var didNotifyContentReady = false
     @State private var contentViewportSize: CGSize = .zero
+    /// Lemma whose in-reader detail sheet is open. Declared outside the iOS
+    /// block because the macOS PDF path reports taps too.
+    @State private var vocabDetailLemmaPresented: String?
     #if os(iOS)
     @State private var showExpandedSelectionCard = false
-    /// Lemma whose in-reader detail sheet is open.
-    @State private var vocabDetailLemmaPresented: String?
     @State private var selectionPillSize: CGSize = .zero
     @State private var selectionCardHeight: CGFloat = 0
     #endif
@@ -484,14 +485,16 @@ struct ReaderView: View {
                                     ? {
                                         extractActiveSelection { payload in
                                             guard let payload else { return }
-                                            vm.collectVocab(
-                                                selectedText: payload.quote,
-                                                locator: "range:\(payload.startChar):\(payload.endChar)",
-                                                contextText: payload.contextText,
-                                                contextStart: payload.contextStart.map(UInt32.init),
-                                                contextEnd: payload.contextEnd.map(UInt32.init)
-                                            )
                                             clearActiveSelection()
+                                            Task {
+                                                await vm.collectVocab(
+                                                    selectedText: payload.quote,
+                                                    locator: "range:\(payload.startChar):\(payload.endChar)",
+                                                    contextText: payload.contextText,
+                                                    contextStart: payload.contextStart.map(UInt32.init),
+                                                    contextEnd: payload.contextEnd.map(UInt32.init)
+                                                )
+                                            }
                                         }
                                     }
                                     : nil

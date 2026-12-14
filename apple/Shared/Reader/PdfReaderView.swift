@@ -853,34 +853,6 @@ struct PdfReaderView: View {
         return false
     }
 
-    /// Returns the lemma whose underline contains `viewportPoint`, if any.
-    ///
-    /// `vocabMarks` holds only the visible page, so no page bookkeeping is
-    /// needed. A few points of vertical slack keep the thin line tappable.
-    private func hitTestVocabMark(viewportPoint: CGPoint, pageSize: CGSize) -> String? {
-        guard !vocabMarks.isEmpty, pageSize.width > 1, pageSize.height > 1 else { return nil }
-        let nx = Float(viewportPoint.x / pageSize.width)
-        let ny = Float(viewportPoint.y / pageSize.height)
-        let slackY: Float = 10 / Float(max(1, pageSize.height))
-        for mark in vocabMarks {
-            for rawRect in mark.rects {
-                let norm = PdfNormRect(
-                    left: rawRect.left,
-                    top: rawRect.top,
-                    right: rawRect.right,
-                    bottom: rawRect.bottom
-                )
-                guard let mapped = mapPdfRectToCroppedView(norm, crop: cropInsets) else { continue }
-                if nx >= mapped.left, nx <= mapped.right,
-                   ny >= mapped.top, ny <= mapped.bottom + slackY
-                {
-                    return mark.lemma
-                }
-            }
-        }
-        return nil
-    }
-
     private func hitTestSavedHighlight(viewportPoint: CGPoint, spread: PdfSpread) -> String? {
         let visiblePages = [spread.leftPage, spread.rightPage].compactMap { $0 }
         for pageIdx in visiblePages {
@@ -1200,6 +1172,69 @@ private struct PdfSinglePageView: View {
         .allowsHitTesting(false)
     }
 
+    /// Returns the lemma whose underline contains `viewportPoint`, if any.
+    ///
+    /// `vocabMarks` holds only the visible page, so no page bookkeeping is
+    /// needed; a few points of vertical slack keep the thin line tappable.
+    private func hitTestVocabMark(viewportPoint: CGPoint, pageSize: CGSize) -> String? {
+        guard !vocabMarks.isEmpty, pageSize.width > 1, pageSize.height > 1 else { return nil }
+        let nx = Float(viewportPoint.x / pageSize.width)
+        let ny = Float(viewportPoint.y / pageSize.height)
+        let slackY: Float = 10 / Float(max(1, pageSize.height))
+        for mark in vocabMarks {
+            for rawRect in mark.rects {
+                let norm = PdfNormRect(
+                    left: rawRect.left,
+                    top: rawRect.top,
+                    right: rawRect.right,
+                    bottom: rawRect.bottom
+                )
+                guard let mapped = mapPdfRectToCroppedView(norm, crop: cropInsets) else { continue }
+                if nx >= mapped.left, nx <= mapped.right,
+                   ny >= mapped.top, ny <= mapped.bottom + slackY
+                {
+                    return mark.lemma
+                }
+            }
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private func savedHighlightsOverlay() -> some View {
+        GeometryReader { geo in
+            ForEach(Array(renderedHighlights.enumerated()), id: \.offset) { _, hl in
+                let baseColor = pdfHighlightColor(for: hl.color)
+                ForEach(Array(hl.rects.enumerated()), id: \.offset) { _, rawRect in
+                    if let mapped = mapPdfRectToCroppedView(rawRect, crop: cropInsets) {
+                        let x = CGFloat(mapped.left) * geo.size.width
+                        let y = CGFloat(mapped.top) * geo.size.height
+                        let w = max(0, CGFloat(mapped.right - mapped.left) * geo.size.width)
+                        let h = max(0, CGFloat(mapped.bottom - mapped.top) * geo.size.height)
+                        if hl.style == "underline" {
+                            ZStack(alignment: .bottom) {
+                                Rectangle()
+                                    .fill(baseColor.opacity(0.08))
+                                Rectangle()
+                                    .fill(baseColor.opacity(0.88))
+                                    .frame(height: 2.5)
+                            }
+                            .frame(width: w, height: h)
+                            .position(x: x + w / 2, y: y + h / 2)
+                        } else {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(baseColor.opacity(isDarkTheme ? 0.36 : 0.30))
+                                .frame(width: w, height: h)
+                                .position(x: x + w / 2, y: y + h / 2)
+                        }
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// Thin underlines whose darkness tracks how many sources the word has.
     @ViewBuilder
     private func vocabMarksOverlay() -> some View {
         if !vocabMarks.isEmpty {
