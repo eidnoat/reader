@@ -1328,6 +1328,8 @@ internal class ReflowPagerContainer(
     private var onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> }
     private var onSelectionMenuDismissed: () -> Unit = {}
     private var onHighlightTap: (String) -> Unit = {}
+    /// Vocabulary underline tap, forwarded to the WebView bridge.
+    private var onVocabTap: (String) -> Unit = {}
     private var onImageTap: (String) -> Unit = {}
     private var onFootnoteTap: (String, String, Float, Float, Float) -> Unit = { _, _, _, _, _ -> }
     private var onInternalLink: (String) -> Unit = {}
@@ -1565,6 +1567,9 @@ internal class ReflowPagerContainer(
                 },
                 onHighlightTapCallback = { id ->
                     if (!destroyed && slot === activeSlot) onHighlightTap(id)
+                },
+                onVocabTapCallback = { lemma ->
+                    if (!destroyed && slot === activeSlot) onVocabTap(lemma)
                 },
                 onImageTapCallback = { src ->
                     if (!destroyed && slot === activeSlot) onImageTap(src)
@@ -1869,6 +1874,9 @@ internal class ReflowPagerContainer(
         onExactPaginationReady: (String, List<Int>) -> Unit,
         onUserNavigate: () -> Unit = {},
         onTtsMarkVisible: () -> Unit = {},
+        /// Vocabulary underline tap; kept last so the default never precedes
+        /// a required parameter.
+        onVocabTap: (String) -> Unit = {},
         onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> },
         onSelectionMenuDismissed: () -> Unit = {},
     ) {
@@ -1899,6 +1907,7 @@ internal class ReflowPagerContainer(
         this.onPositionChanged = onPositionChanged
         this.onSelectionChanged = onSelectionChanged
         this.onHighlightTap = onHighlightTap
+        this.onVocabTap = onVocabTap
         this.onImageTap = onImageTap
         this.onFootnoteTap = onFootnoteTap
         this.onInternalLink = onInternalLink
@@ -2948,7 +2957,7 @@ fun ReflowReaderView(
                 onPositionChanged = latestOnPosition,
                 onSelectionChanged = latestOnSelection,
                 onHighlightTap = latestOnHighlightTap,
-                onVocabTapCallback = latestOnVocabTap,
+                onVocabTap = latestOnVocabTap,
                 onImageTap = latestOnImageTap,
                 onFootnoteTap = latestOnFootnoteTap,
                 onInternalLink = latestOnInternalLink,
