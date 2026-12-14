@@ -44,8 +44,9 @@ impl WebDavClient {
             .map_err(|e| ReaderError::Network(format!("invalid server url: {e}")))?;
         let base_path = parsed.path().trim_end_matches('/').to_string();
         let http = Client::builder()
-            .timeout(Duration::from_secs(300))
+            .timeout(Duration::from_secs(1800))
             .connect_timeout(Duration::from_secs(20))
+            .tcp_keepalive(Some(Duration::from_secs(30)))
             .pool_max_idle_per_host(8)
             .pool_idle_timeout(Duration::from_secs(90))
             .http2_adaptive_window(true)
@@ -173,6 +174,24 @@ impl WebDavClient {
         let mut out = Vec::new();
         self.get_to_writer_with_progress_cancellable(path, &mut out, cancel, on_progress)?;
         Ok(out)
+    }
+
+    pub(crate) fn get_range_response_streaming(
+        &self,
+        path: &str,
+        offset: u64,
+    ) -> ReaderResult<reqwest::blocking::Response> {
+        if offset > 0 {
+            let range_val = format!("bytes={offset}-");
+            crate::retry::send_with_retry(|| {
+                self.req("GET", path)
+                    .header(reqwest::header::RANGE, &range_val)
+                    .send()
+            })
+            .map_err(net)
+        } else {
+            crate::retry::send_with_retry(|| self.req("GET", path).send()).map_err(net)
+        }
     }
 
     pub fn get_to_writer_with_progress_cancellable<W: std::io::Write, F>(

@@ -1887,3 +1887,61 @@ fn sync_library_changes_skips_state_scans_and_processes_pending_resets() {
         "library-only sync must still execute pending state resets: {reqs:?}"
     );
 }
+
+#[test]
+fn download_retries_on_truncated_response_body() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let payload: Vec<u8> = (0u8..100).collect();
+    let payload_srv = payload.clone();
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let attempts_srv = Arc::clone(&attempts);
+    let saw_range = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let saw_range_srv = Arc::clone(&saw_range);
+
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(2) {
+            let Ok(mut stream) = stream else { break };
+            let mut tmp = [0u8; 4096];
+            let read_n = stream.read(&mut tmp).unwrap_or(0);
+            let req_text = String::from_utf8_lossy(&tmp[..read_n]).to_ascii_lowercase();
+            let n = attempts_srv.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n == 0 {
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload_srv.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                // Simulate mid-body connection drop ("request or response body error").
+                let _ = stream.write_all(&payload_srv[..10]);
+            } else {
+                if req_text.contains("range: bytes=10-") {
+                    saw_range_srv.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                let rem = &payload_srv[10..];
+                let header = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 10-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload_srv.len() - 1,
+                    payload_srv.len(),
+                    rem.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(rem);
+            }
+            let _ = stream.flush();
+        }
+    });
+
+    let dir = tmp("retry_body");
+    let dest = dir.join("book.txt");
+    let url = format!("http://127.0.0.1:{port}");
+    let c = cfg(&url, "devA", ConflictPolicy::Silent);
+    let written = reader_sync::download_to(&c, "/books/book.txt", &dest).unwrap();
+    assert_eq!(written, 100);
+    assert_eq!(std::fs::read(&dest).unwrap(), payload);
+    assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert!(
+        saw_range.load(std::sync::atomic::Ordering::SeqCst),
+        "retry should resume with Range: bytes=10-"
+    );
+}

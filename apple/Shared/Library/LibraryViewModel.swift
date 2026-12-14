@@ -4,6 +4,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
+#elseif os(iOS)
+import UIKit
 #endif
 
 /// Upper bound for import file names in UTF-8 bytes. The engine keeps only the basename but
@@ -428,7 +430,37 @@ final class LibraryViewModel: ObservableObject {
             }
         }
 
+        #if os(iOS)
+        final class BackgroundTaskBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var id: UIBackgroundTaskIdentifier = .invalid
+            func set(_ newId: UIBackgroundTaskIdentifier) {
+                lock.lock()
+                id = newId
+                lock.unlock()
+            }
+            func end() {
+                lock.lock()
+                let current = id
+                id = .invalid
+                lock.unlock()
+                if current != .invalid {
+                    Task { @MainActor in
+                        UIApplication.shared.endBackgroundTask(current)
+                    }
+                }
+            }
+        }
+        let bgTask = BackgroundTaskBox()
+        bgTask.set(UIApplication.shared.beginBackgroundTask(withName: "DownloadBook") {
+            bgTask.end()
+        })
+        #endif
+
         defer {
+            #if os(iOS)
+            bgTask.end()
+            #endif
             pollTask.cancel()
             if self.downloadingBookId == targetId {
                 self.downloadingBookId = nil
