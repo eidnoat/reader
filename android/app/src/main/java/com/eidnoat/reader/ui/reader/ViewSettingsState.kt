@@ -604,30 +604,37 @@ fun computeSelectionCardOffset(
     viewportH: Int,
     cardW: Int,
     cardH: Int,
+    pillX: Int,
+    pillY: Int,
+    pillW: Int,
+    pillH: Int,
     anchorNormX: Float,
-    selTopNormY: Float,
-    selBottomNormY: Float,
-    gapPx: Int,
     marginPx: Int,
 ): Pair<Int, Int> {
     val safeW = viewportW.coerceAtLeast(1)
     val safeH = viewportH.coerceAtLeast(1)
     val maxX = (safeW - cardW - marginPx).coerceAtLeast(marginPx)
     val x = if (cardW > 0) {
-        ((anchorNormX.coerceIn(0f, 1f) * safeW) - cardW / 2f).roundToInt().coerceIn(marginPx, maxX)
+        val preferredX = if (pillW > 0) {
+            pillX + pillW - cardW
+        } else {
+            ((anchorNormX.coerceIn(0f, 1f) * safeW) - cardW / 2f).roundToInt()
+        }
+        preferredX.coerceIn(marginPx, maxX)
     } else {
         marginPx
     }
-    val topPx = (selTopNormY.coerceIn(0f, 1f) * safeH).roundToInt()
-    val botPx = (selBottomNormY.coerceIn(selTopNormY.coerceIn(0f, 1f), 1f) * safeH).roundToInt()
     val maxY = (safeH - cardH - marginPx).coerceAtLeast(marginPx)
     val y = if (cardH > 0) {
-        val belowY = botPx + gapPx
-        val aboveY = topPx - cardH - gapPx
+        val safePillH = pillH.coerceAtLeast(0)
+        val pillTop = pillY.coerceIn(marginPx, (safeH - marginPx).coerceAtLeast(marginPx))
+        val pillBottom = (pillY + safePillH).coerceIn(pillTop, (safeH - marginPx).coerceAtLeast(pillTop))
+        val downwardY = pillTop
+        val upwardY = pillBottom - cardH
         when {
-            belowY + cardH <= safeH - marginPx -> belowY.coerceAtLeast(marginPx)
-            aboveY >= marginPx -> aboveY.coerceAtMost(maxY)
-            else -> ((safeH - cardH) / 2).coerceIn(marginPx, maxY)
+            downwardY + cardH <= safeH - marginPx -> downwardY.coerceIn(marginPx, maxY)
+            upwardY >= marginPx -> upwardY.coerceIn(marginPx, maxY)
+            else -> (((pillTop + pillBottom) / 2) - cardH / 2).coerceIn(marginPx, maxY)
         }
     } else {
         marginPx

@@ -31,6 +31,8 @@ struct ReaderView: View {
     @State private var contentViewportSize: CGSize = .zero
     #if os(iOS)
     @State private var showExpandedSelectionCard = false
+    @State private var selectionPillSize: CGSize = .zero
+    @State private var selectionCardHeight: CGFloat = 0
     #endif
     /// Bumped when the OS appearance changes, so a reader in System mode re-resolves
     /// its palette even though its own preferredColorScheme overrides the environment.
@@ -501,24 +503,34 @@ struct ReaderView: View {
                                             clearActiveSelection()
                                         }
                                     }
+                                    let effectiveViewport = (contentViewportSize.width > 1 && contentViewportSize.height > 1)
+                                        ? contentViewportSize
+                                        : geo.size
+                                    let pillY = mobileSelectionPillY(
+                                        topNorm: vm.selectionTopY,
+                                        bottomNorm: vm.selectionBottomY,
+                                        viewportHeight: effectiveViewport.height
+                                    )
+                                    let fallbackPillW = min(300, max(180, effectiveViewport.width - 24))
+                                    let pillW = selectionPillSize.width > 1 ? selectionPillSize.width : fallbackPillW
+                                    let pillH = selectionPillSize.height > 1 ? selectionPillSize.height : 38
+                                    let pillRect = CGRect(
+                                        x: max(0, (effectiveViewport.width - pillW) / 2),
+                                        y: pillY,
+                                        width: pillW,
+                                        height: pillH
+                                    )
                                     if showExpandedSelectionCard {
-                                        let effectiveViewport = (contentViewportSize.width > 1 && contentViewportSize.height > 1)
-                                            ? contentViewportSize
-                                            : geo.size
                                         let actionCount = 3
                                             + (vm.translationAvailable ? 1 : 0)
                                             + (!isPdf ? 1 : 0)
                                             + (!overlappingSelectionNotes.isEmpty ? 1 : 0)
-                                        let groupCount = 2 + ((!isPdf || !overlappingSelectionNotes.isEmpty) ? 1 : 0)
+                                        let estimatedH = SelectionFullActionsCardView.estimatedHeight(actionCount: actionCount)
+                                        let cardHeight = selectionCardHeight > 1 ? selectionCardHeight : estimatedH
                                         let cardLayout = SelectionActionsCardLayout.compute(
                                             viewportSize: effectiveViewport,
-                                            anchorX: vm.selectionAnchorX,
-                                            anchorTopY: vm.selectionTopY,
-                                            anchorBottomY: vm.selectionBottomY,
-                                            estimatedCardHeight: SelectionFullActionsCardView.estimatedHeight(
-                                                actionCount: actionCount,
-                                                groupCount: groupCount
-                                            )
+                                            pillRect: pillRect,
+                                            estimatedCardHeight: cardHeight
                                         )
                                         ZStack(alignment: .topLeading) {
                                             Color.black.opacity(0.001)
@@ -559,6 +571,21 @@ struct ReaderView: View {
                                                 cardWidth: cardLayout.cardWidth,
                                                 maxHeight: cardLayout.maxCardHeight
                                             )
+                                            .background(
+                                                GeometryReader { cardGeo in
+                                                    Color.clear
+                                                        .onAppear {
+                                                            if cardGeo.size.height > 1 {
+                                                                selectionCardHeight = cardGeo.size.height
+                                                            }
+                                                        }
+                                                        .onChange(of: cardGeo.size.height) { next in
+                                                            if next > 1 && abs(next - selectionCardHeight) > 0.5 {
+                                                                selectionCardHeight = next
+                                                            }
+                                                        }
+                                                }
+                                            )
                                             .offset(x: cardLayout.originX, y: cardLayout.originY)
                                         }
                                     } else {
@@ -580,14 +607,17 @@ struct ReaderView: View {
                                                 }
                                             }
                                         )
-                                        let selViewportH = contentViewportSize.height > 1 ? contentViewportSize.height : geo.size.height
-                                        let pillY = mobileSelectionPillY(
-                                            topNorm: vm.selectionTopY,
-                                            bottomNorm: vm.selectionBottomY,
-                                            viewportHeight: selViewportH
-                                        )
                                         VStack {
                                             selectionPill
+                                                .background(
+                                                    GeometryReader { pillGeo in
+                                                        Color.clear
+                                                            .onAppear { selectionPillSize = pillGeo.size }
+                                                            .onChange(of: pillGeo.size) { next in
+                                                                selectionPillSize = next
+                                                            }
+                                                    }
+                                                )
                                                 .padding(.top, pillY)
                                             Spacer()
                                         }
@@ -1103,6 +1133,11 @@ struct ReaderView: View {
         .onChange(of: vm.showSelectionMenu) { shown in
             if !shown {
                 showExpandedSelectionCard = false
+            }
+        }
+        .onChange(of: showExpandedSelectionCard) { expanded in
+            if !expanded {
+                selectionCardHeight = 0
             }
         }
         #endif

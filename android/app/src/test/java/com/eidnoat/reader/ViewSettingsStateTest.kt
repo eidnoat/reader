@@ -520,47 +520,51 @@ class ViewSettingsStateTest {
     }
 
     @Test
-    fun selectionCardOffsetPrefersBelowThenAboveThenCentered() {
-        val below = computeSelectionCardOffset(
+    fun selectionCardOffsetAnchorsAroundFirstLevelPill() {
+        val upperPill = computeSelectionCardOffset(
             viewportW = 1080,
             viewportH = 2200,
-            cardW = 600,
-            cardH = 660,
-            anchorNormX = 0.96f,
-            selTopNormY = 0.18f,
-            selBottomNormY = 0.24f,
-            gapPx = 40,
-            marginPx = 36,
-        )
-        assertEquals(1080 - 600 - 36, below.first)
-        assertEquals(528 + 40, below.second)
-
-        val above = computeSelectionCardOffset(
-            viewportW = 1080,
-            viewportH = 2200,
-            cardW = 600,
-            cardH = 660,
-            anchorNormX = 0.04f,
-            selTopNormY = 0.72f,
-            selBottomNormY = 0.80f,
-            gapPx = 40,
-            marginPx = 36,
-        )
-        assertEquals(36, above.first)
-        assertEquals(1584 - 660 - 40, above.second)
-
-        val fallback = computeSelectionCardOffset(
-            viewportW = 1080,
-            viewportH = 2200,
-            cardW = 600,
-            cardH = 700,
+            cardW = 560,
+            cardH = 620,
+            pillX = 240,
+            pillY = 260,
+            pillW = 600,
+            pillH = 100,
             anchorNormX = 0.5f,
-            selTopNormY = 0.20f,
-            selBottomNormY = 0.80f,
-            gapPx = 40,
             marginPx = 36,
         )
-        assertTrue(fallback.second >= 36)
-        assertTrue(fallback.second + 700 <= 2200 - 36)
+        assertEquals(240 + 600 - 560, upperPill.first)
+        assertEquals(260, upperPill.second)
+
+        val lowerPill = computeSelectionCardOffset(
+            viewportW = 1080,
+            viewportH = 2200,
+            cardW = 560,
+            cardH = 620,
+            pillX = 40,
+            pillY = 1920,
+            pillW = 480,
+            pillH = 100,
+            anchorNormX = 0.2f,
+            marginPx = 36,
+        )
+        assertEquals(36, lowerPill.first)
+        assertEquals(1920 + 100 - 620, lowerPill.second)
+
+        val tightViewport = computeSelectionCardOffset(
+            viewportW = 1080,
+            viewportH = 900,
+            cardW = 560,
+            cardH = 600,
+            pillX = 240,
+            pillY = 400,
+            pillW = 600,
+            pillH = 100,
+            anchorNormX = 0.5f,
+            marginPx = 36,
+        )
+        assertEquals(150, tightViewport.second)
+        assertTrue(tightViewport.second >= 36)
+        assertTrue(tightViewport.second + 600 <= 900 - 36)
     }
 }

@@ -547,13 +547,10 @@ internal struct SelectionActionsCardLayout: Equatable {
 
     static func compute(
         viewportSize: CGSize,
-        anchorX: Float,
-        anchorTopY: Float,
-        anchorBottomY: Float,
+        pillRect: CGRect,
         cardWidth: CGFloat = 224,
         estimatedCardHeight: CGFloat,
-        margin: CGFloat = 14,
-        gap: CGFloat = 16
+        margin: CGFloat = 12
     ) -> SelectionActionsCardLayout {
         let vw = max(1, viewportSize.width)
         let vh = max(1, viewportSize.height)
@@ -561,22 +558,26 @@ internal struct SelectionActionsCardLayout: Equatable {
         let maxCardH = max(120, vh - margin * 2)
         let clampedEstH = min(maxCardH, max(80, estimatedCardHeight))
 
-        let ax = CGFloat(min(1, max(0, anchorX))) * vw
-        let originX = min(max(margin, ax - effectiveW / 2), max(margin, vw - effectiveW - margin))
+        let maxX = max(margin, vw - effectiveW - margin)
+        let preferredX: CGFloat = pillRect.width > 0
+            ? (pillRect.maxX - effectiveW)
+            : ((vw - effectiveW) / 2)
+        let originX = min(max(margin, preferredX), maxX)
 
-        let topPx = CGFloat(min(1, max(0, anchorTopY))) * vh
-        let botPx = CGFloat(min(1, max(anchorTopY, anchorBottomY))) * vh
-        let belowY = botPx + gap
-        let aboveY = topPx - gap - clampedEstH
         let maxY = max(margin, vh - clampedEstH - margin)
+        let pillTop = min(max(margin, pillRect.minY), max(margin, vh - margin))
+        let pillBottom = min(max(pillTop, pillRect.maxY), max(pillTop, vh - margin))
+        let downwardY = pillTop
+        let upwardY = pillBottom - clampedEstH
 
         let originY: CGFloat
-        if belowY + clampedEstH <= vh - margin {
-            originY = max(margin, belowY)
-        } else if aboveY >= margin {
-            originY = min(maxY, aboveY)
+        if downwardY + clampedEstH <= vh - margin {
+            originY = min(maxY, max(margin, downwardY))
+        } else if upwardY >= margin {
+            originY = min(maxY, max(margin, upwardY))
         } else {
-            originY = min(maxY, max(margin, (vh - clampedEstH) / 2))
+            let centeredOnPill = ((pillTop + pillBottom) / 2) - clampedEstH / 2
+            originY = min(maxY, max(margin, centeredOnPill))
         }
 
         return SelectionActionsCardLayout(
@@ -703,66 +704,48 @@ struct SelectionFullActionsCardView: View {
     var cardWidth: CGFloat = 224
     var maxHeight: CGFloat = 380
 
-    static func estimatedHeight(actionCount: Int, groupCount: Int) -> CGFloat {
-        CGFloat(max(1, actionCount)) * 44 + CGFloat(max(0, groupCount - 1)) * 9 + 12
+    static func estimatedHeight(actionCount: Int) -> CGFloat {
+        CGFloat(max(1, actionCount)) * 42 + 12
     }
 
-    private var actionGroups: [[SelectionPillAction]] {
-        var groups: [[SelectionPillAction]] = []
-        groups.append([
+    private var actions: [SelectionPillAction] {
+        var list: [SelectionPillAction] = [
             SelectionPillAction(id: "highlight", icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight),
             SelectionPillAction(id: "note", icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote),
-        ])
-        var middle: [SelectionPillAction] = []
+        ]
         if translationAvailable {
-            middle.append(SelectionPillAction(id: "translate", icon: "character.bubble", title: L10n.string("selection_translate"), action: onTranslate))
+            list.append(SelectionPillAction(id: "translate", icon: "character.bubble", title: L10n.string("selection_translate"), action: onTranslate))
         }
-        middle.append(SelectionPillAction(id: "copy", icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy))
-        groups.append(middle)
-
-        var tail: [SelectionPillAction] = []
+        list.append(SelectionPillAction(id: "copy", icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy))
         if let onReadFromHere {
-            tail.append(SelectionPillAction(id: "tts", icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere))
+            list.append(SelectionPillAction(id: "tts", icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere))
         }
         if hasOverlappingHighlight {
-            tail.append(SelectionPillAction(id: "delete", icon: "trash", title: L10n.string("selection_delete_highlight"), isDestructive: true, action: onDeleteHighlight))
+            list.append(SelectionPillAction(id: "delete", icon: "trash", title: L10n.string("selection_delete_highlight"), isDestructive: true, action: onDeleteHighlight))
         }
-        if !tail.isEmpty {
-            groups.append(tail)
-        }
-        return groups
+        return list
     }
 
     @ViewBuilder
     private var cardContent: some View {
-        let groups = actionGroups
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(groups.enumerated()), id: \.offset) { gIdx, items in
-                if gIdx > 0 {
-                    Rectangle()
-                        .fill(contentColor.opacity(0.12))
-                        .frame(height: 0.5)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4)
-                }
-                ForEach(items) { item in
-                    Button(role: item.isDestructive ? .destructive : nil, action: item.action) {
-                        HStack(spacing: 12) {
-                            Image(systemName: item.icon)
-                                .font(.system(size: 15, weight: .medium))
-                                .frame(width: 22, alignment: .center)
-                            Text(item.title)
-                                .font(.system(size: 15, weight: .regular))
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .foregroundColor(item.isDestructive ? .red : contentColor)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 11.5)
-                        .contentShape(Rectangle())
+            ForEach(actions) { item in
+                Button(role: item.isDestructive ? .destructive : nil, action: item.action) {
+                    HStack(spacing: 12) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 15, weight: .medium))
+                            .frame(width: 22, alignment: .center)
+                        Text(item.title)
+                            .font(.system(size: 15, weight: .regular))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(.plain)
+                    .foregroundColor(item.isDestructive ? .red : contentColor)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11.5)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
         }
     }

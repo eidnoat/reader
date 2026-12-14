@@ -699,19 +699,21 @@ fun SelectionFullActionsCard(
     onDeleteHighlight: () -> Unit = {},
     maxHeightDp: Dp = 380.dp,
 ) {
-    val group1 = listOf(
-        SelectionPillAction(
-            icon = Icons.Outlined.BorderColor,
-            label = stringResource(R.string.selection_highlight),
-            onClick = onQuickHighlight,
-        ),
-        SelectionPillAction(
-            icon = Icons.Outlined.EditNote,
-            label = stringResource(R.string.selection_add_note),
-            onClick = onAddNote,
-        ),
-    )
-    val group2 = buildList {
+    val actions = buildList {
+        add(
+            SelectionPillAction(
+                icon = Icons.Outlined.BorderColor,
+                label = stringResource(R.string.selection_highlight),
+                onClick = onQuickHighlight,
+            ),
+        )
+        add(
+            SelectionPillAction(
+                icon = Icons.Outlined.EditNote,
+                label = stringResource(R.string.selection_add_note),
+                onClick = onAddNote,
+            ),
+        )
         if (translationAvailable) {
             add(
                 SelectionPillAction(
@@ -728,8 +730,6 @@ fun SelectionFullActionsCard(
                 onClick = onCopy,
             ),
         )
-    }
-    val group3 = buildList {
         if (onReadFromHere != null) {
             add(
                 SelectionPillAction(
@@ -750,11 +750,6 @@ fun SelectionFullActionsCard(
             )
         }
     }
-    val groups = buildList {
-        add(group1)
-        add(group2)
-        if (group3.isNotEmpty()) add(group3)
-    }
 
     Surface(
         modifier = Modifier.width(224.dp),
@@ -771,37 +766,28 @@ fun SelectionFullActionsCard(
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = 6.dp),
         ) {
-            groups.forEachIndexed { gIdx, items ->
-                if (gIdx > 0) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        thickness = 0.5.dp,
-                        color = contentColor.copy(alpha = 0.12f),
+            actions.forEach { action ->
+                val itemColor = if (action.isDestructive) MaterialTheme.colorScheme.error else contentColor
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = action.onClick)
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = action.icon,
+                        contentDescription = null,
+                        tint = itemColor,
+                        modifier = Modifier.size(18.dp),
                     )
-                }
-                items.forEach { action ->
-                    val itemColor = if (action.isDestructive) MaterialTheme.colorScheme.error else contentColor
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = action.onClick)
-                            .padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(
-                            imageVector = action.icon,
-                            contentDescription = null,
-                            tint = itemColor,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = action.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = itemColor,
-                            maxLines = 1,
-                        )
-                    }
+                    Text(
+                        text = action.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = itemColor,
+                        maxLines = 1,
+                    )
                 }
             }
         }

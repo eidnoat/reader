@@ -896,6 +896,22 @@ fun ReaderScreen(
                                 }
                             }
 
+                            val gapPx = with(density) { 14.dp.roundToPx() }
+                            val handleClearancePx = with(density) { 36.dp.roundToPx() }
+                            val marginPx = with(density) { 8.dp.roundToPx() }
+                            val pillPos = computeSelectionPillOffset(
+                                viewportW = viewportSize.width.coerceAtLeast(1),
+                                viewportH = viewportSize.height.coerceAtLeast(1),
+                                pillW = pillSize.width,
+                                pillH = pillSize.height,
+                                anchorNormX = state.selectionAnchorX,
+                                selTopNormY = state.selectionTopY,
+                                selBottomNormY = state.selectionBottomY,
+                                gapPx = gapPx,
+                                handleClearancePx = handleClearancePx,
+                                marginPx = marginPx,
+                            )
+
                             if (showExpandedSelectionCard) {
                                 Box(
                                     modifier = Modifier
@@ -906,17 +922,17 @@ fun ReaderScreen(
                                             onClick = { showExpandedSelectionCard = false },
                                         ),
                                 )
-                                val cardGapPx = with(density) { 16.dp.roundToPx() }
-                                val cardMarginPx = with(density) { 14.dp.roundToPx() }
+                                val cardMarginPx = with(density) { 12.dp.roundToPx() }
                                 val cardPos = computeSelectionCardOffset(
                                     viewportW = viewportSize.width.coerceAtLeast(1),
                                     viewportH = viewportSize.height.coerceAtLeast(1),
                                     cardW = expandedCardSize.width,
                                     cardH = expandedCardSize.height,
+                                    pillX = pillPos.first,
+                                    pillY = pillPos.second,
+                                    pillW = pillSize.width,
+                                    pillH = pillSize.height,
                                     anchorNormX = state.selectionAnchorX,
-                                    selTopNormY = state.selectionTopY,
-                                    selBottomNormY = state.selectionBottomY,
-                                    gapPx = cardGapPx,
                                     marginPx = cardMarginPx,
                                 )
                                 val maxCardHeightDp = with(density) {
@@ -943,21 +959,6 @@ fun ReaderScreen(
                                     )
                                 }
                             } else {
-                                val gapPx = with(density) { 14.dp.roundToPx() }
-                                val handleClearancePx = with(density) { 36.dp.roundToPx() }
-                                val marginPx = with(density) { 8.dp.roundToPx() }
-                                val pillPos = computeSelectionPillOffset(
-                                    viewportW = viewportSize.width.coerceAtLeast(1),
-                                    viewportH = viewportSize.height.coerceAtLeast(1),
-                                    pillW = pillSize.width,
-                                    pillH = pillSize.height,
-                                    anchorNormX = state.selectionAnchorX,
-                                    selTopNormY = state.selectionTopY,
-                                    selBottomNormY = state.selectionBottomY,
-                                    gapPx = gapPx,
-                                    handleClearancePx = handleClearancePx,
-                                    marginPx = marginPx,
-                                )
                                 Box(
                                     modifier = Modifier
                                         .offset { IntOffset(pillPos.first, pillPos.second) }

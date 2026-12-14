@@ -192,38 +192,34 @@ final class TranslationHelpersTests: XCTestCase {
 
     func testSelectionActionsCardLayoutPlacementAndClamping() {
         let viewport = CGSize(width: 390, height: 780)
-        // Top-half selection prefers below anchor and centers around anchorX clamped inside horizontal margins
-        let below = SelectionActionsCardLayout.compute(
+        // Upper pill expands downward in-place and aligns its trailing edge with the pill
+        let downward = SelectionActionsCardLayout.compute(
             viewportSize: viewport,
-            anchorX: 0.95,
-            anchorTopY: 0.18,
-            anchorBottomY: 0.24,
-            estimatedCardHeight: 240
+            pillRect: CGRect(x: 40, y: 96, width: 310, height: 38),
+            estimatedCardHeight: 220
         )
-        XCTAssertEqual(below.cardWidth, 224, accuracy: 0.01)
-        XCTAssertEqual(below.originX, 390 - 224 - 14, accuracy: 0.01)
-        XCTAssertEqual(below.originY, 0.24 * 780 + 16, accuracy: 0.01)
+        XCTAssertEqual(downward.cardWidth, 224, accuracy: 0.01)
+        XCTAssertEqual(downward.originX, 40 + 310 - 224, accuracy: 0.01)
+        XCTAssertEqual(downward.originY, 96, accuracy: 0.01)
 
-        // Bottom-half selection flips neatly above selection
-        let above = SelectionActionsCardLayout.compute(
+        // Lower pill near bottom edge flips upward from pill bottom and clamps horizontally inside margin
+        let upward = SelectionActionsCardLayout.compute(
             viewportSize: viewport,
-            anchorX: 0.05,
-            anchorTopY: 0.72,
-            anchorBottomY: 0.80,
-            estimatedCardHeight: 240
+            pillRect: CGRect(x: 20, y: 690, width: 180, height: 38),
+            estimatedCardHeight: 220
         )
-        XCTAssertEqual(above.originX, 14, accuracy: 0.01)
-        XCTAssertEqual(above.originY, 0.72 * 780 - 16 - 240, accuracy: 0.01)
+        XCTAssertEqual(upward.originX, 12, accuracy: 0.01)
+        XCTAssertEqual(upward.originY, 690 + 38 - 220, accuracy: 0.01)
 
-        // Tight middle selection falls back cleanly within safe viewport margins
-        let fallback = SelectionActionsCardLayout.compute(
-            viewportSize: viewport,
-            anchorX: 0.5,
-            anchorTopY: 0.20,
-            anchorBottomY: 0.78,
-            estimatedCardHeight: 280
+        // Short viewport centers card around pill center while clamping strictly inside vertical margins
+        let shortViewport = CGSize(width: 390, height: 360)
+        let centered = SelectionActionsCardLayout.compute(
+            viewportSize: shortViewport,
+            pillRect: CGRect(x: 40, y: 160, width: 310, height: 38),
+            estimatedCardHeight: 260
         )
-        XCTAssertGreaterThanOrEqual(fallback.originY, 14)
-        XCTAssertLessThanOrEqual(fallback.originY + 280, viewport.height - 14 + 0.01)
+        XCTAssertEqual(centered.originY, 49, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(centered.originY, 12)
+        XCTAssertLessThanOrEqual(centered.originY + 260, shortViewport.height - 12 + 0.01)
     }
 }
