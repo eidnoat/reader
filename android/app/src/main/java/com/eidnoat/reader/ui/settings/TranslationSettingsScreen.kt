@@ -443,6 +443,40 @@ fun TranslationSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
+                    // Placed above Optional Request Headers so the target language sits directly
+                    // with the primary endpoint fields.
+                    ExposedDropdownMenuBox(
+                        expanded = showLangMenu,
+                        onExpandedChange = { if (formEnabled) showLangMenu = it },
+                    ) {
+                        OutlinedTextField(
+                            value = TranslationHelpers.targetLangDisplayName(defaultTargetLang, isZh),
+                            onValueChange = {},
+                            readOnly = true,
+                            enabled = formEnabled,
+                            label = { Text(stringResource(R.string.translation_default_lang_title)) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showLangMenu) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable),
+                        )
+                        ExposedDropdownMenu(
+                            expanded = showLangMenu,
+                            onDismissRequest = { showLangMenu = false },
+                        ) {
+                            TranslationHelpers.COMMON_TARGET_LANGS.forEach { code ->
+                                DropdownMenuItem(
+                                    text = { Text(TranslationHelpers.targetLangDisplayName(code, isZh)) },
+                                    onClick = {
+                                        showLangMenu = false
+                                        scope.launch { selectDefaultTargetLang(code) }
+                                    },
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -530,41 +564,6 @@ fun TranslationSettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                    }
-
-                    // Same interaction as the other value rows in the app (e.g. the reading
-                    // settings' font row): a bordered row showing the current value, with its
-                    // options in a dropdown. Chips took a whole grid for a single choice.
-                    ExposedDropdownMenuBox(
-                        expanded = showLangMenu,
-                        onExpandedChange = { if (formEnabled) showLangMenu = it },
-                    ) {
-                        OutlinedTextField(
-                            value = TranslationHelpers.targetLangDisplayName(defaultTargetLang, isZh),
-                            onValueChange = {},
-                            readOnly = true,
-                            enabled = formEnabled,
-                            label = { Text(stringResource(R.string.translation_default_lang_title)) },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showLangMenu) },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .menuAnchor(MenuAnchorType.PrimaryNotEditable),
-                        )
-                        ExposedDropdownMenu(
-                            expanded = showLangMenu,
-                            onDismissRequest = { showLangMenu = false },
-                        ) {
-                            TranslationHelpers.COMMON_TARGET_LANGS.forEach { code ->
-                                DropdownMenuItem(
-                                    text = { Text(TranslationHelpers.targetLangDisplayName(code, isZh)) },
-                                    onClick = {
-                                        showLangMenu = false
-                                        scope.launch { selectDefaultTargetLang(code) }
-                                    },
-                                )
-                            }
-                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

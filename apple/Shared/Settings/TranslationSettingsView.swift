@@ -211,6 +211,26 @@ struct TranslationSettingsView: View {
                     )
                 )
 
+                // Sits above Optional Request Headers so the target language is configured
+                // right alongside the main endpoint credentials.
+                Picker(
+                    L10n.string("translation_default_lang_title"),
+                    selection: Binding(
+                        get: { defaultTargetLang },
+                        set: { selectDefaultTargetLang($0) }
+                    )
+                ) {
+                    ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
+                        Text(TranslationHelpers.targetLangDisplayName(code, isZh: isZhLocale))
+                            .tag(code)
+                    }
+                }
+                #if os(macOS)
+                .pickerStyle(.menu)
+                #else
+                .pickerStyle(.navigationLink)
+                #endif
+
                 DisclosureRow(L10n.string("translation_headers_title"), isExpanded: $showHeaders) {
                     ForEach(Array(headers.enumerated()), id: \.offset) { idx, item in
                         HStack(spacing: 8) {
@@ -256,27 +276,6 @@ struct TranslationSettingsView: View {
                         .font(.footnote)
                         .foregroundColor(testFeedbackIsError ? .red : .green)
                 }
-
-                // Sits with the rest of the service configuration rather than in its own
-                // section below Save: the target language is part of one translation job's
-                // setup, so it should be edited in the same pass as the endpoint.
-                Picker(
-                    L10n.string("translation_default_lang_title"),
-                    selection: Binding(
-                        get: { defaultTargetLang },
-                        set: { selectDefaultTargetLang($0) }
-                    )
-                ) {
-                    ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
-                        Text(TranslationHelpers.targetLangDisplayName(code, isZh: isZhLocale))
-                            .tag(code)
-                    }
-                }
-                #if os(macOS)
-                .pickerStyle(.menu)
-                #else
-                .pickerStyle(.navigationLink)
-                #endif
             }
             .disabled(!formEnabled)
 

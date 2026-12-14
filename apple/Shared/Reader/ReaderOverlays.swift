@@ -1182,6 +1182,9 @@ struct TranslationCardView: View {
     var onCopy: (String) -> Void
     var onRetry: () -> Void
     var onDismiss: () -> Void
+    #if os(macOS)
+    @State private var showLangPopover = false
+    #endif
 
     /// Resolved once per body evaluation instead of once per menu row.
     private var isZhLocale: Bool {
@@ -1238,6 +1241,55 @@ struct TranslationCardView: View {
         // Non-modal & edge-anchored near the source text: the edge facing the selection never jumps across states.
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
+                #if os(macOS)
+                Button {
+                    showLangPopover.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(TranslationHelpers.targetLangDisplayName(card.targetLang, isZh: isZhLocale))
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundColor(.accentColor)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(card.isLoading)
+                .popover(isPresented: $showLangPopover, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
+                            let isCurrent = code == card.targetLang
+                            Button {
+                                showLangPopover = false
+                                if !isCurrent {
+                                    onSelectTargetLang(code)
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text(TranslationHelpers.targetLangDisplayName(code, isZh: isZhLocale))
+                                        .font(.system(size: 13))
+                                        .foregroundColor(.primary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    if isCurrent {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .foregroundColor(.accentColor)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .frame(minWidth: 132, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(6)
+                }
+                #else
                 Menu {
                     ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
                         let isCurrent = code == card.targetLang
@@ -1246,15 +1298,13 @@ struct TranslationCardView: View {
                                 onSelectTargetLang(code)
                             }
                         } label: {
-                            // The checkmark is the row's trailing accessory rather than an
-                            // inline glyph, so every label starts at the same x and no row
-                            // gets pushed right by its own checkmark.
-                            Label {
+                            if isCurrent {
+                                Label(
+                                    TranslationHelpers.targetLangDisplayName(code, isZh: isZhLocale),
+                                    systemImage: "checkmark"
+                                )
+                            } else {
                                 Text(TranslationHelpers.targetLangDisplayName(code, isZh: isZhLocale))
-                            } icon: {
-                                if isCurrent {
-                                    Image(systemName: "checkmark")
-                                }
                             }
                         }
                     }
@@ -1269,9 +1319,6 @@ struct TranslationCardView: View {
                     .foregroundColor(.accentColor)
                 }
                 .disabled(card.isLoading)
-                #if os(macOS)
-                .menuStyle(.borderlessButton)
-                .fixedSize()
                 #endif
 
                 Spacer()
