@@ -233,7 +233,6 @@ struct ReaderView: View {
                                     highlightQuery: vm.pendingSearchQuery,
                                     cropInsets: vm.activePdfCrop,
                                     notes: vm.notes,
-                                    vocabMarks: vm.pdfVocabMarks,
                                     activeSelection: $pdfSelection,
                                     macZoomScale: {
                                         #if os(macOS)
@@ -261,6 +260,10 @@ struct ReaderView: View {
                                     },
                                     onHighlightTap: { noteId in
                                         vm.onHighlightTap(noteId)
+                                    },
+                                    vocabMarks: vm.pdfVocabMarks,
+                                    onVocabTap: { lemma in
+                                        vocabDetailLemmaPresented = lemma
                                     },
                                     onSelectionMenuRequested: { nx, top, bot in
                                         #if os(iOS)
