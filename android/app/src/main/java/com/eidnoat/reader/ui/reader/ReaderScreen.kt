@@ -9,6 +9,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -74,8 +75,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -160,7 +159,6 @@ fun ReaderScreen(
     val isLandscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
     val hingeGapDp = rememberFoldableHingeGapDp()
     val webController = remember(book.bookId, book.createdAt) { ReflowWebController() }
-    val snackbarHostState = remember { SnackbarHostState() }
     val isPdf = book.format.equals("PDF", ignoreCase = true)
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
@@ -396,12 +394,8 @@ fun ReaderScreen(
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage ?: return@LaunchedEffect
-        snackbarHostState.currentSnackbarData?.dismiss()
-        try {
-            snackbarHostState.showSnackbar(msg)
-        } finally {
-            viewModel.clearSnackbar(msg)
-        }
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        viewModel.clearSnackbar(msg)
     }
 
     // Keep system status and navigation bars always visible, matching the reading theme's icon contrast.
@@ -1207,14 +1201,6 @@ fun ReaderScreen(
                             .padding(start = 18.dp, bottom = ttsBottomPadding),
                     )
                 }
-
-                SnackbarHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(bottom = 16.dp),
-                )
             }
         }
 
