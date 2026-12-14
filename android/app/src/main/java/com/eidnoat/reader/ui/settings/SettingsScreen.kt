@@ -136,14 +136,6 @@ fun SettingsScreen(
 
     LaunchedEffect(isTablet) { reload() }
 
-    LaunchedEffect(statusMessage) {
-        val msg = statusMessage ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(3500L)
-        if (statusMessage == msg) {
-            statusMessage = null
-        }
-    }
-
     Column(
         modifier = modifier
             .fillMaxSize()
