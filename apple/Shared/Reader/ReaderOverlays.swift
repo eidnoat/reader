@@ -1182,9 +1182,7 @@ struct TranslationCardView: View {
     var onCopy: (String) -> Void
     var onRetry: () -> Void
     var onDismiss: () -> Void
-    #if os(macOS)
     @State private var showLangPopover = false
-    #endif
 
     /// Resolved once per body evaluation instead of once per menu row.
     private var isZhLocale: Bool {
@@ -1241,7 +1239,6 @@ struct TranslationCardView: View {
         // Non-modal & edge-anchored near the source text: the edge facing the selection never jumps across states.
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                #if os(macOS)
                 Button {
                     showLangPopover.toggle()
                 } label: {
@@ -1258,7 +1255,20 @@ struct TranslationCardView: View {
                 .buttonStyle(.plain)
                 .disabled(card.isLoading)
                 .popover(isPresented: $showLangPopover, arrowEdge: .bottom) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    #if os(macOS)
+                    let langFontSize: CGFloat = 13
+                    let checkFontSize: CGFloat = 11.5
+                    let rowPadH: CGFloat = 10
+                    let rowPadV: CGFloat = 6
+                    let minRowW: CGFloat = 132
+                    #else
+                    let langFontSize: CGFloat = 15
+                    let checkFontSize: CGFloat = 13
+                    let rowPadH: CGFloat = 12
+                    let rowPadV: CGFloat = 9
+                    let minRowW: CGFloat = 148
+                    #endif
+                    let popoverBody = VStack(alignment: .leading, spacing: 2) {
                         ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
                             let isCurrent = code == card.targetLang
                             Button {
@@ -1269,57 +1279,36 @@ struct TranslationCardView: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     Text(TranslationHelpers.targetLangDisplayName(code, isZh: isZhLocale))
-                                        .font(.system(size: 13))
+                                        .font(.system(size: langFontSize))
                                         .foregroundColor(.primary)
                                         .lineLimit(1)
                                     Spacer(minLength: 8)
                                     if isCurrent {
                                         Image(systemName: "checkmark")
-                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .font(.system(size: checkFontSize, weight: .semibold))
                                             .foregroundColor(.accentColor)
                                     }
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .frame(minWidth: 132, alignment: .leading)
+                                .padding(.horizontal, rowPadH)
+                                .padding(.vertical, rowPadV)
+                                .frame(minWidth: minRowW, alignment: .leading)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
                     }
                     .padding(6)
-                }
-                #else
-                Menu {
-                    ForEach(TranslationHelpers.commonTargetLangs, id: \.self) { code in
-                        let isCurrent = code == card.targetLang
-                        Button {
-                            if !isCurrent {
-                                onSelectTargetLang(code)
-                            }
-                        } label: {
-                            if isCurrent {
-                                Label(
-                                    TranslationHelpers.targetLangDisplayName(code, isZh: isZhLocale),
-                                    systemImage: "checkmark"
-                                )
-                            } else {
-                                Text(TranslationHelpers.targetLangDisplayName(code, isZh: isZhLocale))
-                            }
-                        }
+
+                    #if os(iOS)
+                    if #available(iOS 16.4, *) {
+                        popoverBody.presentationCompactAdaptation(.popover)
+                    } else {
+                        popoverBody
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(TranslationHelpers.targetLangDisplayName(card.targetLang, isZh: isZhLocale))
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .foregroundColor(.accentColor)
+                    #else
+                    popoverBody
+                    #endif
                 }
-                .disabled(card.isLoading)
-                #endif
 
                 Spacer()
 

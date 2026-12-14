@@ -2,6 +2,12 @@ package com.eidnoat.reader.ui.settings
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,12 +22,12 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -477,77 +485,106 @@ fun TranslationSettingsScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = formEnabled) { showHeaders = !showHeaders }
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    val headerChevronRotation by animateFloatAsState(
+                        targetValue = if (showHeaders) 180f else 0f,
+                        label = "translationHeadersChevron",
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                        border = BorderStroke(
+                            0.75.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        ),
                     ) {
-                        Text(
-                            stringResource(R.string.translation_headers_title),
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Icon(
-                            imageVector = if (showHeaders) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                            contentDescription = null,
-                        )
-                    }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = formEnabled) { showHeaders = !showHeaders }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.translation_headers_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.ExpandMore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.rotate(headerChevronRotation),
+                                )
+                            }
 
-                    AnimatedVisibility(visible = showHeaders) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            headers.forEachIndexed { idx, h ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                            AnimatedVisibility(
+                                visible = showHeaders,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut(),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    OutlinedTextField(
-                                        value = h.name,
-                                        onValueChange = { v ->
-                                            headers = headers.toMutableList().also { it[idx] = h.copy(name = v) }
-                                            testedOkForDraft = false
-                                            showTestPassedBanner = false
-                                        },
-                                        enabled = formEnabled,
-                                        label = { Text(stringResource(R.string.translation_header_name)) },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    OutlinedTextField(
-                                        value = h.value,
-                                        onValueChange = { v ->
-                                            headers = headers.toMutableList().also { it[idx] = h.copy(value = v) }
-                                            testedOkForDraft = false
-                                            showTestPassedBanner = false
-                                        },
-                                        enabled = formEnabled,
-                                        label = { Text(stringResource(R.string.translation_header_value)) },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    IconButton(
+                                    headers.forEachIndexed { idx, h ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            OutlinedTextField(
+                                                value = h.name,
+                                                onValueChange = { v ->
+                                                    headers = headers.toMutableList().also { it[idx] = h.copy(name = v) }
+                                                    testedOkForDraft = false
+                                                    showTestPassedBanner = false
+                                                },
+                                                enabled = formEnabled,
+                                                label = { Text(stringResource(R.string.translation_header_name)) },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            OutlinedTextField(
+                                                value = h.value,
+                                                onValueChange = { v ->
+                                                    headers = headers.toMutableList().also { it[idx] = h.copy(value = v) }
+                                                    testedOkForDraft = false
+                                                    showTestPassedBanner = false
+                                                },
+                                                enabled = formEnabled,
+                                                label = { Text(stringResource(R.string.translation_header_value)) },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            IconButton(
+                                                enabled = formEnabled,
+                                                onClick = {
+                                                    headers = headers.toMutableList().also { it.removeAt(idx) }
+                                                    testedOkForDraft = false
+                                                    showTestPassedBanner = false
+                                                },
+                                            ) {
+                                                Icon(Icons.Outlined.Delete, contentDescription = null)
+                                            }
+                                        }
+                                    }
+                                    OutlinedButton(
                                         enabled = formEnabled,
                                         onClick = {
-                                            headers = headers.toMutableList().also { it.removeAt(idx) }
-                                            testedOkForDraft = false
-                                            showTestPassedBanner = false
+                                            headers = headers + SecureCredentialStore.TranslationHeaderData("", "")
                                         },
                                     ) {
-                                        Icon(Icons.Outlined.Delete, contentDescription = null)
+                                        Icon(Icons.Outlined.Add, contentDescription = null)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(stringResource(R.string.translation_header_add))
                                     }
                                 }
-                            }
-                            OutlinedButton(
-                                enabled = formEnabled,
-                                onClick = {
-                                    headers = headers + SecureCredentialStore.TranslationHeaderData("", "")
-                                },
-                            ) {
-                                Icon(Icons.Outlined.Add, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.translation_header_add))
                             }
                         }
                     }
