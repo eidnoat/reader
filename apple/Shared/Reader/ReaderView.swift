@@ -28,7 +28,7 @@ struct ReaderView: View {
     @State private var overlappingSelectionNotes: [BookNoteDto] = []
     @State private var pdfSelection: PdfActiveSelection? = nil
     @State private var didNotifyContentReady = false
-    @State private var contentViewportHeight: CGFloat = 0
+    @State private var contentViewportSize: CGSize = .zero
     /// Bumped when the OS appearance changes, so a reader in System mode re-resolves
     /// its palette even though its own preferredColorScheme overrides the environment.
     @State private var systemAppearanceTick = 0
@@ -502,7 +502,7 @@ struct ReaderView: View {
                                         onDeleteHighlight: handleDeleteHighlight,
                                         onDismiss: { clearActiveSelection() }
                                     )
-                                    let selViewportH = contentViewportHeight > 1 ? contentViewportHeight : geo.size.height
+                                    let selViewportH = contentViewportSize.height > 1 ? contentViewportSize.height : geo.size.height
                                     let pillY = mobileSelectionPillY(
                                         topNorm: vm.selectionTopY,
                                         bottomNorm: vm.selectionBottomY,
@@ -519,7 +519,7 @@ struct ReaderView: View {
 
                             #if os(iOS)
                             if let quickMenu = vm.quickHighlightMenu {
-                                let selViewportH = contentViewportHeight > 1 ? contentViewportHeight : geo.size.height
+                                let selViewportH = contentViewportSize.height > 1 ? contentViewportSize.height : geo.size.height
                                 let barY = mobileSelectionPillY(
                                     topNorm: quickMenu.topY,
                                     bottomNorm: quickMenu.bottomY,
@@ -558,7 +558,9 @@ struct ReaderView: View {
                                 TranslationCardView(
                                     card: card,
                                     isOffline: vm.isOffline,
-                                    viewportSize: geo.size,
+                                    viewportSize: (contentViewportSize.width > 1 && contentViewportSize.height > 1)
+                                        ? contentViewportSize
+                                        : geo.size,
                                     containerColor: surfaceHighColor,
                                     contentColor: fgColor,
                                     onSelectTargetLang: { vm.translateChangingLang($0) },
@@ -576,10 +578,10 @@ struct ReaderView: View {
                             GeometryReader { contentGeo in
                                 Color.clear
                                     .onAppear {
-                                        contentViewportHeight = contentGeo.size.height
+                                        contentViewportSize = contentGeo.size
                                     }
-                                    .onChange(of: contentGeo.size.height) { nextH in
-                                        contentViewportHeight = nextH
+                                    .onChange(of: contentGeo.size) { nextSize in
+                                        contentViewportSize = nextSize
                                     }
                             }
                         )

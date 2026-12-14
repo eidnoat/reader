@@ -67,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -85,6 +86,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -103,6 +105,8 @@ import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.ceil
+import kotlin.math.floor
 import uniffi.reader_ffi.BookNoteDto
 import uniffi.reader_ffi.SearchHitDto
 import uniffi.reader_ffi.TocItemDto
@@ -1013,6 +1017,125 @@ private fun NoteColorPickerRow(
     }
 }
 
+internal enum class TranslationCardPlacement {
+    BELOW,
+    ABOVE,
+    FALLBACK,
+}
+
+internal data class TranslationCardLayout(
+    val cardWidthDp: Float,
+    val startXDp: Float,
+    val placement: TranslationCardPlacement,
+    val topPadDp: Float,
+    val bottomPadDp: Float,
+    val maxBodyHeightDp: Float,
+)
+
+internal fun computeTranslationCardLayout(
+    viewportWidthDp: Float,
+    viewportHeightDp: Float,
+    anchorX: Float,
+    anchorTopY: Float,
+    anchorBottomY: Float,
+    measuredTextWidthDp: Float?,
+    marginDp: Float = 16f,
+    gapDp: Float = 16f,
+    horizontalPaddingDp: Float = 28f,
+    textWidthBufferDp: Float = 12f,
+    minCardWidthCapDp: Float = 240f,
+    maxCardWidthCapDp: Float = 380f,
+    headerOverheadDp: Float = 74f,
+    minPreferredSpaceDp: Float = 188f,
+    minViableSpaceDp: Float = 132f,
+): TranslationCardLayout {
+    val vw = viewportWidthDp.coerceAtLeast(1f)
+    val vh = viewportHeightDp.coerceAtLeast(1f)
+    val availableMaxW = (vw - marginDp * 2f).coerceAtLeast(160f)
+    val maxCardW = minOf(maxCardWidthCapDp, availableMaxW)
+    val minCardW = minOf(maxCardW, minCardWidthCapDp)
+
+    val cardW = if (measuredTextWidthDp != null && measuredTextWidthDp > 0f) {
+        (ceil(measuredTextWidthDp.toDouble()).toFloat() + horizontalPaddingDp + textWidthBufferDp)
+            .coerceIn(minCardW, maxCardW)
+    } else {
+        minCardW
+    }
+
+    val ax = anchorX.coerceIn(0f, 1f) * vw
+    val startXDp = (ax - cardW / 2f).coerceIn(marginDp, (vw - cardW - marginDp).coerceAtLeast(marginDp))
+
+    val clampedTop = anchorTopY.coerceIn(0f, 1f)
+    val clampedBottom = anchorBottomY.coerceIn(clampedTop, 1f)
+    val anchorTopDp = clampedTop * vh
+    val anchorBottomDp = clampedBottom * vh
+
+    val spaceBelow = (vh - marginDp - (anchorBottomDp + gapDp)).coerceAtLeast(0f)
+    val spaceAbove = ((anchorTopDp - gapDp) - marginDp).coerceAtLeast(0f)
+
+    val placeBelow = spaceBelow >= minPreferredSpaceDp || (spaceBelow >= minViableSpaceDp && spaceBelow >= spaceAbove)
+    val placeAbove = !placeBelow && spaceAbove >= minViableSpaceDp
+
+    val bodyCapByViewport = if (vh >= 700f) {
+        minOf(260f, floor((vh * 0.40f).toDouble()).toFloat())
+    } else {
+        minOf(240f, floor((vh * 0.38f).toDouble()).toFloat())
+    }
+    val maxBodyCap = bodyCapByViewport.coerceAtLeast(72f)
+
+    return when {
+        placeBelow -> {
+            val topPadDp = (anchorBottomDp + gapDp).coerceIn(
+                marginDp,
+                (vh - marginDp - minViableSpaceDp).coerceAtLeast(marginDp),
+            )
+            val bottomPadDp = marginDp
+            val availableH = (vh - topPadDp - bottomPadDp).coerceAtLeast(0f)
+            val maxBodyHeightDp = minOf(maxBodyCap, availableH - headerOverheadDp).coerceAtLeast(44f)
+            TranslationCardLayout(
+                cardWidthDp = cardW,
+                startXDp = startXDp,
+                placement = TranslationCardPlacement.BELOW,
+                topPadDp = topPadDp,
+                bottomPadDp = bottomPadDp,
+                maxBodyHeightDp = maxBodyHeightDp,
+            )
+        }
+        placeAbove -> {
+            val bottomEdge = (anchorTopDp - gapDp).coerceIn(
+                marginDp + minViableSpaceDp,
+                (vh - marginDp).coerceAtLeast(marginDp + minViableSpaceDp),
+            )
+            val bottomPadDp = (vh - bottomEdge).coerceAtLeast(marginDp)
+            val topPadDp = marginDp
+            val availableH = (vh - topPadDp - bottomPadDp).coerceAtLeast(0f)
+            val maxBodyHeightDp = minOf(maxBodyCap, availableH - headerOverheadDp).coerceAtLeast(44f)
+            TranslationCardLayout(
+                cardWidthDp = cardW,
+                startXDp = startXDp,
+                placement = TranslationCardPlacement.ABOVE,
+                topPadDp = topPadDp,
+                bottomPadDp = bottomPadDp,
+                maxBodyHeightDp = maxBodyHeightDp,
+            )
+        }
+        else -> {
+            val topPadDp = marginDp
+            val bottomPadDp = marginDp
+            val availableH = (vh - topPadDp - bottomPadDp).coerceAtLeast(0f)
+            val maxBodyHeightDp = minOf(maxBodyCap, availableH - headerOverheadDp).coerceAtLeast(44f)
+            TranslationCardLayout(
+                cardWidthDp = cardW,
+                startXDp = startXDp,
+                placement = TranslationCardPlacement.FALLBACK,
+                topPadDp = topPadDp,
+                bottomPadDp = bottomPadDp,
+                maxBodyHeightDp = maxBodyHeightDp,
+            )
+        }
+    }
+}
+
 @Composable
 fun TranslationCard(
     card: TranslationCardState,
@@ -1028,55 +1151,79 @@ fun TranslationCard(
     val isZh = java.util.Locale.getDefault().language.startsWith("zh")
     var showLangMenu by remember { mutableStateOf(false) }
     val density = LocalDensity.current
-    val viewportWDp = with(density) { viewportSize.width.coerceAtLeast(1).toDp() }
-    val viewportHDp = with(density) { viewportSize.height.coerceAtLeast(1).toDp() }
-    val marginDp = 16.dp
-    val gapDp = 12.dp
-    val minPreferredDp = 180.dp
-    val minViableDp = 120.dp
-    val headerOverheadDp = 64.dp
+    val viewportWDp = with(density) { viewportSize.width.coerceAtLeast(1).toDp().value }
+    val viewportHDp = with(density) { viewportSize.height.coerceAtLeast(1).toDp().value }
+    val offlineMsg = stringResource(R.string.translation_offline_msg)
+    val bodyTextStyle = MaterialTheme.typography.bodyMedium
+    val errorTextStyle = MaterialTheme.typography.bodySmall
+    val textMeasurer = rememberTextMeasurer()
 
-    val cardW = minOf(380.dp, (viewportWDp - marginDp * 2).coerceAtLeast(240.dp))
-    val anchorXDp = viewportWDp * card.anchorX.coerceIn(0f, 1f)
-    val startXDp = (anchorXDp - cardW / 2).coerceIn(marginDp, (viewportWDp - cardW - marginDp).coerceAtLeast(marginDp))
-    val anchorTopDp = viewportHDp * card.anchorTopY.coerceIn(0f, 1f)
-    val anchorBottomDp = viewportHDp * card.anchorBottomY.coerceIn(0f, 1f)
-    val spaceBelow = viewportHDp - marginDp - (anchorBottomDp + gapDp)
-    val spaceAbove = (anchorTopDp - gapDp) - marginDp
-
-    val placeBelow = spaceBelow >= minPreferredDp || (spaceBelow >= minViableDp && spaceBelow >= spaceAbove)
-    val placeAbove = !placeBelow && spaceAbove >= minViableDp
-    val maxBodyH = when {
-        placeBelow -> (spaceBelow - headerOverheadDp).coerceIn(72.dp, 220.dp)
-        placeAbove -> (spaceAbove - headerOverheadDp).coerceIn(72.dp, 220.dp)
-        else -> (viewportHDp - 40.dp - headerOverheadDp).coerceIn(80.dp, 200.dp)
+    val measureText = card.translatedText
+        ?: card.errorMessage?.let { if (isOffline) offlineMsg else it }
+        ?: card.sourceText
+    val activeStyle = if (card.translatedText == null && card.errorMessage != null) errorTextStyle else bodyTextStyle
+    val maxCardInnerPx = with(density) {
+        (minOf(380f, (viewportWDp - 32f).coerceAtLeast(160f)) - 28f).coerceAtLeast(1f).dp.toPx()
     }
+    val measuredTextWidthDp: Float? = remember(measureText, activeStyle, maxCardInnerPx, density) {
+        if (measureText.isEmpty()) {
+            null
+        } else {
+            var maxW = 0f
+            var measuredCount = 0
+            for (rawLine in measureText.split('\n')) {
+                val trimmed = rawLine.trimEnd('\r')
+                if (trimmed.isEmpty()) continue
+                val sample = if (trimmed.length > 120) trimmed.substring(0, 120) else trimmed
+                val w = textMeasurer.measure(
+                    text = sample,
+                    style = activeStyle,
+                    softWrap = false,
+                    maxLines = 1,
+                ).size.width.toFloat()
+                if (w > maxW) maxW = w
+                if (maxW >= maxCardInnerPx) break
+                measuredCount += 1
+                if (measuredCount >= 20) break
+            }
+            if (maxW > 0f) with(density) { maxW.toDp().value } else null
+        }
+    }
+
+    val layout = computeTranslationCardLayout(
+        viewportWidthDp = viewportWDp,
+        viewportHeightDp = viewportHDp,
+        anchorX = card.anchorX,
+        anchorTopY = card.anchorTopY,
+        anchorBottomY = card.anchorBottomY,
+        measuredTextWidthDp = measuredTextWidthDp,
+    )
 
     // Non-modal & edge-anchored near the source text: the edge facing the selection never jumps across states.
     Box(modifier = Modifier.fillMaxSize()) {
-        val placementModifier = when {
-            placeBelow -> {
-                val topPad = (anchorBottomDp + gapDp).coerceIn(
-                    marginDp,
-                    (viewportHDp - marginDp - minViableDp).coerceAtLeast(marginDp),
-                )
-                Modifier.align(Alignment.TopStart).padding(start = startXDp, top = topPad)
+        val placementModifier = when (layout.placement) {
+            TranslationCardPlacement.BELOW -> {
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(
+                        start = layout.startXDp.dp,
+                        top = layout.topPadDp.dp,
+                        bottom = layout.bottomPadDp.dp,
+                    )
             }
-            placeAbove -> {
-                val bottomEdge = (anchorTopDp - gapDp).coerceIn(
-                    marginDp + minViableDp,
-                    (viewportHDp - marginDp).coerceAtLeast(marginDp + minViableDp),
-                )
-                val bottomPad = (viewportHDp - bottomEdge).coerceAtLeast(marginDp)
-                Modifier.align(Alignment.BottomStart).padding(start = startXDp, bottom = bottomPad)
-            }
-            else -> {
-                Modifier.align(Alignment.BottomStart).padding(start = startXDp, bottom = 20.dp)
+            TranslationCardPlacement.ABOVE, TranslationCardPlacement.FALLBACK -> {
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(
+                        start = layout.startXDp.dp,
+                        top = layout.topPadDp.dp,
+                        bottom = layout.bottomPadDp.dp,
+                    )
             }
         }
         Surface(
             modifier = placementModifier
-                .width(cardW)
+                .width(layout.cardWidthDp.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1094,12 +1241,14 @@ fun TranslationCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box {
+                    Box(modifier = Modifier.weight(1f)) {
                         Text(
                             text = com.eidnoat.reader.ui.settings.TranslationHelpers.targetLangDisplayName(card.targetLang, isZh) + " ▾",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .clickable(enabled = !card.isLoading) { showLangMenu = true }
                                 .padding(vertical = 2.dp, horizontal = 2.dp),
@@ -1121,7 +1270,6 @@ fun TranslationCard(
                             }
                         }
                     }
-                    Spacer(Modifier.weight(1f))
                     if (card.translatedText != null) {
                         IconButton(
                             onClick = { onCopy(card.translatedText) },
@@ -1163,12 +1311,27 @@ fun TranslationCard(
                         }
                     }
                     card.errorMessage != null -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = if (isOffline) stringResource(R.string.translation_offline_msg) else card.errorMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
+                        val errScrollState = key(card.requestId) { rememberScrollState() }
+                        Column(
+                            modifier = Modifier.weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .fillMaxWidth()
+                                    .heightIn(max = (layout.maxBodyHeightDp - 44f).coerceAtLeast(44f).dp)
+                                    .verticalScroll(errScrollState),
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = if (isOffline) offlineMsg else card.errorMessage,
+                                        style = errorTextStyle,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
                             TextButton(
                                 enabled = !isOffline,
                                 onClick = onRetry,
@@ -1178,15 +1341,22 @@ fun TranslationCard(
                         }
                     }
                     card.translatedText != null -> {
-                        SelectionContainer {
-                            Text(
-                                text = card.translatedText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = contentColor,
-                                modifier = Modifier
-                                    .heightIn(max = maxBodyH)
-                                    .verticalScroll(rememberScrollState()),
-                            )
+                        val scrollState = key(card.requestId) { rememberScrollState() }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .fillMaxWidth()
+                                .heightIn(max = layout.maxBodyHeightDp.dp)
+                                .verticalScroll(scrollState),
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = card.translatedText,
+                                    style = bodyTextStyle,
+                                    color = contentColor,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
                 }

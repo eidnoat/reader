@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 let HIGHLIGHT_COLORS: [(id: String, color: Color)] = [
     ("yellow", Color(hex: "#FFD54F")),
@@ -894,6 +899,168 @@ struct NoteEditorSheet: View {
     }
 }
 
+internal struct TranslationCardLayout: Equatable {
+    enum Placement: Equatable {
+        case below
+        case above
+        case fallback
+    }
+
+    let cardWidth: CGFloat
+    let startX: CGFloat
+    let placement: Placement
+    let topPad: CGFloat
+    let bottomPad: CGFloat
+    let maxBodyHeight: CGFloat
+
+    static func compute(
+        viewportSize: CGSize,
+        anchorX: Float,
+        anchorTopY: Float,
+        anchorBottomY: Float,
+        measuredTextWidth: CGFloat?,
+        margin: CGFloat = 16,
+        gap: CGFloat,
+        horizontalPadding: CGFloat = 28,
+        textWidthBuffer: CGFloat = 12,
+        minCardWidthCap: CGFloat = 240,
+        maxCardWidthCap: CGFloat = 380,
+        headerOverhead: CGFloat = 76,
+        minPreferredSpace: CGFloat = 188,
+        minViableSpace: CGFloat = 132
+    ) -> TranslationCardLayout {
+        let vw = max(1, viewportSize.width)
+        let vh = max(1, viewportSize.height)
+        let availableMaxW = max(160, vw - margin * 2)
+        let maxCardW = min(maxCardWidthCap, availableMaxW)
+        let minCardW = min(maxCardW, minCardWidthCap)
+
+        let cardWidth: CGFloat
+        if let w = measuredTextWidth, w > 0 {
+            cardWidth = min(maxCardW, max(minCardW, ceil(w) + horizontalPadding + textWidthBuffer))
+        } else {
+            cardWidth = minCardW
+        }
+
+        let ax = CGFloat(min(1, max(0, anchorX))) * vw
+        let startX = min(max(margin, ax - cardWidth / 2), max(margin, vw - cardWidth - margin))
+
+        let clampedTop = CGFloat(min(1, max(0, anchorTopY)))
+        let clampedBottom = CGFloat(min(1, max(Float(clampedTop), anchorBottomY)))
+        let anchorTop = clampedTop * vh
+        let anchorBottom = clampedBottom * vh
+
+        let spaceBelow = max(0, vh - margin - (anchorBottom + gap))
+        let spaceAbove = max(0, (anchorTop - gap) - margin)
+
+        let placeBelow = spaceBelow >= minPreferredSpace || (spaceBelow >= minViableSpace && spaceBelow >= spaceAbove)
+        let placeAbove = !placeBelow && spaceAbove >= minViableSpace
+
+        let bodyCapByViewport = vh >= 700 ? min(260, floor(vh * 0.40)) : min(240, floor(vh * 0.38))
+        let maxBodyCap = max(72, bodyCapByViewport)
+
+        if placeBelow {
+            let topPad = min(max(margin, anchorBottom + gap), max(margin, vh - margin - minViableSpace))
+            let bottomPad = margin
+            let availableH = max(0, vh - topPad - bottomPad)
+            let maxBodyHeight = max(44, min(maxBodyCap, availableH - headerOverhead))
+            return TranslationCardLayout(
+                cardWidth: cardWidth,
+                startX: startX,
+                placement: .below,
+                topPad: topPad,
+                bottomPad: bottomPad,
+                maxBodyHeight: maxBodyHeight
+            )
+        } else if placeAbove {
+            let bottomEdge = min(max(margin + minViableSpace, anchorTop - gap), max(margin + minViableSpace, vh - margin))
+            let bottomPad = max(margin, vh - bottomEdge)
+            let topPad = margin
+            let availableH = max(0, vh - topPad - bottomPad)
+            let maxBodyHeight = max(44, min(maxBodyCap, availableH - headerOverhead))
+            return TranslationCardLayout(
+                cardWidth: cardWidth,
+                startX: startX,
+                placement: .above,
+                topPad: topPad,
+                bottomPad: bottomPad,
+                maxBodyHeight: maxBodyHeight
+            )
+        } else {
+            let topPad = margin
+            let bottomPad = margin
+            let availableH = max(0, vh - topPad - bottomPad)
+            let maxBodyHeight = max(44, min(maxBodyCap, availableH - headerOverhead))
+            return TranslationCardLayout(
+                cardWidth: cardWidth,
+                startX: startX,
+                placement: .fallback,
+                topPad: topPad,
+                bottomPad: bottomPad,
+                maxBodyHeight: maxBodyHeight
+            )
+        }
+    }
+}
+
+private func measureTranslationLongestLineWidth(
+    _ text: String,
+    isError: Bool,
+    stopThreshold: CGFloat
+) -> CGFloat {
+    guard !text.isEmpty else { return 0 }
+    #if os(macOS)
+    let font = NSFont.systemFont(ofSize: isError ? 12 : 14.5)
+    #else
+    let font = UIFont.preferredFont(forTextStyle: isError ? .footnote : .subheadline)
+    #endif
+    let attrs: [NSAttributedString.Key: Any] = [.font: font]
+    var maxW: CGFloat = 0
+    var measuredCount = 0
+    for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        let trimmedLine = rawLine.last == "\r" ? rawLine.dropLast() : rawLine
+        if trimmedLine.isEmpty { continue }
+        let sample = String(trimmedLine.prefix(120))
+        let w = (sample as NSString).size(withAttributes: attrs).width
+        if w > maxW {
+            maxW = w
+        }
+        if maxW >= stopThreshold {
+            return maxW
+        }
+        measuredCount += 1
+        if measuredCount >= 20 {
+            break
+        }
+    }
+    return maxW
+}
+
+private struct ClampedHeightLayout: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let safeMaxH = max(0, maxHeight)
+        let cappedHeight: CGFloat = (proposal.height.flatMap { $0.isFinite ? $0 : nil })
+            .map { max(0, min($0, safeMaxH)) } ?? safeMaxH
+        let childSize = subview.sizeThatFits(ProposedViewSize(width: proposal.width, height: cappedHeight))
+        return CGSize(
+            width: childSize.width,
+            height: max(0, min(ceil(childSize.height), cappedHeight))
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
 struct TranslationCardView: View {
     let card: TranslationCardState
     let isOffline: Bool
@@ -905,34 +1072,52 @@ struct TranslationCardView: View {
     var onRetry: () -> Void
     var onDismiss: () -> Void
 
+    @ViewBuilder
+    private func translationBodyText(_ text: String) -> some View {
+        Text(text)
+            #if os(macOS)
+            .font(.system(size: 14.5))
+            .lineSpacing(4)
+            #else
+            .font(.subheadline)
+            #endif
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func errorBodyText(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundColor(.red)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var body: some View {
-        let viewportW = max(1, viewportSize.width)
-        let viewportH = max(1, viewportSize.height)
-        let margin: CGFloat = 16
+        #if os(macOS)
         let gap: CGFloat = 12
-        let minPreferred: CGFloat = 180
-        let minViable: CGFloat = 120
-        let headerOverhead: CGFloat = 64
+        #else
+        let gap: CGFloat = 16
+        #endif
 
-        let cardWidth: CGFloat = min(380, max(240, viewportW - margin * 2))
-        let anchorX = CGFloat(min(1, max(0, card.anchorX))) * viewportW
-        let startX = min(max(margin, anchorX - cardWidth / 2), max(margin, viewportW - cardWidth - margin))
-        let anchorTop = CGFloat(min(1, max(0, card.anchorTopY))) * viewportH
-        let anchorBottom = CGFloat(min(1, max(0, card.anchorBottomY))) * viewportH
-        let spaceBelow = viewportH - margin - (anchorBottom + gap)
-        let spaceAbove = (anchorTop - gap) - margin
-
-        let placeBelow = spaceBelow >= minPreferred || (spaceBelow >= minViable && spaceBelow >= spaceAbove)
-        let placeAbove = !placeBelow && spaceAbove >= minViable
-        let maxBodyH: CGFloat = {
-            if placeBelow {
-                return min(220, max(72, spaceBelow - headerOverhead))
-            } else if placeAbove {
-                return min(220, max(72, spaceAbove - headerOverhead))
-            } else {
-                return min(200, max(80, viewportH - 40 - headerOverhead))
-            }
-        }()
+        let displayError = isOffline ? L10n.string("translation_offline_msg") : (card.errorMessage ?? "")
+        let measureText: String = card.translatedText ?? (card.errorMessage != nil ? displayError : card.sourceText)
+        let isErrorMeasure = (card.translatedText == nil && card.errorMessage != nil)
+        let maxInnerW = max(1, min(380, max(160, max(1, viewportSize.width) - 32)) - 28)
+        let measuredW = measureTranslationLongestLineWidth(
+            measureText,
+            isError: isErrorMeasure,
+            stopThreshold: maxInnerW
+        )
+        let layout = TranslationCardLayout.compute(
+            viewportSize: viewportSize,
+            anchorX: card.anchorX,
+            anchorTopY: card.anchorTopY,
+            anchorBottomY: card.anchorBottomY,
+            measuredTextWidth: measuredW > 0 ? measuredW : nil,
+            gap: gap
+        )
 
         // Non-modal & edge-anchored near the source text: the edge facing the selection never jumps across states.
         VStack(alignment: .leading, spacing: 8) {
@@ -956,6 +1141,7 @@ struct TranslationCardView: View {
                     HStack(spacing: 4) {
                         Text(TranslationHelpers.targetLangDisplayName(card.targetLang))
                             .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
                         Image(systemName: "chevron.down")
                             .font(.caption2.weight(.semibold))
                     }
@@ -999,83 +1185,69 @@ struct TranslationCardView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 18)
-            } else if let errorMsg = card.errorMessage {
+            } else if card.errorMessage != nil {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(isOffline ? L10n.string("translation_offline_msg") : errorMsg)
-                        .font(.footnote)
-                        .foregroundColor(.red)
+                    ClampedHeightLayout(maxHeight: max(44, layout.maxBodyHeight - 36)) {
+                        ViewThatFits(in: .vertical) {
+                            errorBodyText(displayError)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            ScrollView(.vertical, showsIndicators: true) {
+                                errorBodyText(displayError)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .id(card.requestId)
                     Button(L10n.string("translation_retry_btn"), action: onRetry)
                         .font(.footnote.weight(.semibold))
                         .disabled(isOffline)
                 }
             } else if let translated = card.translatedText {
-                ScrollView {
-                    Text(translated)
-                        #if os(macOS)
-                        .font(.system(size: 14.5))
-                        .lineSpacing(4)
-                        #else
-                        .font(.subheadline)
-                        #endif
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                ClampedHeightLayout(maxHeight: layout.maxBodyHeight) {
+                    ViewThatFits(in: .vertical) {
+                        translationBodyText(translated)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        ScrollView(.vertical, showsIndicators: true) {
+                            translationBodyText(translated)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
-                .frame(maxHeight: maxBodyH)
+                .id(card.requestId)
             }
         }
         .foregroundColor(contentColor)
         .padding(14)
-        .frame(width: cardWidth)
+        .frame(width: layout.cardWidth)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(containerColor)
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(contentColor.opacity(0.16), lineWidth: 1))
                 .shadow(color: Color.black.opacity(0.24), radius: 10, y: 4)
         )
-        .modifier(TranslationCardPlacementModifier(
-            placeBelow: placeBelow,
-            placeAbove: placeAbove,
-            startX: startX,
-            viewportH: viewportH,
-            margin: margin,
-            gap: gap,
-            minViable: minViable,
-            anchorTop: anchorTop,
-            anchorBottom: anchorBottom
-        ))
+        .modifier(TranslationCardPlacementModifier(layout: layout))
     }
 }
 
 private struct TranslationCardPlacementModifier: ViewModifier {
-    let placeBelow: Bool
-    let placeAbove: Bool
-    let startX: CGFloat
-    let viewportH: CGFloat
-    let margin: CGFloat
-    let gap: CGFloat
-    let minViable: CGFloat
-    let anchorTop: CGFloat
-    let anchorBottom: CGFloat
+    let layout: TranslationCardLayout
 
     func body(content: Content) -> some View {
-        if placeBelow {
-            let topPad = min(max(margin, anchorBottom + gap), max(margin, viewportH - margin - minViable))
+        switch layout.placement {
+        case .below:
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(.leading, startX)
-                .padding(.top, topPad)
-        } else if placeAbove {
-            let bottomEdge = min(max(margin + minViable, anchorTop - gap), max(margin + minViable, viewportH - margin))
-            let bottomPad = max(margin, viewportH - bottomEdge)
+                .padding(.leading, layout.startX)
+                .padding(.top, layout.topPad)
+                .padding(.bottom, layout.bottomPad)
+        case .above, .fallback:
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                .padding(.leading, startX)
-                .padding(.bottom, bottomPad)
-        } else {
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                .padding(.leading, startX)
-                .padding(.bottom, 20)
+                .padding(.leading, layout.startX)
+                .padding(.top, layout.topPad)
+                .padding(.bottom, layout.bottomPad)
         }
     }
 }
