@@ -53,17 +53,6 @@ struct ViewSettingsEditor: View {
                 PanelTitle(L10n.string("settings_sheet_title"), background: PanelSurface.grouped)
             }
 
-            if showInlineHeader && isGlobalDefaultMode {
-                HStack(spacing: 10) {
-                    Text(L10n.string(isTablet ? "settings_global_banner_tablet" : "settings_global_banner_phone"))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
-            }
-
             // A plain scrolling column rather than a Form. On macOS a grouped Form
             // draws every Section as its own card, so second-level headings could not
             // group the rows beneath them the way the Android sheet does: heading-then-
@@ -74,13 +63,6 @@ struct ViewSettingsEditor: View {
             // inconsistent with iOS, and the platform's own grouping is what users of
             // both actually expect.
             Form {
-                if isGlobalDefaultMode && !showInlineHeader {
-                    Section {
-                        Text(L10n.string(isTablet ? "settings_global_banner_tablet" : "settings_global_banner_phone"))
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    }
-                }
                 panelReadingSections
             }
             // Each platform needs its own grouping style, and neither one defaults to a

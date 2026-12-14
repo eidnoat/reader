@@ -213,34 +213,23 @@ fun ViewSettingsEditor(
     onTogglePdfKeepCover: () -> Unit = {},
 ) {
     Column(modifier = modifier) {
-        // Centred with a rule beneath, so the panel's name is clearly its heading rather
-        // than another row in the list. Material keeps its own title style; only the
-        // placement changes.
-        Text(
-            text = stringResource(R.string.settings_sheet_title),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
-        )
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 16.dp),
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-        )
-
-        if (isGlobalDefaultMode) {
+        if (!isGlobalDefaultMode) {
+            // Centred with a rule beneath, so the panel's name is clearly its heading rather
+            // than another row in the list. Material keeps its own title style; only the
+            // placement changes.
             Text(
-                text = stringResource(
-                    if (isTablet) R.string.settings_global_banner_tablet else R.string.settings_global_banner_phone,
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = stringResource(R.string.settings_sheet_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
             )
         }
 
