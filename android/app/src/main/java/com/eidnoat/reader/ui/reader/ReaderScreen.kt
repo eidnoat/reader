@@ -718,20 +718,6 @@ fun ReaderScreen(
                     ) {
                         if (isPdf) {
                             val activePdfCrop = state.pdfCropPaginated
-                            PdfReaderView(
-                                modifier = Modifier.fillMaxSize(),
-                                bookId = book.bookId,
-                                pageCount = state.pdfPageCount,
-                                currentPage = state.pdfPageIndex,
-                                animatePageTurn = true,
-                                isTwoPageSpread = pdfTwoPage,
-                                keepCoverSolo = state.pdfKeepCoverSpread,
-                                fitWidth = state.pdfFitWidth,
-                                isDarkInvert = palette.isDark,
-                                darkBgColor = bgColor,
-                                darkFgColor = fgColor,
-                                highlightQuery = state.pendingSearchQuery,
-                                cropInsets = activePdfCrop,
                         // Vocabulary underlines for the visible PDF page. Recomputed
                         // whenever the page, the book or the lexicon version changes.
                         val pdfVocabMarks by produceState(
@@ -751,6 +737,20 @@ fun ReaderScreen(
                             }
                         }
 
+                            PdfReaderView(
+                                modifier = Modifier.fillMaxSize(),
+                                bookId = book.bookId,
+                                pageCount = state.pdfPageCount,
+                                currentPage = state.pdfPageIndex,
+                                animatePageTurn = true,
+                                isTwoPageSpread = pdfTwoPage,
+                                keepCoverSolo = state.pdfKeepCoverSpread,
+                                fitWidth = state.pdfFitWidth,
+                                isDarkInvert = palette.isDark,
+                                darkBgColor = bgColor,
+                                darkFgColor = fgColor,
+                                highlightQuery = state.pendingSearchQuery,
+                                cropInsets = activePdfCrop,
                                 notes = state.notes,
                                 vocabMarks = pdfVocabMarks,
                                 activeSelection = pdfSelection,
