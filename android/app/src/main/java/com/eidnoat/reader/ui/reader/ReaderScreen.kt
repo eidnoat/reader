@@ -134,6 +134,9 @@ import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.tts.TtsPanel
 import com.eidnoat.reader.tts.TtsPlayer
 import com.eidnoat.reader.tts.TtsState
+import com.eidnoat.reader.ui.vocab.VocabDetailState
+import com.eidnoat.reader.ui.vocab.WordDetail
+import com.eidnoat.reader.ui.vocab.loadVocabDetail
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.findActivity
 import com.eidnoat.reader.ui.adaptive.isTabletLike

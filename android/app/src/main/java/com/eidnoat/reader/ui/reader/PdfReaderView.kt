@@ -711,8 +711,10 @@ fun PdfReaderView(
                                             val localY = rootPt.y - pRect.top
                                             val hit = vocabMarks.firstOrNull { mark ->
                                                 mark.rects.any { rawRect ->
-                                                    val mapped = mapPdfRectToCroppedView(rawRect, latestCrop)
-                                                        ?: return@any false
+                                                    val mapped = mapPdfRectToCroppedView(
+                                                        PdfNormRect(rawRect.left, rawRect.top, rawRect.right, rawRect.bottom),
+                                                        latestCrop,
+                                                    ) ?: return@any false
                                                     val left = mapped.left * pRect.width
                                                     val top = mapped.top * pRect.height
                                                     // A few px of slack makes thin underlines tappable.
@@ -791,6 +793,7 @@ fun PdfReaderView(
                                 highlightQuery = highlightQuery,
                                 cropInsets = cropInsets,
                                 notes = notes,
+                                vocabMarks = if (pageSpread.leftPage == currentPage) vocabMarks else emptyList(),
                                 activeSelection = activeSelection,
                                 viewportBounds = viewportBounds,
                                 isInteractive = isActiveSpread,
@@ -817,6 +820,7 @@ fun PdfReaderView(
                                 highlightQuery = highlightQuery,
                                 cropInsets = cropInsets,
                                 notes = notes,
+                                vocabMarks = if (pageSpread.rightPage == currentPage) vocabMarks else emptyList(),
                                 activeSelection = activeSelection,
                                 viewportBounds = viewportBounds,
                                 isInteractive = isActiveSpread,
@@ -847,6 +851,7 @@ fun PdfReaderView(
                             highlightQuery = highlightQuery,
                             cropInsets = cropInsets,
                             notes = notes,
+                            vocabMarks = if (pageSpread.leftPage == currentPage) vocabMarks else emptyList(),
                             activeSelection = activeSelection,
                             viewportBounds = viewportBounds,
                             isInteractive = isActiveSpread,
@@ -941,6 +946,8 @@ private fun PdfSinglePageCanvas(
     highlightQuery: String?,
     cropInsets: PdfCropInsets = PdfCropInsets.Zero,
     notes: List<BookNoteDto> = emptyList(),
+    /// Vocabulary underlines for this page (already resolved by the core).
+    vocabMarks: List<PdfVocabMarkDto> = emptyList(),
     activeSelection: PdfActiveSelection? = null,
     viewportBounds: Rect = Rect.Zero,
     isInteractive: Boolean = true,
@@ -1318,7 +1325,10 @@ private fun PdfSinglePageCanvas(
                                 else -> Color(0xFFDC2626).copy(alpha = 0.95f)
                             }
                             mark.rects.forEach { rect ->
-                                val mapped = mapPdfRectToCroppedView(rect, cropInsets) ?: return@forEach
+                                val mapped = mapPdfRectToCroppedView(
+                                    PdfNormRect(rect.left, rect.top, rect.right, rect.bottom),
+                                    cropInsets,
+                                ) ?: return@forEach
                                 val left = mapped.left * size.width
                                 val top = mapped.top * size.height
                                 val w = (mapped.right - mapped.left) * size.width
