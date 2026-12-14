@@ -838,7 +838,7 @@ fun ReaderScreen(
                                     showExpandedSelectionCard = false
                                     viewModel.dismissSelectionMenu()
                                 },
-                                onVocabTapCallback = viewModel::onVocabTap,
+                                onVocabTap = viewModel::onVocabTap,
                             )
                             // Keep the WebView underlines in sync with the lexicon.
                             LaunchedEffect(state.vocabLexiconJson) {

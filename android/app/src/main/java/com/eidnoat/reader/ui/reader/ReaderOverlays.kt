@@ -711,9 +711,20 @@ fun SelectionFullActionsCard(
     onCopy: () -> Unit,
     onTranslate: () -> Unit = {},
     onDeleteHighlight: () -> Unit = {},
+    /// Non-null only when the selection is a collectible dictionary word.
+    onCollectWord: (() -> Unit)? = null,
     maxHeightDp: Dp = 380.dp,
 ) {
     val actions = buildList {
+        onCollectWord?.let { onCollect ->
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.BookmarkAdd,
+                    label = stringResource(R.string.selection_collect_word),
+                    onClick = onCollect,
+                ),
+            )
+        }
         add(
             SelectionPillAction(
                 icon = Icons.Outlined.BorderColor,

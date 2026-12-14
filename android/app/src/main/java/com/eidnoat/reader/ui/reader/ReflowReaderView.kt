@@ -2834,8 +2834,11 @@ fun ReflowReaderView(
     onTtsMarkVisible: () -> Unit = {},
     onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> },
     onSelectionMenuDismissed: () -> Unit = {},
+    /// Fired when a vocabulary underline is tapped.
+    onVocabTap: (String) -> Unit = {},
 ) {
     val latestOnTap by rememberUpdatedState(onTap)
+    val latestOnVocabTap by rememberUpdatedState(onVocabTap)
     val latestOnBoundary by rememberUpdatedState(onChapterBoundary)
     val latestOnSeamlessTransition by rememberUpdatedState(onSeamlessChapterTransition)
     val latestOnPosition by rememberUpdatedState(onPositionChanged)
@@ -2945,6 +2948,7 @@ fun ReflowReaderView(
                 onPositionChanged = latestOnPosition,
                 onSelectionChanged = latestOnSelection,
                 onHighlightTap = latestOnHighlightTap,
+                onVocabTapCallback = latestOnVocabTap,
                 onImageTap = latestOnImageTap,
                 onFootnoteTap = latestOnFootnoteTap,
                 onInternalLink = latestOnInternalLink,
