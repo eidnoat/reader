@@ -148,8 +148,9 @@ struct TranslationSettingsView: View {
                 }
                 .pickerStyle(.segmented)
 
-                TextField(
-                    L10n.string("translation_base_url_label"),
+                translationField(
+                    title: L10n.string("translation_base_url_label"),
+                    placeholder: preset == "azure" ? TranslationHelpers.azureDefaultBaseUrl : TranslationHelpers.openAiDefaultBaseUrl,
                     text: Binding(
                         get: { baseUrl },
                         set: {
@@ -158,17 +159,13 @@ struct TranslationSettingsView: View {
                             testFeedback = nil
                         }
                     ),
-                    prompt: Text(preset == "azure" ? TranslationHelpers.azureDefaultBaseUrl : TranslationHelpers.openAiDefaultBaseUrl)
+                    isUrl: true
                 )
-                #if os(iOS)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                #endif
-                .autocorrectionDisabled()
 
                 if preset == "azure" {
-                    TextField(
-                        L10n.string("translation_region_label"),
+                    translationField(
+                        title: L10n.string("translation_region_label"),
+                        placeholder: "eastasia",
                         text: Binding(
                             get: { region },
                             set: {
@@ -176,16 +173,12 @@ struct TranslationSettingsView: View {
                                 testedOkForDraft = false
                                 testFeedback = nil
                             }
-                        ),
-                        prompt: Text("eastasia")
+                        )
                     )
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
                 } else {
-                    TextField(
-                        L10n.string("translation_model_label"),
+                    translationField(
+                        title: L10n.string("translation_model_label"),
+                        placeholder: TranslationHelpers.openAiDefaultModel,
                         text: Binding(
                             get: { model },
                             set: {
@@ -193,17 +186,14 @@ struct TranslationSettingsView: View {
                                 testedOkForDraft = false
                                 testFeedback = nil
                             }
-                        ),
-                        prompt: Text(TranslationHelpers.openAiDefaultModel)
+                        )
                     )
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
                 }
 
-                SecureField(
-                    L10n.string(preset == "azure" ? "translation_azure_key_label" : "translation_api_key_optional_label"),
+                let keyTitle = L10n.string(preset == "azure" ? "translation_azure_key_label" : "translation_api_key_optional_label")
+                translationField(
+                    title: keyTitle,
+                    placeholder: keyTitle,
                     text: Binding(
                         get: { apiKey },
                         set: {
@@ -211,7 +201,8 @@ struct TranslationSettingsView: View {
                             testedOkForDraft = false
                             testFeedback = nil
                         }
-                    )
+                    ),
+                    isSecure: true
                 )
 
                 // Sits above Optional Request Headers so the target language is configured
@@ -360,6 +351,43 @@ struct TranslationSettingsView: View {
 
     private var isZhLocale: Bool {
         Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
+    }
+
+    @ViewBuilder
+    private func translationField(
+        title: String,
+        placeholder: String,
+        text: Binding<String>,
+        isSecure: Bool = false,
+        isUrl: Bool = false
+    ) -> some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundColor(.secondary)
+            if isSecure {
+                SecureField(placeholder, text: text)
+            } else if isUrl {
+                TextField(placeholder, text: text)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } else {
+                TextField(placeholder, text: text)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+        }
+        .padding(.vertical, 2)
+        #else
+        if isSecure {
+            SecureField(title, text: text)
+        } else {
+            TextField(title, text: text, prompt: Text(placeholder))
+                .autocorrectionDisabled()
+        }
+        #endif
     }
 
     private func reload() async {
