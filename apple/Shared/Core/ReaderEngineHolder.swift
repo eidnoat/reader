@@ -45,7 +45,15 @@ final class ReaderEngineHolder {
         // The dictionary ships as a read-only bundle resource. When it is absent
         // (e.g. a build without the generated asset) the vocabulary book simply
         // stays disabled rather than failing startup.
+        // XcodeGen packages `crates/reader-dict/assets` as a folder reference,
+        // so the database sits in an `assets` subdirectory of the bundle. Try
+        // the flat location first for builds that copy it to the root.
         let dictPath = Bundle.main.url(forResource: "dict", withExtension: "sqlite")?.path
+            ?? Bundle.main.url(
+                forResource: "dict",
+                withExtension: "sqlite",
+                subdirectory: "assets"
+            )?.path
         let opened = try ReaderEngine.openWithDict(
             dataDir: dataDir.path,
             cacheDir: cacheDir.path,
