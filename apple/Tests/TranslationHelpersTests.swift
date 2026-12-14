@@ -139,11 +139,11 @@ final class TranslationHelpersTests: XCTestCase {
 
     func testTranslationCardLayoutTightSpaceNeverOverflowsAvailableHeight() {
         let viewport = CGSize(width: 390, height: 400)
-        // spaceBelow = 400 - 16 - (236 + 16) = 132 (exactly minViableSpace)
+        // anchorTop = 140 (spaceAbove = 108 < 132); anchorBottom = 236 (spaceBelow = 400 - 16 - 252 = 132)
         let layout = TranslationCardLayout.compute(
             viewportSize: viewport,
             anchorX: 0.5,
-            anchorTopY: 0.65,
+            anchorTopY: 0.35,
             anchorBottomY: 0.59,
             measuredTextWidth: 320,
             gap: 16

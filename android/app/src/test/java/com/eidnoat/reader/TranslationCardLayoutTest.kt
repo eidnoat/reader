@@ -67,12 +67,12 @@ class TranslationCardLayoutTest {
     @Test
     fun tightSpaceNeverOverflowsAvailableHeight() {
         val viewportH = 400f
-        // spaceBelow = 400 - 16 - (236 + 16) = 132 (exactly minViableSpaceDp)
+        // anchorTop = 140 (spaceAbove = 108 < 132); anchorBottom = 236 (spaceBelow = 400 - 16 - 252 = 132)
         val layout = computeTranslationCardLayout(
             viewportWidthDp = 390f,
             viewportHeightDp = viewportH,
             anchorX = 0.5f,
-            anchorTopY = 0.65f,
+            anchorTopY = 0.35f,
             anchorBottomY = 0.59f,
             measuredTextWidthDp = 320f,
         )
