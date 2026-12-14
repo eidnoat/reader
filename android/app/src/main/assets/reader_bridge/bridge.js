@@ -21,9 +21,12 @@
 
   let stageEl = null;
   let clipEl = null;
+  let trackEl = null;
   let contentEl = null;
+  let spineClipEl = null;
   let spineEl = null;
   let scrollHintEl = null;
+  let maxClipScrollLeft = 0;
   let currentCfg = null;
   let pageIndex = 0;
   let pageTotal = 1;
@@ -160,8 +163,19 @@
     const val = snap ? Math.round(tx) : tx;
     currentContentTx = val;
     if (contentEl) {
-      const px = snap ? val : Number(val.toFixed(2));
-      contentEl.style.transform = "translate3d(" + px + "px, 0, 0)";
+      contentEl.style.transform = "";
+    }
+    if (snap) {
+      const targetScroll = Math.max(0, Math.min(maxClipScrollLeft, Math.round(-val)));
+      const residualTx = val + targetScroll;
+      if (clipEl) clipEl.scrollLeft = targetScroll;
+      if (trackEl) {
+        trackEl.style.transform = residualTx === 0 ? "" : "translate3d(" + residualTx + "px, 0, 0)";
+      }
+    } else if (trackEl) {
+      const curScroll = clipEl ? clipEl.scrollLeft : 0;
+      const relTx = val + curScroll;
+      trackEl.style.transform = "translate3d(" + Number(relTx.toFixed(2)) + "px, 0, 0)";
     }
     updateSpineTransform(val, snap);
   }
@@ -237,7 +251,7 @@
   }
 
   function ensureStage() {
-    if (!stageEl || !clipEl || !contentEl) {
+    if (!stageEl || !clipEl || !trackEl || !contentEl) {
       stageEl = document.createElement("div");
       stageEl.id = "reader-stage";
       resetShellBox(stageEl);
@@ -249,6 +263,10 @@
       clipEl = document.createElement("div");
       clipEl.id = "reader-clip";
       resetShellBox(clipEl);
+
+      trackEl = document.createElement("div");
+      trackEl.id = "reader-track";
+      resetShellBox(trackEl);
 
       contentEl = document.createElement("div");
       contentEl.id = "reader-content";
@@ -267,13 +285,18 @@
         }
       }
 
-      clipEl.appendChild(contentEl);
+      trackEl.appendChild(contentEl);
+      clipEl.appendChild(trackEl);
+      spineClipEl = document.createElement("div");
+      spineClipEl.id = "reader-spine-clip";
+      resetShellBox(spineClipEl);
       spineEl = document.createElement("div");
       spineEl.id = "reader-spine";
       resetShellBox(spineEl);
-      clipEl.appendChild(spineEl);
+      spineClipEl.appendChild(spineEl);
       stageEl.appendChild(texEl);
       stageEl.appendChild(clipEl);
+      stageEl.appendChild(spineClipEl);
       document.body.appendChild(stageEl);
     }
     if (!scrollHintEl) {
@@ -1409,21 +1432,26 @@
       );
       const clipBandTop = topPx - topExtra;
       const clipBandH = Math.min(winH - clipBandTop, exactClipH + topExtra + bottomExtra);
+      const clipElLeft = useFullBleedClip ? 0 : leftPx;
+      const clipElWidth = useFullBleedClip ? winW : exactClipW;
+      contentLeftPx = useFullBleedClip ? leftPx : 0;
       clipEl.style.setProperty("position", "absolute", "important");
       clipEl.style.setProperty("top", clipBandTop + "px", "important");
       clipEl.style.setProperty("height", clipBandH + "px", "important");
-      if (useFullBleedClip) {
-        clipEl.style.setProperty("left", "0px", "important");
-        clipEl.style.setProperty("width", winW + "px", "important");
-        contentLeftPx = leftPx;
-      } else {
-        clipEl.style.setProperty("left", leftPx + "px", "important");
-        clipEl.style.setProperty("width", exactClipW + "px", "important");
-        contentLeftPx = 0;
-      }
+      clipEl.style.setProperty("left", clipElLeft + "px", "important");
+      clipEl.style.setProperty("width", clipElWidth + "px", "important");
       clipEl.style.removeProperty("right");
       clipEl.style.removeProperty("bottom");
 
+      maxClipScrollLeft = 0;
+      clipEl.scrollLeft = 0;
+      if (trackEl) {
+        trackEl.style.transform = "";
+        trackEl.style.setProperty("width", clipElWidth + "px", "important");
+        trackEl.style.setProperty("height", clipBandH + "px", "important");
+      }
+
+      contentEl.style.transform = "";
       contentEl.style.setProperty("margin", "0", "important");
       contentEl.style.setProperty("left", contentLeftPx + "px", "important");
       contentEl.style.setProperty("top", topExtra + "px", "important");
@@ -1455,7 +1483,34 @@
         Math.round((contentEl.scrollWidth + gapPx) / nominalColStride)
       );
       stridePx = activeCols === 1 ? nominalColStride : (exactClipW + gapPx);
+      pageTotal = Math.max(1, Math.ceil(totalCols / activeCols));
 
+      const fullContentW = Math.max(
+        exactClipW,
+        totalCols * colWidthPx + Math.max(0, totalCols - 1) * gapPx
+      );
+      const trackW = Math.max(clipElWidth, (pageTotal - 1) * stridePx + clipElWidth);
+      maxClipScrollLeft = Math.max(0, trackW - clipElWidth);
+      if (trackEl) {
+        trackEl.style.setProperty("width", trackW + "px", "important");
+      }
+      if (totalCols > activeCols) {
+        contentEl.style.columnCount = String(totalCols);
+        contentEl.style.webkitColumnCount = String(totalCols);
+        contentEl.style.setProperty("width", fullContentW + "px", "important");
+      }
+
+      if (spineClipEl) {
+        if (activeCols === 2) {
+          spineClipEl.style.display = "block";
+          spineClipEl.style.left = clipElLeft + "px";
+          spineClipEl.style.top = clipBandTop + "px";
+          spineClipEl.style.width = clipElWidth + "px";
+          spineClipEl.style.height = clipBandH + "px";
+        } else {
+          spineClipEl.style.display = "none";
+        }
+      }
       if (spineEl) {
         if (activeCols === 2) {
           const halfW = Math.floor(exactClipW / 2);
@@ -1474,7 +1529,6 @@
           spineEl.style.transform = "";
         }
       }
-      pageTotal = Math.max(1, Math.ceil(totalCols / activeCols));
       lastRelayoutMetricsKey = winW + "x" + winH + ":" + contentEl.scrollWidth + ":" + fontSizePx;
       lastRelayoutLoadedFontCount = countLoadedFonts();
 
@@ -1503,6 +1557,16 @@
     } else {
       activeCols = 1;
       contentLeftPx = 0;
+      maxClipScrollLeft = 0;
+      clipEl.scrollLeft = 0;
+      if (trackEl) {
+        trackEl.style.transform = "";
+        trackEl.style.removeProperty("width");
+        trackEl.style.removeProperty("height");
+      }
+      if (spineClipEl) {
+        spineClipEl.style.display = "none";
+      }
       if (spineEl) {
         spineEl.style.display = "none";
       }
@@ -1523,7 +1587,7 @@
       contentEl.style.columnWidth = "auto";
       contentEl.style.webkitColumnWidth = "auto";
       contentEl.style.columnGap = "normal";
-      contentEl.style.transform = "none";
+      contentEl.style.transform = "";
       currentContentTx = 0;
       contentEl.style.setProperty("max-width", "none", "important");
       contentEl.style.setProperty("padding", mTop + "px " + mRightBase + "px " + mBottom + "px " + mLeftBase + "px", "important");
@@ -1545,7 +1609,6 @@
 
   function applyPageTransform(silent) {
     if (!contentEl) return;
-    if (clipEl) clipEl.scrollLeft = 0;
     if (stageEl) stageEl.scrollLeft = 0;
     window.scrollTo(0, 0);
     pageIndex = Math.max(0, Math.min(pageTotal - 1, pageIndex));
@@ -1715,10 +1778,12 @@
     root.setProperty("--reader-texture-opacity", String(cfg.backgroundTextureOpacity ?? 0.35));
 
     const body = document.body;
+    const isPaginatedMode = cfg.readingFlow === "paginated" && cfg.writingMode !== "vertical-rl";
+    document.documentElement.classList.toggle("mode-paginated", isPaginatedMode);
     body.classList.toggle("is-txt", !!cfg.isTxt);
     body.classList.toggle("is-dark-theme", !!cfg.isDark);
-    body.classList.toggle("mode-paginated", cfg.readingFlow === "paginated" && cfg.writingMode !== "vertical-rl");
-    body.classList.toggle("mode-scrolled", cfg.readingFlow !== "paginated" || cfg.writingMode === "vertical-rl");
+    body.classList.toggle("mode-paginated", isPaginatedMode);
+    body.classList.toggle("mode-scrolled", !isPaginatedMode);
     body.classList.toggle("writing-vertical-rl", cfg.writingMode === "vertical-rl");
     body.classList.toggle("override-font", !!cfg.overrideBookFont || !!cfg.isTxt);
     const overrideLayout = !!cfg.overrideBookLayout || !!cfg.isTxt;

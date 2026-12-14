@@ -1406,8 +1406,12 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         wv.underPageBackgroundColor = .clear
         wv.alpha = 0
         wv.scrollView.bounces = false
+        wv.scrollView.alwaysBounceHorizontal = false
+        wv.scrollView.alwaysBounceVertical = false
+        wv.scrollView.showsHorizontalScrollIndicator = false
+        wv.scrollView.showsVerticalScrollIndicator = false
         wv.scrollView.contentInsetAdjustmentBehavior = .never
-        wv.scrollView.isScrollEnabled = !isHorizontalPaginated
+        wv.scrollView.isScrollEnabled = true
         #else
         let suppressContextMenuScript = WKUserScript(
             source: "document.addEventListener('contextmenu', function(e) { e.preventDefault(); }, true);",
@@ -1575,13 +1579,11 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         if bgChanged {
             applyThemeBackground(hex: paletteBgHex)
         }
+        #if os(macOS)
         for slot in allSlots() {
-            #if os(iOS)
-            slot.webView.scrollView.isScrollEnabled = !isHorizontalPaginated
-            #else
             slot.webView.isPaginated = isHorizontalPaginated
-            #endif
         }
+        #endif
 
         let targetUrl = buildAppleChapterUrl(
             bookId: bookId,
