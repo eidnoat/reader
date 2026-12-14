@@ -185,7 +185,7 @@ struct SettingsView: View {
                     : L10n.string("settings_cache_loading")
                 HStack(spacing: 12) {
                     SettingsRowIcon(systemName: "internaldrive", color: .purple)
-                    HStack(spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(L10n.string("settings_cache_title"))
                         Text(sizeText)
                             .font(.caption)

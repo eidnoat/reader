@@ -35,6 +35,9 @@ struct LibraryView: View {
     @State private var showOverflowPopover = false
     @State private var showPadGroupPopover = false
     @State private var showPadSortPopover = false
+    #else
+    @State private var showMacGroupPopover = false
+    @State private var showMacSortPopover = false
     #endif
 
     private var isMacOS: Bool {
@@ -554,6 +557,36 @@ struct LibraryView: View {
     }
 
     private var groupFilterMenu: some View {
+        #if os(macOS)
+        Button {
+            showMacGroupPopover.toggle()
+        } label: {
+            macToolbarIcon(vm.groupFilter != nil ? "folder.fill" : "folder")
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showMacGroupPopover, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                macPopoverOptionRow(
+                    title: L10n.string("filter_all"),
+                    isSelected: vm.groupFilter == nil
+                ) {
+                    showMacGroupPopover = false
+                    vm.onGroupFilterSelected(nil)
+                }
+                ForEach(vm.groups, id: \.self) { grp in
+                    macPopoverOptionRow(
+                        title: grp,
+                        isSelected: vm.groupFilter == grp
+                    ) {
+                        showMacGroupPopover = false
+                        vm.onGroupFilterSelected(grp)
+                    }
+                }
+            }
+            .padding(6)
+        }
+        .accessibilityLabel(L10n.string("library_shelf_filter_desc"))
+        #else
         Menu {
             Button {
                 vm.onGroupFilterSelected(nil)
@@ -582,9 +615,33 @@ struct LibraryView: View {
         }
         .readerToolbarMenuStyle()
         .accessibilityLabel(L10n.string("library_shelf_filter_desc"))
+        #endif
     }
 
     private var sortMenu: some View {
+        #if os(macOS)
+        Button {
+            showMacSortPopover.toggle()
+        } label: {
+            macToolbarIcon("arrow.up.arrow.down")
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showMacSortPopover, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(sortOptions, id: \.key) { opt in
+                    macPopoverOptionRow(
+                        title: L10n.string(opt.l10nKey),
+                        isSelected: vm.sortMode == opt.key
+                    ) {
+                        showMacSortPopover = false
+                        vm.onSortModeChanged(opt.key)
+                    }
+                }
+            }
+            .padding(6)
+        }
+        .accessibilityLabel(L10n.string("library_sort"))
+        #else
         Menu {
             ForEach(sortOptions, id: \.key) { opt in
                 Button {
@@ -602,6 +659,7 @@ struct LibraryView: View {
         }
         .readerToolbarMenuStyle()
         .accessibilityLabel(L10n.string("library_sort"))
+        #endif
     }
 
     #if os(macOS)
@@ -647,6 +705,28 @@ struct LibraryView: View {
             .font(.system(size: 15, weight: .regular))
             .frame(width: 32, height: 32)
             .contentShape(Rectangle())
+    }
+
+    private func macPopoverOptionRow(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(.accentColor)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(minWidth: 140, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var macToolbarActions: some View {
