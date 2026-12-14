@@ -123,9 +123,7 @@ fn default_target_lang() -> String {
 }
 
 /// 常用目标语言白名单（PRD 约束：仅常用语言）
-pub const COMMON_TARGET_LANGS: &[&str] = &[
-    "zh-Hans", "en", "ja", "ko", "fr", "de", "es", "ru",
-];
+pub const COMMON_TARGET_LANGS: &[&str] = &["zh-Hans", "en", "ja", "ko", "fr", "de", "es", "ru"];
 
 pub fn normalize_target_lang(code: &str) -> &'static str {
     let trimmed = code.trim();
