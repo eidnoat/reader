@@ -1628,7 +1628,9 @@ impl AppCore {
         selected_text: &str,
     ) -> Option<reader_vocab::CollectibleInfo> {
         let vocab = reader_vocab::Vocabulary::new(self.dict.as_ref());
-        let (lemma, _) = vocab.resolve_lemma(selected_text)?;
+        // PDF selections arrive with surrounding whitespace, so resolve the
+        // single word rather than requiring an already-clean token.
+        let (lemma, _) = vocab.resolve_single_word(selected_text)?;
         let count = self.storage.vocab_count_for_lemma(&lemma).ok()?;
         let already = self
             .storage
@@ -1662,7 +1664,7 @@ impl AppCore {
     ) -> ReaderResult<VocabEntry> {
         let vocab = reader_vocab::Vocabulary::new(self.dict.as_ref());
         let (lemma, word_form) = vocab
-            .resolve_lemma(selected_text)
+            .resolve_single_word(selected_text)
             .ok_or_else(|| ReaderError::NotFound("word not collectible".to_string()))?;
 
         // Sentence capture, in preference order:

@@ -1002,16 +1002,13 @@ fun ReaderScreen(
                                     }
                                 }
                             }
-                            // Collect the selected word. The gate (legal English
-                            // word + present in the offline dictionary + not
-                            // already collected + under the cap) is decided by
-                            // `state.vocabCollectible`, so the action is never
-                            // shown for anything that cannot be stored.
-                            // PDF selections resolve straight from `pdfSelection`
-                            // so the action appears without waiting for the
-                            // state round trip; EPUB keeps using the state that
-                            // its selection effect maintains.
-                            val collectible = state.vocabCollectible
+                            // Collect the selected word. `vocabCollectible` is
+                            // maintained by the selection effects, but it can be
+                            // cleared by an unrelated recomposition before the
+                            // pill renders. For PDF there is no WebView to query,
+                            // so fall back to the live selection and resolve it
+                            // directly rather than showing an empty pill.
+                            val collectible = state.vocabCollectible?.takeIf { it.canCollect }
                                 ?: if (isPdf) {
                                     pdfSelection?.let {
                                         viewModel.vocabCollectibleNow(

@@ -62,6 +62,28 @@ impl<'a> Vocabulary<'a> {
         Some((lemma, word_form))
     }
 
+    /// Resolves a selection that may contain surrounding whitespace or a whole
+    /// line of text (PDF selections often do), by extracting the single word.
+    ///
+    /// Returns `None` when the text holds more than one word: a phrase is not a
+    /// dictionary entry and must not offer the action.
+    pub fn resolve_single_word(&self, selected: &str) -> Option<(String, String)> {
+        let trimmed = selected.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some(found) = self.resolve_lemma(trimmed) {
+            return Some(found);
+        }
+        // Split on whitespace: exactly one token means the selection is a word
+        // wrapped in noise, which container formats commonly produce.
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        if tokens.len() == 1 {
+            return self.resolve_lemma(tokens[0]);
+        }
+        None
+    }
+
     /// Full collectibility check for a selection at a known location.
     ///
     /// `existing_count` is the current number of live sources for the resolved
@@ -73,7 +95,9 @@ impl<'a> Vocabulary<'a> {
         existing_count: u32,
         already_collected: bool,
     ) -> Option<CollectibleInfo> {
-        let (lemma, word_form) = self.resolve_lemma(selected)?;
+        // Uses the tolerant resolver: PDF selections carry surrounding
+        // whitespace, and a strict check would hide the action entirely.
+        let (lemma, word_form) = self.resolve_single_word(selected)?;
         Some(CollectibleInfo {
             lemma,
             word_form,
@@ -229,5 +253,56 @@ mod tests {
         assert_eq!(hits.len(), 2);
         assert_eq!(&text[hits[0].0..hits[0].1], "ran");
         assert_eq!(&text[hits[1].0..hits[1].1], "running");
+    }
+}
+
+#[cfg(test)]
+mod whitespace_tests {
+    use super::*;
+    use reader_dict::Dictionary;
+
+    fn dict() -> Dictionary {
+        let dict = Dictionary::open_in_memory().unwrap();
+        for (word, rank) in [("nothing", 10), ("run", 20)] {
+            dict.insert_raw(word, None, "释义", None, rank).unwrap();
+        }
+        dict.insert_form("running", "run").unwrap();
+        dict
+    }
+
+    #[test]
+    fn pdf_style_whitespace_still_resolves() {
+        let dict = dict();
+        let vocab = Vocabulary::new(Some(&dict));
+        // PDF selections commonly arrive padded with newlines / NBSP.
+        for input in [
+            "nothing",
+            " nothing",
+            "nothing\n",
+            "nothing\u{a0}",
+            "  nothing\t",
+        ] {
+            assert!(
+                vocab.resolve_single_word(input).is_some(),
+                "{input:?} should resolve"
+            );
+        }
+    }
+
+    #[test]
+    fn inspect_accepts_padded_text() {
+        let dict = dict();
+        let vocab = Vocabulary::new(Some(&dict));
+        let info = vocab.inspect("\nnothing ", 0, false).expect("collectible");
+        assert_eq!(info.lemma, "nothing");
+        assert!(info.can_collect());
+    }
+
+    #[test]
+    fn a_real_phrase_is_still_rejected() {
+        let dict = dict();
+        let vocab = Vocabulary::new(Some(&dict));
+        // Two words are not a dictionary entry, so no action should appear.
+        assert!(vocab.resolve_single_word("nothing here").is_none());
     }
 }

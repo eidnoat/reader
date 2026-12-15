@@ -26,6 +26,7 @@ pub use error::{DictError, DictResult};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -303,7 +304,11 @@ type ReaderDictResult<T> = std::result::Result<T, DictError>;
 /// Only ASCII letters are lowercased so byte/char offsets into surrounding
 /// text stay stable for callers that map results back onto the page.
 pub fn normalize_word(raw: &str) -> Option<String> {
-    let trimmed = raw.trim_matches(|c: char| {
+    // PDF pages are rebuilt line by line, so a selection often carries stray
+    // newlines or non-breaking spaces around the word. Collapse whitespace
+    // first; a genuine multi-word phrase still fails the check below.
+    let collapsed = collapse_whitespace(raw);
+    let trimmed = collapsed.trim_matches(|c: char| {
         c.is_whitespace()
             || matches!(
                 c,
@@ -347,6 +352,27 @@ pub fn normalize_word(raw: &str) -> Option<String> {
         return None;
     }
     Some(out)
+}
+
+/// Collapses runs of whitespace (including NBSP) into single spaces.
+fn collapse_whitespace(input: &str) -> Cow<'_, str> {
+    if !input.chars().any(|c| c.is_whitespace() && c != ' ') && !input.contains("  ") {
+        return Cow::Borrowed(input);
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut prev_space = false;
+    for ch in input.chars() {
+        if ch.is_whitespace() {
+            if !out.is_empty() && !prev_space {
+                out.push(' ');
+            }
+            prev_space = true;
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// Candidate spellings to try for a raw selection, most specific first.

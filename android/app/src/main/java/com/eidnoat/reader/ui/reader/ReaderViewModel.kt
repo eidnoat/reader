@@ -2132,6 +2132,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             android.util.Log.w("VocabInspect", "vocabInspect threw", err)
             return null
         }
+
         android.util.Log.d(
             "VocabInspect",
             "text='${selectedText.take(30)}' section=${state.sectionIndex} -> $result",
