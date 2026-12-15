@@ -294,19 +294,29 @@ private fun CountBadge(count: UInt) {
     }
 }
 
-/// Citation line for a source: 《Book》 · Chapter.
-///
-/// The book title is always wrapped in book marks so the sentence above reads as
-/// a quote taken from that book and section.
+/// Citation line for a source, localized for the current UI language.
+@Composable
 fun citationFor(entry: VocabEntryDto): String {
-    val title = when {
-        entry.bookTitle.isBlank() -> "书籍已移除"
-        !entry.bookAvailable -> "${entry.bookTitle}（书籍已移除）"
-        else -> entry.bookTitle
+    val quoted = when {
+        entry.bookTitle.isBlank() -> stringResource(R.string.vocab_book_removed)
+        !entry.bookAvailable -> stringResource(R.string.vocab_book_removed_fmt, entry.bookTitle)
+        else -> stringResource(R.string.vocab_book_quote_fmt, entry.bookTitle)
     }
-    val quoted = if (entry.bookTitle.isBlank()) title else "《$title》"
-    val chapter = entry.sectionTitle.trim()
+    val rawSection = entry.sectionTitle.trim()
+    val chapter = localizeSectionTitle(rawSection)
     return if (chapter.isEmpty()) quoted else "$quoted · $chapter"
+}
+
+@Composable
+private fun localizeSectionTitle(raw: String): String {
+    if (raw.isEmpty()) return raw
+    val match = Regex("""^(?:Page\s+(\d+)|第\s*(\d+)\s*页)(?:\s*·\s*(.+))?$""").matchEntire(raw)
+        ?: return raw
+    val pageNum = (match.groupValues[1].ifEmpty { match.groupValues[2] }).toIntOrNull()
+        ?: return raw
+    val localizedPage = stringResource(R.string.search_page_label_fmt, pageNum)
+    val rest = match.groupValues[3].trim()
+    return if (rest.isEmpty()) localizedPage else "$localizedPage · $rest"
 }
 
 /// Builds the sentence with every occurrence of the collected word emphasised.

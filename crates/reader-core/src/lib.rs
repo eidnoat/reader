@@ -358,9 +358,9 @@ fn resolve_note_section_title(
                 }
             }
             if let Some(title) = best_title {
-                format!("第 {} 页 · {title}", section_index + 1)
+                format!("Page {} · {title}", section_index + 1)
             } else {
-                format!("第 {} 页", section_index + 1)
+                format!("Page {}", section_index + 1)
             }
         }
         BookFormat::Epub => {
@@ -3152,15 +3152,15 @@ mod tests {
 
         assert_eq!(
             resolve_note_section_title(BookFormat::Pdf, 39, &[], &toc),
-            "第 40 页 · Inputs to Intrinsic Valuation"
+            "Page 40 · Inputs to Intrinsic Valuation"
         );
         assert_eq!(
             resolve_note_section_title(BookFormat::Pdf, 0, &[], &toc[..2]),
-            "第 1 页"
+            "Page 1"
         );
         assert_eq!(
             resolve_note_section_title(BookFormat::Pdf, 39, &[], &[]),
-            "第 40 页"
+            "Page 40"
         );
     }
 

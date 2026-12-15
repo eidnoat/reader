@@ -101,16 +101,45 @@ struct WordDetailSheet: View {
         return text
     }
 
-    /// Citation line: 《Book》 · Chapter.
+    /// Citation line for a source, localized for the current UI language.
     private func citation(for entry: VocabEntryDto) -> String {
-        let title = entry.bookTitle.isEmpty
-            ? L10n.string("vocab_book_removed")
-            : (entry.bookAvailable
-                ? entry.bookTitle
-                : L10n.format("vocab_book_removed_fmt", entry.bookTitle))
-        let quoted = entry.bookTitle.isEmpty ? title : "《\(title)》"
-        let chapter = entry.sectionTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let quoted: String
+        if entry.bookTitle.isEmpty {
+            quoted = L10n.string("vocab_book_removed")
+        } else if !entry.bookAvailable {
+            quoted = L10n.format("vocab_book_removed_fmt", entry.bookTitle)
+        } else {
+            quoted = L10n.format("vocab_book_quote_fmt", entry.bookTitle)
+        }
+        let rawSection = entry.sectionTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chapter = localizeSectionTitle(rawSection)
         return chapter.isEmpty ? quoted : "\(quoted) · \(chapter)"
+    }
+
+    private func localizeSectionTitle(_ raw: String) -> String {
+        guard !raw.isEmpty else { return raw }
+        let pattern = #"^(?:Page\s+(\d+)|第\s*(\d+)\s*页)(?:\s*·\s*(.+))?$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw))
+        else {
+            return raw
+        }
+        let ns = raw as NSString
+        let pageDigits: String
+        if match.range(at: 1).location != NSNotFound {
+            pageDigits = ns.substring(with: match.range(at: 1))
+        } else if match.range(at: 2).location != NSNotFound {
+            pageDigits = ns.substring(with: match.range(at: 2))
+        } else {
+            return raw
+        }
+        guard let pageNum = Int(pageDigits) else { return raw }
+        let localizedPage = L10n.format("search_page_label_fmt", pageNum)
+        if match.range(at: 3).location != NSNotFound {
+            let rest = ns.substring(with: match.range(at: 3)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return rest.isEmpty ? localizedPage : "\(localizedPage) · \(rest)"
+        }
+        return localizedPage
     }
 
     var body: some View {

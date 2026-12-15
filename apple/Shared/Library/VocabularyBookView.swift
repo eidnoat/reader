@@ -12,9 +12,9 @@ struct VocabularyBookView: View {
     var body: some View {
         Group {
             if !isAvailable {
-                placeholder("词典不可用", systemImage: "book.closed")
+                placeholder(L10n.string("vocab_dict_unavailable_hint"), systemImage: "book.closed")
             } else if words.isEmpty {
-                placeholder("还没有收藏的单词", systemImage: "bookmark")
+                placeholder(L10n.string("vocab_empty"), systemImage: "bookmark")
             } else {
                 List(words, id: \.lemma, selection: $selected) { word in
                     HStack {
@@ -32,7 +32,7 @@ struct VocabularyBookView: View {
                 .listStyle(.inset)
             }
         }
-        .navigationTitle("单词本")
+        .navigationTitle(L10n.string("nav_vocabulary_book"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -45,7 +45,6 @@ struct VocabularyBookView: View {
             if let lemma = detailLemma {
                 WordDetailSheet(
                     lemma: lemma,
-                    onUnsaveWord: { confirmUnsaveLemma = lemma },
                     onDeleteEntry: { _ in
                         Task {
                             await reload()
@@ -53,7 +52,8 @@ struct VocabularyBookView: View {
                                 detailLemma = nil
                             }
                         }
-                    }
+                    },
+                    onUnsaveWord: { confirmUnsaveLemma = lemma }
                 )
             }
         }
