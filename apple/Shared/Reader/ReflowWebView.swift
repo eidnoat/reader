@@ -81,6 +81,7 @@ final class ReflowWebController: ObservableObject {
     func initChapter(
         configJson: String,
         notes: [BookNoteDto],
+        vocabLexiconJson: String = "[]",
         anchor: String?,
         searchQuery: String?,
         ttsSnippet: String? = nil,
@@ -91,6 +92,7 @@ final class ReflowWebController: ObservableObject {
             webView,
             configJson: configJson,
             notes: notes,
+            vocabLexiconJson: vocabLexiconJson,
             anchor: anchor,
             searchQuery: searchQuery,
             ttsSnippet: ttsSnippet,
@@ -102,6 +104,7 @@ final class ReflowWebController: ObservableObject {
         _ webView: WKWebView,
         configJson: String,
         notes: [BookNoteDto],
+        vocabLexiconJson: String = "[]",
         anchor: String?,
         searchQuery: String?,
         ttsSnippet: String? = nil,
@@ -114,6 +117,10 @@ final class ReflowWebController: ObservableObject {
         let qTts = jsQuote(ttsSnippet ?? "")
         let follow = ttsAutoFollow ? "true" : "false"
         evalOn(webView, "window.ReaderBridge && window.ReaderBridge.initChapter(\(qCfg), \(qNotes), \(qAnchor), \(qSearch), \(qTts), \(follow))")
+        // Highlights are drawn inside initChapter, so vocab marks go after it.
+        if vocabLexiconJson != "[]", !vocabLexiconJson.isEmpty {
+            applyVocabMarksOn(webView, lexiconJson: vocabLexiconJson)
+        }
     }
 
     func applySettingsJson(_ configJson: String) {
@@ -1566,7 +1573,6 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         onSelectionMenuDismissed: @escaping () -> Void = {},
         onSelectionContextMenu: @escaping (Float, Float) -> Void = { _, _ in },
         onHighlightTap: @escaping (String) -> Void,
-        onVocabTap: @escaping (String) -> Void = { _ in },
         onImageTap: @escaping (String) -> Void,
         onFootnoteTap: @escaping (String, String, Float, Float, Float) -> Void,
         onInternalLink: @escaping (String) -> Void,
@@ -1575,7 +1581,8 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         onExactPaginationPending: @escaping (String) -> Void,
         onExactPaginationReady: @escaping (String, [Int]) -> Void,
         onUserNavigate: @escaping () -> Void = {},
-        onTtsMarkVisible: @escaping () -> Void = {}
+        onTtsMarkVisible: @escaping () -> Void = {},
+        onVocabTap: @escaping (String) -> Void = { _ in }
     ) {
         guard !destroyed, activeSlot != nil else { return }
 
@@ -3220,6 +3227,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
             paletteFgHex: paletteFgHex,
             bridgeConfigJson: bridgeConfigJson,
             notes: notes,
+            vocabLexiconJson: vocabLexiconJson,
             pendingAnchor: pendingAnchor,
             pendingSearchQuery: pendingSearchQuery,
             activeTtsText: activeTtsText,
