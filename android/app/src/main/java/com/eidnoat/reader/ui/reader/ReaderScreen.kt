@@ -1165,12 +1165,13 @@ fun ReaderScreen(
                             var isCollecting by remember(lemma) { mutableStateOf(false) }
                             // The card can collect the location it was opened
                             // from, unless that source is already stored.
-                            // Any selection-backed card can save, unless that
-                            // location is already stored or the word is full.
-                            val cardCollectible = state.vocabCollectible
-                            val pendingSource = vocabCardSource?.takeIf {
-                                it.quote.isNotBlank() && (cardCollectible?.canCollect != false)
-                            }
+                            // Keep the selection while the card is open; the
+                            // bookmark state is derived from `entries`, not from
+                            // the collectibility snapshot taken when the card
+                            // opened. Reading `canCollect` here made the icon
+                            // vanish once the word was removed, because that
+                            // snapshot still said "already stored".
+                            val pendingSource = vocabCardSource?.takeIf { it.quote.isNotBlank() }
                             // Confirmation for removing the whole word.
                             var confirmUnsaveWord by remember(lemma) { mutableStateOf(false) }
                             val vocabDetailState by produceState<VocabDetailState?>(

@@ -150,21 +150,8 @@ fun ReaderTocSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp),
         ) {
-            // Same heading as the appearance and read-aloud panels: centred, with a rule
-            // beneath. The count moved out of the title to match the other platforms.
-            Text(
-                text = stringResource(R.string.panel_title_toc),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-            )
-            Spacer(Modifier.height(10.dp))
+            // Shared heading so every sheet lines up the same way.
+            ReaderPanelHeader(stringResource(R.string.panel_title_toc))
             if (toc.isEmpty()) {
                 Text(stringResource(R.string.toc_empty), style = MaterialTheme.typography.bodySmall)
             } else {
@@ -209,6 +196,7 @@ fun ReaderTocSheet(
                         HorizontalDivider(color = contentColor.copy(alpha = 0.12f))
                     }
                 }
+            }
             }
         }
     }
@@ -267,18 +255,20 @@ fun ReaderSearchSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.92f)
+                .fillMaxHeight(0.88f)
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = stringResource(R.string.search_in_book_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
+            // Same heading treatment as the other sheets; the search field and
+            // results keep their own horizontal inset.
+            ReaderPanelHeader(stringResource(R.string.search_in_book_title))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
@@ -406,26 +396,20 @@ fun ReaderNotesSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.92f)
+                .fillMaxHeight(0.88f)
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = stringResource(R.string.panel_title_notes),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-            )
-            Spacer(Modifier.height(10.dp))
+            // Shared heading so every sheet lines up the same way.
+            ReaderPanelHeader(stringResource(R.string.panel_title_notes))
+            // Body keeps its own inset; the heading spans the full width.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -565,6 +549,7 @@ fun ReaderNotesSheet(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -575,6 +560,36 @@ private data class SelectionPillAction(
     val isDestructive: Boolean = false,
     val onClick: () -> Unit,
 )
+
+/// Heading used by every reader sheet: centred title, then a hairline rule.
+///
+/// The spacing is defined here rather than per panel so the word card, contents,
+/// notes, appearance, search and read-aloud sheets all line up: 16dp above the
+/// title, 8dp between the title and the rule, 12dp from the rule to the content.
+@Composable
+fun ReaderPanelHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 16.dp,
+) {
+    Column(modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+        )
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = horizontalPadding),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+        )
+        Spacer(Modifier.height(12.dp))
+    }
+}
 
 @Composable
 fun SelectionActionPill(

@@ -36,6 +36,8 @@ struct ReaderView: View {
     @State private var vocabCardSource: SelectionPayload?
     /// Word waiting for a confirmation before every source is removed.
     @State private var confirmUnsaveWord: String?
+    /// Bumped to make the open card refetch its sources.
+    @State private var vocabCardReloadToken = 0
     #if os(iOS)
     @State private var showExpandedSelectionCard = false
     @State private var selectionPillSize: CGSize = .zero
@@ -1318,6 +1320,7 @@ struct ReaderView: View {
                 WordDetailSheet(
                     lemma: lemma,
                     pendingSource: vocabCardSource,
+                    reloadToken: vocabCardReloadToken,
                     onUnsaveWord: { confirmUnsaveWord = lemma },
                     onDeleteEntry: { entryId in
                         Task {
@@ -1349,8 +1352,10 @@ struct ReaderView: View {
                             for entry in entries {
                                 _ = try? await engine.vocabRemoveEntry(entryId: entry.entryId)
                             }
-                            vocabCardSource = nil
+                            // Keep the card open and let it reload so the
+                            // bookmark flips back to hollow.
                             vm.refreshVocabLexicon()
+                            vocabCardReloadToken += 1
                         }
                     }
                     Button(L10n.string("action_cancel"), role: .cancel) { confirmUnsaveWord = nil }

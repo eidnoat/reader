@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
+import com.eidnoat.reader.ui.reader.ReaderPanelHeader
 import uniffi.reader_ffi.VocabDictDto
 import uniffi.reader_ffi.VocabEntryDto
 import uniffi.reader_ffi.VocabWordDto
@@ -339,23 +340,12 @@ fun WordDetail(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+        // The header component supplies its own top and bottom spacing.
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (showTitle) {
-            item {
-                // Same spacing as the read-aloud and settings sheets.
-                Text(
-                    stringResource(R.string.vocab_card_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                )
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                )
-            }
+            // Shared heading so every sheet lines up the same way.
+            item { ReaderPanelHeader(stringResource(R.string.vocab_card_title)) }
         }
 
         item {

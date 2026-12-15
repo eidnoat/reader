@@ -214,23 +214,8 @@ fun ViewSettingsEditor(
 ) {
     Column(modifier = modifier) {
         if (!isGlobalDefaultMode) {
-            // Centred with a rule beneath, so the panel's name is clearly its heading rather
-            // than another row in the list. Material keeps its own title style; only the
-            // placement changes.
-            Text(
-                text = stringResource(R.string.settings_sheet_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
-            )
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-            )
+            // Shared heading so every sheet lines up the same way.
+            ReaderPanelHeader(stringResource(R.string.settings_sheet_title))
         }
 
         Column(

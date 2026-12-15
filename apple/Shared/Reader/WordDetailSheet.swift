@@ -9,6 +9,8 @@ struct WordDetailSheet: View {
     let lemma: String
     /// Selection this card was opened from, when it came from the reader.
     var pendingSource: SelectionPayload? = nil
+    /// Changes when the host wants this card to refetch its sources.
+    var reloadToken: Int = 0
     var onDeleteEntry: (String) -> Void = { _ in }
     /// Called after a successful save so the reader can repaint its marks.
     var onCollected: () -> Void = {}
@@ -220,7 +222,7 @@ struct WordDetailSheet: View {
                 }
             }
         }
-        .task {
+        .task(id: reloadToken) {
             guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
             dict = try? await engine.vocabLookup(lemma: lemma)
             entries = (try? await engine.vocabEntries(lemma: lemma)) ?? []

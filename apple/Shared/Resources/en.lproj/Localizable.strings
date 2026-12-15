@@ -1,7 +1,7 @@
 "app_name" = "Reader";
 "nav_library" = "Library";
 "nav_settings" = "Settings";
-"nav_vocabulary_book" = "Vocabulary book";
+"nav_vocabulary_book" = "Vocabularies";
 "selection_collect_word" = "Collect word";
 "selection_word_card" = "Word";
 "vocab_my_sources" = "Sources";
@@ -159,7 +159,7 @@
 "reader_scroll_prev_chapter_hint" = "Pull down for previous chapter";
 "reader_pdf_page_of_fmt" = "Page %1$ld / %2$ld";
 "toc_empty" = "No table of contents entries";
-"search_in_book_title" = "Search in Book";
+"search_in_book_title" = "Search";
 "search_keyword_placeholder" = "Enter keyword…";
 "search_clear" = "Clear";
 "search_no_results" = "No matching results";
