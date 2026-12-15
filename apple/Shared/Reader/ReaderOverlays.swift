@@ -411,6 +411,7 @@ struct MacSelectionContextMenuView: View {
     var onReadFromHere: (() -> Void)? = nil
     var onCopy: () -> Void
     var onTranslate: (() -> Void)? = nil
+    var onOpenWordCard: (() -> Void)? = nil
     var onDeleteHighlight: () -> Void = {}
 
     @State private var hoveredId: String? = nil
@@ -458,6 +459,17 @@ struct MacSelectionContextMenuView: View {
                         .font(.system(size: 12))
                         .frame(width: 16, alignment: .center)
                     Text(L10n.string("selection_translate"))
+                        .font(.system(size: 13))
+                    Spacer(minLength: 0)
+                }
+            }
+
+            if let onOpenWordCard {
+                menuRow(id: "vocab", action: onOpenWordCard) {
+                    Image(systemName: "book")
+                        .font(.system(size: 12))
+                        .frame(width: 16, alignment: .center)
+                    Text(L10n.string("selection_word_card"))
                         .font(.system(size: 13))
                     Spacer(minLength: 0)
                 }
@@ -588,6 +600,7 @@ struct SelectionActionPillView: View {
     var onReadFromHere: (() -> Void)? = nil
     var onCopy: () -> Void
     var onTranslate: () -> Void = {}
+    var onOpenWordCard: (() -> Void)? = nil
     var onDeleteHighlight: () -> Void = {}
     /// Non-nil only when the selection is a dictionary word; opens its card.
     var onOpenWordCard: (() -> Void)? = nil
@@ -698,6 +711,7 @@ struct SelectionFullActionsCardView: View {
     var onReadFromHere: (() -> Void)? = nil
     var onCopy: () -> Void
     var onTranslate: () -> Void = {}
+    var onOpenWordCard: (() -> Void)? = nil
     var onDeleteHighlight: () -> Void = {}
     var cardWidth: CGFloat = 224
     var maxHeight: CGFloat = 380

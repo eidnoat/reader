@@ -476,7 +476,6 @@ struct ReaderView: View {
                                         )
                                     }
                                 }
-                                }
                                 // The menu only opens the card; saving happens
                                 // on the card itself so a lookup never writes.
                                 let handleOpenWordCard: (() -> Void)? =
@@ -504,6 +503,7 @@ struct ReaderView: View {
                                     let menuH: CGFloat = (!overlappingSelectionNotes.isEmpty ? 277 : 247)
                                         + (isPdf ? 0 : 28)
                                         + (vm.translationAvailable ? 28 : 0)
+                                        + (handleOpenWordCard != nil ? 28 : 0)
                                     let clickX = CGFloat(min(1, max(0, vm.selectionMenuAnchorX))) * w
                                     let clickY = CGFloat(min(1, max(0, vm.selectionMenuAnchorY))) * h
                                     let originX = min(max(10, clickX + 4), max(10, w - menuW - 10))
@@ -524,7 +524,8 @@ struct ReaderView: View {
                                             onAddNote: handleAddNote,
                                             onReadFromHere: handleReadFromHere,
                                             onCopy: handleCopy,
-                                            onTranslate: vm.translationAvailable ? handleTranslate : nil
+                                            onTranslate: vm.translationAvailable ? handleTranslate : nil,
+                                            onOpenWordCard: handleOpenWordCard
                                         )
                                         .offset(x: originX, y: originY)
                                     }
@@ -608,6 +609,12 @@ struct ReaderView: View {
                                                     showExpandedSelectionCard = false
                                                     handleTranslate()
                                                 },
+                                                onOpenWordCard: handleOpenWordCard.map { openCard in
+                                                    {
+                                                        showExpandedSelectionCard = false
+                                                        openCard()
+                                                    }
+                                                },
                                                 cardWidth: cardLayout.cardWidth,
                                                 maxHeight: cardLayout.maxCardHeight
                                             )
@@ -664,6 +671,7 @@ struct ReaderView: View {
                                     }
                                 }
                                 #endif
+                            }
 
                             #if os(iOS)
                             if let quickMenu = vm.quickHighlightMenu {

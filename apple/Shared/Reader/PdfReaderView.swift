@@ -580,6 +580,7 @@ struct PdfReaderView: View {
                             // blocks, so they win the hit test.
                             if let vocabLemma = hitTestVocabMark(
                                 viewportPoint: value.location,
+                                spread: activeSpread,
                                 pageSize: geo.size
                             ) {
                                 onVocabTap?(vocabLemma)
@@ -768,9 +769,9 @@ struct PdfReaderView: View {
     ///
     /// `vocabMarks` holds only the visible page, so no page bookkeeping is
     /// needed; a few points of vertical slack keep the thin line tappable.
-    private func hitTestVocabMark(viewportPoint: CGPoint, pageSize: CGSize) -> String? {
+    private func hitTestVocabMark(viewportPoint: CGPoint, spread: PdfSpread, pageSize: CGSize) -> String? {
         guard !vocabMarksByPage.isEmpty, pageSize.width > 1, pageSize.height > 1 else { return nil }
-        let candidatePages = Array(Set([activeSpread.leftPage, activeSpread.rightPage, currentPage].compactMap { $0 }))
+        let candidatePages = Array(Set([spread.leftPage, spread.rightPage, currentPage].compactMap { $0 }))
         for pIdx in candidatePages {
             let marks = vocabMarksByPage[pIdx] ?? []
             guard !marks.isEmpty else { continue }
@@ -1149,6 +1150,7 @@ private struct PdfSinglePageView: View {
         highlightQuery: String?,
         cropInsets: PdfCropInsets = .zero,
         notes: [BookNoteDto] = [],
+        vocabMarks: [PdfVocabMarkDto] = [],
         viewportSize: CGSize = .zero,
         isInteractive: Bool = true,
         isZoomed: Bool = false,
@@ -1170,6 +1172,7 @@ private struct PdfSinglePageView: View {
         self.highlightQuery = highlightQuery
         self.cropInsets = cropInsets
         self.notes = notes
+        self.vocabMarks = vocabMarks
         self.viewportSize = viewportSize
         self.isInteractive = isInteractive
         self.isZoomed = isZoomed
