@@ -600,7 +600,6 @@ struct SelectionActionPillView: View {
     var onReadFromHere: (() -> Void)? = nil
     var onCopy: () -> Void
     var onTranslate: () -> Void = {}
-    var onOpenWordCard: (() -> Void)? = nil
     var onDeleteHighlight: () -> Void = {}
     /// Non-nil only when the selection is a dictionary word; opens its card.
     var onOpenWordCard: (() -> Void)? = nil
