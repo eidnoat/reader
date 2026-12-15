@@ -1,4 +1,4 @@
-use reader_model::{ReaderError, ReaderResult, VocabEntry, VocabWord, MAX_VOCAB_ENTRIES_PER_LEMMA};
+use reader_model::{ReaderError, ReaderResult, VocabEntry, VocabWord};
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::Storage;
@@ -61,17 +61,6 @@ impl Storage {
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         if duplicate.is_some() {
             return Ok(VocabAddOutcome::Duplicate);
-        }
-
-        let live_count: i64 = tx
-            .query_row(
-                "SELECT COUNT(*) FROM vocab_entries WHERE lemma = ?1 AND deleted_at IS NULL",
-                params![lemma],
-                |row| row.get(0),
-            )
-            .map_err(|e| ReaderError::Storage(e.to_string()))?;
-        if live_count >= i64::from(MAX_VOCAB_ENTRIES_PER_LEMMA) {
-            return Ok(VocabAddOutcome::LimitReached);
         }
 
         tx.execute(
@@ -266,53 +255,14 @@ impl Storage {
         Ok(())
     }
 
-    /// Trims a lemma down to `MAX_VOCAB_ENTRIES_PER_LEMMA` live sources,
-    /// keeping the newest by `updated_at`.
-    ///
-    /// Returns `(entry_id, book_id)` for everything that was trimmed so callers
-    /// can re-upload exactly the affected books.
+    /// Historically trimmed a lemma down to 3 live sources. Sources are now
+    /// unlimited per lemma, so this is kept as a no-op for sync callers.
     pub fn vocab_enforce_lemma_limit(
         &self,
-        lemma: &str,
-        now: i64,
+        _lemma: &str,
+        _now: i64,
     ) -> ReaderResult<Vec<(String, String)>> {
-        let mut conn = self.lock()?;
-        let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|e| ReaderError::Storage(e.to_string()))?;
-
-        let mut trimmed = Vec::new();
-        {
-            let mut stmt = tx
-                .prepare(
-                    "SELECT entry_id, book_id FROM vocab_entries
-                      WHERE lemma = ?1 AND deleted_at IS NULL
-                      ORDER BY updated_at DESC, created_at DESC, entry_id ASC
-                      LIMIT -1 OFFSET ?2",
-                )
-                .map_err(|e| ReaderError::Storage(e.to_string()))?;
-            let rows = stmt
-                .query_map(
-                    params![lemma, i64::from(MAX_VOCAB_ENTRIES_PER_LEMMA)],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-                )
-                .map_err(|e| ReaderError::Storage(e.to_string()))?;
-            for row in rows {
-                trimmed.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
-            }
-        }
-
-        for (entry_id, _) in &trimmed {
-            tx.execute(
-                "UPDATE vocab_entries SET deleted_at = ?2, updated_at = ?2 WHERE entry_id = ?1",
-                params![entry_id, now],
-            )
-            .map_err(|e| ReaderError::Storage(e.to_string()))?;
-        }
-
-        tx.commit()
-            .map_err(|e| ReaderError::Storage(e.to_string()))?;
-        Ok(trimmed)
+        Ok(Vec::new())
     }
 
     /// All lemmas that currently have at least one live source.
@@ -430,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lemma_is_capped_at_three_sources() {
+    fn a_lemma_can_accumulate_more_than_three_sources() {
         let db = storage_with_books(&["b1", "b2", "b3", "b4"]);
         assert!(matches!(
             add(&db, "e1", "run", "b1", "range:1:4", 10),
@@ -444,11 +394,12 @@ mod tests {
             add(&db, "e3", "run", "b3", "range:9:12", 12),
             VocabAddOutcome::Inserted(_)
         ));
-        assert_eq!(
+        assert!(matches!(
             add(&db, "e4", "run", "b4", "range:13:16", 13),
-            VocabAddOutcome::LimitReached
-        );
-        assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 3);
+            VocabAddOutcome::Inserted(_)
+        ));
+        assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 4);
+        assert_eq!(db.vocab_list_words().unwrap()[0].depth(), 3);
     }
 
     #[test]
@@ -491,9 +442,8 @@ mod tests {
     }
 
     #[test]
-    fn enforcing_the_limit_keeps_the_newest_entries() {
+    fn enforcing_limit_keeps_all_entries_when_unlimited() {
         let db = storage_with_books(&["b1", "b2", "b3", "b4", "b5"]);
-        // Bypass the API to simulate a sync merge that overflows.
         for (i, book_id) in ["b1", "b2", "b3", "b4"].iter().enumerate() {
             let now = 10 + i as i64;
             db.vocab_upsert_entry(&VocabEntry {
@@ -513,18 +463,8 @@ mod tests {
         assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 4);
 
         let trimmed = db.vocab_enforce_lemma_limit("run", 100).unwrap();
-        assert_eq!(trimmed, vec![("e0".to_string(), "b1".to_string())]);
-        assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 3);
-
-        // The oldest entry was removed; the three newest survive.
-        let remaining: Vec<String> = db
-            .vocab_entries_for_lemma("run")
-            .unwrap()
-            .into_iter()
-            .map(|e| e.entry_id)
-            .collect();
-        assert!(remaining.contains(&"e1".to_string()));
-        assert!(!remaining.contains(&"e0".to_string()));
+        assert!(trimmed.is_empty());
+        assert_eq!(db.vocab_count_for_lemma("run").unwrap(), 4);
     }
 
     #[test]

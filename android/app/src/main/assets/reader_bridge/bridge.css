@@ -571,32 +571,63 @@ mark.reader-hl.style-underline.hl-blue { border-bottom-color: #1e88e5; }
 mark.reader-hl.style-underline.hl-pink { border-bottom-color: #e91e63; }
 mark.reader-hl.style-underline.hl-purple { border-bottom-color: #8e24aa; }
 
-/* Vocabulary book markers: a thin underline whose darkness tracks how many
-   sources the word has (1..3). `<mark>` must not show its default yellow. */
+/* Vocabulary book markers: 1..3 small centered dots underneath the word so
+   high-frequency words stand out without colliding with body text or
+   superscript footnotes. `<mark>` must not show its default yellow. */
 mark.reader-vocab {
+  position: relative;
   background: transparent;
   color: inherit;
   padding: 0;
   border-radius: 0;
-  text-decoration: underline;
-  /* Thick enough to read against body text at any zoom. */
-  text-decoration-thickness: 2px;
-  text-underline-offset: 3px;
-  text-decoration-skip-ink: none;
+  text-decoration: none;
   cursor: pointer;
 }
 
-mark.reader-vocab.vocab-d1 { text-decoration-color: var(--vocab-c1, rgba(220, 38, 38, 0.55)); }
-mark.reader-vocab.vocab-d2 { text-decoration-color: var(--vocab-c2, rgba(220, 38, 38, 0.78)); }
-mark.reader-vocab.vocab-d3 { text-decoration-color: var(--vocab-c3, rgba(220, 38, 38, 1)); }
+mark.reader-vocab::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  transform: translateX(-50%);
+  height: 3px;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  background-size: 3px 3px;
+}
 
-/* Lighten the tints when the reader is in a dark appearance. The reader themes
-   set colours inline, so this uses the system preference as the signal. */
+mark.reader-vocab.vocab-d1::after {
+  width: 3px;
+  background-image: radial-gradient(circle, var(--vocab-dot, rgba(220, 38, 38, 0.88)) 1.35px, transparent 1.5px);
+  background-position: 0 center;
+}
+
+mark.reader-vocab.vocab-d2::after {
+  width: 9px;
+  background-image:
+    radial-gradient(circle, var(--vocab-dot, rgba(220, 38, 38, 0.88)) 1.35px, transparent 1.5px),
+    radial-gradient(circle, var(--vocab-dot, rgba(220, 38, 38, 0.88)) 1.35px, transparent 1.5px);
+  background-position: 0 center, 6px center;
+}
+
+mark.reader-vocab.vocab-d3::after {
+  width: 15px;
+  background-image:
+    radial-gradient(circle, var(--vocab-dot, rgba(220, 38, 38, 0.96)) 1.35px, transparent 1.5px),
+    radial-gradient(circle, var(--vocab-dot, rgba(220, 38, 38, 0.96)) 1.35px, transparent 1.5px),
+    radial-gradient(circle, var(--vocab-dot, rgba(220, 38, 38, 0.96)) 1.35px, transparent 1.5px);
+  background-position: 0 center, 6px center, 12px center;
+}
+
+/* Lighten the dot tint when the reader is in a dark appearance. */
 @media (prefers-color-scheme: dark) {
-  /* Dark themes need brighter tints: the light values nearly vanish. */
-  mark.reader-vocab.vocab-d1 { text-decoration-color: rgba(252, 165, 165, 0.7); }
-  mark.reader-vocab.vocab-d2 { text-decoration-color: rgba(248, 113, 113, 0.9); }
-  mark.reader-vocab.vocab-d3 { text-decoration-color: rgba(239, 68, 68, 1); }
+  mark.reader-vocab {
+    --vocab-dot: rgba(248, 113, 113, 0.95);
+  }
+}
+
+body.is-dark-theme mark.reader-vocab {
+  --vocab-dot: rgba(248, 113, 113, 0.95);
 }
 
 mark.reader-search-hit {

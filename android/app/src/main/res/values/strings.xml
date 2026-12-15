@@ -301,6 +301,9 @@
     <string name="vocab_my_sources">Sources</string>
     <string name="vocab_card_title">Word</string>
     <string name="vocab_save_word">Save word</string>
+    <string name="vocab_save_context">Save this context</string>
+    <string name="vocab_unsave_context">Remove this source</string>
+    <string name="vocab_saved_badge_fmt">Saved · %1$d</string>
     <string name="vocab_unsave_word">Remove from vocabulary book</string>
     <string name="vocab_unsave_confirm_title">Remove this word?</string>
     <string name="vocab_unsave_confirm_body">All saved sources for this word will be deleted.</string>

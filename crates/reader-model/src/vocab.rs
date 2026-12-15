@@ -46,7 +46,7 @@ pub struct VocabLexiconItem {
     pub forms: Vec<String>,
 }
 
-/// Maximum number of sources a single lemma may accumulate.
+/// Maximum marker depth (`1..=3` dots) shown in the reader UI.
 pub const MAX_VOCAB_ENTRIES_PER_LEMMA: u32 = 3;
 
 impl VocabWord {

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Button
@@ -346,9 +347,11 @@ fun WordDetail(
     modifier: Modifier,
     state: VocabDetailState,
     onDeleteEntry: (String) -> Unit,
-    /// Saves the location this card was opened from. `null` when the card came
-    /// from the book list, where there is no selection to save.
-    onCollectHere: (() -> Unit)? = null,
+    /// True when the active reading context is already saved in `state.entries`.
+    isCurrentContextSaved: Boolean = false,
+    /// Toggles collection for the active reading context. `null` when the card
+    /// has no reading context (for example, inside the vocabulary book list).
+    onToggleCurrentContext: (() -> Unit)? = null,
     /// Removes the word entirely; the caller confirms before calling.
     onUnsaveWord: (() -> Unit)? = null,
     isCollecting: Boolean = false,
@@ -369,45 +372,69 @@ fun WordDetail(
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        state.lemma,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            state.lemma,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (state.isSaved) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                onClick = { onUnsaveWord?.invoke() },
+                                enabled = onUnsaveWord != null,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.vocab_saved_badge_fmt,
+                                            state.entries.size,
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    if (onUnsaveWord != null) {
+                                        Icon(
+                                            Icons.Outlined.Close,
+                                            contentDescription = stringResource(R.string.vocab_unsave_word),
+                                            modifier = Modifier.size(12.dp),
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     state.dict?.phonetic?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                // The bookmark is both the state and the control: filled once the
-                // word has any source, hollow otherwise.
-                if (state.isSaved) {
-                    if (onUnsaveWord != null) {
-                        IconButton(onClick = onUnsaveWord) {
-                            Icon(
-                                Icons.Filled.Bookmark,
-                                contentDescription = stringResource(R.string.vocab_unsave_word),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    } else {
-                        Icon(
-                            Icons.Filled.Bookmark,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(12.dp),
-                        )
-                    }
-                } else if (onCollectHere != null) {
-                    IconButton(onClick = onCollectHere, enabled = !isCollecting) {
+                // The right bookmark strictly reflects the active reading context.
+                if (onToggleCurrentContext != null) {
+                    IconButton(onClick = onToggleCurrentContext, enabled = !isCollecting) {
                         if (isCollecting) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
                             )
+                        } else if (isCurrentContextSaved) {
+                            Icon(
+                                Icons.Filled.Bookmark,
+                                contentDescription = stringResource(R.string.vocab_unsave_context),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                         } else {
                             Icon(
                                 Icons.Outlined.BookmarkBorder,
-                                contentDescription = stringResource(R.string.vocab_save_word),
+                                contentDescription = stringResource(R.string.vocab_save_context),
                             )
                         }
                     }

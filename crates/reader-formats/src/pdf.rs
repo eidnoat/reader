@@ -2186,7 +2186,17 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
                         &path,
                         page_index,
                     )?;
-                    Ok(cached.chars.iter().filter_map(|c| c.ch).collect::<String>())
+                    // Keep 1:1 index alignment with `cached.chars` so selection
+                    // char offsets from `word_range_at` / `selection_info`
+                    // map to the exact same positions here.
+                    Ok(cached
+                        .chars
+                        .iter()
+                        .map(|c| match c.ch {
+                            Some(ch) if !matches!(ch, '\0' | '\u{FFFE}' | '\u{FFFF}') => ch,
+                            _ => ' ',
+                        })
+                        .collect::<String>())
                 })();
                 let _ = reply.send(res);
             }

@@ -217,6 +217,8 @@ data class ReaderUiState(
     val vocabCollectible: VocabCollectibleDto? = null,
     /** Lemma whose detail sheet is open, if any. */
     val vocabDetailLemma: String? = null,
+    /** Context payload when opened by tapping a marked word in the reader. */
+    val vocabTapSource: SelectionPayload? = null,
     val fullscreenImageUrl: String? = null,
     val searchQuery: String = "",
     val searchResults: List<SearchHitDto> = emptyList(),
@@ -2166,12 +2168,14 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         contextText: String?,
         contextStart: UInt?,
         contextEnd: UInt?,
+        sectionIndex: Int? = null,
     ): Boolean {
         val bookId = _uiState.value.book?.bookId ?: return false
+        val targetSection = (sectionIndex ?: _uiState.value.sectionIndex).coerceAtLeast(0).toUInt()
         val ok = runCatching {
             ReaderCoreHolder.engine().vocabAddEntry(
                 bookId,
-                _uiState.value.sectionIndex.toUInt(),
+                targetSection,
                 locator,
                 selectedText,
                 contextText,
@@ -2217,17 +2221,63 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /** Opens the detail for a tapped vocabulary word inside the reader. */
     /// Opens the word card from a selection (lookup only, no write).
     fun openVocabCard(lemma: String) {
-        _uiState.update { it.copy(vocabDetailLemma = lemma) }
+        _uiState.update { it.copy(vocabDetailLemma = lemma, vocabTapSource = null) }
     }
 
-    fun onVocabTap(lemma: String) {
-        // Reuse the note-editor slot shape is wrong here; instead surface a
-        // lightweight detail request the screen can show.
-        _uiState.update { it.copy(vocabDetailLemma = lemma) }
+    fun onVocabTap(raw: String) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return
+        if (trimmed.startsWith("{")) {
+            val parsed = runCatching {
+                val obj = org.json.JSONObject(trimmed)
+                val lemma = obj.optString("lemma").trim()
+                if (lemma.isEmpty()) return@runCatching null
+                val startChar = obj.optInt("startChar", -1)
+                val endChar = obj.optInt("endChar", -1)
+                val section = if (obj.has("sectionIndex")) obj.optInt("sectionIndex") else null
+                val quote = obj.optString("quote").ifBlank { lemma }
+                val contextText = obj.optString("contextText").takeIf { it.isNotEmpty() }
+                val contextStart = if (obj.has("contextStart") && !obj.isNull("contextStart")) {
+                    obj.optInt("contextStart")
+                } else {
+                    null
+                }
+                val contextEnd = if (obj.has("contextEnd") && !obj.isNull("contextEnd")) {
+                    obj.optInt("contextEnd")
+                } else {
+                    null
+                }
+                val tapPayload = if (startChar >= 0 && endChar > startChar) {
+                    SelectionPayload(
+                        quote = quote,
+                        startChar = startChar,
+                        endChar = endChar,
+                        readSnippet = quote,
+                        sectionIndex = section,
+                        contextText = contextText,
+                        contextStart = contextStart,
+                        contextEnd = contextEnd,
+                    )
+                } else {
+                    null
+                }
+                lemma to tapPayload
+            }.getOrNull()
+            if (parsed != null) {
+                _uiState.update {
+                    it.copy(
+                        vocabDetailLemma = parsed.first,
+                        vocabTapSource = parsed.second,
+                    )
+                }
+                return
+            }
+        }
+        _uiState.update { it.copy(vocabDetailLemma = trimmed, vocabTapSource = null) }
     }
 
     fun dismissVocabDetail() {
-        _uiState.update { it.copy(vocabDetailLemma = null) }
+        _uiState.update { it.copy(vocabDetailLemma = null, vocabTapSource = null) }
     }
 
     fun onHighlightTap(noteId: String) {

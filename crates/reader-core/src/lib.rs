@@ -3767,7 +3767,7 @@ mod vocab_tests {
     }
 
     #[test]
-    fn duplicate_and_limit_errors_are_distinguishable() {
+    fn duplicate_is_rejected_while_multiple_contexts_succeed() {
         let root = test_root("limits");
         let core = core_with_dict(&root);
         for id in ["b1", "b2", "b3", "b4"] {
@@ -3785,15 +3785,12 @@ mod vocab_tests {
             .unwrap();
         core.vocab_add_entry("b3", 0, "range:1:4", "run", None, None, None)
             .unwrap();
-        let limit = core
-            .vocab_add_entry("b4", 0, "range:1:4", "run", None, None, None)
-            .unwrap_err();
-        assert!(limit.to_string().contains("vocabLimitReached"));
+        core.vocab_add_entry("b4", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
 
-        // The collect action is hidden once the cap is reached.
         let info = core.vocab_inspect("b4", 0, "range:9:12", "run").unwrap();
-        assert!(info.limit_reached);
-        assert!(!info.can_collect());
+        assert!(!info.limit_reached);
+        assert!(info.can_collect());
     }
 
     #[test]

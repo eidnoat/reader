@@ -269,8 +269,8 @@ struct ReaderView: View {
                                         vm.onHighlightTap(noteId)
                                     },
                                     vocabMarks: vm.pdfVocabMarks,
-                                    onVocabTap: { lemma in
-                                        vocabDetailLemmaPresented = lemma
+                                    onVocabTap: { raw in
+                                        openVocabFromTap(raw)
                                     },
                                     onSelectionMenuRequested: { nx, top, bot in
                                         #if os(iOS)
@@ -379,8 +379,8 @@ struct ReaderView: View {
                                     onHighlightTap: { noteId in
                                         vm.onHighlightTap(noteId)
                                     },
-                                    onVocabTap: { lemma in
-                                        vocabDetailLemmaPresented = lemma
+                                    onVocabTap: { raw in
+                                        openVocabFromTap(raw)
                                     },
                                     onImageTap: { url in
                                         vm.fullscreenImageUrl = url
@@ -1330,7 +1330,8 @@ struct ReaderView: View {
                     },
                     onCollected: {
                         // The lexicon changed, so the reader repaints marks.
-                        vocabCardSource = nil
+                        // Keep `vocabCardSource` intact while the sheet is open
+                        // so the right-side context bookmark can toggle off/on.
                         vm.refreshVocabLexicon(syncAfterChange: true)
                     }
                 )
@@ -1475,6 +1476,43 @@ struct ReaderView: View {
         } message: {
             Text(L10n.string("tts_exit_confirm_body"))
         }
+    }
+
+    private func openVocabFromTap(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if trimmed.hasPrefix("{"),
+           let data = trimmed.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let lemma = (obj["lemma"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !lemma.isEmpty
+        {
+            let startChar = (obj["startChar"] as? NSNumber)?.intValue ?? -1
+            let endChar = (obj["endChar"] as? NSNumber)?.intValue ?? -1
+            let sectionIndex = (obj["sectionIndex"] as? NSNumber)?.intValue
+                ?? (isPdf ? vm.pdfPageIndex : vm.sectionIndex)
+            let rawQuote = (obj["quote"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let quote = (rawQuote?.isEmpty == false ? rawQuote! : lemma)
+            if startChar >= 0, endChar > startChar {
+                vocabCardSource = SelectionPayload(
+                    quote: quote,
+                    startChar: startChar,
+                    endChar: endChar,
+                    readSnippet: quote,
+                    sectionIndex: sectionIndex,
+                    contextText: obj["contextText"] as? String,
+                    contextStart: (obj["contextStart"] as? NSNumber)?.intValue,
+                    contextEnd: (obj["contextEnd"] as? NSNumber)?.intValue,
+                    bookId: vm.book?.bookId ?? initialBook.bookId
+                )
+            } else {
+                vocabCardSource = nil
+            }
+            vocabDetailLemmaPresented = lemma
+            return
+        }
+        vocabCardSource = nil
+        vocabDetailLemmaPresented = trimmed
     }
 
     private func extractActiveSelection(completion: @escaping (SelectionPayload?) -> Void) {

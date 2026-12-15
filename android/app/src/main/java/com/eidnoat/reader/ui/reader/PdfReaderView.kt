@@ -768,7 +768,13 @@ fun PdfReaderView(
                                                 }
                                             }
                                             if (hit != null) {
-                                                latestOnVocabTap(hit.lemma)
+                                                val payload = org.json.JSONObject().apply {
+                                                    put("lemma", hit.lemma)
+                                                    put("sectionIndex", pIdx)
+                                                    put("startChar", hit.startChar.toInt())
+                                                    put("endChar", hit.endChar.toInt())
+                                                }.toString()
+                                                latestOnVocabTap(payload)
                                                 return@detectTapGestures
                                             }
                                         }
@@ -1368,11 +1374,14 @@ private fun PdfSinglePageCanvas(
                         // need the brighter tint in that mode.
                         val onDarkPage = colorFilter != null
                         val vocabBase = if (onDarkPage) Color(0xFFF87171) else Color(0xFFDC2626)
+                        val dotRadius = 1.6.dp.toPx()
+                        val dotGap = 4.2.dp.toPx()
                         vocabMarks.forEach { mark ->
-                            val color = when (mark.depth.toInt()) {
-                                1 -> vocabBase.copy(alpha = if (onDarkPage) 0.7f else 0.55f)
-                                2 -> vocabBase.copy(alpha = if (onDarkPage) 0.9f else 0.78f)
-                                else -> vocabBase
+                            val dotCount = mark.depth.toInt().coerceIn(1, 3)
+                            val color = if (dotCount >= 3) {
+                                vocabBase
+                            } else {
+                                vocabBase.copy(alpha = if (onDarkPage) 0.92f else 0.88f)
                             }
                             mark.rects.forEach { rect ->
                                 val mapped = mapPdfRectToCroppedView(
@@ -1384,13 +1393,17 @@ private fun PdfSinglePageCanvas(
                                 val w = (mapped.right - mapped.left) * size.width
                                 val h = (mapped.bottom - mapped.top) * size.height
                                 if (w > 0f && h > 0f) {
-                                    val lineY = (top + h - underlineStrokePx * 0.4f).coerceAtLeast(top)
-                                    drawLine(
-                                        color = color,
-                                        start = Offset(left, lineY),
-                                        end = Offset(left + w, lineY),
-                                        strokeWidth = underlineStrokePx * 0.8f,
-                                    )
+                                    val centerX = left + w / 2f
+                                    val dotY = (top + h + dotRadius * 0.6f).coerceAtMost(size.height - dotRadius)
+                                    val totalSpan = (dotCount - 1) * dotGap
+                                    for (i in 0 until dotCount) {
+                                        val cx = centerX - totalSpan / 2f + i * dotGap
+                                        drawCircle(
+                                            color = color,
+                                            radius = dotRadius,
+                                            center = Offset(cx, dotY),
+                                        )
+                                    }
                                 }
                             }
                         }

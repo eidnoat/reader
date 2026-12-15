@@ -7,7 +7,7 @@
 pub mod sentence;
 
 use reader_dict::Dictionary;
-use reader_model::{VocabLexiconItem, MAX_VOCAB_ENTRIES_PER_LEMMA};
+use reader_model::VocabLexiconItem;
 use serde::{Deserialize, Serialize};
 
 /// Result of testing a selection against the dictionary.
@@ -92,7 +92,7 @@ impl<'a> Vocabulary<'a> {
     pub fn inspect(
         &self,
         selected: &str,
-        existing_count: u32,
+        _existing_count: u32,
         already_collected: bool,
     ) -> Option<CollectibleInfo> {
         // Uses the tolerant resolver: PDF selections carry surrounding
@@ -102,7 +102,7 @@ impl<'a> Vocabulary<'a> {
             lemma,
             word_form,
             already_collected,
-            limit_reached: existing_count >= MAX_VOCAB_ENTRIES_PER_LEMMA,
+            limit_reached: false,
         })
     }
 
@@ -216,17 +216,16 @@ mod tests {
     }
 
     #[test]
-    fn can_collect_is_false_when_already_collected_or_full() {
+    fn can_collect_ignores_existing_source_count() {
         let dict = dict();
         let vocab = Vocabulary::new(Some(&dict));
 
         let dup = vocab.inspect("run", 1, true).unwrap();
         assert!(!dup.can_collect());
 
-        let full = vocab
-            .inspect("run", MAX_VOCAB_ENTRIES_PER_LEMMA, false)
-            .unwrap();
-        assert!(!full.can_collect());
+        let many = vocab.inspect("run", 8, false).unwrap();
+        assert!(!many.limit_reached);
+        assert!(many.can_collect());
 
         let ok = vocab.inspect("run", 2, false).unwrap();
         assert!(ok.can_collect());

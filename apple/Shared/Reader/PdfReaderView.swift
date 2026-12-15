@@ -785,7 +785,7 @@ struct PdfReaderView: View {
                 if nx >= mapped.left, nx <= mapped.right,
                    ny >= mapped.top, ny <= mapped.bottom + slackY
                 {
-                    return mark.lemma
+                    return encodePdfVocabTapPayload(mark: mark, pageIndex: currentPage)
                 }
             }
         }
@@ -1219,7 +1219,7 @@ private struct PdfSinglePageView: View {
                 if nx >= mapped.left, nx <= mapped.right,
                    ny >= mapped.top, ny <= mapped.bottom + slackY
                 {
-                    return mark.lemma
+                    return encodePdfVocabTapPayload(mark: mark, pageIndex: pageIndex)
                 }
             }
         }
@@ -1260,12 +1260,16 @@ private struct PdfSinglePageView: View {
         .allowsHitTesting(false)
     }
 
-    /// Thin underlines whose darkness tracks how many sources the word has.
+    /// 1..3 small centered dots underneath the word so high-frequency words
+    /// stand out without colliding with body text or superscript footnotes.
     @ViewBuilder
     private func vocabMarksOverlay() -> some View {
         if !vocabMarks.isEmpty {
             GeometryReader { geo in
+                let dotDiameter: CGFloat = 3.2
+                let dotGap: CGFloat = 4.4
                 ForEach(Array(vocabMarks.enumerated()), id: \.offset) { _, mark in
+                    let dotCount = min(3, max(1, Int(mark.depth)))
                     let color = vocabColor(depth: mark.depth)
                     ForEach(Array(mark.rects.enumerated()), id: \.offset) { _, rawRect in
                         let norm = PdfNormRect(
@@ -1279,10 +1283,20 @@ private struct PdfSinglePageView: View {
                             let y = CGFloat(mapped.top) * geo.size.height
                             let w = max(0, CGFloat(mapped.right - mapped.left) * geo.size.width)
                             let h = max(0, CGFloat(mapped.bottom - mapped.top) * geo.size.height)
-                            Rectangle()
-                                .fill(color)
-                                .frame(width: w, height: 2)
-                                .position(x: x + w / 2, y: y + h - 1.2)
+                            if w > 0, h > 0 {
+                                let centerX = x + w / 2
+                                let dotY = min(geo.size.height - dotDiameter / 2, y + h + dotDiameter * 0.3)
+                                let totalSpan = CGFloat(dotCount - 1) * dotGap
+                                ForEach(0..<dotCount, id: \.self) { idx in
+                                    Circle()
+                                        .fill(color)
+                                        .frame(width: dotDiameter, height: dotDiameter)
+                                        .position(
+                                            x: centerX - totalSpan / 2 + CGFloat(idx) * dotGap,
+                                            y: dotY
+                                        )
+                                }
+                            }
                         }
                     }
                 }
@@ -1291,17 +1305,11 @@ private struct PdfSinglePageView: View {
         }
     }
 
-    /// Three tints matching the reflow renderer; brighter on dark pages so the
-    /// line stays readable.
     private func vocabColor(depth: UInt8) -> Color {
         let base = isDarkTheme
             ? Color(red: 0.97, green: 0.44, blue: 0.44)
             : Color(red: 0.86, green: 0.15, blue: 0.15)
-        switch depth {
-        case 1: return base.opacity(isDarkTheme ? 0.7 : 0.55)
-        case 2: return base.opacity(isDarkTheme ? 0.9 : 0.78)
-        default: return base
-        }
+        return depth >= 3 ? base : base.opacity(isDarkTheme ? 0.92 : 0.88)
     }
 
     @ViewBuilder
@@ -3088,4 +3096,19 @@ struct PdfCropEditorSheet: View {
                 dragStartCrop = nil
             }
     }
+}
+
+private func encodePdfVocabTapPayload(mark: PdfVocabMarkDto, pageIndex: Int) -> String {
+    let payload: [String: Any] = [
+        "lemma": mark.lemma,
+        "sectionIndex": pageIndex,
+        "startChar": Int(mark.startChar),
+        "endChar": Int(mark.endChar),
+    ]
+    guard let data = try? JSONSerialization.data(withJSONObject: payload),
+          let json = String(data: data, encoding: .utf8)
+    else {
+        return mark.lemma
+    }
+    return json
 }

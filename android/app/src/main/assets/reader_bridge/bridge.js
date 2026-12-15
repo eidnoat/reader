@@ -1190,6 +1190,34 @@
     };
   }
 
+  function vocabTapPayload(mark) {
+    const lemma = mark.dataset.vocabLemma || "";
+    if (!contentEl) return lemma;
+    const nodes = collectTextNodes(contentEl);
+    let offset = 0;
+    let startChar = -1;
+    let endChar = -1;
+    for (const n of nodes) {
+      const len = n.nodeValue.length;
+      if (mark.contains(n)) {
+        if (startChar < 0) startChar = offset;
+        endChar = offset + len;
+      }
+      offset += len;
+    }
+    if (startChar < 0 || endChar <= startChar) return lemma;
+    const ctx = vocabContextFor(startChar, endChar);
+    return JSON.stringify({
+      lemma,
+      quote: mark.textContent || "",
+      startChar,
+      endChar,
+      contextText: ctx ? ctx.contextText : null,
+      contextStart: ctx ? ctx.contextStart : null,
+      contextEnd: ctx ? ctx.contextEnd : null,
+    });
+  }
+
   function findVocabMarkAt(target, clientX, clientY) {
     const rawEl = target && target.nodeType === 3 ? target.parentElement : target;
     if (rawEl && rawEl.closest) {
@@ -3925,7 +3953,7 @@
         // from also reaching onTap (which turns the page).
         const vocabMark = findVocabMarkAt(rawTarget, touch.clientX, touch.clientY);
         if (vocabMark) {
-          callNative("onVocabTap", vocabMark.dataset.vocabLemma || "");
+          callNative("onVocabTap", vocabTapPayload(vocabMark));
           return;
         }
         const hl = findHighlightMarkAt(rawTarget, touch.clientX, touch.clientY);
@@ -4056,7 +4084,7 @@
 
       const vocabMark = findVocabMarkAt(rawTarget, e.clientX, e.clientY);
       if (vocabMark) {
-        callNative("onVocabTap", vocabMark.dataset.vocabLemma || "");
+        callNative("onVocabTap", vocabTapPayload(vocabMark));
         return;
       }
       const hl = findHighlightMarkAt(rawTarget, e.clientX, e.clientY);

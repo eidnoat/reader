@@ -23,7 +23,22 @@ struct WordDetailSheet: View {
     @State private var isLoaded = false
     @State private var isCollecting = false
 
-    private var canCollectMore: Bool { entries.count < 3 }
+    /// Removes the matching entry for the active reading context.
+    private func removeContext(_ entry: VocabEntryDto) {
+        onDeleteEntry(entry.entryId)
+        entries.removeAll { $0.entryId == entry.entryId }
+    }
+
+    private func matchingEntry(for source: SelectionPayload) -> VocabEntryDto? {
+        let targetLocator = "range:\(source.startChar):\(source.endChar)"
+        let targetBook = source.bookId ?? ""
+        let targetSection = UInt32(max(0, source.sectionIndex ?? 0))
+        return entries.first {
+            $0.bookId == targetBook &&
+                $0.locator == targetLocator &&
+                $0.sectionIndex == targetSection
+        }
+    }
 
     /// Saves the location this card was opened from.
     private func collect(_ source: SelectionPayload) {
@@ -83,8 +98,34 @@ struct WordDetailSheet: View {
                 Section {
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(lemma)
-                                .font(.title2.weight(.bold))
+                            HStack(spacing: 8) {
+                                Text(lemma)
+                                    .font(.title2.weight(.bold))
+                                if !entries.isEmpty {
+                                    let badge = HStack(spacing: 4) {
+                                        Text(L10n.format("vocab_saved_badge_fmt", entries.count))
+                                            .font(.caption2.weight(.medium))
+                                        if onUnsaveWord != nil {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 9, weight: .semibold))
+                                        }
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                    .foregroundStyle(Color.accentColor)
+
+                                    if let onUnsaveWord {
+                                        Button(action: onUnsaveWord) {
+                                            badge
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .accessibilityLabel(L10n.string("vocab_unsave_word"))
+                                    } else {
+                                        badge
+                                    }
+                                }
+                            }
                             if let phonetic = dict?.phonetic, !phonetic.isEmpty {
                                 Text(phonetic)
                                     .font(.caption)
@@ -92,32 +133,27 @@ struct WordDetailSheet: View {
                             }
                         }
                         Spacer()
-                        // The bookmark is both the state and the control: filled
-                        // once the word has any source, hollow otherwise.
-                        if !entries.isEmpty {
-                            if let onUnsaveWord {
-                                Button(action: onUnsaveWord) {
-                                    Image(systemName: "bookmark.fill")
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel(L10n.string("vocab_unsave_word"))
-                            } else {
-                                Image(systemName: "bookmark.fill")
-                                    .foregroundStyle(.tint)
-                            }
-                        } else if let source = pendingSource {
+                        // The right bookmark strictly reflects the active reading context.
+                        if let source = pendingSource {
+                            let activeEntry = matchingEntry(for: source)
                             Button {
-                                collect(source)
+                                if let activeEntry {
+                                    removeContext(activeEntry)
+                                } else {
+                                    collect(source)
+                                }
                             } label: {
                                 if isCollecting {
                                     ProgressView()
                                 } else {
-                                    Image(systemName: "bookmark")
+                                    Image(systemName: activeEntry != nil ? "bookmark.fill" : "bookmark")
                                 }
                             }
                             .buttonStyle(.borderless)
-                            .disabled(isCollecting || !canCollectMore || !isLoaded)
-                            .accessibilityLabel(L10n.string("vocab_save_word"))
+                            .disabled(isCollecting || !isLoaded)
+                            .accessibilityLabel(
+                                L10n.string(activeEntry != nil ? "vocab_unsave_context" : "vocab_save_context")
+                            )
                         }
                     }
                 }
@@ -163,11 +199,6 @@ struct WordDetailSheet: View {
                 // "Sources" heading only adds noise to a lookup.
                 if !entries.isEmpty {
                     Section {
-                        if !canCollectMore {
-                            Text(L10n.string("vocab_limit_reached"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
                         ForEach(entries, id: \.entryId) { entry in
                             // Quote first, then its citation, so the sentence
                             // reads as coming from that book and chapter.

@@ -8,6 +8,9 @@
 "vocab_senses" = "Senses";
 "vocab_card_title" = "Word";
 "vocab_save_word" = "Save word";
+"vocab_save_context" = "Save this context";
+"vocab_unsave_context" = "Remove this source";
+"vocab_saved_badge_fmt" = "Saved · %d";
 "vocab_unsave_word" = "Remove from vocabulary book";
 "vocab_unsave_confirm_title" = "Remove this word?";
 "vocab_unsave_confirm_body" = "All saved sources for this word will be deleted.";

@@ -301,7 +301,10 @@
     <string name="vocab_my_sources">来源</string>
     <string name="vocab_card_title">单词</string>
     <string name="vocab_save_word">收藏单词</string>
-    <string name="vocab_unsave_word">取消收藏</string>
+    <string name="vocab_save_context">收藏此处</string>
+    <string name="vocab_unsave_context">取消本处收藏</string>
+    <string name="vocab_saved_badge_fmt">已收录 · %1$d</string>
+    <string name="vocab_unsave_word">移出单词本</string>
     <string name="vocab_unsave_confirm_title">取消收藏这个单词？</string>
     <string name="vocab_unsave_confirm_body">该单词下所有已收藏的出处都会被删除。</string>
     <string name="vocab_unsave_confirm_ok">取消收藏</string>

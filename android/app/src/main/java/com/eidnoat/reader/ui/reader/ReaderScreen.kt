@@ -1075,15 +1075,15 @@ fun ReaderScreen(
                             // the bookmark's ability to re-save the word after it
                             // was unsaved.
                             var cardSource by remember(lemma) { mutableStateOf<SelectionPayload?>(null) }
-                            val liveSource = vocabCardSource?.takeIf { it.quote.isNotBlank() }
+                            val liveSource = (vocabCardSource ?: state.vocabTapSource)
+                                ?.takeIf { it.quote.isNotBlank() }
                             if (cardSource == null && liveSource != null) {
                                 cardSource = liveSource
                             }
                             val pendingSource = cardSource
-                            // Snapshot an existing entry when opened from an
-                            // underline tap (no active selection), so unsaving
-                            // the word still keeps the hollow bookmark button
-                            // visible and lets the user re-collect it.
+                            // Snapshot an existing entry when opened without an
+                            // active selection or tap range, so the card can
+                            // still re-save if needed.
                             var fallbackEntry by remember(lemma) { mutableStateOf<VocabEntryDto?>(null) }
                             // Confirmation for removing the whole word.
                             var confirmUnsaveWord by remember(lemma) { mutableStateOf(false) }
@@ -1135,7 +1135,62 @@ fun ReaderScreen(
                                         CircularProgressIndicator()
                                     }
                                 } else {
-                                    val collectAction: (() -> Unit)? = when {
+                                    val activeLocator = pendingSource?.let {
+                                        "range:${it.startChar}:${it.endChar}"
+                                    } ?: fallbackEntry?.locator
+                                    val activeBookId = if (pendingSource != null) {
+                                        book.bookId
+                                    } else {
+                                        fallbackEntry?.bookId
+                                    }
+                                    val activeSection = if (pendingSource != null) {
+                                        pendingSource.sectionIndex
+                                            ?: if (isPdf) state.pdfPageIndex else state.sectionIndex
+                                    } else {
+                                        fallbackEntry?.sectionIndex?.toInt()
+                                    }
+                                    val matchingEntry = if (activeBookId != null && activeLocator != null && activeSection != null) {
+                                        current.entries.firstOrNull {
+                                            it.bookId == activeBookId &&
+                                                it.locator == activeLocator &&
+                                                it.sectionIndex.toInt() == activeSection
+                                        }
+                                    } else {
+                                        null
+                                    }
+                                    val isCurrentContextSaved = matchingEntry != null
+                                    val toggleCurrentContext: (() -> Unit)? = when {
+                                        matchingEntry != null -> {
+                                            {
+                                                isCollecting = true
+                                                vocabScope.launch {
+                                                    val removed = runCatching {
+                                                        ReaderCoreHolder.engine().vocabRemoveEntry(matchingEntry.entryId)
+                                                    }.getOrDefault(false)
+                                                    isCollecting = false
+                                                    if (removed) {
+                                                        viewModel.onVocabChanged()
+                                                        if (!isPdf) {
+                                                            webController.applyVocabMarks(
+                                                                viewModel.currentVocabLexiconJson(),
+                                                            )
+                                                        }
+                                                        vocabDetailReload += 1
+                                                        Toast.makeText(
+                                                            context,
+                                                            R.string.vocab_entry_deleted,
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    } else {
+                                                        Toast.makeText(
+                                                            context,
+                                                            R.string.vocab_entry_delete_failed,
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    }
+                                                }
+                                            }
+                                        }
                                         pendingSource != null -> {
                                             {
                                                 isCollecting = true
@@ -1146,11 +1201,13 @@ fun ReaderScreen(
                                                         contextText = pendingSource.contextText,
                                                         contextStart = pendingSource.contextStart?.toUInt(),
                                                         contextEnd = pendingSource.contextEnd?.toUInt(),
+                                                        sectionIndex = pendingSource.sectionIndex
+                                                            ?: if (isPdf) state.pdfPageIndex else state.sectionIndex,
                                                     )
                                                     isCollecting = false
                                                     if (added) {
                                                         // Repaint so the word gains
-                                                        // its underline immediately.
+                                                        // its marker immediately.
                                                         if (!isPdf) {
                                                             webController.applyVocabMarks(
                                                                 viewModel.currentVocabLexiconJson(),
@@ -1209,7 +1266,8 @@ fun ReaderScreen(
                                             .fillMaxHeight(0.88f)
                                             .navigationBarsPadding(),
                                         state = current,
-                                        onCollectHere = collectAction,
+                                        isCurrentContextSaved = isCurrentContextSaved,
+                                        onToggleCurrentContext = toggleCurrentContext,
                                         isCollecting = isCollecting,
                                         onUnsaveWord = {
                                             confirmUnsaveWord = true
@@ -1220,8 +1278,13 @@ fun ReaderScreen(
                                                     ReaderCoreHolder.engine().vocabRemoveEntry(entryId)
                                                 }.getOrDefault(false)
                                                 if (removed) {
-                                                    vocabDetailReload += 1
                                                     viewModel.onVocabChanged()
+                                                    if (!isPdf) {
+                                                        webController.applyVocabMarks(
+                                                            viewModel.currentVocabLexiconJson(),
+                                                        )
+                                                    }
+                                                    vocabDetailReload += 1
                                                     Toast.makeText(
                                                         context,
                                                         R.string.vocab_entry_deleted,
