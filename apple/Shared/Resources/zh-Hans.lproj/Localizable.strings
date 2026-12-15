@@ -6,6 +6,13 @@
 "selection_word_card" = "单词";
 "vocab_my_sources" = "来源";
 "vocab_senses" = "释义";
+"vocab_card_title" = "单词";
+"vocab_save_word" = "收藏单词";
+"vocab_unsave_word" = "取消收藏";
+"vocab_unsave_confirm_title" = "取消收藏这个单词？";
+"vocab_unsave_confirm_body" = "该单词下所有已收藏的出处都会被删除。";
+"vocab_unsave_confirm_ok" = "取消收藏";
+"vocab_unsaved_toast" = "已取消收藏";
 "sync_vocabulary_label" = "同步单词本";
 "cloud_sync_title" = "云同步";
 "default_reading_settings_title" = "默认阅读排版";

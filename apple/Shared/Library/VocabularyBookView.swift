@@ -5,6 +5,8 @@ struct VocabularyBookView: View {
     @State private var words: [VocabWordDto] = []
     @State private var selected: String?
     @State private var detailLemma: String?
+    /// Word waiting for a confirmation before every source is removed.
+    @State private var confirmUnsaveLemma: String?
     @State private var isAvailable = true
 
     var body: some View {
@@ -43,6 +45,7 @@ struct VocabularyBookView: View {
             if let lemma = detailLemma {
                 WordDetailSheet(
                     lemma: lemma,
+                    onUnsaveWord: { confirmUnsaveLemma = lemma },
                     onDeleteEntry: { entryId in
                         Task {
                             _ = try? await ReaderEngineHolder.shared.engine().vocabRemoveEntry(entryId: entryId)
@@ -51,6 +54,32 @@ struct VocabularyBookView: View {
                     }
                 )
             }
+        }
+        .confirmationDialog(
+            L10n.string("vocab_unsave_confirm_title"),
+            isPresented: Binding(
+                get: { confirmUnsaveLemma != nil },
+                set: { if !$0 { confirmUnsaveLemma = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(L10n.string("vocab_unsave_confirm_ok"), role: .destructive) {
+                let target = confirmUnsaveLemma
+                confirmUnsaveLemma = nil
+                guard let target else { return }
+                Task {
+                    guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+                    let entries = (try? await engine.vocabEntries(lemma: target)) ?? []
+                    for entry in entries {
+                        _ = try? await engine.vocabRemoveEntry(entryId: entry.entryId)
+                    }
+                    detailLemma = nil
+                    await reload()
+                }
+            }
+            Button(L10n.string("action_cancel"), role: .cancel) { confirmUnsaveLemma = nil }
+        } message: {
+            Text(L10n.string("vocab_unsave_confirm_body"))
         }
         .task { await reload() }
     }

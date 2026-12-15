@@ -901,34 +901,6 @@ fun ReaderScreen(
                             }
                         }
 
-                        var overlappingSelectionNotes by remember {
-                            mutableStateOf<List<uniffi.reader_ffi.BookNoteDto>>(emptyList())
-                        }
-                        LaunchedEffect(
-                            state.hasTextSelection,
-                            state.selectionAnchorX,
-                            state.selectionTopY,
-                            state.selectionBottomY,
-                            state.notes,
-                            state.sectionIndex,
-                            pdfSelection,
-                        ) {
-                            if (!state.hasTextSelection) {
-                                overlappingSelectionNotes = emptyList()
-                            } else if (isPdf) {
-                                overlappingSelectionNotes = pdfSelection?.let { sel ->
-                                    viewModel.findOverlappingNotes(sel.startChar, sel.endChar, sel.pageIndex)
-                                }.orEmpty()
-                            } else {
-                                webController.extractSelection { payload ->
-                                    overlappingSelectionNotes = if (payload != null) {
-                                        viewModel.findOverlappingNotes(payload.startChar, payload.endChar)
-                                    } else {
-                                        emptyList()
-                                    }
-                                }
-                            }
-                        }
 
                         if (state.hasTextSelection && state.showSelectionMenu && state.translationCard == null) {
                             val handleQuickHighlight: () -> Unit = {
@@ -1034,12 +1006,6 @@ fun ReaderScreen(
                                     }
                                 }
 
-                            val handleDeleteHighlight: () -> Unit = {
-                                showExpandedSelectionCard = false
-                                if (overlappingSelectionNotes.isNotEmpty()) {
-                                    viewModel.deleteNotes(overlappingSelectionNotes)
-                                    clearActiveSelection()
-                                }
                             }
 
                             val gapPx = with(density) { 14.dp.roundToPx() }
@@ -1101,14 +1067,12 @@ fun ReaderScreen(
                                         SelectionFullActionsCard(
                                             containerColor = surfaceHighColor,
                                             contentColor = fgColor,
-                                            hasOverlappingHighlight = overlappingSelectionNotes.isNotEmpty(),
                                             translationAvailable = state.translationAvailable,
                                             onQuickHighlight = handleQuickHighlight,
                                             onAddNote = handleAddNote,
                                             onReadFromHere = handleReadFromHere,
                                             onCopy = handleCopy,
                                             onTranslate = handleTranslate,
-                                            onDeleteHighlight = handleDeleteHighlight,
                                             onOpenWordCard = handleOpenWordCard,
                                             maxHeightDp = maxCardHeightDp,
                                         )
@@ -1132,14 +1096,12 @@ fun ReaderScreen(
                                         SelectionActionPill(
                                             containerColor = surfaceHighColor,
                                             contentColor = fgColor,
-                                            hasOverlappingHighlight = overlappingSelectionNotes.isNotEmpty(),
                                             translationAvailable = state.translationAvailable,
                                             onQuickHighlight = handleQuickHighlight,
                                             onAddNote = handleAddNote,
                                             onReadFromHere = handleReadFromHere,
                                             onCopy = handleCopy,
                                             onTranslate = handleTranslate,
-                                            onDeleteHighlight = handleDeleteHighlight,
                                             onOpenWordCard = handleOpenWordCard,
                                             onDismiss = { clearActiveSelection() },
                                             onShowAllActions = { showExpandedSelectionCard = true },
@@ -1157,12 +1119,14 @@ fun ReaderScreen(
                             var isCollecting by remember(lemma) { mutableStateOf(false) }
                             // The card can collect the location it was opened
                             // from, unless that source is already stored.
-                            // Only offer the save when this exact location is
-                            // not stored yet and the word is under the cap.
+                            // Any selection-backed card can save, unless that
+                            // location is already stored or the word is full.
                             val cardCollectible = state.vocabCollectible
                             val pendingSource = vocabCardSource?.takeIf {
                                 it.quote.isNotBlank() && (cardCollectible?.canCollect != false)
                             }
+                            // Confirmation for removing the whole word.
+                            var confirmUnsaveWord by remember(lemma) { mutableStateOf(false) }
                             val vocabDetailState by produceState<VocabDetailState?>(
                                 initialValue = null,
                                 lemma,
@@ -1220,6 +1184,9 @@ fun ReaderScreen(
                                             }
                                         },
                                         isCollecting = isCollecting,
+                                        onUnsaveWord = {
+                                            confirmUnsaveWord = true
+                                        },
                                         onDeleteEntry = { entryId ->
                                             vocabScope.launch {
                                                 val removed = runCatching {
@@ -1243,6 +1210,57 @@ fun ReaderScreen(
                                             }
                                         },
                                     )
+
+                                    // Removing the word drops every source, so
+                                    // it is confirmed first.
+                                    if (confirmUnsaveWord) {
+                                        AlertDialog(
+                                            onDismissRequest = { confirmUnsaveWord = false },
+                                            title = {
+                                                Text(stringResource(R.string.vocab_unsave_confirm_title))
+                                            },
+                                            text = {
+                                                Text(stringResource(R.string.vocab_unsave_confirm_body))
+                                            },
+                                            confirmButton = {
+                                                TextButton(
+                                                    onClick = {
+                                                        confirmUnsaveWord = false
+                                                        vocabScope.launch {
+                                                            val current = vocabDetailState?.entries.orEmpty()
+                                                            val ok = current.all { entry ->
+                                                                runCatching {
+                                                                    ReaderCoreHolder.engine()
+                                                                        .vocabRemoveEntry(entry.entryId)
+                                                                }.getOrDefault(false)
+                                                            }
+                                                            if (ok) {
+                                                                if (!isPdf) {
+                                                                    webController.applyVocabMarks(
+                                                                        viewModel.currentVocabLexiconJson(),
+                                                                    )
+                                                                }
+                                                                vocabDetailReload += 1
+                                                                viewModel.onVocabChanged()
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    R.string.vocab_unsaved_toast,
+                                                                    Toast.LENGTH_SHORT,
+                                                                ).show()
+                                                            }
+                                                        }
+                                                    },
+                                                ) {
+                                                    Text(stringResource(R.string.vocab_unsave_confirm_ok))
+                                                }
+                                            },
+                                            dismissButton = {
+                                                TextButton(onClick = { confirmUnsaveWord = false }) {
+                                                    Text(stringResource(R.string.action_cancel))
+                                                }
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         } else if (state.quickHighlightMenu != null) {

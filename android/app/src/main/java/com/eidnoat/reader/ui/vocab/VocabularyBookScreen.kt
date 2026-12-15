@@ -1,5 +1,6 @@
 package com.eidnoat.reader.ui.vocab
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,9 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Card
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -37,9 +41,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
@@ -59,10 +65,12 @@ fun VocabularyBookScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var words by remember { mutableStateOf<List<VocabWordDto>>(emptyList()) }
     var selected by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<VocabDetailState?>(null) }
     var unavailable by remember { mutableStateOf(false) }
+    var confirmUnsaveLemma by remember { mutableStateOf<String?>(null) }
 
     suspend fun refresh() {
         val engine = ReaderCoreHolder.engine()
@@ -148,6 +156,8 @@ fun VocabularyBookScreen(
                 WordDetail(
                     modifier = Modifier.weight(1f),
                     state = current,
+                    showTitle = false,
+                    onUnsaveWord = { confirmUnsaveLemma = current.lemma },
                     onDeleteEntry = { entryId ->
                         scope.launch {
                             runCatching { ReaderCoreHolder.engine().vocabRemoveEntry(entryId) }
@@ -159,6 +169,43 @@ fun VocabularyBookScreen(
             }
         }
     }
+
+    // Removing a word drops all of its sources, so it is confirmed first.
+    confirmUnsaveLemma?.let { lemma ->
+        AlertDialog(
+            onDismissRequest = { confirmUnsaveLemma = null },
+            title = { Text(stringResource(R.string.vocab_unsave_confirm_title)) },
+            text = { Text(stringResource(R.string.vocab_unsave_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmUnsaveLemma = null
+                        scope.launch {
+                            detail?.entries?.forEach { entry ->
+                                runCatching {
+                                    ReaderCoreHolder.engine().vocabRemoveEntry(entry.entryId)
+                                }
+                            }
+                            refresh()
+                            val next = words.firstOrNull()
+                            selected = next?.lemma
+                            if (next != null) loadDetail(next.lemma) else detail = null
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.vocab_unsaved_toast),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                ) { Text(stringResource(R.string.vocab_unsave_confirm_ok)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmUnsaveLemma = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
 }
 
 /** Detail payload shared by the book screen and the in-reader sheet. */
@@ -166,10 +213,13 @@ data class VocabDetailState(
     val lemma: String,
     val dict: VocabDictDto?,
     val entries: List<VocabEntryDto>,
-    /// True when the card was opened from a selection and that location is not
-    /// stored yet, so a "collect" action belongs on the card.
+    /// True when the card was opened from a selection, so the bookmark can save
+    /// that location. Saving is refused when it is already stored or full.
     val canCollectHere: Boolean = false,
-)
+) {
+    /// The word counts as collected as soon as it has any source.
+    val isSaved: Boolean get() = entries.isNotEmpty()
+}
 
 /** Loads the detail payload for one lemma. */
 suspend fun loadVocabDetail(
@@ -277,16 +327,79 @@ fun WordDetail(
     modifier: Modifier,
     state: VocabDetailState,
     onDeleteEntry: (String) -> Unit,
-    /// Collects the location this card was opened from. Only non-null when the
-    /// card came from a selection that is not stored yet.
+    /// Saves the location this card was opened from. `null` when the card came
+    /// from the book list, where there is no selection to save.
     onCollectHere: (() -> Unit)? = null,
+    /// Removes the word entirely; the caller confirms before calling.
+    onUnsaveWord: (() -> Unit)? = null,
     isCollecting: Boolean = false,
+    /// Shows the sheet title. Off inside the book screen, which has its own.
+    showTitle: Boolean = true,
 ) {
-    LazyColumn(modifier.fillMaxSize().padding(20.dp)) {
+    LazyColumn(modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
+        if (showTitle) {
+            item {
+                // Matches the read-aloud and settings sheets.
+                Text(
+                    stringResource(R.string.vocab_card_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                )
+            }
+        }
+
         item {
-            Text(state.lemma, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            state.dict?.phonetic?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        state.lemma,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    state.dict?.phonetic?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                // The bookmark is both the state and the control: filled once the
+                // word has any source, hollow otherwise.
+                if (state.isSaved) {
+                    if (onUnsaveWord != null) {
+                        IconButton(onClick = onUnsaveWord) {
+                            Icon(
+                                Icons.Filled.Bookmark,
+                                contentDescription = stringResource(R.string.vocab_unsave_word),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    } else {
+                        Icon(
+                            Icons.Filled.Bookmark,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                } else if (onCollectHere != null) {
+                    IconButton(onClick = onCollectHere, enabled = !isCollecting) {
+                        if (isCollecting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                Icons.Outlined.BookmarkBorder,
+                                contentDescription = stringResource(R.string.vocab_save_word),
+                            )
+                        }
+                    }
+                }
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
         }
@@ -326,40 +439,21 @@ fun WordDetail(
             }
         }
 
-        if (onCollectHere != null) {
+        // Hidden entirely while the word has no sources: an empty "Sources"
+        // heading only adds noise to a lookup.
+        if (state.entries.isNotEmpty()) {
             item {
-                // The collection action lives on the card, not in the selection
-                // menu, so looking a word up never stores anything by accident.
-                val atLimit = state.entries.size >= 3
-                Button(
-                    onClick = onCollectHere,
-                    enabled = !isCollecting && !atLimit,
-                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                ) {
-                    if (isCollecting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Text(
-                            stringResource(
-                                if (atLimit) R.string.vocab_limit_reached
-                                else R.string.vocab_collect_this_word,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Text(stringResource(R.string.vocab_my_sources), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 20.dp))
-            if (state.entries.size >= 3) {
                 Text(
-                    stringResource(R.string.vocab_limit_reached),
-                    style = MaterialTheme.typography.bodySmall,
+                    stringResource(R.string.vocab_my_sources),
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 20.dp),
                 )
+                if (state.entries.size >= 3) {
+                    Text(
+                        stringResource(R.string.vocab_limit_reached),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
 

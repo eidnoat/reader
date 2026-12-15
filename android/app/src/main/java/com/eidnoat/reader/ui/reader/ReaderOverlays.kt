@@ -580,29 +580,20 @@ private data class SelectionPillAction(
 fun SelectionActionPill(
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    hasOverlappingHighlight: Boolean = false,
     translationAvailable: Boolean = false,
     onQuickHighlight: () -> Unit,
     onAddNote: () -> Unit,
     onReadFromHere: (() -> Unit)? = null,
     onCopy: () -> Unit,
     onTranslate: () -> Unit = {},
-    onDeleteHighlight: () -> Unit = {},
     /// Non-null only when the selection is a dictionary word; opens its card.
     onOpenWordCard: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onShowAllActions: () -> Unit = {},
 ) {
+    // Order is shared by the compact pill and the expanded card:
+    // Highlight, Note, Translate, Copy, Word, Read Aloud.
     val actions = buildList {
-        onOpenWordCard?.let { openCard ->
-            add(
-                SelectionPillAction(
-                    icon = Icons.Outlined.MenuBook,
-                    label = stringResource(R.string.selection_word_card),
-                    onClick = openCard,
-                ),
-            )
-        }
         add(
             SelectionPillAction(
                 icon = Icons.Outlined.BorderColor,
@@ -612,9 +603,9 @@ fun SelectionActionPill(
         )
         add(
             SelectionPillAction(
-                icon = Icons.Outlined.ContentCopy,
-                label = stringResource(R.string.selection_copy),
-                onClick = onCopy,
+                icon = Icons.Outlined.EditNote,
+                label = stringResource(R.string.selection_add_note),
+                onClick = onAddNote,
             ),
         )
         if (translationAvailable) {
@@ -628,27 +619,26 @@ fun SelectionActionPill(
         }
         add(
             SelectionPillAction(
-                icon = Icons.Outlined.EditNote,
-                label = stringResource(R.string.selection_add_note),
-                onClick = onAddNote,
+                icon = Icons.Outlined.ContentCopy,
+                label = stringResource(R.string.selection_copy),
+                onClick = onCopy,
             ),
         )
+        onOpenWordCard?.let { openCard ->
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.MenuBook,
+                    label = stringResource(R.string.selection_word_card),
+                    onClick = openCard,
+                ),
+            )
+        }
         if (onReadFromHere != null) {
             add(
                 SelectionPillAction(
                     icon = Icons.Outlined.RecordVoiceOver,
                     label = stringResource(R.string.selection_read_from_here),
                     onClick = onReadFromHere,
-                ),
-            )
-        }
-        if (hasOverlappingHighlight) {
-            add(
-                SelectionPillAction(
-                    icon = Icons.Outlined.Delete,
-                    label = stringResource(R.string.selection_delete_highlight),
-                    isDestructive = true,
-                    onClick = onDeleteHighlight,
                 ),
             )
         }
@@ -702,28 +692,19 @@ fun SelectionActionPill(
 fun SelectionFullActionsCard(
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    hasOverlappingHighlight: Boolean = false,
     translationAvailable: Boolean = false,
     onQuickHighlight: () -> Unit,
     onAddNote: () -> Unit,
     onReadFromHere: (() -> Unit)? = null,
     onCopy: () -> Unit,
     onTranslate: () -> Unit = {},
-    onDeleteHighlight: () -> Unit = {},
     /// Non-null only when the selection is a dictionary word.
     onOpenWordCard: (() -> Unit)? = null,
     maxHeightDp: Dp = 380.dp,
 ) {
+    // Same order as the compact pill: Highlight, Note, Translate, Copy, Word,
+    // Read Aloud.
     val actions = buildList {
-        onOpenWordCard?.let { openCard ->
-            add(
-                SelectionPillAction(
-                    icon = Icons.Outlined.MenuBook,
-                    label = stringResource(R.string.selection_word_card),
-                    onClick = openCard,
-                ),
-            )
-        }
         add(
             SelectionPillAction(
                 icon = Icons.Outlined.BorderColor,
@@ -754,22 +735,21 @@ fun SelectionFullActionsCard(
                 onClick = onCopy,
             ),
         )
+        onOpenWordCard?.let { openCard ->
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.MenuBook,
+                    label = stringResource(R.string.selection_word_card),
+                    onClick = openCard,
+                ),
+            )
+        }
         if (onReadFromHere != null) {
             add(
                 SelectionPillAction(
                     icon = Icons.Outlined.RecordVoiceOver,
                     label = stringResource(R.string.selection_read_from_here),
                     onClick = onReadFromHere,
-                ),
-            )
-        }
-        if (hasOverlappingHighlight) {
-            add(
-                SelectionPillAction(
-                    icon = Icons.Outlined.Delete,
-                    label = stringResource(R.string.selection_delete_highlight),
-                    isDestructive = true,
-                    onClick = onDeleteHighlight,
                 ),
             )
         }

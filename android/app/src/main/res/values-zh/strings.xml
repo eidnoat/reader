@@ -299,6 +299,13 @@
     <string name="vocab_dict_unavailable">词典不可用</string>
     <string name="vocab_examples">词典例句</string>
     <string name="vocab_my_sources">来源</string>
+    <string name="vocab_card_title">单词</string>
+    <string name="vocab_save_word">收藏单词</string>
+    <string name="vocab_unsave_word">取消收藏</string>
+    <string name="vocab_unsave_confirm_title">取消收藏这个单词？</string>
+    <string name="vocab_unsave_confirm_body">该单词下所有已收藏的出处都会被删除。</string>
+    <string name="vocab_unsave_confirm_ok">取消收藏</string>
+    <string name="vocab_unsaved_toast">已取消收藏</string>
     <string name="vocab_limit_reached">已达 3 条上限，删除后可添加</string>
     <string name="vocab_book_removed">书籍已移除</string>
     <string name="vocab_book_removed_fmt">%1$s（书籍已移除）</string>

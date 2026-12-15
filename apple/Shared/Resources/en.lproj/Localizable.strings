@@ -6,6 +6,13 @@
 "selection_word_card" = "Word";
 "vocab_my_sources" = "Sources";
 "vocab_senses" = "Senses";
+"vocab_card_title" = "Word";
+"vocab_save_word" = "Save word";
+"vocab_unsave_word" = "Remove from vocabulary book";
+"vocab_unsave_confirm_title" = "Remove this word?";
+"vocab_unsave_confirm_body" = "All saved sources for this word will be deleted.";
+"vocab_unsave_confirm_ok" = "Remove";
+"vocab_unsaved_toast" = "Removed from vocabulary book";
 "sync_vocabulary_label" = "Sync vocabulary book";
 "cloud_sync_title" = "Cloud Sync";
 "default_reading_settings_title" = "Default Reading Layout";

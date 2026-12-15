@@ -12,6 +12,8 @@ struct WordDetailSheet: View {
     var onDeleteEntry: (String) -> Void = { _ in }
     /// Called after a successful save so the reader can repaint its marks.
     var onCollected: () -> Void = {}
+    /// Removes the word entirely; the host confirms before calling.
+    var onUnsaveWord: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var dict: VocabDictDto?
@@ -76,32 +78,44 @@ struct WordDetailSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if let source = pendingSource {
-                    Section {
-                        Button {
-                            collect(source)
-                        } label: {
-                            HStack {
-                                if isCollecting { ProgressView() }
-                                Text(
-                                    canCollectMore
-                                        ? L10n.string("vocab_collect_this_word")
-                                        : L10n.string("vocab_limit_reached")
-                                )
+                Section {
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(lemma)
+                                .font(.title2.weight(.bold))
+                            if let phonetic = dict?.phonetic, !phonetic.isEmpty {
+                                Text(phonetic)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
                         }
-                        .disabled(isCollecting || !canCollectMore || !isLoaded)
-                    }
-                }
-
-                Section {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(lemma)
-                            .font(.title2.weight(.bold))
-                        if let phonetic = dict?.phonetic, !phonetic.isEmpty {
-                            Text(phonetic)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                        Spacer()
+                        // The bookmark is both the state and the control: filled
+                        // once the word has any source, hollow otherwise.
+                        if !entries.isEmpty {
+                            if let onUnsaveWord {
+                                Button(action: onUnsaveWord) {
+                                    Image(systemName: "bookmark.fill")
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel(L10n.string("vocab_unsave_word"))
+                            } else {
+                                Image(systemName: "bookmark.fill")
+                                    .foregroundStyle(.tint)
+                            }
+                        } else if let source = pendingSource {
+                            Button {
+                                collect(source)
+                            } label: {
+                                if isCollecting {
+                                    ProgressView()
+                                } else {
+                                    Image(systemName: "bookmark")
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(isCollecting || !canCollectMore || !isLoaded)
+                            .accessibilityLabel(L10n.string("vocab_save_word"))
                         }
                     }
                 }
@@ -143,40 +157,44 @@ struct WordDetailSheet: View {
                     }
                 }
 
-                Section {
-                    if !canCollectMore {
-                        Text(L10n.string("vocab_limit_reached"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(entries, id: \.entryId) { entry in
-                        // Quote first, then its citation, so the sentence reads as
-                        // coming from that book and chapter.
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(alignment: .top, spacing: 10) {
-                                Rectangle()
-                                    .fill(Color.accentColor.opacity(0.35))
-                                    .frame(width: 2)
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(highlightedSentence(entry))
-                                    Text(citation(for: entry))
-                                        .font(.caption)
-                                        .foregroundStyle(Color.accentColor.opacity(0.85))
-                                }
-                            }
-                            HStack {
-                                Spacer()
-                                Button(L10n.string("vocab_action_delete"), role: .destructive) {
-                                    onDeleteEntry(entry.entryId)
-                                    entries.removeAll { $0.entryId == entry.entryId }
-                                }
-                            }
-                            .font(.footnote)
-                            .buttonStyle(.borderless)
+                // Hidden entirely while the word has no sources: an empty
+                // "Sources" heading only adds noise to a lookup.
+                if !entries.isEmpty {
+                    Section {
+                        if !canCollectMore {
+                            Text(L10n.string("vocab_limit_reached"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
+                        ForEach(entries, id: \.entryId) { entry in
+                            // Quote first, then its citation, so the sentence
+                            // reads as coming from that book and chapter.
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Rectangle()
+                                        .fill(Color.accentColor.opacity(0.35))
+                                        .frame(width: 2)
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text(highlightedSentence(entry))
+                                        Text(citation(for: entry))
+                                            .font(.caption)
+                                            .foregroundStyle(Color.accentColor.opacity(0.85))
+                                    }
+                                }
+                                HStack {
+                                    Spacer()
+                                    Button(L10n.string("vocab_action_delete"), role: .destructive) {
+                                        onDeleteEntry(entry.entryId)
+                                        entries.removeAll { $0.entryId == entry.entryId }
+                                    }
+                                }
+                                .font(.footnote)
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    } header: {
+                        Text(L10n.string("vocab_my_sources"))
                     }
-                } header: {
-                    Text(L10n.string("vocab_my_sources"))
                 }
 
                 if isLoaded && entries.isEmpty && senses.isEmpty {
@@ -185,7 +203,8 @@ struct WordDetailSheet: View {
                     }
                 }
             }
-            .navigationTitle(lemma)
+            // Title matches the read-aloud and settings sheets.
+            .navigationTitle(L10n.string("vocab_card_title"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

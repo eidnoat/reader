@@ -34,6 +34,8 @@ struct ReaderView: View {
     @State private var vocabDetailLemmaPresented: String?
     /// Selection the presented word card was opened from.
     @State private var vocabCardSource: SelectionPayload?
+    /// Word waiting for a confirmation before every source is removed.
+    @State private var confirmUnsaveWord: String?
     #if os(iOS)
     @State private var showExpandedSelectionCard = false
     @State private var selectionPillSize: CGSize = .zero
@@ -472,12 +474,6 @@ struct ReaderView: View {
                                         )
                                     }
                                 }
-                                let handleDeleteHighlight: () -> Void = {
-                                    if !overlappingSelectionNotes.isEmpty {
-                                        vm.deleteNotes(overlappingSelectionNotes)
-                                        overlappingSelectionNotes = []
-                                        clearActiveSelection()
-                                    }
                                 }
                                 // The menu only opens the card; saving happens
                                 // on the card itself so a lookup never writes.
@@ -526,8 +522,7 @@ struct ReaderView: View {
                                             onAddNote: handleAddNote,
                                             onReadFromHere: handleReadFromHere,
                                             onCopy: handleCopy,
-                                            onTranslate: vm.translationAvailable ? handleTranslate : nil,
-                                            onDeleteHighlight: handleDeleteHighlight
+                                            onTranslate: vm.translationAvailable ? handleTranslate : nil
                                         )
                                         .offset(x: originX, y: originY)
                                     }
@@ -611,10 +606,6 @@ struct ReaderView: View {
                                                     showExpandedSelectionCard = false
                                                     handleTranslate()
                                                 },
-                                                onDeleteHighlight: {
-                                                    showExpandedSelectionCard = false
-                                                    handleDeleteHighlight()
-                                                },
                                                 cardWidth: cardLayout.cardWidth,
                                                 maxHeight: cardLayout.maxCardHeight
                                             )
@@ -646,7 +637,6 @@ struct ReaderView: View {
                                             onReadFromHere: handleReadFromHere,
                                             onCopy: handleCopy,
                                             onTranslate: handleTranslate,
-                                            onDeleteHighlight: handleDeleteHighlight,
                                             onOpenWordCard: handleOpenWordCard,
                                             onDismiss: { clearActiveSelection() },
                                             onShowAllActions: {
@@ -1328,6 +1318,7 @@ struct ReaderView: View {
                 WordDetailSheet(
                     lemma: lemma,
                     pendingSource: vocabCardSource,
+                    onUnsaveWord: { confirmUnsaveWord = lemma },
                     onDeleteEntry: { entryId in
                         Task {
                             _ = try? await ReaderEngineHolder.shared.engine().vocabRemoveEntry(entryId: entryId)
@@ -1340,6 +1331,32 @@ struct ReaderView: View {
                         vm.refreshVocabLexicon()
                     }
                 )
+                .confirmationDialog(
+                    L10n.string("vocab_unsave_confirm_title"),
+                    isPresented: Binding(
+                        get: { confirmUnsaveWord != nil },
+                        set: { if !$0 { confirmUnsaveWord = nil } }
+                    ),
+                    titleVisibility: .visible
+                ) {
+                    Button(L10n.string("vocab_unsave_confirm_ok"), role: .destructive) {
+                        let target = confirmUnsaveWord
+                        confirmUnsaveWord = nil
+                        guard let target else { return }
+                        Task {
+                            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+                            let entries = (try? await engine.vocabEntries(lemma: target)) ?? []
+                            for entry in entries {
+                                _ = try? await engine.vocabRemoveEntry(entryId: entry.entryId)
+                            }
+                            vocabCardSource = nil
+                            vm.refreshVocabLexicon()
+                        }
+                    }
+                    Button(L10n.string("action_cancel"), role: .cancel) { confirmUnsaveWord = nil }
+                } message: {
+                    Text(L10n.string("vocab_unsave_confirm_body"))
+                }
             }
         }
         .sheet(isPresented: $vm.showNotes) {
