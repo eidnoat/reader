@@ -142,8 +142,18 @@ fn sentence_at_bytes(text: &str, sel_start: usize, sel_end: usize) -> Option<Str
         return None;
     }
 
-    let start = find_sentence_start(text, sel_start);
+    let mut start = find_sentence_start(text, sel_start);
     let end = find_sentence_end(text, sel_end);
+
+    // Skipping a leading footnote marker can move the start past the
+    // selection (it lands on the first character of the sentence), so clamp to
+    // keep the slice valid.
+    if start > sel_start {
+        start = sel_start;
+    }
+    if start >= end {
+        start = sel_start;
+    }
 
     let mut sentence = text[start..end].trim().to_string();
     if sentence.chars().count() > MAX_SENTENCE_CHARS {
@@ -164,6 +174,36 @@ fn is_sentence_terminator(ch: char) -> bool {
 
 /// Skips closing quotes and brackets that belong to the sentence just ended,
 /// so the next sentence starts at its first word.
+/// Skips a leading footnote marker such as the `2` in
+/// `". add the most value.2 International trade…"`.
+///
+/// PDF extraction places superscript markers inline, so without this the
+/// sentence stored for a word starts with a stray digit. Only a marker that
+/// directly precedes whitespace is dropped, which keeps numbers that are part
+/// of the text (e.g. "2024 was…") intact.
+fn skip_leading_footnote_marker(text: &str, idx: usize) -> usize {
+    // `text` must be the full string: the digits are followed by the next
+    // sentence, which lies past the selection start.
+    let rest = &text[idx..];
+    let digits_end = rest
+        .char_indices()
+        .find(|(_, c)| !c.is_ascii_digit())
+        .map(|(i, _)| i)
+        .unwrap_or(rest.len());
+    if digits_end == 0 || digits_end > 3 {
+        return idx;
+    }
+    // Require whitespace right after the digits: a marker stands alone.
+    let after = &rest[digits_end..];
+    let trimmed = after.trim_start_matches([' ', '\u{a0}', '\t']);
+    if trimmed.len() == after.len() || trimmed.is_empty() {
+        return idx;
+    }
+    // `rest.len() - trimmed.len()` already accounts for both the digits and the
+    // whitespace that followed them.
+    idx + (rest.len() - trimmed.len())
+}
+
 fn skip_closing_marks(text: &str, mut idx: usize) -> usize {
     while let Some(ch) = text[idx..].chars().next() {
         if matches!(ch, '"' | '\'' | ')' | ']' | '”' | '’' | '」' | '』' | '）') {
@@ -186,7 +226,9 @@ fn find_sentence_start(text: &str, from: usize) -> usize {
             return idx + 1;
         }
         if is_sentence_terminator(ch) && !is_abbreviation_period(text, idx) {
-            return skip_closing_marks(prefix, idx + ch.len_utf8());
+            let after_mark = skip_closing_marks(prefix, idx + ch.len_utf8());
+            // Look ahead in the full string, not the truncated prefix.
+            return skip_leading_footnote_marker(text, after_mark);
         }
     }
     0
@@ -508,5 +550,56 @@ mod utf16_tests {
             sentence_at(text, start, start + 3).unwrap(),
             "Two run three."
         );
+    }
+}
+
+#[cfg(test)]
+mod footnote_tests {
+    use super::*;
+
+    #[test]
+    fn leading_footnote_marker_is_dropped() {
+        // PDF extraction puts the superscript inline, so the next sentence
+        // would otherwise begin with "2".
+        let text = "focusing on how they can add the most value.2 International trade is simply an extension.";
+        let start = text.find("International").unwrap();
+        let sentence = sentence_at(text, start, start + 13).unwrap();
+        assert!(
+            sentence.starts_with("International trade"),
+            "got {sentence:?}"
+        );
+    }
+
+    #[test]
+    fn a_real_leading_number_is_kept() {
+        // No sentence terminator directly before it: this is prose, not a marker.
+        let text = "The figure. 2024 was a strong year for trade.";
+        let start = text.find("2024").unwrap();
+        let sentence = sentence_at(text, start, start + 4).unwrap();
+        assert!(sentence.contains("2024 was"), "got {sentence:?}");
+    }
+
+    #[test]
+    fn marker_before_a_sentence_is_not_folded_into_the_previous_one() {
+        let text = "value.2 The next word is be here.";
+        let start = text.rfind("be").unwrap();
+        let sentence = sentence_at(text, start, start + 2).unwrap();
+        assert_eq!(sentence, "The next word is be here.");
+    }
+}
+
+#[cfg(test)]
+mod footnote_invariant_tests {
+    use super::*;
+
+    #[test]
+    fn start_never_exceeds_the_selection() {
+        // The footnote skip must not move the window past the selected word.
+        let text = "value.2 The next word is be here.";
+        let sel = text.rfind("be").unwrap();
+        let sentence = sentence_at(text, sel, sel + 2).unwrap();
+        assert!(sentence.contains("be"), "got {sentence:?}");
+        assert!(!sentence.contains('2'), "stray marker: {sentence:?}");
+        assert!(sentence.len() >= 2);
     }
 }
