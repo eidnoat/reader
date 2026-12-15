@@ -609,10 +609,18 @@ fun ReaderRoot(
                         .fillMaxSize()
                         .zIndex(if (heroExpanded) 4f else 0f),
                 ) {
+                    // Snapshot per book: recomposition must not swap the jump
+                    // out from under an already-created reader.
+                    val jumpForOpening: Pair<Int, String>? =
+                        remember(openingBook.bookId, openingBook.createdAt) {
+                            // Taken once per book; cleared immediately so a later
+                            // open resumes normal progress rather than replaying
+                            // this source.
+                            pendingVocabJump.also { pendingVocabJump = null }
+                        }
                     ReaderScreen(
                         book = openingBook,
-                        initialJump = pendingVocabJump,
-                        onInitialJumpConsumed = { pendingVocabJump = null },
+                        initialJump = jumpForOpening,
                         onOpenBookSource = { sourceBookId, sectionIndex, locator ->
                             // `closeBookWithHero` holds `isTransitioningBook` for its
                             // whole animation, so opening straight away would be
