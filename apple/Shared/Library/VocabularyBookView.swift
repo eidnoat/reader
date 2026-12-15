@@ -10,9 +10,9 @@ struct VocabularyBookView: View {
     var body: some View {
         Group {
             if !isAvailable {
-                ContentUnavailableView("词典不可用", systemImage: "book.closed")
+                placeholder("词典不可用", systemImage: "book.closed")
             } else if words.isEmpty {
-                ContentUnavailableView("还没有收藏的单词", systemImage: "bookmark")
+                placeholder("还没有收藏的单词", systemImage: "bookmark")
             } else {
                 List(words, id: \.lemma, selection: $selected) { word in
                     HStack {
@@ -53,6 +53,20 @@ struct VocabularyBookView: View {
             }
         }
         .task { await reload() }
+    }
+
+    /// iOS 16 has no `ContentUnavailableView`, so the empty states are drawn by
+    /// hand.
+    private func placeholder(_ text: String, systemImage: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 40))
+                .foregroundStyle(.secondary)
+            Text(text)
+                .font(.body)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func reload() async {
