@@ -780,19 +780,26 @@ fun ReaderScreen(
                                 value = cachedMarks
                                 return@produceState
                             }
-                            // Cache miss: keep whatever the previous page showed
-                            // out of frame by clearing only now, once the new
-                            // page's marks are ready below.
+                            // Query the page this key describes, not whatever
+                            // page is current by the time the coroutine runs:
+                            // a turn during the fetch used to store the old
+                            // page's marks under the new page's key, which left
+                            // that page permanently unmarked.
+                            val page = state.pdfPageIndex
                             val bookId = state.book?.bookId ?: return@produceState
+                            val key = markKeyOf(bookId, page, state)
                             val marks = runCatching {
                                 ReaderCoreHolder.engine()
-                                    .vocabPdfMarks(bookId, state.pdfPageIndex.toUInt())
+                                    .vocabPdfMarks(bookId, page.toUInt())
                             }.getOrDefault(emptyList())
-                            if (markCache.size >= MARK_CACHE_LIMIT) {
+                            markCache[key] = marks
+                            if (markCache.size > MARK_CACHE_LIMIT) {
                                 markCache.keys.firstOrNull()?.let(markCache::remove)
                             }
-                            markCache[markKey] = marks
-                            value = marks
+                            // Only publish when this effect still owns the page.
+                            if (key == markKey) {
+                                value = marks
+                            }
 
                             // Prefetch the neighbours so the next page turn has
                             // its underlines ready and does not blink.
@@ -801,18 +808,21 @@ fun ReaderScreen(
                                 for (delta in listOf(1, -1, 2, -2)) {
                                     val neighbour = state.pdfPageIndex + delta
                                     if (neighbour < 0 || neighbour >= state.pdfPageCount) continue
-                                    val key = listOf(
+                                    val neighbourKey = listOf(
                                         bookIdForPrefetch,
                                         neighbour,
                                         state.vocabLexiconJson,
                                         state.pdfCropPaginated.toString(),
                                     ).joinToString("|")
-                                    if (markCache.containsKey(key)) continue
+                                    if (markCache.containsKey(neighbourKey)) continue
                                     val prefetched = runCatching {
                                         ReaderCoreHolder.engine()
                                             .vocabPdfMarks(bookIdForPrefetch, neighbour.toUInt())
                                     }.getOrDefault(emptyList())
-                                    markCache[key] = prefetched
+                                    markCache[neighbourKey] = prefetched
+                                    if (markCache.size > MARK_CACHE_LIMIT) {
+                                        markCache.keys.firstOrNull()?.let(markCache::remove)
+                                    }
                                 }
                             }
                         }
@@ -1171,18 +1181,34 @@ fun ReaderScreen(
                             // opened. Reading `canCollect` here made the icon
                             // vanish once the word was removed, because that
                             // snapshot still said "already stored".
-                            val pendingSource = vocabCardSource?.takeIf { it.quote.isNotBlank() }
+                            // Snapshot the first usable source for this card.
+                            // Clearing the selection elsewhere must not take away
+                            // the bookmark's ability to re-save the word after it
+                            // was unsaved.
+                            var cardSource by remember(lemma) { mutableStateOf<SelectionPayload?>(null) }
+                            val liveSource = vocabCardSource?.takeIf { it.quote.isNotBlank() }
+                            if (cardSource == null && liveSource != null) {
+                                cardSource = liveSource
+                            }
+                            val pendingSource = cardSource
                             // Confirmation for removing the whole word.
                             var confirmUnsaveWord by remember(lemma) { mutableStateOf(false) }
+                            // Keep the last payload across reloads: reacting to
+                            // `vocabDetailReload` used to reset the card to a
+                            // spinner, so the bookmark row disappeared until the
+                            // refetch finished.
+                            val lastDetail = remember(lemma) { mutableStateOf<VocabDetailState?>(null) }
                             val vocabDetailState by produceState<VocabDetailState?>(
-                                initialValue = null,
+                                initialValue = lastDetail.value,
                                 lemma,
                                 vocabDetailReload,
                             ) {
-                                value = loadVocabDetail(
+                                val next = loadVocabDetail(
                                     lemma,
                                     canCollectHere = pendingSource != null,
                                 )
+                                lastDetail.value = next
+                                value = next
                             }
                             // Same sheet sizing as the read-aloud and settings
                             // panels: two detents, content capped at 88%.
