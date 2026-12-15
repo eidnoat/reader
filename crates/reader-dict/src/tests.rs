@@ -265,6 +265,15 @@ fn generated_database_is_readable_and_lemmatizes() {
     // Multi-lemma forms still resolve to a real headword.
     assert!(dict.lemmatize("lives").unwrap().is_some());
 
+    // `is` / `was` / `been` must share one lemma, otherwise collecting one
+    // never marks the others.
+    let is_lemma = dict.lemmatize("is").unwrap().expect("is resolves");
+    let was_lemma = dict.lemmatize("was").unwrap().expect("was resolves");
+    assert_eq!(is_lemma, was_lemma, "is and was must share a lemma");
+    let forms = dict.forms_for_lemma(&is_lemma).unwrap();
+    assert!(forms.contains(&"was".to_string()));
+    assert!(forms.contains(&"is".to_string()));
+
     // Every headword must be lookup-able and expose at least one sense.
     let entry = dict.lookup("run").unwrap().expect("run exists");
     assert!(!entry.senses.is_empty());

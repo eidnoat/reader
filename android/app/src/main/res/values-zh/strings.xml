@@ -290,6 +290,17 @@
     <string name="sync_enable_cloud">启用云同步</string>
     <string name="sync_vocabulary_label">同步单词本</string>
     <string name="vocab_entry_deleted">已移除该出处</string>
+    <string name="vocab_dict_unavailable_hint">词典不可用，暂时无法查看单词本</string>
+    <string name="vocab_empty">还没有收藏的单词</string>
+    <string name="vocab_select_hint">选择一个单词查看详情</string>
+    <string name="vocab_dict_unavailable">词典不可用</string>
+    <string name="vocab_examples">词典例句</string>
+    <string name="vocab_my_sources">我的出处</string>
+    <string name="vocab_limit_reached">已达 3 条上限，删除后可添加</string>
+    <string name="vocab_book_removed">书籍已移除</string>
+    <string name="vocab_book_removed_fmt">%1$s（书籍已移除）</string>
+    <string name="vocab_action_jump">跳转</string>
+    <string name="vocab_action_delete">删除</string>
     <string name="vocab_entry_delete_failed">移除失败</string>
     <string name="sync_enable_webdav">启用 WebDAV 云同步</string>
     <string name="sync_server_url_label">服务器地址 (https://host/dav)</string>

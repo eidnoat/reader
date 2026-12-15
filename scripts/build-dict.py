@@ -162,10 +162,15 @@ def iter_ecdict(path: Path) -> Iterator[dict]:
 
 
 # Notes ECDICT writes for former-verbs whose row is only a lemma pointer.
+# Notes ECDICT uses for former-verbs whose row is only a lemma pointer.
+# `现在式` / `过去式` etc. must be covered: `is` reads
+# "be的现在式第三人称", and missing that form would keep `is` as its own
+# headword so collecting it never marks `was`.
 INFLECTION_NOTE = re.compile(
-    r"(的过去式|的过去分词|的复数|的现在分词|的第三人称单数|的比较级|的最高级"
+    r"(的现在式|的过去式|的过去分词|的复数|的现在分词|的第三人称单数"
+    r"|的比较级|的最高级|的原形|的变形"
     r"|past tense|past participle|plural of|present participle"
-    r"|third-person singular|comparative of|superlative of)",
+    r"|third-person singular|comparative of|superlative of|inflection of)",
     re.IGNORECASE,
 )
 
@@ -225,6 +230,17 @@ def translation_lines(translation: str) -> list[str]:
     return [line.strip() for line in translation.replace("\\n", "\n").splitlines() if line.strip()]
 
 
+def starts_with_inflection_note(translation: str) -> bool:
+    """True when the *first* line merely restates an inflection.
+
+    `is` reads "be的现在式第三人称" before its technical senses, while `found`
+    leads with its own meaning ("vt. 建立"). Rows like `is` must fold into
+    `be`, or collecting `is` would never mark `was`.
+    """
+    lines = translation_lines(translation)
+    return bool(lines) and bool(INFLECTION_NOTE.search(lines[0]))
+
+
 def has_pos_qualified_sense(translation: str) -> bool:
     """True when a row states a meaning with a part-of-speech prefix.
 
@@ -268,6 +284,12 @@ def is_pure_inflection(entry: dict) -> bool:
     # lemma. `found` (建立), `saw` (锯子) and `rose` (玫瑰) state an unrelated
     # sense and keep their own entry. A part-of-speech prefix is what separates
     # the two, so treat a row as pure inflection unless it qualifies.
+    #
+    # A leading inflection note wins over later technical senses: `is` reads
+    # "be的现在式第三人称" before listing computing terms, and must still fold
+    # into `be` so that collecting it marks `was`.
+    if starts_with_inflection_note(translation):
+        return True
     return not has_pos_qualified_sense(translation)
 
 

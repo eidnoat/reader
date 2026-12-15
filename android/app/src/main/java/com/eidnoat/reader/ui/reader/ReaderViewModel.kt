@@ -339,6 +339,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         isTablet: Boolean,
         activeTtsSection: Int? = null,
         initialSettings: ViewSettingsState? = null,
+        /// Jump here once the book finishes opening (used by vocabulary sources).
+        jumpToSection: Int? = null,
+        jumpLocator: String? = null,
     ) {
         // Always start reading cleanly without lingering HUD bars or popups from the previous session.
         _uiState.update {
@@ -608,16 +611,22 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             txtCustomRegex = null,
                             hasBookOverride = false,
                             settings = p.settings,
-                            sectionIndex = clampedSec,
-                            pdfPageIndex = pdfPage,
                             pdfPageCount = pdfTotal,
                             pdfCropPaginated = p.pdfCropPaginated,
                             pdfCropScrolled = p.pdfCropScrolled,
                             pageCurrent = initialPageCur,
                             pageTotal = initialPageTot,
                             overallFraction = initialFraction,
-                            currentLocator = initialLocator,
-                            pendingWebAnchor = if (isPdf || liveTtsSec != null) null else initialLocator,
+                            // A requested jump overrides the saved progress so
+                            // opening a vocabulary source lands on the right page.
+                            sectionIndex = jumpToSection ?: clampedSec,
+                            pdfPageIndex = jumpToSection ?: pdfPage,
+                            currentLocator = jumpLocator ?: initialLocator,
+                            pendingWebAnchor = when {
+                                jumpLocator != null && !isPdf -> jumpLocator
+                                isPdf || liveTtsSec != null -> null
+                                else -> initialLocator
+                            },
                             openReadySeq = it.openReadySeq + 1,
                             isLoading = false,
                         )
@@ -2052,11 +2061,13 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     // ----- Vocabulary book -------------------------------------------------
 
     /** Reloads the marker lexicon and pushes it to the current renderer. */
-    suspend fun refreshVocabLexicon() {
-        val lexicon: List<VocabLexiconDto> = runCatching { ReaderCoreHolder.engine().vocabMarkLexicon() }
-            .getOrDefault(emptyList())
+    suspend fun refreshVocabLexicon(): String {
+        val lexicon: List<VocabLexiconDto> = runCatching {
+            ReaderCoreHolder.engine().vocabMarkLexicon()
+        }.getOrDefault(emptyList())
         val json = encodeLexiconJson(lexicon)
         _uiState.update { it.copy(vocabLexiconJson = json) }
+        return json
     }
 
     private fun encodeLexiconJson(lexicon: List<VocabLexiconDto>): String {
@@ -2090,6 +2101,24 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Clears the transient collectible state when the selection goes away. */
+    /// Synchronous collectibility check.
+    ///
+    /// The selection menu uses this while composing so a PDF selection shows
+    /// the action immediately, without waiting for the state update that
+    /// `resolveVocabSelection` performs.
+    fun vocabCollectibleNow(selectedText: String, locator: String): VocabCollectibleDto? {
+        val bookId = _uiState.value.book?.bookId ?: return null
+        if (selectedText.isBlank()) return null
+        return runCatching {
+            ReaderCoreHolder.engine().vocabInspect(
+                bookId,
+                _uiState.value.sectionIndex.toUInt(),
+                locator,
+                selectedText,
+            )
+        }.getOrNull()
+    }
+
     fun clearVocabSelection() {
         if (_uiState.value.vocabCollectible != null) {
             _uiState.update { it.copy(vocabCollectible = null) }
@@ -2117,6 +2146,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             )
         }.isSuccess
         if (ok) {
+            // Await the refreshed lexicon so the caller can repaint with the
+            // new marks in the same frame.
             refreshVocabLexicon()
             _uiState.update { it.copy(vocabCollectible = null) }
         }
@@ -2127,6 +2158,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun onVocabChanged() {
         refreshVocabLexicon()
     }
+
+    /// Current lexicon JSON, for callers that must repaint immediately.
+    fun currentVocabLexiconJson(): String = _uiState.value.vocabLexiconJson
 
     /** Opens the detail for a tapped vocabulary word inside the reader. */
     fun onVocabTap(lemma: String) {

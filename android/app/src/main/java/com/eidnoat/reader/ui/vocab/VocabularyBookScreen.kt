@@ -30,6 +30,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.core.ReaderCoreHolder
@@ -97,19 +100,19 @@ fun VocabularyBookScreen(
                         )
                     }
                 },
-                title = { Text("单词本", fontWeight = FontWeight.SemiBold) },
+                title = { Text(stringResource(R.string.nav_vocabulary_book), fontWeight = FontWeight.SemiBold) },
             )
         },
     ) { padding ->
         if (unavailable) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Text("词典不可用，暂时无法查看单词本", style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.vocab_dict_unavailable_hint), style = MaterialTheme.typography.bodyMedium)
             }
             return@Scaffold
         }
         if (words.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Text("还没有收藏的单词", style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.vocab_empty), style = MaterialTheme.typography.bodyMedium)
             }
             return@Scaffold
         }
@@ -133,7 +136,7 @@ fun VocabularyBookScreen(
             val current = detail
             if (current == null) {
                 Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("选择一个单词查看详情", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.vocab_select_hint), style = MaterialTheme.typography.bodySmall)
                 }
             } else {
                 WordDetail(
@@ -204,6 +207,44 @@ private fun DepthBadge(depth: UByte) {
     }
 }
 
+/// Builds the sentence with every occurrence of the collected word emphasised.
+///
+/// Matches both the lemma and the stored surface form, case-insensitively, and
+/// only on whole-word boundaries so `war` does not highlight inside `warning`.
+fun highlightedSentence(sentence: String, lemma: String, wordForm: String): AnnotatedString {
+    val targets = listOf(lemma, wordForm)
+        .filter { it.isNotBlank() }
+        .distinctBy { it.lowercase() }
+        .sortedByDescending { it.length }
+    if (targets.isEmpty()) return AnnotatedString(sentence)
+
+    val bold = SpanStyle(fontWeight = FontWeight.Bold)
+    val builder = AnnotatedString.Builder(sentence)
+    val lower = sentence.lowercase()
+
+    var i = 0
+    while (i < sentence.length) {
+        val match = targets.firstOrNull { target ->
+            lower.startsWith(target.lowercase(), i) && isWordBoundary(sentence, i, target.length)
+        }
+        if (match != null) {
+            builder.addStyle(bold, i, i + match.length)
+            i += match.length
+        } else {
+            i += 1
+        }
+    }
+    return builder.toAnnotatedString()
+}
+
+/// True when `[start, start+len)` sits on word boundaries in `text`.
+private fun isWordBoundary(text: String, start: Int, len: Int): Boolean {
+    val end = start + len
+    val beforeOk = start == 0 || !text[start - 1].isLetterOrDigit()
+    val afterOk = end >= text.length || !text[end].isLetterOrDigit()
+    return beforeOk && afterOk
+}
+
 @Composable
 fun WordDetail(
     modifier: Modifier,
@@ -224,7 +265,7 @@ fun WordDetail(
         val senses = state.dict?.senses.orEmpty()
         if (senses.isEmpty()) {
             item {
-                Text("词典不可用", style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.vocab_dict_unavailable), style = MaterialTheme.typography.bodyMedium)
             }
         } else {
             // `items(List)` avoids relying on the indexed overload, which needs
@@ -243,7 +284,7 @@ fun WordDetail(
         val examples = state.dict?.examples.orEmpty()
         if (examples.isNotEmpty()) {
             item {
-                Text("词典例句", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+                Text(stringResource(R.string.vocab_examples), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
             }
             items(examples, key = { it.en }) { example ->
                 Column(Modifier.padding(top = 6.dp)) {
@@ -256,10 +297,10 @@ fun WordDetail(
         }
 
         item {
-            Text("我的出处", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 20.dp))
+            Text(stringResource(R.string.vocab_my_sources), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 20.dp))
             if (state.entries.size >= 3) {
                 Text(
-                    "已达 3 条上限，删除后可添加",
+                    stringResource(R.string.vocab_limit_reached),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -268,11 +309,16 @@ fun WordDetail(
         items(state.entries, key = { it.entryId }) { entry ->
             Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 Column(Modifier.padding(12.dp)) {
-                    Text(entry.sentence, style = MaterialTheme.typography.bodyMedium)
+                    // Emphasise the collected word (or its inflection) inside
+                    // the sentence so the source reads at a glance.
+                    Text(
+                        highlightedSentence(entry.sentence, entry.lemma, entry.wordForm),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     Text(
                         when {
-                            entry.bookTitle.isBlank() -> "书籍已移除"
-                            !entry.bookAvailable -> "${entry.bookTitle}（书籍已移除）"
+                            entry.bookTitle.isBlank() -> stringResource(R.string.vocab_book_removed)
+                            !entry.bookAvailable -> stringResource(R.string.vocab_book_removed_fmt, entry.bookTitle)
                             else -> entry.bookTitle
                         },
                         style = MaterialTheme.typography.labelSmall,
@@ -285,8 +331,8 @@ fun WordDetail(
                             },
                             // Jumping needs the book to still exist.
                             enabled = entry.bookAvailable,
-                        ) { Text("跳转") }
-                        TextButton(onClick = { onDeleteEntry(entry.entryId) }) { Text("删除") }
+                        ) { Text(stringResource(R.string.vocab_action_jump)) }
+                        TextButton(onClick = { onDeleteEntry(entry.entryId) }) { Text(stringResource(R.string.vocab_action_delete)) }
                     }
                 }
             }

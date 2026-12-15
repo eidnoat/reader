@@ -290,6 +290,17 @@
     <string name="sync_enable_cloud">Enable Cloud Sync</string>
     <string name="sync_vocabulary_label">Sync vocabulary book</string>
     <string name="vocab_entry_deleted">Entry removed</string>
+    <string name="vocab_dict_unavailable_hint">Dictionary unavailable; the vocabulary book cannot be shown.</string>
+    <string name="vocab_empty">No saved words yet</string>
+    <string name="vocab_select_hint">Select a word to see its details</string>
+    <string name="vocab_dict_unavailable">Dictionary unavailable</string>
+    <string name="vocab_examples">Dictionary examples</string>
+    <string name="vocab_my_sources">My sources</string>
+    <string name="vocab_limit_reached">Limit of 3 reached — delete one to add another</string>
+    <string name="vocab_book_removed">Book removed</string>
+    <string name="vocab_book_removed_fmt">%1$s (book removed)</string>
+    <string name="vocab_action_jump">Go to</string>
+    <string name="vocab_action_delete">Delete</string>
     <string name="vocab_entry_delete_failed">Could not remove entry</string>
     <string name="sync_enable_webdav">Enable Cloud Sync (WebDAV)</string>
     <string name="sync_server_url_label">Server URL (https://host/dav)</string>
