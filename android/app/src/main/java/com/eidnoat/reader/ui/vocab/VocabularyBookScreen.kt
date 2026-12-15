@@ -35,6 +35,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import uniffi.reader_ffi.VocabDictDto
 import uniffi.reader_ffi.VocabEntryDto
