@@ -3080,7 +3080,6 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
     let bridgeConfigJson: String
     let notes: [BookNoteDto]
     let vocabLexiconJson: String
-    var onVocabTap: (String) -> Void = { _ in }
     let pendingAnchor: String?
     let pendingSearchQuery: String?
     let isHorizontalPaginated: Bool
@@ -3108,6 +3107,7 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
     var onExactPaginationReady: (String, [Int]) -> Void
     var onUserNavigate: () -> Void
     var onTtsMarkVisible: () -> Void
+    var onVocabTap: (String) -> Void = { _ in }
 
     func makeCoordinator() -> ReflowWebPagerCoordinator {
         ReflowWebPagerCoordinator(controller: controller)
@@ -3182,7 +3182,6 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     let bridgeConfigJson: String
     let notes: [BookNoteDto]
     let vocabLexiconJson: String
-    var onVocabTap: (String) -> Void = { _ in }
     let pendingAnchor: String?
     let pendingSearchQuery: String?
     let isHorizontalPaginated: Bool
@@ -3210,6 +3209,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     var onExactPaginationReady: (String, [Int]) -> Void
     var onUserNavigate: () -> Void
     var onTtsMarkVisible: () -> Void
+    var onVocabTap: (String) -> Void = { _ in }
 
     func makeCoordinator() -> ReflowWebPagerCoordinator {
         ReflowWebPagerCoordinator(controller: controller)
