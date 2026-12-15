@@ -146,64 +146,62 @@ struct WordDetailSheet: View {
         NavigationStack {
             List {
                 Section {
-                    HStack(alignment: .center) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 8) {
-                                Text(lemma)
-                                    .font(.title2.weight(.bold))
-                                if !entries.isEmpty {
-                                    let badge = HStack(spacing: 4) {
-                                        Text(L10n.format("vocab_saved_badge_fmt", entries.count))
-                                            .font(.caption2.weight(.medium))
-                                        if onUnsaveWord != nil {
-                                            Image(systemName: "xmark")
-                                                .font(.system(size: 9, weight: .semibold))
-                                        }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .center, spacing: 8) {
+                            Text(lemma)
+                                .font(.title2.weight(.bold))
+                            if !entries.isEmpty {
+                                let badge = HStack(spacing: 4) {
+                                    Text(L10n.format("vocab_saved_badge_fmt", entries.count))
+                                        .font(.caption2.weight(.medium))
+                                    if onUnsaveWord != nil {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9, weight: .semibold))
                                     }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                    .foregroundStyle(Color.accentColor)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                .foregroundStyle(Color.accentColor)
 
-                                    if let onUnsaveWord {
-                                        Button(action: onUnsaveWord) {
-                                            badge
-                                        }
-                                        .buttonStyle(.borderless)
-                                        .accessibilityLabel(L10n.string("vocab_unsave_word"))
-                                    } else {
+                                if let onUnsaveWord {
+                                    Button(action: onUnsaveWord) {
                                         badge
                                     }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel(L10n.string("vocab_unsave_word"))
+                                } else {
+                                    badge
                                 }
                             }
-                            if let phonetic = dict?.phonetic, !phonetic.isEmpty {
-                                Text(phonetic)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                            Spacer()
+                            // The right bookmark strictly reflects the active reading context.
+                            if let source = pendingSource {
+                                let activeEntry = matchingEntry(for: source)
+                                Button {
+                                    if let activeEntry {
+                                        removeContext(activeEntry)
+                                    } else {
+                                        collect(source)
+                                    }
+                                } label: {
+                                    if isCollecting {
+                                        ProgressView()
+                                    } else {
+                                        Image(systemName: activeEntry != nil ? "bookmark.fill" : "bookmark")
+                                    }
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(isCollecting || !isLoaded)
+                                .accessibilityLabel(
+                                    L10n.string(activeEntry != nil ? "vocab_unsave_context" : "vocab_save_context")
+                                )
                             }
                         }
-                        Spacer()
-                        // The right bookmark strictly reflects the active reading context.
-                        if let source = pendingSource {
-                            let activeEntry = matchingEntry(for: source)
-                            Button {
-                                if let activeEntry {
-                                    removeContext(activeEntry)
-                                } else {
-                                    collect(source)
-                                }
-                            } label: {
-                                if isCollecting {
-                                    ProgressView()
-                                } else {
-                                    Image(systemName: activeEntry != nil ? "bookmark.fill" : "bookmark")
-                                }
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(isCollecting || !isLoaded)
-                            .accessibilityLabel(
-                                L10n.string(activeEntry != nil ? "vocab_unsave_context" : "vocab_save_context")
-                            )
+                        if let phonetic = dict?.phonetic, !phonetic.isEmpty {
+                            Text(phonetic)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }

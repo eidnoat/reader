@@ -385,9 +385,13 @@ fun WordDetail(
         }
 
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -428,31 +432,31 @@ fun WordDetail(
                             }
                         }
                     }
-                    state.dict?.phonetic?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                // The right bookmark strictly reflects the active reading context.
-                if (onToggleCurrentContext != null) {
-                    IconButton(onClick = onToggleCurrentContext, enabled = !isCollecting) {
-                        if (isCollecting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else if (isCurrentContextSaved) {
-                            Icon(
-                                Icons.Filled.Bookmark,
-                                contentDescription = stringResource(R.string.vocab_unsave_context),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        } else {
-                            Icon(
-                                Icons.Outlined.BookmarkBorder,
-                                contentDescription = stringResource(R.string.vocab_save_context),
-                            )
+                    // The right bookmark strictly reflects the active reading context.
+                    if (onToggleCurrentContext != null) {
+                        IconButton(onClick = onToggleCurrentContext, enabled = !isCollecting) {
+                            if (isCollecting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else if (isCurrentContextSaved) {
+                                Icon(
+                                    Icons.Filled.Bookmark,
+                                    contentDescription = stringResource(R.string.vocab_unsave_context),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Outlined.BookmarkBorder,
+                                    contentDescription = stringResource(R.string.vocab_save_context),
+                                )
+                            }
                         }
                     }
+                }
+                state.dict?.phonetic?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
