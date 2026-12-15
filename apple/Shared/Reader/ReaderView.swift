@@ -268,7 +268,7 @@ struct ReaderView: View {
                                     onHighlightTap: { noteId in
                                         vm.onHighlightTap(noteId)
                                     },
-                                    vocabMarks: vm.pdfVocabMarks,
+                                    vocabMarksByPage: vm.pdfVocabMarksByPage,
                                     onVocabTap: { raw in
                                         openVocabFromTap(raw)
                                     },
@@ -664,7 +664,6 @@ struct ReaderView: View {
                                     }
                                 }
                                 #endif
-                            }
 
                             #if os(iOS)
                             if let quickMenu = vm.quickHighlightMenu {
@@ -1322,11 +1321,8 @@ struct ReaderView: View {
                     pendingSource: vocabCardSource,
                     reloadToken: vocabCardReloadToken,
                     onUnsaveWord: { confirmUnsaveWord = lemma },
-                    onDeleteEntry: { entryId in
-                        Task {
-                            _ = try? await ReaderEngineHolder.shared.engine().vocabRemoveEntry(entryId: entryId)
-                            vm.refreshVocabLexicon(syncAfterChange: true)
-                        }
+                    onDeleteEntry: { _ in
+                        vm.refreshVocabLexicon(syncAfterChange: true)
                     },
                     onCollected: {
                         // The lexicon changed, so the reader repaints marks.

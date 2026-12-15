@@ -170,8 +170,6 @@ struct ReaderRootView: View {
                 if openedBook == nil && !isDismissingReader {
                     libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
                 }
-            },
-                }
             }
         )
         .background(paperBg.ignoresSafeArea())

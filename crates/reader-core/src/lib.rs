@@ -1709,9 +1709,6 @@ impl AppCore {
                 Ok(entry)
             }
             VocabAddOutcome::Duplicate => Err(ReaderError::Storage("vocabDuplicate".to_string())),
-            VocabAddOutcome::LimitReached => {
-                Err(ReaderError::Storage("vocabLimitReached".to_string()))
-            }
             VocabAddOutcome::BookNotFound => {
                 Err(ReaderError::NotFound(format!("book {book_id} not found")))
             }

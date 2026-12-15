@@ -9,18 +9,13 @@ pub enum VocabAddOutcome {
     Inserted(VocabEntry),
     /// This exact (lemma, book, locator) is already collected.
     Duplicate,
-    /// The lemma already has `MAX_VOCAB_ENTRIES_PER_LEMMA` live sources.
-    LimitReached,
     /// The book row does not exist (or is deleted).
     BookNotFound,
 }
 
 impl Storage {
-    /// Collects one source for `lemma`, enforcing both invariants atomically:
-    /// no duplicate live location, and at most three live sources per lemma.
-    ///
-    /// Uses `BEGIN IMMEDIATE` so two concurrent collectors cannot both pass
-    /// the count check.
+    /// Collects one source for `lemma`, rejecting duplicate active locations
+    /// atomically via `BEGIN IMMEDIATE`.
     #[allow(clippy::too_many_arguments)]
     pub fn vocab_add_entry(
         &self,

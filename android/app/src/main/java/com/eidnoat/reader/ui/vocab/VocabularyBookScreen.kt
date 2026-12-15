@@ -273,19 +273,24 @@ private fun WordRow(word: VocabWordDto, selected: Boolean, onClick: () -> Unit) 
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                 )
             }
-            DepthBadge(depth = word.depth)
+            CountBadge(count = word.count)
         }
     }
 }
 
-/** Three-dot indicator mirroring the underline depth used in the reader. */
+/** Numeric badge showing total saved sources for this word. */
 @Composable
-private fun DepthBadge(depth: UByte) {
-    val dots = depth.toInt().coerceIn(1, 3)
-    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        repeat(dots) {
-            Text("●", style = MaterialTheme.typography.labelSmall)
-        }
+private fun CountBadge(count: UInt) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Text(
+            text = count.toInt().toString(),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+        )
     }
 }
 

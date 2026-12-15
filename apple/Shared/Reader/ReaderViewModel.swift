@@ -145,8 +145,8 @@ final class ReaderViewModel: ObservableObject {
     @Published var vocabCollectible: VocabCollectibleDto?
     /// Lemma whose detail sheet is open.
     @Published var vocabDetailLemma: String?
-    /// Vocabulary underlines for the visible PDF page.
-    @Published var pdfVocabMarks: [PdfVocabMarkDto] = []
+    /// Vocabulary markers for PDF pages, keyed by page index.
+    @Published var pdfVocabMarksByPage: [Int: [PdfVocabMarkDto]] = [:]
     /// Page-scoped cache so turning back to a page paints at once.
     private var pdfMarkCache: [String: [PdfVocabMarkDto]] = [:]
 
@@ -1672,23 +1672,22 @@ final class ReaderViewModel: ObservableObject {
         return added
     }
 
-    /// Reloads PDF underlines for the current page.
+    /// Reloads PDF markers for the current page (and adjacent pages for spreads/turns).
     func refreshPdfVocabMarks() {
         guard let bookId = book?.bookId,
               book?.format.caseInsensitiveCompare("PDF") == .orderedSame
         else {
-            pdfVocabMarks = []
+            pdfVocabMarksByPage = [:]
             return
         }
         let page = UInt32(max(0, pdfPageIndex))
         let cacheKey = "\(bookId)|\(page)|\(vocabLexiconJson)|\(pdfCropKey())"
 
-        // Served from cache, a revisit paints immediately instead of blinking.
         if let cached = pdfMarkCache[cacheKey] {
-            pdfVocabMarks = cached
+            pdfVocabMarksByPage[Int(page)] = cached
+            prefetchPdfVocabMarks(around: page)
             return
         }
-        pdfVocabMarks = []
         Task {
             guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
             let marks = (try? await engine.vocabPdfMarks(
@@ -1697,13 +1696,13 @@ final class ReaderViewModel: ObservableObject {
             )) ?? []
             await MainActor.run {
                 self.pdfMarkCache[cacheKey] = marks
-                self.pdfVocabMarks = marks
+                self.pdfVocabMarksByPage[Int(page)] = marks
             }
             self.prefetchPdfVocabMarks(around: page)
         }
     }
 
-    /// Fetches the neighbouring pages' marks so the next turn has them ready.
+    /// Fetches neighbouring pages' marks so turns and two-page spreads paint immediately.
     private func prefetchPdfVocabMarks(around page: UInt32) {
         guard let bookId = book?.bookId else { return }
         let lexicon = vocabLexiconJson
@@ -1713,14 +1712,24 @@ final class ReaderViewModel: ObservableObject {
             let neighbour = Int(page) + delta
             guard neighbour >= 0, neighbour < total else { continue }
             let key = "\(bookId)|\(neighbour)|\(lexicon)|\(crop)"
-            if pdfMarkCache[key] != nil { continue }
+            if let cached = pdfMarkCache[key] {
+                if pdfVocabMarksByPage[neighbour] == nil {
+                    pdfVocabMarksByPage[neighbour] = cached
+                }
+                continue
+            }
             Task {
                 guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
                 let marks = (try? await engine.vocabPdfMarks(
                     bookId: bookId,
                     pageIndex: UInt32(neighbour)
                 )) ?? []
-                await MainActor.run { self.pdfMarkCache[key] = marks }
+                await MainActor.run {
+                    self.pdfMarkCache[key] = marks
+                    if self.vocabLexiconJson == lexicon, self.pdfCropKey() == crop {
+                        self.pdfVocabMarksByPage[neighbour] = marks
+                    }
+                }
             }
         }
     }

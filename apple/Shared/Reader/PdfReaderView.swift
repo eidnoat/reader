@@ -138,8 +138,8 @@ struct PdfReaderView: View {
     var onPrevPage: () -> Void
     var onTap: (_ normX: Float, _ normY: Float) -> Void
     var onHighlightTap: ((String) -> Void)? = nil
-    /// Vocabulary underlines for the visible page, resolved by the core.
-    var vocabMarks: [PdfVocabMarkDto] = []
+    /// Vocabulary markers keyed by page index, resolved by the core.
+    var vocabMarksByPage: [Int: [PdfVocabMarkDto]] = [:]
     var onVocabTap: ((String) -> Void)? = nil
     var onSelectionMenuRequested: ((_ normX: Float, _ topY: Float, _ bottomY: Float) -> Void)? = nil
     var onSelectionMenuDismissed: (() -> Void)? = nil
@@ -769,23 +769,33 @@ struct PdfReaderView: View {
     /// `vocabMarks` holds only the visible page, so no page bookkeeping is
     /// needed; a few points of vertical slack keep the thin line tappable.
     private func hitTestVocabMark(viewportPoint: CGPoint, pageSize: CGSize) -> String? {
-        guard !vocabMarks.isEmpty, pageSize.width > 1, pageSize.height > 1 else { return nil }
-        let nx = Float(viewportPoint.x / pageSize.width)
-        let ny = Float(viewportPoint.y / pageSize.height)
-        let slackY: Float = 10 / Float(max(1, pageSize.height))
-        for mark in vocabMarks {
-            for rawRect in mark.rects {
-                let norm = PdfNormRect(
-                    left: rawRect.left,
-                    top: rawRect.top,
-                    right: rawRect.right,
-                    bottom: rawRect.bottom
-                )
-                guard let mapped = mapPdfRectToCroppedView(norm, crop: cropInsets) else { continue }
-                if nx >= mapped.left, nx <= mapped.right,
-                   ny >= mapped.top, ny <= mapped.bottom + slackY
-                {
-                    return encodePdfVocabTapPayload(mark: mark, pageIndex: currentPage)
+        guard !vocabMarksByPage.isEmpty, pageSize.width > 1, pageSize.height > 1 else { return nil }
+        let candidatePages = Array(Set([activeSpread.leftPage, activeSpread.rightPage, currentPage].compactMap { $0 }))
+        for pIdx in candidatePages {
+            let marks = vocabMarksByPage[pIdx] ?? []
+            guard !marks.isEmpty else { continue }
+            let frame = pageFrames[pIdx]
+            let box = (frame != nil && frame!.width > 1 && frame!.height > 1)
+                ? frame!
+                : CGRect(origin: .zero, size: pageSize)
+            guard box.contains(viewportPoint) else { continue }
+            let nx = Float((viewportPoint.x - box.minX) / box.width)
+            let ny = Float((viewportPoint.y - box.minY) / box.height)
+            let slackY: Float = 10 / Float(max(1, box.height))
+            for mark in marks {
+                for rawRect in mark.rects {
+                    let norm = PdfNormRect(
+                        left: rawRect.left,
+                        top: rawRect.top,
+                        right: rawRect.right,
+                        bottom: rawRect.bottom
+                    )
+                    guard let mapped = mapPdfRectToCroppedView(norm, crop: cropInsets) else { continue }
+                    if nx >= mapped.left, nx <= mapped.right,
+                       ny >= mapped.top, ny <= mapped.bottom + slackY
+                    {
+                        return encodePdfVocabTapPayload(mark: mark, pageIndex: pIdx)
+                    }
                 }
             }
         }
@@ -812,6 +822,7 @@ struct PdfReaderView: View {
                 highlightQuery: highlightQuery,
                 cropInsets: cropInsets,
                 notes: notes,
+                vocabMarks: vocabMarksByPage[spread.leftPage] ?? [],
                 viewportSize: viewportSize,
                 isInteractive: isInteractive,
                 isZoomed: isZoomed,
@@ -839,6 +850,7 @@ struct PdfReaderView: View {
                     highlightQuery: highlightQuery,
                     cropInsets: cropInsets,
                     notes: notes,
+                    vocabMarks: vocabMarksByPage[right] ?? [],
                     viewportSize: viewportSize,
                     isInteractive: isInteractive,
                     isZoomed: isZoomed,

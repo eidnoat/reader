@@ -1194,22 +1194,30 @@
     const lemma = mark.dataset.vocabLemma || "";
     if (!contentEl) return lemma;
     const nodes = collectTextNodes(contentEl);
-    let offset = 0;
+    let fullText = "";
     let startChar = -1;
     let endChar = -1;
     for (const n of nodes) {
-      const len = n.nodeValue.length;
+      const offset = fullText.length;
+      const val = n.nodeValue;
+      fullText += val;
       if (mark.contains(n)) {
         if (startChar < 0) startChar = offset;
-        endChar = offset + len;
+        endChar = offset + val.length;
       }
-      offset += len;
     }
     if (startChar < 0 || endChar <= startChar) return lemma;
+    // If an overlapping highlight split the `<mark class="reader-vocab">`
+    // element into fragments, expand to the full enclosing word token so
+    // `startChar..endChar` still matches the stored `range:start:end`.
+    const isWordChar = (ch) => /[A-Za-z'\u2019\-]/.test(ch);
+    while (startChar > 0 && isWordChar(fullText[startChar - 1])) startChar -= 1;
+    while (endChar < fullText.length && isWordChar(fullText[endChar])) endChar += 1;
+    const quote = fullText.slice(startChar, endChar) || (mark.textContent || "");
     const ctx = vocabContextFor(startChar, endChar);
     return JSON.stringify({
       lemma,
-      quote: mark.textContent || "",
+      quote,
       startChar,
       endChar,
       contextText: ctx ? ctx.contextText : null,

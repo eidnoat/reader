@@ -22,11 +22,32 @@ struct WordDetailSheet: View {
     @State private var entries: [VocabEntryDto] = []
     @State private var isLoaded = false
     @State private var isCollecting = false
+    @State private var preservedWordForm: String?
 
     /// Removes the matching entry for the active reading context.
     private func removeContext(_ entry: VocabEntryDto) {
-        onDeleteEntry(entry.entryId)
-        entries.removeAll { $0.entryId == entry.entryId }
+        if !entry.wordForm.isEmpty {
+            preservedWordForm = entry.wordForm
+        }
+        deleteEntry(entry.entryId)
+    }
+
+    private func deleteEntry(_ entryId: String) {
+        isCollecting = true
+        Task {
+            guard let engine = try? ReaderEngineHolder.shared.engine() else {
+                await MainActor.run { isCollecting = false }
+                return
+            }
+            let removed = (try? await engine.vocabRemoveEntry(entryId: entryId)) ?? false
+            await MainActor.run {
+                if removed {
+                    entries.removeAll { $0.entryId == entryId }
+                    onDeleteEntry(entryId)
+                }
+                isCollecting = false
+            }
+        }
     }
 
     private func matchingEntry(for source: SelectionPayload) -> VocabEntryDto? {
@@ -52,7 +73,7 @@ struct WordDetailSheet: View {
                 bookId: source.bookId ?? "",
                 sectionIndex: UInt32(source.sectionIndex ?? 0),
                 locator: "range:\(source.startChar):\(source.endChar)",
-                selectedText: source.quote,
+                selectedText: preservedWordForm ?? source.quote,
                 contextText: source.contextText,
                 contextStart: source.contextStart.map(UInt32.init),
                 contextEnd: source.contextEnd.map(UInt32.init)
@@ -219,8 +240,7 @@ struct WordDetailSheet: View {
                                     // Small destructive action, tucked into the
                                     // corner so it does not compete with the quote.
                                     Button {
-                                        onDeleteEntry(entry.entryId)
-                                        entries.removeAll { $0.entryId == entry.entryId }
+                                        deleteEntry(entry.entryId)
                                     } label: {
                                         Image(systemName: "trash")
                                             .font(.system(size: 13))

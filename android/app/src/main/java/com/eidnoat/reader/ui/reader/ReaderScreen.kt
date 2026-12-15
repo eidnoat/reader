@@ -1085,6 +1085,7 @@ fun ReaderScreen(
                             // active selection or tap range, so the card can
                             // still re-save if needed.
                             var fallbackEntry by remember(lemma) { mutableStateOf<VocabEntryDto?>(null) }
+                            var preservedWordForm by remember(lemma) { mutableStateOf<String?>(null) }
                             // Confirmation for removing the whole word.
                             var confirmUnsaveWord by remember(lemma) { mutableStateOf(false) }
                             // Keep the last payload across reloads: reacting to
@@ -1159,6 +1160,9 @@ fun ReaderScreen(
                                         null
                                     }
                                     val isCurrentContextSaved = matchingEntry != null
+                                    if (matchingEntry != null && matchingEntry.wordForm.isNotBlank()) {
+                                        preservedWordForm = matchingEntry.wordForm
+                                    }
                                     val toggleCurrentContext: (() -> Unit)? = when {
                                         matchingEntry != null -> {
                                             {
@@ -1196,7 +1200,7 @@ fun ReaderScreen(
                                                 isCollecting = true
                                                 vocabScope.launch {
                                                     val added = viewModel.collectVocab(
-                                                        selectedText = pendingSource.quote,
+                                                        selectedText = preservedWordForm ?: pendingSource.quote,
                                                         locator = "range:${pendingSource.startChar}:${pendingSource.endChar}",
                                                         contextText = pendingSource.contextText,
                                                         contextStart = pendingSource.contextStart?.toUInt(),

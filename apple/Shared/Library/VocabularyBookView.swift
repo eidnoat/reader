@@ -21,7 +21,7 @@ struct VocabularyBookView: View {
                         Text(word.lemma)
                             .fontWeight(selected == word.lemma ? .bold : .regular)
                         Spacer()
-                        DepthBadge(depth: word.depth)
+                        CountBadge(count: word.count)
                     }
                     .contentShape(Rectangle())
                     .onTapGesture {
@@ -46,10 +46,12 @@ struct VocabularyBookView: View {
                 WordDetailSheet(
                     lemma: lemma,
                     onUnsaveWord: { confirmUnsaveLemma = lemma },
-                    onDeleteEntry: { entryId in
+                    onDeleteEntry: { _ in
                         Task {
-                            _ = try? await ReaderEngineHolder.shared.engine().vocabRemoveEntry(entryId: entryId)
                             await reload()
+                            if !words.contains(where: { $0.lemma == lemma }) {
+                                detailLemma = nil
+                            }
                         }
                     }
                 )
@@ -109,17 +111,16 @@ struct VocabularyBookView: View {
     }
 }
 
-/// Mirrors the underline depth: one to three filled dots.
-private struct DepthBadge: View {
-    let depth: UInt8
+/// Numeric badge showing total saved sources for this word.
+private struct CountBadge: View {
+    let count: UInt32
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<Int(max(1, min(3, depth))), id: \.self) { _ in
-                Circle()
-                    .fill(Color.red.opacity(0.8))
-                    .frame(width: 5, height: 5)
-            }
-        }
+        Text("\(count)")
+            .font(.caption2.weight(.medium))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .foregroundStyle(Color.accentColor)
     }
 }
