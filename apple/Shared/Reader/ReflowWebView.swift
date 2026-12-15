@@ -1573,7 +1573,6 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         onSelectionMenuDismissed: @escaping () -> Void = {},
         onSelectionContextMenu: @escaping (Float, Float) -> Void = { _, _ in },
         onHighlightTap: @escaping (String) -> Void,
-        onVocabTap: @escaping (String) -> Void = { _ in },
         onImageTap: @escaping (String) -> Void,
         onFootnoteTap: @escaping (String, String, Float, Float, Float) -> Void,
         onInternalLink: @escaping (String) -> Void,
