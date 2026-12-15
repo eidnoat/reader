@@ -290,6 +290,7 @@
     <string name="sync_enable_cloud">Enable Cloud Sync</string>
     <string name="sync_vocabulary_label">Sync vocabulary book</string>
     <string name="vocab_entry_deleted">Entry removed</string>
+    <string name="vocab_jump_to_section_fmt">Jumped to section %1$d</string>
     <string name="vocab_dict_unavailable_hint">Dictionary unavailable; the vocabulary book cannot be shown.</string>
     <string name="vocab_empty">No saved words yet</string>
     <string name="vocab_select_hint">Select a word to see its details</string>

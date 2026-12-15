@@ -612,6 +612,7 @@ fun ReaderRoot(
                     ReaderScreen(
                         book = openingBook,
                         initialJump = pendingVocabJump,
+                        onInitialJumpConsumed = { pendingVocabJump = null },
                         onOpenBookSource = { sourceBookId, sectionIndex, locator ->
                             // `closeBookWithHero` holds `isTransitioningBook` for its
                             // whole animation, so opening straight away would be

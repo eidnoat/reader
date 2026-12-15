@@ -1282,7 +1282,20 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
         val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
         val clamped = targetSection.coerceIn(0, (secTotal - 1).coerceAtLeast(0))
-        if (clamped == state.sectionIndex) return
+        if (clamped == state.sectionIndex) {
+            // Already in this section: still honour the locator, otherwise a
+            // source pointing elsewhere on the same chapter does nothing.
+            if (pendingAnchor != null) {
+                _uiState.update {
+                    it.copy(
+                        pendingWebAnchor = pendingAnchor,
+                        hasTextSelection = false,
+                        showSelectionMenu = false,
+                    )
+                }
+            }
+            return
+        }
         recordUserNavigation()
         val chapPages = state.exactSectionPages?.getOrNull(clamped) ?: state.observedSectionPages[clamped] ?: 1
         val est = estimateWholeBookPagination(

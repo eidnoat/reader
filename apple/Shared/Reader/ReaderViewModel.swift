@@ -979,7 +979,16 @@ final class ReaderViewModel: ObservableObject {
         }
         let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
         let clamped = min(max(0, targetSection), max(0, secTotal - 1))
-        if clamped == sectionIndex { return }
+        if clamped == sectionIndex {
+            // Already here: still honour the locator, otherwise a source on the
+            // current chapter moves nothing.
+            if let pendingAnchor {
+                self.pendingWebAnchor = pendingAnchor
+                hasTextSelection = false
+                showSelectionMenu = false
+            }
+            return
+        }
         recordUserNavigation()
         quickHighlightMenu = nil
         let chapPages = (exactSectionPages != nil && clamped < exactSectionPages!.count)

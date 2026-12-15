@@ -290,6 +290,7 @@
     <string name="sync_enable_cloud">启用云同步</string>
     <string name="sync_vocabulary_label">同步单词本</string>
     <string name="vocab_entry_deleted">已移除该出处</string>
+    <string name="vocab_jump_to_section_fmt">已跳转到第 %1$d 节</string>
     <string name="vocab_dict_unavailable_hint">词典不可用，暂时无法查看单词本</string>
     <string name="vocab_empty">还没有收藏的单词</string>
     <string name="vocab_select_hint">选择一个单词查看详情</string>

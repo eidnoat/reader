@@ -161,6 +161,9 @@ fun ReaderScreen(
     initialJump: Pair<Int, String>? = null,
     /// Opens a different book at a vocabulary source.
     onOpenBookSource: (bookId: String, sectionIndex: Int, locator: String) -> Unit = { _, _, _ -> },
+    /// Called once `initialJump` has been handed to the view model, so the host
+    /// can clear it and a later open resumes normal progress.
+    onInitialJumpConsumed: () -> Unit = {},
     viewModel: ReaderViewModel = viewModel(key = "${book.bookId}:${book.createdAt}"),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -276,7 +279,9 @@ fun ReaderScreen(
         null
     }
 
-    LaunchedEffect(book.bookId, book.createdAt, layoutClass) {
+    // `initialJump` participates so opening the same book again at a source
+    // still re-runs the open with the requested position.
+    LaunchedEffect(book.bookId, book.createdAt, layoutClass, initialJump) {
         val liveTts = TtsPlayer.state.value
         val activeTtsSec = if (liveTts.active && liveTts.bookId == book.bookId) {
             TtsPlayer.setAutoFollow(true)
@@ -292,6 +297,7 @@ fun ReaderScreen(
             jumpToSection = initialJump?.first,
             jumpLocator = initialJump?.second,
         )
+        if (initialJump != null) onInitialJumpConsumed()
     }
 
     var didNotifyContentReady by remember(book.bookId, book.createdAt) { mutableStateOf(false) }
@@ -1189,8 +1195,18 @@ fun ReaderScreen(
                                         onOpenSource = { sourceBookId, sectionIndex, locator ->
                                             viewModel.dismissVocabDetail()
                                             if (sourceBookId == book.bookId) {
-                                                // Same book: jump straight there.
+                                                // Same book: jump straight there. The
+                                                // toast confirms the tap landed even
+                                                // when the source is on this page.
                                                 viewModel.jumpToSection(sectionIndex, locator)
+                                                Toast.makeText(
+                                                    context,
+                                                    context.getString(
+                                                        R.string.vocab_jump_to_section_fmt,
+                                                        sectionIndex + 1,
+                                                    ),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
                                             } else {
                                                 // Another book: hand off so the
                                                 // reader reopens it at the source.

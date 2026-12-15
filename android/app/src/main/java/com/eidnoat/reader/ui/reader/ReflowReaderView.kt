@@ -323,7 +323,11 @@ class ReflowWebController {
 
     /** Applies vocabulary underlines. [lexiconJson] is the JSON array of
      *  `{lemma, depth, forms}` built by the core lexicon call. */
+    /// Latest lexicon; applied to every slot as it becomes ready.
+    private var currentVocabLexiconJson: String = ""
+
     fun applyVocabMarks(lexiconJson: String) {
+        currentVocabLexiconJson = lexiconJson
         val wv = webViewRef?.get() ?: return
         applyVocabMarksOn(wv, lexiconJson)
     }
@@ -1276,6 +1280,9 @@ private class WebViewSlot(val webView: ReaderWebView) {
     var initialAnchor: String = "char:0"
     var appliedConfig: String = ""
     var appliedNotesJson: String = ""
+    /// Last vocabulary lexicon pushed to this slot, so each WebView is marked
+    /// exactly once per change.
+    var appliedVocabLexicon: String = ""
     var lastBaseConfigJson: String = ""
     var lastTotalSections: Int = -1
     var lastNotesRef: List<BookNoteDto>? = null
@@ -1669,6 +1676,13 @@ internal class ReflowPagerContainer(
             slot.appliedNotesJson = currentNotesJson
             controller.renderHighlightsOn(slot.webView, currentNotes)
         }
+        // Vocabulary underlines are per WebView, so every ready slot needs the
+        // lexicon. Highlight renderers split text nodes, so this runs after them.
+        val currentLexicon = currentVocabLexiconJson
+        if (currentLexicon.isNotEmpty() && currentLexicon != slot.appliedVocabLexicon) {
+            slot.appliedVocabLexicon = currentLexicon
+            controller.applyVocabMarksOn(slot.webView, currentLexicon)
+        }
 
         if (slot === activeSlot) {
             if (slot.bootedSearchQuery.isNotEmpty() && pendingSearchQuery == slot.bootedSearchQuery) {
@@ -2003,6 +2017,15 @@ internal class ReflowPagerContainer(
                     if (slot.appliedNotesJson != notesJson) {
                         slot.appliedNotesJson = notesJson
                         controller.renderHighlightsOn(slot.webView, slotNotes)
+                    }
+                    // Every slot is its own WebView, so underlines must be
+                    // pushed to each one; doing it once left prerendered pages
+                    // unmarked until reloaded.
+                    if (currentVocabLexiconJson.isNotEmpty() &&
+                        slot.appliedVocabLexicon != currentVocabLexiconJson
+                    ) {
+                        slot.appliedVocabLexicon = currentVocabLexiconJson
+                        controller.applyVocabMarksOn(slot.webView, currentVocabLexiconJson)
                     }
                 }
             }
