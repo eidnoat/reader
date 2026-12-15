@@ -323,11 +323,10 @@ class ReflowWebController {
 
     /** Applies vocabulary underlines. [lexiconJson] is the JSON array of
      *  `{lemma, depth, forms}` built by the core lexicon call. */
-    /// Latest lexicon; applied to every slot as it becomes ready.
-    private var currentVocabLexiconJson: String = ""
-
     fun applyVocabMarks(lexiconJson: String) {
-        currentVocabLexiconJson = lexiconJson
+        // Remembered so every slot (each its own WebView) receives it as it
+        // becomes ready, not just the currently active one.
+        pagerRef?.get()?.setVocabLexicon(lexiconJson)
         val wv = webViewRef?.get() ?: return
         applyVocabMarksOn(wv, lexiconJson)
     }
@@ -338,7 +337,12 @@ class ReflowWebController {
     }
 
     fun clearVocabMarks() {
+        pagerRef?.get()?.setVocabLexicon("")
         eval("window.ReaderBridge && window.ReaderBridge.clearVocabMarks()")
+    }
+
+    internal fun clearVocabMarksOn(webView: WebView) {
+        evalOn(webView, "window.ReaderBridge && window.ReaderBridge.clearVocabMarks()")
     }
 
     internal fun encodeNotesJson(notes: List<BookNoteDto>): String {
@@ -1316,6 +1320,26 @@ internal class ReflowPagerContainer(
     private var fgHex: String = "#3A2E21"
     private var configJson: String = "{}"
     private var notes: List<BookNoteDto> = emptyList()
+    /// Latest vocabulary lexicon; pushed to every slot as it becomes ready.
+    private var currentVocabLexiconJson: String = ""
+
+    /// Records the lexicon and applies it to every ready slot.
+    ///
+    /// An empty lexicon clears the marks instead, so a later re-apply is not
+    /// skipped because a slot still records the old value.
+    fun setVocabLexicon(lexiconJson: String) {
+        currentVocabLexiconJson = lexiconJson
+        for (slot in allSlots()) {
+            if (!slot.isReady || slot.sectionIndex < 0) continue
+            if (slot.appliedVocabLexicon == lexiconJson) continue
+            slot.appliedVocabLexicon = lexiconJson
+            if (lexiconJson.isEmpty()) {
+                controller.clearVocabMarksOn(slot.webView)
+            } else {
+                controller.applyVocabMarksOn(slot.webView, lexiconJson)
+            }
+        }
+    }
     private var pendingAnchor: String? = null
     private var pendingSearchQuery: String? = null
     private var activeTtsText: String? = null
