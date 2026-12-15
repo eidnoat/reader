@@ -564,8 +564,9 @@ private data class SelectionPillAction(
 /// Heading used by every reader sheet: centred title, then a hairline rule.
 ///
 /// The spacing is defined here rather than per panel so the word card, contents,
-/// notes, appearance, search and read-aloud sheets all line up: 16dp above the
-/// title, 8dp between the title and the rule, 12dp from the rule to the content.
+/// notes, appearance, search and read-aloud sheets all line up: 2dp above the
+/// title (Material3's drag handle already adds bottom spacing), 8dp between
+/// the title and the rule, 12dp from the rule to the content.
 @Composable
 fun ReaderPanelHeader(
     title: String,
@@ -580,7 +581,7 @@ fun ReaderPanelHeader(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 8.dp),
         )
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = horizontalPadding),

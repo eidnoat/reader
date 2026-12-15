@@ -410,7 +410,12 @@ fun WordDetail(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            top = if (showTitle) 0.dp else 8.dp,
+            bottom = 8.dp,
+        ),
         // The header component supplies its own top and bottom spacing.
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
