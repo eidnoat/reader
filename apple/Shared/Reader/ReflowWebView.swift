@@ -3076,6 +3076,7 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
     let paletteFgHex: String
     let bridgeConfigJson: String
     let notes: [BookNoteDto]
+    let vocabLexiconJson: String
     let pendingAnchor: String?
     let pendingSearchQuery: String?
     let isHorizontalPaginated: Bool
@@ -3175,6 +3176,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     let paletteFgHex: String
     let bridgeConfigJson: String
     let notes: [BookNoteDto]
+    let vocabLexiconJson: String
     let pendingAnchor: String?
     let pendingSearchQuery: String?
     let isHorizontalPaginated: Bool
