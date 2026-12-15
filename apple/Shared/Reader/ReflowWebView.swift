@@ -3051,7 +3051,6 @@ struct ReflowWebView: View {
             onSelectionMenuDismissed: onSelectionMenuDismissed,
             onSelectionContextMenu: onSelectionContextMenu,
             onHighlightTap: onHighlightTap,
-            onVocabTap: onVocabTap,
             onImageTap: onImageTap,
             onFootnoteTap: onFootnoteTap,
             onInternalLink: onInternalLink,
@@ -3060,7 +3059,8 @@ struct ReflowWebView: View {
             onExactPaginationPending: onExactPaginationPending,
             onExactPaginationReady: onExactPaginationReady,
             onUserNavigate: onUserNavigate,
-            onTtsMarkVisible: onTtsMarkVisible
+            onTtsMarkVisible: onTtsMarkVisible,
+            onVocabTap: onVocabTap
         )
     }
 }
@@ -3150,7 +3150,6 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
             onSelectionMenuDismissed: onSelectionMenuDismissed,
             onSelectionContextMenu: onSelectionContextMenu,
             onHighlightTap: onHighlightTap,
-            onVocabTap: onVocabTap,
             onImageTap: onImageTap,
             onFootnoteTap: onFootnoteTap,
             onInternalLink: onInternalLink,
@@ -3159,7 +3158,8 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
             onExactPaginationPending: onExactPaginationPending,
             onExactPaginationReady: onExactPaginationReady,
             onUserNavigate: onUserNavigate,
-            onTtsMarkVisible: onTtsMarkVisible
+            onTtsMarkVisible: onTtsMarkVisible,
+            onVocabTap: onVocabTap
         )
     }
 
@@ -3252,7 +3252,6 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
             onSelectionMenuDismissed: onSelectionMenuDismissed,
             onSelectionContextMenu: onSelectionContextMenu,
             onHighlightTap: onHighlightTap,
-            onVocabTap: onVocabTap,
             onImageTap: onImageTap,
             onFootnoteTap: onFootnoteTap,
             onInternalLink: onInternalLink,
@@ -3261,7 +3260,8 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
             onExactPaginationPending: onExactPaginationPending,
             onExactPaginationReady: onExactPaginationReady,
             onUserNavigate: onUserNavigate,
-            onTtsMarkVisible: onTtsMarkVisible
+            onTtsMarkVisible: onTtsMarkVisible,
+            onVocabTap: onVocabTap
         )
     }
 
