@@ -185,18 +185,25 @@ fn skip_leading_footnote_marker(text: &str, idx: usize) -> usize {
     // `text` must be the full string: the digits are followed by the next
     // sentence, which lies past the selection start.
     let rest = &text[idx..];
+    // Footnote markers appear both as plain digits and as superscript
+    // characters (², ¹), which are numeric but not ASCII.
     let digits_end = rest
         .char_indices()
-        .find(|(_, c)| !c.is_ascii_digit())
+        .find(|(_, c)| !c.is_numeric())
         .map(|(i, _)| i)
         .unwrap_or(rest.len());
     if digits_end == 0 || digits_end > 3 {
         return idx;
     }
-    // Require whitespace right after the digits: a marker stands alone.
+    // Require whitespace right after the digits: a marker stands alone. Any
+    // whitespace counts, because the marker is often followed by a line break
+    // in the XHTML rather than a space.
     let after = &rest[digits_end..];
-    let trimmed = after.trim_start_matches([' ', '\u{a0}', '\t']);
+    let trimmed = after.trim_start();
     if trimmed.len() == after.len() || trimmed.is_empty() {
+        return idx;
+    }
+    if !trimmed.chars().next().is_some_and(|c| c.is_alphabetic()) {
         return idx;
     }
     // `rest.len() - trimmed.len()` already accounts for both the digits and the
@@ -601,5 +608,46 @@ mod footnote_invariant_tests {
         assert!(sentence.contains("be"), "got {sentence:?}");
         assert!(!sentence.contains('2'), "stray marker: {sentence:?}");
         assert!(sentence.len() >= 2);
+    }
+}
+
+#[cfg(test)]
+mod footnote_superscript_tests {
+    use super::*;
+
+    #[test]
+    fn superscript_markers_are_skipped() {
+        // EPUB noterefs keep their text, and some editions use ² rather than 2.
+        let text = "add the most value.² International trade is simply an extension.";
+        let start = text.find("International").unwrap();
+        let sentence = sentence_at(text, start, start + 13).unwrap();
+        assert!(sentence.starts_with("International"), "got {sentence:?}");
+    }
+
+    #[test]
+    fn marker_followed_by_newline_is_skipped() {
+        let text = "value.2\nInternational trade is simply an extension.";
+        let start = text.find("International").unwrap();
+        let sentence = sentence_at(text, start, start + 13).unwrap();
+        assert!(sentence.starts_with("International"), "got {sentence:?}");
+    }
+}
+
+#[cfg(test)]
+mod epub_noteref_end_to_end {
+    use super::*;
+
+    #[test]
+    fn noteref_in_the_middle_of_a_paragraph_does_not_leak_into_the_sentence() {
+        // Mirrors the reported card: the previous sentence ends with a noteref,
+        // and the collected word lives in the sentence after it.
+        let window = "…facing costs, they can add the most value.2 International \
+                      trade is simply an extension of this process across national borders: \
+                      England is bereft of sunshine but rich in freshwater, while much of \
+                      Spain is sunny and dry.";
+        let sel = window.rfind("be").unwrap();
+        let sentence = sentence_at(window, sel, sel + 2).unwrap();
+        assert!(!sentence.starts_with('2'), "got {sentence:?}");
+        assert!(sentence.starts_with("International"), "got {sentence:?}");
     }
 }
