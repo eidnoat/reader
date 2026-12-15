@@ -151,8 +151,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
+/// Pages of vocabulary marks kept in memory. Several neighbours are prefetched
+/// on every page turn, so this stays well above that count.
+private const val MARK_CACHE_LIMIT = 48
+
 /// Cache key for one page's vocabulary marks.
 ///
 /// Crop insets participate because the returned rects are normalized against the
@@ -164,10 +166,8 @@ private fun markKeyOf(
 ): String = listOf(bookId, page, state.vocabLexiconJson, state.pdfCropPaginated.toString())
     .joinToString("|")
 
-/// Pages of vocabulary marks kept in memory. Several neighbours are prefetched
-/// on every page turn, so this stays well above that count.
-private const val MARK_CACHE_LIMIT = 48
-
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun ReaderScreen(
     book: BookSummaryDto,
     layoutClass: DeviceLayoutClass,

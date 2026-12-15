@@ -1594,9 +1594,16 @@ final class ReaderViewModel: ObservableObject {
     // MARK: - Vocabulary book
 
     /// Reloads the marker lexicon and publishes it for the renderer.
-    func refreshVocabLexicon() {
+    func refreshVocabLexicon(syncAfterChange: Bool = false) {
         // PDF markers are a separate, page-scoped query.
         refreshPdfVocabMarks()
+        if syncAfterChange, let bookId = book?.bookId {
+            // Push immediately so a change made mid-book reaches other devices
+            // without waiting for the reader to close.
+            Task {
+                _ = await WebDavActions.syncBookStateIfEnabled(bookId: bookId)
+            }
+        }
         Task {
             guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
             let lexicon = (try? await engine.vocabMarkLexicon()) ?? []
@@ -1660,7 +1667,7 @@ final class ReaderViewModel: ObservableObject {
         )) != nil
         if added {
             vocabCollectible = nil
-            refreshVocabLexicon()
+            refreshVocabLexicon(syncAfterChange: true)
         }
         return added
     }

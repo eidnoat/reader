@@ -50,10 +50,13 @@ import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.ui.reader.ReaderPanelHeader
+import com.eidnoat.reader.ui.webdav.WebDavActions
 import uniffi.reader_ffi.VocabDictDto
 import uniffi.reader_ffi.VocabEntryDto
 import uniffi.reader_ffi.VocabWordDto
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Vocabulary book: the collected word list plus a detail pane showing the
@@ -72,6 +75,14 @@ fun VocabularyBookScreen(
     var detail by remember { mutableStateOf<VocabDetailState?>(null) }
     var unavailable by remember { mutableStateOf(false) }
     var confirmUnsaveLemma by remember { mutableStateOf<String?>(null) }
+
+    /// Pushes one book's vocabulary to the remote after a local change.
+    suspend fun syncBook(bookId: String?) {
+        if (bookId == null) return
+        withContext(Dispatchers.IO) {
+            runCatching { WebDavActions.syncBookStateIfEnabled(context, bookId) }
+        }
+    }
 
     suspend fun refresh() {
         val engine = ReaderCoreHolder.engine()

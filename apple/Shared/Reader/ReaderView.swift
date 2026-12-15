@@ -1325,13 +1325,13 @@ struct ReaderView: View {
                     onDeleteEntry: { entryId in
                         Task {
                             _ = try? await ReaderEngineHolder.shared.engine().vocabRemoveEntry(entryId: entryId)
-                            vm.refreshVocabLexicon()
+                            vm.refreshVocabLexicon(syncAfterChange: true)
                         }
                     },
                     onCollected: {
                         // The lexicon changed, so the reader repaints marks.
                         vocabCardSource = nil
-                        vm.refreshVocabLexicon()
+                        vm.refreshVocabLexicon(syncAfterChange: true)
                     }
                 )
                 .confirmationDialog(
@@ -1354,7 +1354,7 @@ struct ReaderView: View {
                             }
                             // Keep the card open and let it reload so the
                             // bookmark flips back to hollow.
-                            vm.refreshVocabLexicon()
+                            vm.refreshVocabLexicon(syncAfterChange: true)
                             vocabCardReloadToken += 1
                         }
                     }

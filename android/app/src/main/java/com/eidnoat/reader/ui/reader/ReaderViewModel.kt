@@ -2184,17 +2184,35 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             // new marks in the same frame.
             refreshVocabLexicon()
             _uiState.update { it.copy(vocabCollectible = null) }
+            syncVocabForBook(bookId)
         }
         return ok
     }
 
     /** Recomputes the collectible state and lexicon, e.g. after a delete. */
+    /// Called after any vocabulary mutation that removed or added sources.
+    ///
+    /// Refreshes the markers and pushes the current book to the remote, so a
+    /// change made mid-book is visible on other devices without waiting for
+    /// the reader to close.
     suspend fun onVocabChanged() {
         refreshVocabLexicon()
+        _uiState.value.book?.bookId?.let { syncVocabForBook(it) }
     }
 
     /// Current lexicon JSON, for callers that must repaint immediately.
     fun currentVocabLexiconJson(): String = _uiState.value.vocabLexiconJson
+
+    /// Pushes one book's vocabulary to the remote right away.
+    ///
+    /// Without this a word collected mid-book only reached the server when the
+    /// reader closed or the app resumed, so it was missing on other devices
+    /// until then. Failures are ignored: the regular sync retries later.
+    fun syncVocabForBook(bookId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { WebDavActions.syncBookStateIfEnabled(getApplication(), bookId) }
+        }
+    }
 
     /** Opens the detail for a tapped vocabulary word inside the reader. */
     /// Opens the word card from a selection (lookup only, no write).
