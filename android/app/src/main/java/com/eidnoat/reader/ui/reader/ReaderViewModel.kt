@@ -340,7 +340,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         activeTtsSection: Int? = null,
         initialSettings: ViewSettingsState? = null,
         /// Jump here once the book finishes opening (used by vocabulary sources).
-        jumpToSection: Int? = null,
+        jumpToSectionIndex: Int? = null,
         jumpLocator: String? = null,
     ) {
         // Always start reading cleanly without lingering HUD bars or popups from the previous session.
@@ -619,8 +619,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             overallFraction = initialFraction,
                             // A requested jump overrides the saved progress so
                             // opening a vocabulary source lands on the right page.
-                            sectionIndex = jumpToSection ?: clampedSec,
-                            pdfPageIndex = jumpToSection ?: pdfPage,
+                            sectionIndex = jumpToSectionIndex ?: clampedSec,
+                            pdfPageIndex = jumpToSectionIndex ?: pdfPage,
                             currentLocator = jumpLocator ?: initialLocator,
                             pendingWebAnchor = when {
                                 jumpLocator != null && !isPdf -> jumpLocator

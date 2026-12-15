@@ -31,6 +31,8 @@ struct ReaderRootView: View {
     @State private var navPath: [AppDestination] = []
     @State private var openedBook: IdentifiableOpenBook? = nil
     @State private var isDismissingReader: Bool = false
+    /// Source position to land on when the next reader opens (vocabulary jumps).
+    @State private var pendingOpeningSource: (bookId: String, sectionIndex: Int, locator: String)? = nil
     @State private var didInitialLaunchSync: Bool = false
     @Namespace private var bookZoomNamespace
     @Binding var showFileImporter: Bool
@@ -169,6 +171,21 @@ struct ReaderRootView: View {
             onLibraryRefreshNeeded: {
                 if openedBook == nil && !isDismissingReader {
                     libVm.refreshLibrary(applyRemoteShelfState: true, animated: true)
+                }
+            },
+            initialJump: pendingOpeningSource.flatMap { source in
+                source.bookId == book.bookId ? (source.sectionIndex, source.locator) : nil
+            },
+            onOpenBookSource: { bookId, sectionIndex, locator in
+                // Reopen on the target book; the reader resolves the saved
+                // position once it has loaded.
+                pendingOpeningSource = (bookId, sectionIndex, locator)
+                isDismissingReader = true
+                openedBook = nil
+                Task { @MainActor in
+                    if let target = try? ReaderEngineHolder.shared.engine().getBook(bookId: bookId) {
+                        openedBook = IdentifiableOpenBook(book: target)
+                    }
                 }
             }
         )

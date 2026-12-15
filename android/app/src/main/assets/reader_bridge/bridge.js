@@ -1270,25 +1270,46 @@
     }
 
     for (const [node, ranges] of byNode) {
-      // Walk backwards so earlier offsets stay valid while we split. Each
-      // splitText() returns the *tail* node, so the live segment we keep
-      // wrapping is always `head`; reusing a stale reference here silently
-      // misplaces every earlier range on the same text node.
+      // Walk backwards so earlier offsets stay valid while we split.
+      //
+      // `current` is always the text node whose offset 0 corresponds to the
+      // original node's offset `shift`. After wrapping a range we move to the
+      // fragment *before* the <mark>, never into it — otherwise the next word
+      // would nest inside the previous mark and lose its own underline.
       ranges.sort((a, b) => b.start - a.start);
-      let head = node;
+      let current = node;
+      let shift = 0;
       for (const range of ranges) {
-        const len = head.nodeValue.length;
-        const s = Math.max(0, Math.min(range.start, len));
-        const e = Math.max(0, Math.min(range.end, len));
-        if (e <= s) continue;
-        if (s > 0) head = head.splitText(s);
-        if (e - s < head.nodeValue.length) head.splitText(e - s);
+        const s = range.start - shift;
+        const e = range.end - shift;
+        const len = current.nodeValue.length;
+        if (s < 0 || s >= len) continue;
+        const clampedEnd = Math.min(e, len);
+
+        // Everything from `s` on remains in `current`; the tail after the match
+        // is split off and left untouched in the DOM.
+        if (s > 0) {
+          current = current.splitText(s);
+          shift += s;
+        }
+        const tail = clampedEnd - s < current.nodeValue.length
+          ? current.splitText(clampedEnd - s)
+          : null;
+
         const mark = document.createElement("mark");
         mark.className =
           VOCAB_MARK_CLASS + " vocab-d" + Math.max(1, Math.min(3, range.depth));
         mark.dataset.vocabLemma = range.lemma;
-        head.parentNode.replaceChild(mark, head);
-        mark.appendChild(head);
+        current.parentNode.replaceChild(mark, current);
+        mark.appendChild(current);
+
+        // Continue with the text that precedes this mark. `shift` becomes that
+        // fragment's offset within the original node.
+        const before = mark.previousSibling;
+        if (!before || before.nodeType !== Node.TEXT_NODE) break;
+        current = before;
+        shift = range.start - before.nodeValue.length;
+        void tail;
       }
     }
   }

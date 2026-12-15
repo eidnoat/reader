@@ -190,6 +190,17 @@ fun ReaderScreen(
     val initialOpenReadySeq = remember(book.bookId, book.createdAt) { viewModel.uiState.value.openReadySeq }
     val isSessionReady = !state.isLoading && state.openReadySeq != initialOpenReadySeq
 
+    // Re-apply a requested jump once the book has actually opened: the initial
+    // anchor can be lost while the section loads, which left cross-book sources
+    // on the wrong page.
+    val appliedInitialJump = remember(book.bookId, book.createdAt) { mutableStateOf(false) }
+    LaunchedEffect(isSessionReady, initialJump) {
+        val jump = initialJump ?: return@LaunchedEffect
+        if (!isSessionReady || appliedInitialJump.value) return@LaunchedEffect
+        appliedInitialJump.value = true
+        viewModel.jumpToSection(jump.first, jump.second)
+    }
+
     val isTablet = layoutClass.isTabletLike()
     val initialSettings = remember(book.bookId, book.createdAt, isTablet) {
         runCatching {
@@ -294,7 +305,7 @@ fun ReaderScreen(
             isTablet = layoutClass.isTabletLike(),
             activeTtsSection = activeTtsSec,
             initialSettings = initialSettings,
-            jumpToSection = initialJump?.first,
+            jumpToSectionIndex = initialJump?.first,
             jumpLocator = initialJump?.second,
         )
         if (initialJump != null) onInitialJumpConsumed()

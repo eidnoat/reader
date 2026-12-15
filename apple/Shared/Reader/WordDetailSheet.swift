@@ -7,7 +7,7 @@ import SwiftUI
 /// collected source can be jumped to or removed.
 struct WordDetailSheet: View {
     let lemma: String
-    var onOpenSource: (_ sectionIndex: Int, _ locator: String) -> Void = { _, _ in }
+    var onOpenSource: (_ bookId: String, _ sectionIndex: Int, _ locator: String) -> Void = { _, _, _ in }
     var onDeleteEntry: (String) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
@@ -89,7 +89,7 @@ struct WordDetailSheet: View {
                                 .foregroundStyle(.secondary)
                             HStack(spacing: 12) {
                                 Button("跳转") {
-                                    onOpenSource(Int(entry.sectionIndex), entry.locator)
+                                    onOpenSource(entry.bookId, Int(entry.sectionIndex), entry.locator)
                                     dismiss()
                                 }
                                 .disabled(!entry.bookAvailable)
