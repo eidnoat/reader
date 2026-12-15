@@ -145,26 +145,12 @@ import com.eidnoat.reader.ui.adaptive.findActivity
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 import com.eidnoat.reader.ui.adaptive.rememberFoldableHingeGapDp
 import uniffi.reader_ffi.BookSummaryDto
+import uniffi.reader_ffi.VocabEntryDto
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-
-/// Pages of vocabulary marks kept in memory. Several neighbours are prefetched
-/// on every page turn, so this stays well above that count.
-private const val MARK_CACHE_LIMIT = 48
-
-/// Cache key for one page's vocabulary marks.
-///
-/// Crop insets participate because the returned rects are normalized against the
-/// cropped page, and a different crop must not reuse stale geometry.
-private fun markKeyOf(
-    bookId: String,
-    page: Int,
-    state: ReaderUiState,
-): String = listOf(bookId, page, state.vocabLexiconJson, state.pdfCropPaginated.toString())
-    .joinToString("|")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -747,86 +733,6 @@ fun ReaderScreen(
                     ) {
                         if (isPdf) {
                             val activePdfCrop = state.pdfCropPaginated
-                        // Vocabulary underlines for the visible PDF page. Recomputed
-                        // whenever the page, the book or the lexicon version changes.
-                        // Marks are page-scoped. Results are cached per
-                        // (book, page, lexicon, crop) so turning back to a page
-                        // paints its underlines immediately instead of blinking
-                        // from empty to correct. A cache miss clears the marks
-                        // first, which keeps a stale page from showing through.
-                        // Insertion-ordered: the first key is the oldest, so a
-                        // bounded cache evicts one entry instead of wiping the
-                        // prefetched neighbours.
-                        val markCache = remember {
-                            LinkedHashMap<String, List<uniffi.reader_ffi.PdfVocabMarkDto>>()
-                        }
-                        val markKey = listOf(
-                            state.book?.bookId,
-                            state.pdfPageIndex,
-                            state.vocabLexiconJson,
-                            state.pdfCropPaginated.toString(),
-                        ).joinToString("|")
-                        // Read the cache synchronously for this page: a cache hit
-                        // renders the underlines in the very first frame of the
-                        // turn, so no empty frame is ever shown. `produceState`
-                        // alone could not do this because its initial value is
-                        // evaluated once, not per key.
-                        val cachedMarks = markCache[markKey]
-                        val pdfVocabMarks by produceState(
-                            initialValue = cachedMarks ?: emptyList(),
-                            markKey,
-                        ) {
-                            if (cachedMarks != null) {
-                                value = cachedMarks
-                                return@produceState
-                            }
-                            // Query the page this key describes, not whatever
-                            // page is current by the time the coroutine runs:
-                            // a turn during the fetch used to store the old
-                            // page's marks under the new page's key, which left
-                            // that page permanently unmarked.
-                            val page = state.pdfPageIndex
-                            val bookId = state.book?.bookId ?: return@produceState
-                            val key = markKeyOf(bookId, page, state)
-                            val marks = runCatching {
-                                ReaderCoreHolder.engine()
-                                    .vocabPdfMarks(bookId, page.toUInt())
-                            }.getOrDefault(emptyList())
-                            markCache[key] = marks
-                            if (markCache.size > MARK_CACHE_LIMIT) {
-                                markCache.keys.firstOrNull()?.let(markCache::remove)
-                            }
-                            // Only publish when this effect still owns the page.
-                            if (key == markKey) {
-                                value = marks
-                            }
-
-                            // Prefetch the neighbours so the next page turn has
-                            // its underlines ready and does not blink.
-                            val bookIdForPrefetch = state.book?.bookId
-                            if (bookIdForPrefetch != null) {
-                                for (delta in listOf(1, -1, 2, -2)) {
-                                    val neighbour = state.pdfPageIndex + delta
-                                    if (neighbour < 0 || neighbour >= state.pdfPageCount) continue
-                                    val neighbourKey = listOf(
-                                        bookIdForPrefetch,
-                                        neighbour,
-                                        state.vocabLexiconJson,
-                                        state.pdfCropPaginated.toString(),
-                                    ).joinToString("|")
-                                    if (markCache.containsKey(neighbourKey)) continue
-                                    val prefetched = runCatching {
-                                        ReaderCoreHolder.engine()
-                                            .vocabPdfMarks(bookIdForPrefetch, neighbour.toUInt())
-                                    }.getOrDefault(emptyList())
-                                    markCache[neighbourKey] = prefetched
-                                    if (markCache.size > MARK_CACHE_LIMIT) {
-                                        markCache.keys.firstOrNull()?.let(markCache::remove)
-                                    }
-                                }
-                            }
-                        }
-
                             PdfReaderView(
                                 modifier = Modifier.fillMaxSize(),
                                 bookId = book.bookId,
@@ -842,24 +748,7 @@ fun ReaderScreen(
                                 highlightQuery = state.pendingSearchQuery,
                                 cropInsets = activePdfCrop,
                                 notes = state.notes,
-                                vocabMarks = pdfVocabMarks,
-                                onPageTurnStarted = { targetPage ->
-                                    // Fetch the destination's underlines while the
-                                    // turn animates, so they are already cached
-                                    // when the page settles.
-                                    val bookId = state.book?.bookId
-                                    if (bookId != null && markCache[markKeyOf(bookId, targetPage, state)] == null) {
-                                        vocabScope.launch {
-                                            val marks = withContext(Dispatchers.IO) {
-                                                runCatching {
-                                                    ReaderCoreHolder.engine()
-                                                        .vocabPdfMarks(bookId, targetPage.toUInt())
-                                                }.getOrDefault(emptyList())
-                                            }
-                                            markCache[markKeyOf(bookId, targetPage, state)] = marks
-                                        }
-                                    }
-                                },
+                                vocabLexiconJson = state.vocabLexiconJson,
                                 activeSelection = pdfSelection,
                                 onSelectionChanged = { pdfSelection = it },
                                 onSelectionMenuRequested = viewModel::onSelectionMenuRequested,
@@ -1191,6 +1080,11 @@ fun ReaderScreen(
                                 cardSource = liveSource
                             }
                             val pendingSource = cardSource
+                            // Snapshot an existing entry when opened from an
+                            // underline tap (no active selection), so unsaving
+                            // the word still keeps the hollow bookmark button
+                            // visible and lets the user re-collect it.
+                            var fallbackEntry by remember(lemma) { mutableStateOf<VocabEntryDto?>(null) }
                             // Confirmation for removing the whole word.
                             var confirmUnsaveWord by remember(lemma) { mutableStateOf(false) }
                             // Keep the last payload across reloads: reacting to
@@ -1205,10 +1099,15 @@ fun ReaderScreen(
                             ) {
                                 val next = loadVocabDetail(
                                     lemma,
-                                    canCollectHere = pendingSource != null,
+                                    canCollectHere = pendingSource != null || fallbackEntry != null,
                                 )
                                 lastDetail.value = next
                                 value = next
+                            }
+                            val loadedEntries = vocabDetailState?.entries.orEmpty()
+                            if (fallbackEntry == null && loadedEntries.isNotEmpty()) {
+                                fallbackEntry = loadedEntries.firstOrNull { it.bookId == book.bookId }
+                                    ?: loadedEntries.firstOrNull()
                             }
                             // Same sheet sizing as the read-aloud and settings
                             // panels: two detents, content capped at 88%.
@@ -1236,22 +1135,17 @@ fun ReaderScreen(
                                         CircularProgressIndicator()
                                     }
                                 } else {
-                                    WordDetail(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .fillMaxHeight(0.88f)
-                                            .navigationBarsPadding(),
-                                        state = current,
-                                        onCollectHere = pendingSource?.let {
+                                    val collectAction: (() -> Unit)? = when {
+                                        pendingSource != null -> {
                                             {
                                                 isCollecting = true
                                                 vocabScope.launch {
                                                     val added = viewModel.collectVocab(
-                                                        selectedText = it.quote,
-                                                        locator = "range:${it.startChar}:${it.endChar}",
-                                                        contextText = it.contextText,
-                                                        contextStart = it.contextStart?.toUInt(),
-                                                        contextEnd = it.contextEnd?.toUInt(),
+                                                        selectedText = pendingSource.quote,
+                                                        locator = "range:${pendingSource.startChar}:${pendingSource.endChar}",
+                                                        contextText = pendingSource.contextText,
+                                                        contextStart = pendingSource.contextStart?.toUInt(),
+                                                        contextEnd = pendingSource.contextEnd?.toUInt(),
                                                     )
                                                     isCollecting = false
                                                     if (added) {
@@ -1272,7 +1166,50 @@ fun ReaderScreen(
                                                     }
                                                 }
                                             }
-                                        },
+                                        }
+                                        fallbackEntry != null -> {
+                                            val entry = fallbackEntry!!
+                                            {
+                                                isCollecting = true
+                                                vocabScope.launch {
+                                                    val added = runCatching {
+                                                        ReaderCoreHolder.engine().vocabAddEntry(
+                                                            entry.bookId,
+                                                            entry.sectionIndex,
+                                                            entry.locator,
+                                                            entry.wordForm,
+                                                            entry.sentence.ifBlank { null },
+                                                            null,
+                                                            null,
+                                                        )
+                                                    }.isSuccess
+                                                    isCollecting = false
+                                                    if (added) {
+                                                        viewModel.onVocabChanged()
+                                                        if (!isPdf) {
+                                                            webController.applyVocabMarks(
+                                                                viewModel.currentVocabLexiconJson(),
+                                                            )
+                                                        }
+                                                        vocabDetailReload += 1
+                                                        Toast.makeText(
+                                                            context,
+                                                            R.string.vocab_collected_toast,
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        else -> null
+                                    }
+                                    WordDetail(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .fillMaxHeight(0.88f)
+                                            .navigationBarsPadding(),
+                                        state = current,
+                                        onCollectHere = collectAction,
                                         isCollecting = isCollecting,
                                         onUnsaveWord = {
                                             confirmUnsaveWord = true
@@ -1325,13 +1262,13 @@ fun ReaderScreen(
                                                                 }.getOrDefault(false)
                                                             }
                                                             if (ok) {
+                                                                viewModel.onVocabChanged()
                                                                 if (!isPdf) {
                                                                     webController.applyVocabMarks(
                                                                         viewModel.currentVocabLexiconJson(),
                                                                     )
                                                                 }
                                                                 vocabDetailReload += 1
-                                                                viewModel.onVocabChanged()
                                                                 Toast.makeText(
                                                                     context,
                                                                     R.string.vocab_unsaved_toast,

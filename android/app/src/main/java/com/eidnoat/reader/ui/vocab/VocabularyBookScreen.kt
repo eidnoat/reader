@@ -174,7 +174,14 @@ fun VocabularyBookScreen(
                         scope.launch {
                             runCatching { ReaderCoreHolder.engine().vocabRemoveEntry(entryId) }
                             refresh()
-                            selected?.let { loadDetail(it) }
+                            val currentLemma = selected
+                            if (currentLemma != null && words.any { it.lemma == currentLemma }) {
+                                loadDetail(currentLemma)
+                            } else {
+                                val next = words.firstOrNull()
+                                selected = next?.lemma
+                                if (next != null) loadDetail(next.lemma) else detail = null
+                            }
                         }
                     },
                 )
