@@ -54,7 +54,6 @@ import kotlinx.coroutines.launch
 fun VocabularyBookScreen(
     modifier: Modifier = Modifier,
     onBack: () -> Unit,
-    onOpenSource: (bookId: String, sectionIndex: Int, locator: String) -> Unit = { _, _, _ -> },
 ) {
     val scope = rememberCoroutineScope()
     var words by remember { mutableStateOf<List<VocabWordDto>>(emptyList()) }
@@ -146,7 +145,6 @@ fun VocabularyBookScreen(
                 WordDetail(
                     modifier = Modifier.weight(1f),
                     state = current,
-                    onOpenSource = onOpenSource,
                     onDeleteEntry = { entryId ->
                         scope.launch {
                             runCatching { ReaderCoreHolder.engine().vocabRemoveEntry(entryId) }
@@ -218,6 +216,21 @@ private fun DepthBadge(depth: UByte) {
     }
 }
 
+/// Citation line for a source: 《Book》 · Chapter.
+///
+/// The book title is always wrapped in book marks so the sentence above reads as
+/// a quote taken from that book and section.
+fun citationFor(entry: VocabEntryDto): String {
+    val title = when {
+        entry.bookTitle.isBlank() -> "书籍已移除"
+        !entry.bookAvailable -> "${entry.bookTitle}（书籍已移除）"
+        else -> entry.bookTitle
+    }
+    val quoted = if (entry.bookTitle.isBlank()) title else "《$title》"
+    val chapter = entry.sectionTitle.trim()
+    return if (chapter.isEmpty()) quoted else "$quoted · $chapter"
+}
+
 /// Builds the sentence with every occurrence of the collected word emphasised.
 ///
 /// Matches both the lemma and the stored surface form, case-insensitively, and
@@ -260,7 +273,6 @@ private fun isWordBoundary(text: String, start: Int, len: Int): Boolean {
 fun WordDetail(
     modifier: Modifier,
     state: VocabDetailState,
-    onOpenSource: (String, Int, String) -> Unit,
     onDeleteEntry: (String) -> Unit,
     /// Collects the location this card was opened from. Only non-null when the
     /// card came from a selection that is not stored yet.
@@ -350,31 +362,39 @@ fun WordDetail(
 
         items(state.entries, key = { it.entryId }) { entry ->
             Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    // Emphasise the collected word (or its inflection) inside
-                    // the sentence so the source reads at a glance.
-                    Text(
-                        highlightedSentence(entry.sentence, entry.lemma, entry.wordForm),
-                        style = MaterialTheme.typography.bodyMedium,
+                Row(Modifier.padding(12.dp)) {
+                    // A leading rule ties the quote to the citation below it.
+                    Box(
+                        Modifier
+                            .padding(end = 10.dp)
+                            .width(2.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                     )
-                    Text(
-                        when {
-                            entry.bookTitle.isBlank() -> stringResource(R.string.vocab_book_removed)
-                            !entry.bookAvailable -> stringResource(R.string.vocab_book_removed_fmt, entry.bookTitle)
-                            else -> entry.bookTitle
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = {
-                                onOpenSource(entry.bookId, entry.sectionIndex.toInt(), entry.locator)
-                            },
-                            // Jumping needs the book to still exist.
-                            enabled = entry.bookAvailable,
-                        ) { Text(stringResource(R.string.vocab_action_jump)) }
-                        TextButton(onClick = { onDeleteEntry(entry.entryId) }) { Text(stringResource(R.string.vocab_action_delete)) }
+                    Column(Modifier.weight(1f)) {
+                        // Emphasise the collected word (or its inflection) so
+                        // the source reads at a glance.
+                        Text(
+                            highlightedSentence(entry.sentence, entry.lemma, entry.wordForm),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        // Citation: always quoted title, then the chapter, so the
+                        // sentence reads as coming from that book and section.
+                        Text(
+                            citationFor(entry),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        Row(
+                            Modifier.padding(top = 2.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(onClick = { onDeleteEntry(entry.entryId) }) {
+                                Text(stringResource(R.string.vocab_action_delete))
+                            }
+                        }
                     }
                 }
             }

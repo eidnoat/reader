@@ -16,6 +16,9 @@ pub struct VocabEntryWithBook {
     pub entry: VocabEntry,
     /// Title of the source book; empty when the row is gone entirely.
     pub book_title: String,
+    /// Chapter (or page, for PDF) the source sits in, so the card can show
+    /// where the sentence came from.
+    pub section_title: String,
     /// False when the book was deleted, in which case jumping is disabled.
     pub book_available: bool,
 }
@@ -303,9 +306,9 @@ fn atomic_copy_if_missing(src: &Path, dst: &Path, expected_size: u64) -> ReaderR
     Ok(())
 }
 
-/// Only the note-title tests exercise these two helpers now that note export is gone,
-/// so they are compiled for tests only rather than left as dead code.
-#[cfg(test)]
+/// Matches a TOC href against a spine href, tolerating differing prefixes.
+///
+/// Shared by note titles and vocabulary sources.
 fn epub_href_matches_for_toc(toc_href: &str, spine_href: &str) -> bool {
     let clean_a = toc_href
         .split('#')
@@ -327,7 +330,10 @@ fn epub_href_matches_for_toc(toc_href: &str, spine_href: &str) -> bool {
         || clean_a.ends_with(&format!("/{clean_b}"))
 }
 
-#[cfg(test)]
+/// Human-readable chapter label for a section (page + chapter for PDF).
+///
+/// Shared by note titles and vocabulary sources so both describe a location
+/// the same way.
 fn resolve_note_section_title(
     format: BookFormat,
     section_index: u32,
@@ -1751,6 +1757,26 @@ impl AppCore {
         self.storage.vocab_entries_for_lemma(lemma)
     }
 
+    /// Human-readable chapter for a section, used to label a source.
+    fn section_title_for(&self, book: &Book, section_index: u32) -> Option<String> {
+        let toc = self.get_book_toc(&book.book_id).ok()?;
+        let spine: Vec<String> = if book.format == BookFormat::Epub {
+            book.local_path
+                .as_deref()
+                .and_then(|p| reader_formats::epub::read_epub_spine(Path::new(p)).ok())
+                .map(|items| items.into_iter().map(|s| s.href).collect())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Some(resolve_note_section_title(
+            book.format,
+            section_index,
+            &spine,
+            &toc,
+        ))
+    }
+
     /// Live sources for a lemma, each paired with its book's title.
     ///
     /// A source whose book was deleted still reports its title (so history
@@ -1760,13 +1786,20 @@ impl AppCore {
         let entries = self.storage.vocab_entries_for_lemma(lemma)?;
         let mut out = Vec::with_capacity(entries.len());
         for entry in entries {
-            let (book_title, book_available) = match self.storage.get_book(&entry.book_id)? {
-                Some(book) => (book.title, book.deleted_at.is_none()),
-                None => (String::new(), false),
-            };
+            let (book_title, book_available, section_title) =
+                match self.storage.get_book(&entry.book_id)? {
+                    Some(book) => {
+                        let title = self
+                            .section_title_for(&book, entry.section_index)
+                            .unwrap_or_default();
+                        (book.title, book.deleted_at.is_none(), title)
+                    }
+                    None => (String::new(), false, String::new()),
+                };
             out.push(VocabEntryWithBook {
                 entry,
                 book_title,
+                section_title,
                 book_available,
             });
         }

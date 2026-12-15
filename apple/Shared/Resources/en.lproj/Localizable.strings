@@ -4,6 +4,8 @@
 "nav_vocabulary_book" = "Vocabulary book";
 "selection_collect_word" = "Collect word";
 "selection_word_card" = "Word";
+"vocab_my_sources" = "Sources";
+"vocab_senses" = "Senses";
 "sync_vocabulary_label" = "Sync vocabulary book";
 "cloud_sync_title" = "Cloud Sync";
 "default_reading_settings_title" = "Default Reading Layout";

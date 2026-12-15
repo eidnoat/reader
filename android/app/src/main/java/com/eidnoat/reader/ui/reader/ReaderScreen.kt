@@ -156,11 +156,6 @@ fun ReaderScreen(
     onBack: () -> Unit,
     onContentReady: () -> Unit = {},
     onLibraryRefreshNeeded: () -> Unit = {},
-    /// Section + locator to open at, used when arriving from a vocabulary
-    /// source in another book.
-    initialJump: Pair<Int, String>? = null,
-    /// Opens a different book at a vocabulary source.
-    onOpenBookSource: (bookId: String, sectionIndex: Int, locator: String) -> Unit = { _, _, _ -> },
     viewModel: ReaderViewModel = viewModel(key = "${book.bookId}:${book.createdAt}"),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -190,24 +185,6 @@ fun ReaderScreen(
 
     val initialOpenReadySeq = remember(book.bookId, book.createdAt) { viewModel.uiState.value.openReadySeq }
     val isSessionReady = !state.isLoading && state.openReadySeq != initialOpenReadySeq
-
-    // Snapshot the requested jump for this book. The host clears its copy as
-    // soon as the reader is created, so this must not read `initialJump` again
-    // on later recompositions.
-    val requestedJump = remember(book.bookId, book.createdAt) {
-        initialJump?.let { it.first to it.second }
-    }
-
-    // Re-apply once the book has actually opened: the initial anchor can be
-    // lost while the section loads, which left cross-book sources on the wrong
-    // page.
-    val appliedInitialJump = remember(book.bookId, book.createdAt) { mutableStateOf(false) }
-    LaunchedEffect(isSessionReady) {
-        val jump = requestedJump ?: return@LaunchedEffect
-        if (!isSessionReady || appliedInitialJump.value) return@LaunchedEffect
-        appliedInitialJump.value = true
-        viewModel.jumpToSection(jump.first, jump.second)
-    }
 
     val isTablet = layoutClass.isTabletLike()
     val initialSettings = remember(book.bookId, book.createdAt, isTablet) {
@@ -311,8 +288,6 @@ fun ReaderScreen(
             isTablet = layoutClass.isTabletLike(),
             activeTtsSection = activeTtsSec,
             initialSettings = initialSettings,
-            jumpToSectionIndex = requestedJump?.first,
-            jumpLocator = requestedJump?.second,
         )
     }
 
@@ -1213,27 +1188,6 @@ fun ReaderScreen(
                                     WordDetail(
                                         modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
                                         state = current,
-                                        onOpenSource = { sourceBookId, sectionIndex, locator ->
-                                            viewModel.dismissVocabDetail()
-                                            if (sourceBookId == book.bookId) {
-                                                // Same book: jump straight there. The
-                                                // toast confirms the tap landed even
-                                                // when the source is on this page.
-                                                viewModel.jumpToSection(sectionIndex, locator)
-                                                Toast.makeText(
-                                                    context,
-                                                    context.getString(
-                                                        R.string.vocab_jump_to_section_fmt,
-                                                        sectionIndex + 1,
-                                                    ),
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
-                                            } else {
-                                                // Another book: hand off so the
-                                                // reader reopens it at the source.
-                                                onOpenBookSource(sourceBookId, sectionIndex, locator)
-                                            }
-                                        },
                                         onCollectHere = pendingSource?.let {
                                             {
                                                 isCollecting = true

@@ -100,10 +100,6 @@ fun ReaderRoot(
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showVocabularyBook by rememberSaveable { mutableStateOf(false) }
-    /// Section/locator to jump to once the next book opens (vocabulary sources).
-    var pendingVocabJump: Pair<Int, String>? by remember { mutableStateOf(null) }
-    /// Book to open once the current reader has finished closing.
-    var bookToOpenAfterClose: BookSummaryDto? by remember { mutableStateOf(null) }
     var settingsSubPage by rememberSaveable { mutableStateOf(SettingsSubPage.Main) }
     var displayedSubPage by remember { mutableStateOf(settingsSubPage) }
     val settingsProgress = remember { Animatable(if (showSettings) 1f else 0f) }
@@ -263,12 +259,6 @@ fun ReaderRoot(
             activeBook = null
             activeBookOrigin = null
             isTransitioningBook = false
-            // A vocabulary jump may be waiting for this close to finish.
-            bookToOpenAfterClose?.let { next ->
-                bookToOpenAfterClose = null
-                openBookWithHero(next, null)
-                return@launch
-            }
             // Phase 3: Refresh shelf strictly AFTER landing back in its original slot,
             // guarded so a later book open cancels/defers later refreshes.
             postCloseSyncJob?.cancel()
@@ -422,20 +412,6 @@ fun ReaderRoot(
             ) {
                 VocabularyBookScreen(
                     onBack = { showVocabularyBook = false },
-                    onOpenSource = { bookId, sectionIndex, locator ->
-                        showVocabularyBook = false
-                        scope.launch {
-                            val target = runCatching {
-                                ReaderCoreHolder.engine().getBook(bookId)
-                            }.getOrNull()
-                            if (target != null) {
-                                // Open the source book and land on the saved
-                                // section/locator rather than its last position.
-                                pendingVocabJump = sectionIndex to locator
-                                openBookWithHero(target, null)
-                            }
-                        }
-                    },
                 )
             }
         }
@@ -609,33 +585,8 @@ fun ReaderRoot(
                         .fillMaxSize()
                         .zIndex(if (heroExpanded) 4f else 0f),
                 ) {
-                    // Snapshot per book: recomposition must not swap the jump
-                    // out from under an already-created reader.
-                    val jumpForOpening: Pair<Int, String>? =
-                        remember(openingBook.bookId, openingBook.createdAt) {
-                            // Taken once per book; cleared immediately so a later
-                            // open resumes normal progress rather than replaying
-                            // this source.
-                            pendingVocabJump.also { pendingVocabJump = null }
-                        }
                     ReaderScreen(
                         book = openingBook,
-                        initialJump = jumpForOpening,
-                        onOpenBookSource = { sourceBookId, sectionIndex, locator ->
-                            // `closeBookWithHero` holds `isTransitioningBook` for its
-                            // whole animation, so opening straight away would be
-                            // dropped. Stash the target and open it once closed.
-                            scope.launch {
-                                val target = runCatching {
-                                    ReaderCoreHolder.engine().getBook(sourceBookId)
-                                }.getOrNull()
-                                if (target != null) {
-                                    pendingVocabJump = sectionIndex to locator
-                                    bookToOpenAfterClose = target
-                                    closeBookWithHero()
-                                }
-                            }
-                        },
                         layoutClass = layoutClass,
                         onRegisterVolumeKeyHandler = onRegisterVolumeKeyHandler,
                         onBack = ::closeBookWithHero,

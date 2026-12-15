@@ -9,7 +9,6 @@ struct WordDetailSheet: View {
     let lemma: String
     /// Selection this card was opened from, when it came from the reader.
     var pendingSource: SelectionPayload? = nil
-    var onOpenSource: (_ bookId: String, _ sectionIndex: Int, _ locator: String) -> Void = { _, _, _ in }
     var onDeleteEntry: (String) -> Void = { _ in }
     /// Called after a successful save so the reader can repaint its marks.
     var onCollected: () -> Void = {}
@@ -48,10 +47,30 @@ struct WordDetailSheet: View {
         }
     }
 
-    /// Title, annotated when the source book no longer exists.
-    private func bookLabel(for entry: VocabEntryDto) -> String {
-        if entry.bookTitle.isEmpty { return "书籍已移除" }
-        return entry.bookAvailable ? entry.bookTitle : "\(entry.bookTitle)（书籍已移除）"
+    /// Sentence with the collected word emphasised.
+    private func highlightedSentence(_ entry: VocabEntryDto) -> AttributedString {
+        var text = AttributedString(entry.sentence)
+        for target in [entry.lemma, entry.wordForm].filter({ !$0.isEmpty }) {
+            var search = text.startIndex..<text.endIndex
+            while let found = text[search].range(of: target, options: .caseInsensitive) {
+                text[found].font = .body.bold()
+                if found.upperBound >= text.endIndex { break }
+                search = found.upperBound..<text.endIndex
+            }
+        }
+        return text
+    }
+
+    /// Citation line: 《Book》 · Chapter.
+    private func citation(for entry: VocabEntryDto) -> String {
+        let title = entry.bookTitle.isEmpty
+            ? L10n.string("vocab_book_removed")
+            : (entry.bookAvailable
+                ? entry.bookTitle
+                : L10n.format("vocab_book_removed_fmt", entry.bookTitle))
+        let quoted = entry.bookTitle.isEmpty ? title : "《\(title)》"
+        let chapter = entry.sectionTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return chapter.isEmpty ? quoted : "\(quoted) · \(chapter)"
     }
 
     var body: some View {
@@ -64,7 +83,11 @@ struct WordDetailSheet: View {
                         } label: {
                             HStack {
                                 if isCollecting { ProgressView() }
-                                Text(canCollectMore ? "收藏这个单词" : "已达 3 条上限，删除后可添加")
+                                Text(
+                                    canCollectMore
+                                        ? L10n.string("vocab_collect_this_word")
+                                        : L10n.string("vocab_limit_reached")
+                                )
                             }
                         }
                         .disabled(isCollecting || !canCollectMore || !isLoaded)
@@ -87,10 +110,10 @@ struct WordDetailSheet: View {
                 let senses = dict?.senses ?? []
                 if senses.isEmpty {
                     Section {
-                        Text("词典不可用").foregroundStyle(.secondary)
+                        Text(L10n.string("vocab_dict_unavailable")).foregroundStyle(.secondary)
                     }
                 } else {
-                    Section("释义") {
+                    Section(L10n.string("vocab_senses")) {
                         ForEach(Array(senses.enumerated()), id: \.offset) { _, sense in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(sense.pos).font(.subheadline.weight(.semibold))
@@ -106,7 +129,7 @@ struct WordDetailSheet: View {
                 // the entry has none.
                 let examples = dict?.examples ?? []
                 if !examples.isEmpty {
-                    Section("词典例句") {
+                    Section(L10n.string("vocab_examples")) {
                         ForEach(Array(examples.enumerated()), id: \.offset) { _, example in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(example.en)
@@ -122,23 +145,28 @@ struct WordDetailSheet: View {
 
                 Section {
                     if !canCollectMore {
-                        Text("已达 3 条上限，删除后可添加")
+                        Text(L10n.string("vocab_limit_reached"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     ForEach(entries, id: \.entryId) { entry in
+                        // Quote first, then its citation, so the sentence reads as
+                        // coming from that book and chapter.
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(entry.sentence)
-                            Text(bookLabel(for: entry))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            HStack(spacing: 12) {
-                                Button("跳转") {
-                                    onOpenSource(entry.bookId, Int(entry.sectionIndex), entry.locator)
-                                    dismiss()
+                            HStack(alignment: .top, spacing: 10) {
+                                Rectangle()
+                                    .fill(Color.accentColor.opacity(0.35))
+                                    .frame(width: 2)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(highlightedSentence(entry))
+                                    Text(citation(for: entry))
+                                        .font(.caption)
+                                        .foregroundStyle(Color.accentColor.opacity(0.85))
                                 }
-                                .disabled(!entry.bookAvailable)
-                                Button("删除", role: .destructive) {
+                            }
+                            HStack {
+                                Spacer()
+                                Button(L10n.string("vocab_action_delete"), role: .destructive) {
                                     onDeleteEntry(entry.entryId)
                                     entries.removeAll { $0.entryId == entry.entryId }
                                 }
@@ -148,12 +176,12 @@ struct WordDetailSheet: View {
                         }
                     }
                 } header: {
-                    Text("我的出处")
+                    Text(L10n.string("vocab_my_sources"))
                 }
 
                 if isLoaded && entries.isEmpty && senses.isEmpty {
                     Section {
-                        Text("暂无内容").foregroundStyle(.secondary)
+                        Text(L10n.string("vocab_empty")).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -163,7 +191,7 @@ struct WordDetailSheet: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.string("action_done")) { dismiss() }
                 }
             }
         }

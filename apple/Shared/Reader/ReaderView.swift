@@ -13,10 +13,6 @@ struct ReaderView: View {
     var onBack: () -> Void
     var onLibraryRefreshNeeded: @MainActor @Sendable () -> Void = {}
     var onContentReady: () -> Void = {}
-    /// Opens a different book at a vocabulary source position.
-    var onOpenBookSource: (_ bookId: String, _ sectionIndex: Int, _ locator: String) -> Void = { _, _, _ in }
-    /// Section + locator to apply once this reader has opened.
-    var initialJump: (sectionIndex: Int, locator: String)? = nil
 
     private let initialSettings: ViewSettingsState?
 
@@ -1087,14 +1083,6 @@ struct ReaderView: View {
                 initialSettings: initialSettings
             )
             showDelayedSpinner = false
-            // A vocabulary source may point elsewhere in this book. The jump is
-            // deferred so the initial load can finish first; applying it inline
-            // gets overwritten by the restored progress.
-            if let jump = initialJump {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    vm.jumpToSection(jump.sectionIndex, pendingAnchor: jump.locator)
-                }
-            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                 if vm.isLoading { showDelayedSpinner = true }
             }
@@ -1340,17 +1328,6 @@ struct ReaderView: View {
                 WordDetailSheet(
                     lemma: lemma,
                     pendingSource: vocabCardSource,
-                    onOpenSource: { sourceBookId, sectionIndex, locator in
-                        vocabDetailLemmaPresented = nil
-                        pauseAutoFollowIfTtsActive()
-                        if sourceBookId == vm.book?.bookId {
-                            vm.jumpToSection(sectionIndex, pendingAnchor: locator)
-                        } else {
-                            // Another book: leave this reader and open it at
-                            // the source position.
-                            onOpenBookSource(sourceBookId, sectionIndex, locator)
-                        }
-                    },
                     onDeleteEntry: { entryId in
                         Task {
                             _ = try? await ReaderEngineHolder.shared.engine().vocabRemoveEntry(entryId: entryId)

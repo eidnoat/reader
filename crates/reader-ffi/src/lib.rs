@@ -296,6 +296,8 @@ pub struct VocabEntryDto {
     pub book_id: String,
     /// Book title resolved at read time; empty when the book row is gone.
     pub book_title: String,
+    /// Chapter (or page) the sentence came from, for labelling the source.
+    pub section_title: String,
     /// False when the source book was deleted, so jumping must be disabled.
     pub book_available: bool,
     pub section_index: u32,
@@ -312,6 +314,7 @@ impl From<VocabEntry> for VocabEntryDto {
             word_form: e.word_form,
             book_id: e.book_id,
             book_title: String::new(),
+            section_title: String::new(),
             book_available: false,
             section_index: e.section_index,
             locator: e.locator,
@@ -330,6 +333,7 @@ impl From<reader_core::VocabEntryWithBook> for VocabEntryDto {
             word_form: e.word_form,
             book_id: e.book_id,
             book_title: input.book_title,
+            section_title: input.section_title,
             book_available: input.book_available,
             section_index: e.section_index,
             locator: e.locator,
