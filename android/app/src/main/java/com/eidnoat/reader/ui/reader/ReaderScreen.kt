@@ -1006,8 +1006,6 @@ fun ReaderScreen(
                                     }
                                 }
 
-                            }
-
                             val gapPx = with(density) { 14.dp.roundToPx() }
                             val handleClearancePx = with(density) { 36.dp.roundToPx() }
                             val marginPx = with(density) { 8.dp.roundToPx() }
