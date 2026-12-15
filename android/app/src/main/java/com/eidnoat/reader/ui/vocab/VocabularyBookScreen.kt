@@ -270,7 +270,11 @@ fun WordDetail(
                 Column(Modifier.padding(12.dp)) {
                     Text(entry.sentence, style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        if (entry.bookTitle.isBlank()) "书籍已移除" else entry.bookTitle,
+                        when {
+                            entry.bookTitle.isBlank() -> "书籍已移除"
+                            !entry.bookAvailable -> "${entry.bookTitle}（书籍已移除）"
+                            else -> entry.bookTitle
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(top = 6.dp),
                     )
@@ -279,7 +283,8 @@ fun WordDetail(
                             onClick = {
                                 onOpenSource(entry.bookId, entry.sectionIndex.toInt(), entry.locator)
                             },
-                            enabled = entry.bookTitle.isNotBlank(),
+                            // Jumping needs the book to still exist.
+                            enabled = entry.bookAvailable,
                         ) { Text("跳转") }
                         TextButton(onClick = { onDeleteEntry(entry.entryId) }) { Text("删除") }
                     }

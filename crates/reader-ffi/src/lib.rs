@@ -294,8 +294,10 @@ pub struct VocabEntryDto {
     pub lemma: String,
     pub word_form: String,
     pub book_id: String,
-    /// Book title resolved at read time; empty when the book is gone.
+    /// Book title resolved at read time; empty when the book row is gone.
     pub book_title: String,
+    /// False when the source book was deleted, so jumping must be disabled.
+    pub book_available: bool,
     pub section_index: u32,
     pub locator: String,
     pub sentence: String,
@@ -310,6 +312,25 @@ impl From<VocabEntry> for VocabEntryDto {
             word_form: e.word_form,
             book_id: e.book_id,
             book_title: String::new(),
+            book_available: false,
+            section_index: e.section_index,
+            locator: e.locator,
+            sentence: e.sentence,
+            created_at: e.created_at,
+        }
+    }
+}
+
+impl From<reader_core::VocabEntryWithBook> for VocabEntryDto {
+    fn from(input: reader_core::VocabEntryWithBook) -> Self {
+        let e = input.entry;
+        Self {
+            entry_id: e.entry_id,
+            lemma: e.lemma,
+            word_form: e.word_form,
+            book_id: e.book_id,
+            book_title: input.book_title,
+            book_available: input.book_available,
             section_index: e.section_index,
             locator: e.locator,
             sentence: e.sentence,
@@ -1012,7 +1033,7 @@ impl ReaderEngine {
 
     pub async fn vocab_entries(&self, lemma: String) -> Result<Vec<VocabEntryDto>, FfiError> {
         let entries = self
-            .blocking(move |core| core.vocab_entries(&lemma))
+            .blocking(move |core| core.vocab_entries_with_books(&lemma))
             .await?;
         Ok(entries.into_iter().map(Into::into).collect())
     }

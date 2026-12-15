@@ -17,6 +17,12 @@ struct WordDetailSheet: View {
 
     private var canCollectMore: Bool { entries.count < 3 }
 
+    /// Title, annotated when the source book no longer exists.
+    private func bookLabel(for entry: VocabEntryDto) -> String {
+        if entry.bookTitle.isEmpty { return "书籍已移除" }
+        return entry.bookAvailable ? entry.bookTitle : "\(entry.bookTitle)（书籍已移除）"
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -78,7 +84,7 @@ struct WordDetailSheet: View {
                     ForEach(entries, id: \.entryId) { entry in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(entry.sentence)
-                            Text(entry.bookTitle.isEmpty ? "书籍已移除" : entry.bookTitle)
+                            Text(bookLabel(for: entry))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             HStack(spacing: 12) {
@@ -86,7 +92,7 @@ struct WordDetailSheet: View {
                                     onOpenSource(Int(entry.sectionIndex), entry.locator)
                                     dismiss()
                                 }
-                                .disabled(entry.bookTitle.isEmpty)
+                                .disabled(!entry.bookAvailable)
                                 Button("删除", role: .destructive) {
                                     onDeleteEntry(entry.entryId)
                                     entries.removeAll { $0.entryId == entry.entryId }

@@ -91,6 +91,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -541,7 +542,12 @@ fun ReaderScreen(
 
     // Re-resolve the selected text whenever a selection appears, so the pill
     // knows whether to offer "collect word".
-    LaunchedEffect(state.hasTextSelection, state.selectionTopY, state.selectionBottomY) {
+    //
+    // PDF selections are handled by their own effect below: routing them through
+    // `extractActiveSelection` reads the WebView (which has no such selection)
+    // and resets `vocabCollectible` to null, hiding the collect action.
+    LaunchedEffect(isPdf, state.hasTextSelection, state.selectionTopY, state.selectionBottomY) {
+        if (isPdf) return@LaunchedEffect
         if (!state.hasTextSelection) {
             viewModel.clearVocabSelection()
             return@LaunchedEffect
@@ -720,21 +726,25 @@ fun ReaderScreen(
                             val activePdfCrop = state.pdfCropPaginated
                         // Vocabulary underlines for the visible PDF page. Recomputed
                         // whenever the page, the book or the lexicon version changes.
+                        // Marks are page-scoped: clear them as soon as the page
+                        // changes so the previous page's underlines never linger
+                        // while the new query runs (that caused the "no marks ->
+                        // wrong place -> correct place" flicker). Crop insets are
+                        // part of the key because rects are normalized against the
+                        // cropped page.
                         val pdfVocabMarks by produceState(
                             initialValue = emptyList<uniffi.reader_ffi.PdfVocabMarkDto>(),
                             state.vocabLexiconJson,
                             state.pdfPageIndex,
                             state.book?.bookId,
+                            state.pdfCropPaginated,
                         ) {
-                            val bookId = state.book?.bookId
-                            value = if (bookId == null) {
-                                emptyList()
-                            } else {
-                                runCatching {
-                                    ReaderCoreHolder.engine()
-                                        .vocabPdfMarks(bookId, state.pdfPageIndex.toUInt())
-                                }.getOrDefault(emptyList())
-                            }
+                            value = emptyList()
+                            val bookId = state.book?.bookId ?: return@produceState
+                            value = runCatching {
+                                ReaderCoreHolder.engine()
+                                    .vocabPdfMarks(bookId, state.pdfPageIndex.toUInt())
+                            }.getOrDefault(emptyList())
                         }
 
                             PdfReaderView(
@@ -1093,9 +1103,13 @@ fun ReaderScreen(
                             // In-reader word detail: meanings, examples, and the
                             // collected sources for the tapped word.
                             val lemma = state.vocabDetailLemma!!
+                            // `reloadKey` forces a refetch after a delete so the
+                            // removed source disappears from the card.
+                            var vocabDetailReload by remember(lemma) { mutableIntStateOf(0) }
                             val vocabDetailState by produceState<VocabDetailState?>(
                                 initialValue = null,
                                 lemma,
+                                vocabDetailReload,
                             ) {
                                 value = loadVocabDetail(lemma)
                             }
@@ -1117,10 +1131,24 @@ fun ReaderScreen(
                                         },
                                         onDeleteEntry = { entryId ->
                                             vocabScope.launch {
-                                                runCatching {
+                                                val removed = runCatching {
                                                     ReaderCoreHolder.engine().vocabRemoveEntry(entryId)
+                                                }.getOrDefault(false)
+                                                if (removed) {
+                                                    vocabDetailReload += 1
+                                                    viewModel.onVocabChanged()
+                                                    Toast.makeText(
+                                                        context,
+                                                        R.string.vocab_entry_deleted,
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                } else {
+                                                    Toast.makeText(
+                                                        context,
+                                                        R.string.vocab_entry_delete_failed,
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
                                                 }
-                                                viewModel.onVocabChanged()
                                             }
                                         },
                                     )

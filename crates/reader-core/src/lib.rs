@@ -9,6 +9,17 @@ use reader_formats::pdf::{
     set_pdfium_search_dir, PdfHighlightRangeRects, PdfPageTextData, PdfRenderedPage,
     PdfTextSelection,
 };
+/// A collected source together with the book it came from.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VocabEntryWithBook {
+    pub entry: VocabEntry,
+    /// Title of the source book; empty when the row is gone entirely.
+    pub book_title: String,
+    /// False when the book was deleted, in which case jumping is disabled.
+    pub book_available: bool,
+}
+
 /// A vocabulary hit on a PDF page, ready to draw.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -1736,6 +1747,28 @@ impl AppCore {
     /// Live sources for a lemma.
     pub fn vocab_entries(&self, lemma: &str) -> ReaderResult<Vec<VocabEntry>> {
         self.storage.vocab_entries_for_lemma(lemma)
+    }
+
+    /// Live sources for a lemma, each paired with its book's title.
+    ///
+    /// A source whose book was deleted still reports its title (so history
+    /// survives) but `book_available` is false and the UI must not offer to
+    /// jump to it.
+    pub fn vocab_entries_with_books(&self, lemma: &str) -> ReaderResult<Vec<VocabEntryWithBook>> {
+        let entries = self.storage.vocab_entries_for_lemma(lemma)?;
+        let mut out = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let (book_title, book_available) = match self.storage.get_book(&entry.book_id)? {
+                Some(book) => (book.title, book.deleted_at.is_none()),
+                None => (String::new(), false),
+            };
+            out.push(VocabEntryWithBook {
+                entry,
+                book_title,
+                book_available,
+            });
+        }
+        Ok(out)
     }
 
     /// Dictionary entry for a lemma, or `None` when absent/unavailable.
@@ -3807,5 +3840,134 @@ mod vocab_locator_tests {
 
         // Out of range reports None instead of a wrong slice.
         assert_eq!(pdf_char_index_to_byte(ascii, 99), None);
+    }
+}
+
+#[cfg(test)]
+mod vocab_book_tests {
+    use super::*;
+    use reader_model::{Book, BookFormat, ReadingStatus};
+
+    fn sample_book(id: &str, title: &str) -> Book {
+        Book {
+            book_id: id.to_string(),
+            format: BookFormat::Epub,
+            title: title.to_string(),
+            author: "A".to_string(),
+            language: None,
+            description: None,
+            page_count: None,
+            file_size: 1,
+            original_filename: "b.epub".to_string(),
+            local_path: None,
+            cover_path: None,
+            cover_sha256: None,
+            reading_status: ReadingStatus::Unread,
+            group_name: None,
+            progress_fraction: 0.0,
+            has_file_on_remote: false,
+            created_at: 1,
+            updated_at: 1,
+            meta_updated_at: 1,
+            status_updated_at: 1,
+            deleted_at: None,
+        }
+    }
+
+    fn core_with_dict(tag: &str) -> (AppCore, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "reader-core-vocabbook-{}-{tag}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let dict_path = root.join("dict.sqlite");
+        let dict = reader_dict::Dictionary::open_in_memory().unwrap();
+        dict.insert_raw("run", None, "v. 跑", None, 10).unwrap();
+        dict.insert_raw("be", None, "v. 是", None, 5).unwrap();
+        dict.insert_form("running", "run").unwrap();
+        dict.insert_form("was", "be").unwrap();
+        dict.insert_form("been", "be").unwrap();
+        dict.insert_form("is", "be").unwrap();
+        dict.backup_to(&dict_path).unwrap();
+
+        let core =
+            AppCore::open_with_dict(root.join("data"), root.join("cache"), None, Some(dict_path))
+                .unwrap();
+        (core, root)
+    }
+
+    #[test]
+    fn entries_report_their_book_title_and_availability() {
+        let (core, root) = core_with_dict("title");
+        core.storage
+            .upsert_book(&sample_book("b1", "Trade Wars"))
+            .unwrap();
+        core.vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+
+        let entries = core.vocab_entries_with_books("run").unwrap();
+        assert_eq!(entries.len(), 1);
+        // The title must be filled in, or the card shows "book removed" for a
+        // book that clearly still exists.
+        assert_eq!(entries[0].book_title, "Trade Wars");
+        assert!(entries[0].book_available);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_deleted_book_reports_unavailable_but_keeps_its_title() {
+        let (core, root) = core_with_dict("deleted");
+        core.storage
+            .upsert_book(&sample_book("b1", "Old Title"))
+            .unwrap();
+        core.vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+
+        let mut deleted = sample_book("b1", "Old Title");
+        deleted.deleted_at = Some(9);
+        core.storage.upsert_book(&deleted).unwrap();
+
+        let entries = core.vocab_entries_with_books("run").unwrap();
+        assert_eq!(entries[0].book_title, "Old Title");
+        assert!(!entries[0].book_available, "jumping must be disabled");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn removing_an_entry_drops_it_from_the_list() {
+        let (core, root) = core_with_dict("remove");
+        core.storage.upsert_book(&sample_book("b1", "B")).unwrap();
+        let entry = core
+            .vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+
+        assert_eq!(core.vocab_entries_with_books("run").unwrap().len(), 1);
+        assert!(core.vocab_remove_entry(&entry.entry_id).unwrap());
+        assert!(core.vocab_entries_with_books("run").unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn every_inflection_of_a_lemma_is_marked() {
+        // `was` / `been` / `is` all fold to `be`; the lexicon must carry all of
+        // them or some occurrences stay unmarked.
+        let (core, root) = core_with_dict("forms");
+        core.storage.upsert_book(&sample_book("b1", "B")).unwrap();
+        core.vocab_add_entry("b1", 0, "range:1:4", "was", None, None, None)
+            .unwrap();
+
+        let lexicon = core.vocab_mark_lexicon().unwrap();
+        assert_eq!(lexicon.len(), 1);
+        assert_eq!(lexicon[0].lemma, "be");
+        for form in ["be", "was", "been", "is"] {
+            assert!(
+                lexicon[0].forms.contains(&form.to_string()),
+                "missing form {form} in {:?}",
+                lexicon[0].forms
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

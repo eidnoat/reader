@@ -1270,22 +1270,25 @@
     }
 
     for (const [node, ranges] of byNode) {
+      // Walk backwards so earlier offsets stay valid while we split. Each
+      // splitText() returns the *tail* node, so the live segment we keep
+      // wrapping is always `head`; reusing a stale reference here silently
+      // misplaces every earlier range on the same text node.
       ranges.sort((a, b) => b.start - a.start);
-      let target = node;
+      let head = node;
       for (const range of ranges) {
-        if (!target.parentNode) break;
-        const len = target.nodeValue.length;
+        const len = head.nodeValue.length;
         const s = Math.max(0, Math.min(range.start, len));
         const e = Math.max(0, Math.min(range.end, len));
         if (e <= s) continue;
-        if (s > 0) target = target.splitText(s);
-        if (e - s < target.nodeValue.length) target.splitText(e - s);
+        if (s > 0) head = head.splitText(s);
+        if (e - s < head.nodeValue.length) head.splitText(e - s);
         const mark = document.createElement("mark");
         mark.className =
           VOCAB_MARK_CLASS + " vocab-d" + Math.max(1, Math.min(3, range.depth));
         mark.dataset.vocabLemma = range.lemma;
-        target.parentNode.replaceChild(mark, target);
-        mark.appendChild(target);
+        head.parentNode.replaceChild(mark, head);
+        mark.appendChild(head);
       }
     }
   }
