@@ -1329,7 +1329,6 @@ struct ReaderView: View {
                     pendingSource: vocabCardSource,
                     currentBookId: vm.book?.bookId ?? initialBook.bookId,
                     reloadToken: vocabCardReloadToken,
-                    onUnsaveWord: { confirmUnsaveWord = lemma },
                     onDeleteEntry: { _ in
                         vm.refreshVocabLexicon(syncAfterChange: true)
                     },
@@ -1338,7 +1337,8 @@ struct ReaderView: View {
                         // Keep `vocabCardSource` intact while the sheet is open
                         // so the right-side context bookmark can toggle off/on.
                         vm.refreshVocabLexicon(syncAfterChange: true)
-                    }
+                    },
+                    onUnsaveWord: { confirmUnsaveWord = lemma }
                 )
                 .confirmationDialog(
                     L10n.string("vocab_unsave_confirm_title"),
