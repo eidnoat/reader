@@ -20,6 +20,8 @@ struct SelectionPayload: Equatable {
     /// The selection's offset inside `contextText`.
     var contextStart: Int? = nil
     var contextEnd: Int? = nil
+    /// Book the selection came from, so a cross-book source can be saved.
+    var bookId: String? = nil
 }
 
 @MainActor

@@ -37,7 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.Check
@@ -588,19 +588,18 @@ fun SelectionActionPill(
     onCopy: () -> Unit,
     onTranslate: () -> Unit = {},
     onDeleteHighlight: () -> Unit = {},
-    /// Non-null only when the selection is a dictionary word that may be
-    /// collected; the action is hidden entirely otherwise.
-    onCollectWord: (() -> Unit)? = null,
+    /// Non-null only when the selection is a dictionary word; opens its card.
+    onOpenWordCard: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onShowAllActions: () -> Unit = {},
 ) {
     val actions = buildList {
-        onCollectWord?.let { onCollect ->
+        onOpenWordCard?.let { openCard ->
             add(
                 SelectionPillAction(
-                    icon = Icons.Outlined.BookmarkAdd,
-                    label = stringResource(R.string.selection_collect_word),
-                    onClick = onCollect,
+                    icon = Icons.Outlined.MenuBook,
+                    label = stringResource(R.string.selection_word_card),
+                    onClick = openCard,
                 ),
             )
         }
@@ -711,17 +710,17 @@ fun SelectionFullActionsCard(
     onCopy: () -> Unit,
     onTranslate: () -> Unit = {},
     onDeleteHighlight: () -> Unit = {},
-    /// Non-null only when the selection is a collectible dictionary word.
-    onCollectWord: (() -> Unit)? = null,
+    /// Non-null only when the selection is a dictionary word.
+    onOpenWordCard: (() -> Unit)? = null,
     maxHeightDp: Dp = 380.dp,
 ) {
     val actions = buildList {
-        onCollectWord?.let { onCollect ->
+        onOpenWordCard?.let { openCard ->
             add(
                 SelectionPillAction(
-                    icon = Icons.Outlined.BookmarkAdd,
-                    label = stringResource(R.string.selection_collect_word),
-                    onClick = onCollect,
+                    icon = Icons.Outlined.MenuBook,
+                    label = stringResource(R.string.selection_word_card),
+                    onClick = openCard,
                 ),
             )
         }

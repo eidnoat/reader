@@ -182,6 +182,10 @@ fun ReaderScreen(
     var showExpandedSelectionCard by remember(book.bookId, book.createdAt) { mutableStateOf(false) }
     var quickColorBarSize by remember { mutableStateOf(IntSize.Zero) }
     var pdfSelection by remember(book.bookId, book.createdAt) { mutableStateOf<PdfActiveSelection?>(null) }
+    /// Selection the open word card was launched from, if any.
+    var vocabCardSource by remember(book.bookId, book.createdAt) {
+        mutableStateOf<SelectionPayload?>(null)
+    }
     val density = LocalDensity.current
 
     val initialOpenReadySeq = remember(book.bookId, book.createdAt) { viewModel.uiState.value.openReadySeq }
@@ -1020,13 +1024,13 @@ fun ReaderScreen(
                                     }
                                 }
                             }
-                            // Collect the selected word. `vocabCollectible` is
-                            // maintained by the selection effects, but it can be
-                            // cleared by an unrelated recomposition before the
-                            // pill renders. For PDF there is no WebView to query,
-                            // so fall back to the live selection and resolve it
-                            // directly rather than showing an empty pill.
-                            val collectible = state.vocabCollectible?.takeIf { it.canCollect }
+                            // Opening the word card is a lookup, not a write:
+                            // the collect action lives on the card itself.
+                            // `vocabCollectible` is maintained by the selection
+                            // effects but can be cleared by an unrelated
+                            // recomposition, and PDF has no WebView to query, so
+                            // fall back to resolving the live selection.
+                            val collectible = state.vocabCollectible
                                 ?: if (isPdf) {
                                     pdfSelection?.let {
                                         viewModel.vocabCollectibleNow(
@@ -1035,34 +1039,22 @@ fun ReaderScreen(
                                         )
                                     }
                                 } else {
+                                    // EPUB keeps this in sync via its selection
+                                    // effect; the WebView cannot be queried
+                                    // synchronously during composition.
                                     null
                                 }
-                            val handleCollectWord: (() -> Unit)? =
-                                collectible?.takeIf { it.canCollect }?.let {
+                            val handleOpenWordCard: (() -> Unit)? =
+                                collectible?.lemma?.let { lemma ->
                                     {
                                         showExpandedSelectionCard = false
+                                        // Read the selection first: clearing it
+                                        // is what makes the WebView report null,
+                                        // so the callback must run before that.
                                         extractActiveSelection { payload ->
-                                            if (payload != null) {
-                                                vocabScope.launch {
-                                                    val added = viewModel.collectVocab(
-                                                        selectedText = payload.quote,
-                                                        locator = "range:${payload.startChar}:${payload.endChar}",
-                                                        contextText = payload.contextText,
-                                                        contextStart = payload.contextStart?.toUInt(),
-                                                        contextEnd = payload.contextEnd?.toUInt(),
-                                                    )
-                                                    // Drop the selection only after the
-                                                    // new lexicon is applied, otherwise the
-                                                    // word just collected can miss its mark
-                                                    // while every other occurrence gets one.
-                                                    if (added && !isPdf) {
-                                                        webController.applyVocabMarks(
-                                                            viewModel.currentVocabLexiconJson(),
-                                                        )
-                                                    }
-                                                    clearActiveSelection()
-                                                }
-                                            }
+                                            vocabCardSource = payload
+                                            clearActiveSelection()
+                                            viewModel.openVocabCard(lemma)
                                         }
                                     }
                                 }
@@ -1142,7 +1134,7 @@ fun ReaderScreen(
                                             onCopy = handleCopy,
                                             onTranslate = handleTranslate,
                                             onDeleteHighlight = handleDeleteHighlight,
-                                            onCollectWord = handleCollectWord,
+                                            onOpenWordCard = handleOpenWordCard,
                                             maxHeightDp = maxCardHeightDp,
                                         )
                                     }
@@ -1173,7 +1165,7 @@ fun ReaderScreen(
                                             onCopy = handleCopy,
                                             onTranslate = handleTranslate,
                                             onDeleteHighlight = handleDeleteHighlight,
-                                            onCollectWord = handleCollectWord,
+                                            onOpenWordCard = handleOpenWordCard,
                                             onDismiss = { clearActiveSelection() },
                                             onShowAllActions = { showExpandedSelectionCard = true },
                                         )
@@ -1187,14 +1179,31 @@ fun ReaderScreen(
                             // `reloadKey` forces a refetch after a delete so the
                             // removed source disappears from the card.
                             var vocabDetailReload by remember(lemma) { mutableIntStateOf(0) }
+                            var isCollecting by remember(lemma) { mutableStateOf(false) }
+                            // The card can collect the location it was opened
+                            // from, unless that source is already stored.
+                            // Only offer the save when this exact location is
+                            // not stored yet and the word is under the cap.
+                            val cardCollectible = state.vocabCollectible
+                            val pendingSource = vocabCardSource?.takeIf {
+                                it.quote.isNotBlank() && (cardCollectible?.canCollect != false)
+                            }
                             val vocabDetailState by produceState<VocabDetailState?>(
                                 initialValue = null,
                                 lemma,
                                 vocabDetailReload,
                             ) {
-                                value = loadVocabDetail(lemma)
+                                value = loadVocabDetail(
+                                    lemma,
+                                    canCollectHere = pendingSource != null,
+                                )
                             }
-                            ModalBottomSheet(onDismissRequest = viewModel::dismissVocabDetail) {
+                            ModalBottomSheet(
+                                onDismissRequest = {
+                                    vocabCardSource = null
+                                    viewModel.dismissVocabDetail()
+                                },
+                            ) {
                                 val current = vocabDetailState
                                 if (current == null) {
                                     Box(Modifier.fillMaxWidth().height(160.dp), Alignment.Center) {
@@ -1225,6 +1234,38 @@ fun ReaderScreen(
                                                 onOpenBookSource(sourceBookId, sectionIndex, locator)
                                             }
                                         },
+                                        onCollectHere = pendingSource?.let {
+                                            {
+                                                isCollecting = true
+                                                vocabScope.launch {
+                                                    val added = viewModel.collectVocab(
+                                                        selectedText = it.quote,
+                                                        locator = "range:${it.startChar}:${it.endChar}",
+                                                        contextText = it.contextText,
+                                                        contextStart = it.contextStart?.toUInt(),
+                                                        contextEnd = it.contextEnd?.toUInt(),
+                                                    )
+                                                    isCollecting = false
+                                                    if (added) {
+                                                        // Repaint so the word gains
+                                                        // its underline immediately.
+                                                        if (!isPdf) {
+                                                            webController.applyVocabMarks(
+                                                                viewModel.currentVocabLexiconJson(),
+                                                            )
+                                                        }
+                                                        vocabCardSource = null
+                                                        vocabDetailReload += 1
+                                                        Toast.makeText(
+                                                            context,
+                                                            R.string.vocab_collected_toast,
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        isCollecting = isCollecting,
                                         onDeleteEntry = { entryId ->
                                             vocabScope.launch {
                                                 val removed = runCatching {

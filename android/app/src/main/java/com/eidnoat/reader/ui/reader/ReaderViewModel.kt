@@ -2197,6 +2197,11 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun currentVocabLexiconJson(): String = _uiState.value.vocabLexiconJson
 
     /** Opens the detail for a tapped vocabulary word inside the reader. */
+    /// Opens the word card from a selection (lookup only, no write).
+    fun openVocabCard(lemma: String) {
+        _uiState.update { it.copy(vocabDetailLemma = lemma) }
+    }
+
     fun onVocabTap(lemma: String) {
         // Reuse the note-editor slot shape is wrong here; instead surface a
         // lightweight detail request the screen can show.

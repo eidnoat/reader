@@ -36,6 +36,8 @@ struct ReaderView: View {
     /// Lemma whose in-reader detail sheet is open. Declared outside the iOS
     /// block because the macOS PDF path reports taps too.
     @State private var vocabDetailLemmaPresented: String?
+    /// Selection the presented word card was opened from.
+    @State private var vocabCardSource: SelectionPayload?
     #if os(iOS)
     @State private var showExpandedSelectionCard = false
     @State private var selectionPillSize: CGSize = .zero
@@ -481,23 +483,20 @@ struct ReaderView: View {
                                         clearActiveSelection()
                                     }
                                 }
-                                // Collection is gated by `vm.vocabCollectible`,
-                                // which the core fills only for a dictionary word
-                                // that is not already stored and under the cap.
-                                let handleCollectWord: (() -> Void)? =
-                                    (vm.vocabCollectible?.canCollect ?? false)
+                                // The menu only opens the card; saving happens
+                                // on the card itself so a lookup never writes.
+                                let handleOpenWordCard: (() -> Void)? =
+                                    vm.vocabCollectible?.lemma != nil
                                     ? {
                                         extractActiveSelection { payload in
-                                            guard let payload else { return }
+                                            vocabCardSource = payload.map { source in
+                                                var copy = source
+                                                copy.bookId = vm.book?.bookId ?? initialBook.bookId
+                                                return copy
+                                            }
                                             clearActiveSelection()
-                                            Task {
-                                                await vm.collectVocab(
-                                                    selectedText: payload.quote,
-                                                    locator: "range:\(payload.startChar):\(payload.endChar)",
-                                                    contextText: payload.contextText,
-                                                    contextStart: payload.contextStart.map(UInt32.init),
-                                                    contextEnd: payload.contextEnd.map(UInt32.init)
-                                                )
+                                            if let lemma = vm.vocabCollectible?.lemma {
+                                                vocabDetailLemmaPresented = lemma
                                             }
                                         }
                                     }
@@ -652,7 +651,7 @@ struct ReaderView: View {
                                             onCopy: handleCopy,
                                             onTranslate: handleTranslate,
                                             onDeleteHighlight: handleDeleteHighlight,
-                                            onCollectWord: handleCollectWord,
+                                            onOpenWordCard: handleOpenWordCard,
                                             onDismiss: { clearActiveSelection() },
                                             onShowAllActions: {
                                                 withAnimation(.easeOut(duration: 0.16)) {
@@ -1329,12 +1328,18 @@ struct ReaderView: View {
         .sheet(
             isPresented: Binding(
                 get: { vocabDetailLemmaPresented != nil },
-                set: { if !$0 { vocabDetailLemmaPresented = nil } }
+                set: { presented in
+                    if !presented {
+                        vocabDetailLemmaPresented = nil
+                        vocabCardSource = nil
+                    }
+                }
             )
         ) {
             if let lemma = vocabDetailLemmaPresented {
                 WordDetailSheet(
                     lemma: lemma,
+                    pendingSource: vocabCardSource,
                     onOpenSource: { sourceBookId, sectionIndex, locator in
                         vocabDetailLemmaPresented = nil
                         pauseAutoFollowIfTtsActive()
@@ -1351,6 +1356,11 @@ struct ReaderView: View {
                             _ = try? await ReaderEngineHolder.shared.engine().vocabRemoveEntry(entryId: entryId)
                             vm.refreshVocabLexicon()
                         }
+                    },
+                    onCollected: {
+                        // The lexicon changed, so the reader repaints marks.
+                        vocabCardSource = nil
+                        vm.refreshVocabLexicon()
                     }
                 )
             }

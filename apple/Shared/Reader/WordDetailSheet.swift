@@ -7,15 +7,46 @@ import SwiftUI
 /// collected source can be jumped to or removed.
 struct WordDetailSheet: View {
     let lemma: String
+    /// Selection this card was opened from, when it came from the reader.
+    var pendingSource: SelectionPayload? = nil
     var onOpenSource: (_ bookId: String, _ sectionIndex: Int, _ locator: String) -> Void = { _, _, _ in }
     var onDeleteEntry: (String) -> Void = { _ in }
+    /// Called after a successful save so the reader can repaint its marks.
+    var onCollected: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
     @State private var dict: VocabDictDto?
     @State private var entries: [VocabEntryDto] = []
     @State private var isLoaded = false
+    @State private var isCollecting = false
 
     private var canCollectMore: Bool { entries.count < 3 }
+
+    /// Saves the location this card was opened from.
+    private func collect(_ source: SelectionPayload) {
+        isCollecting = true
+        Task {
+            guard let engine = try? ReaderEngineHolder.shared.engine() else {
+                await MainActor.run { isCollecting = false }
+                return
+            }
+            _ = try? await engine.vocabAddEntry(
+                bookId: source.bookId ?? "",
+                sectionIndex: UInt32(source.sectionIndex ?? 0),
+                locator: "range:\(source.startChar):\(source.endChar)",
+                selectedText: source.quote,
+                contextText: source.contextText,
+                contextStart: source.contextStart.map(UInt32.init),
+                contextEnd: source.contextEnd.map(UInt32.init)
+            )
+            let refreshed = (try? await engine.vocabEntries(lemma: lemma)) ?? []
+            await MainActor.run {
+                entries = refreshed
+                isCollecting = false
+                onCollected()
+            }
+        }
+    }
 
     /// Title, annotated when the source book no longer exists.
     private func bookLabel(for entry: VocabEntryDto) -> String {
@@ -26,6 +57,20 @@ struct WordDetailSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if let source = pendingSource {
+                    Section {
+                        Button {
+                            collect(source)
+                        } label: {
+                            HStack {
+                                if isCollecting { ProgressView() }
+                                Text(canCollectMore ? "收藏这个单词" : "已达 3 条上限，删除后可添加")
+                            }
+                        }
+                        .disabled(isCollecting || !canCollectMore || !isLoaded)
+                    }
+                }
+
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(lemma)

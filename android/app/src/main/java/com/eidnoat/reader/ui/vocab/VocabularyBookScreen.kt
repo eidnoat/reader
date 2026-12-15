@@ -6,13 +6,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Card
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -162,15 +165,22 @@ data class VocabDetailState(
     val lemma: String,
     val dict: VocabDictDto?,
     val entries: List<VocabEntryDto>,
+    /// True when the card was opened from a selection and that location is not
+    /// stored yet, so a "collect" action belongs on the card.
+    val canCollectHere: Boolean = false,
 )
 
 /** Loads the detail payload for one lemma. */
-suspend fun loadVocabDetail(lemma: String): VocabDetailState {
+suspend fun loadVocabDetail(
+    lemma: String,
+    canCollectHere: Boolean = false,
+): VocabDetailState {
     val engine = ReaderCoreHolder.engine()
     return VocabDetailState(
         lemma = lemma,
         dict = runCatching { engine.vocabLookup(lemma) }.getOrNull(),
         entries = runCatching { engine.vocabEntries(lemma) }.getOrDefault(emptyList()),
+        canCollectHere = canCollectHere,
     )
 }
 
@@ -252,6 +262,10 @@ fun WordDetail(
     state: VocabDetailState,
     onOpenSource: (String, Int, String) -> Unit,
     onDeleteEntry: (String) -> Unit,
+    /// Collects the location this card was opened from. Only non-null when the
+    /// card came from a selection that is not stored yet.
+    onCollectHere: (() -> Unit)? = null,
+    isCollecting: Boolean = false,
 ) {
     LazyColumn(modifier.fillMaxSize().padding(20.dp)) {
         item {
@@ -292,6 +306,33 @@ fun WordDetail(
                     Text(example.en, style = MaterialTheme.typography.bodyMedium)
                     example.zh?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
+        if (onCollectHere != null) {
+            item {
+                // The collection action lives on the card, not in the selection
+                // menu, so looking a word up never stores anything by accident.
+                val atLimit = state.entries.size >= 3
+                Button(
+                    onClick = onCollectHere,
+                    enabled = !isCollecting && !atLimit,
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                ) {
+                    if (isCollecting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Text(
+                            stringResource(
+                                if (atLimit) R.string.vocab_limit_reached
+                                else R.string.vocab_collect_this_word,
+                            ),
+                        )
                     }
                 }
             }
