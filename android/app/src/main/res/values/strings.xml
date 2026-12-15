@@ -314,6 +314,9 @@
     <string name="vocab_book_removed_fmt">%1$s (book removed)</string>
     <string name="vocab_book_quote_fmt">%1$s</string>
     <string name="vocab_action_delete">Delete</string>
+    <string name="vocab_speak_word">Pronounce word</string>
+    <string name="vocab_speak_sentence">Read sentence aloud</string>
+    <string name="vocab_translate_sentence">Translate sentence</string>
     <string name="vocab_entry_delete_failed">Could not remove word</string>
     <string name="sync_enable_webdav">Enable Cloud Sync (WebDAV)</string>
     <string name="sync_server_url_label">Server URL (https://host/dav)</string>

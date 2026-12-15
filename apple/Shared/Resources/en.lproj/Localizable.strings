@@ -24,6 +24,9 @@
 "vocab_book_removed_fmt" = "%1$@ (book removed)";
 "vocab_book_quote_fmt" = "%1$@";
 "vocab_action_delete" = "Delete";
+"vocab_speak_word" = "Pronounce word";
+"vocab_speak_sentence" = "Read sentence aloud";
+"vocab_translate_sentence" = "Translate sentence";
 "sync_vocabulary_label" = "Sync vocabulary book";
 "cloud_sync_title" = "Cloud Sync";
 "default_reading_settings_title" = "Default Reading Layout";

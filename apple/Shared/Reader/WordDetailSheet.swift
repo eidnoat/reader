@@ -1,4 +1,27 @@
+import AVFoundation
 import SwiftUI
+
+@MainActor
+private final class VocabSpeaker: ObservableObject {
+    private let synthesizer = AVSpeechSynthesizer()
+
+    func speak(_ text: String) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
+        let utterance = AVSpeechUtterance(string: clean)
+        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        synthesizer.speak(utterance)
+    }
+
+    func stop() {
+        if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
+    }
+}
 
 /// Dictionary meaning plus collected sources for one word.
 ///
@@ -9,6 +32,9 @@ struct WordDetailSheet: View {
     let lemma: String
     /// Selection this card was opened from, when it came from the reader.
     var pendingSource: SelectionPayload? = nil
+    /// Book ID of the active reader, used to pick the book's translation
+    /// target language for examples and sources.
+    var currentBookId: String? = nil
     /// Changes when the host wants this card to refetch its sources.
     var reloadToken: Int = 0
     var onDeleteEntry: (String) -> Void = { _ in }
@@ -23,6 +49,49 @@ struct WordDetailSheet: View {
     @State private var isLoaded = false
     @State private var isCollecting = false
     @State private var preservedWordForm: String?
+    @StateObject private var speaker = VocabSpeaker()
+    @State private var translationEnabled = false
+    @State private var translations: [String: String] = [:]
+    @State private var translatingKeys: Set<String> = []
+    @State private var translationErrors: [String: String] = [:]
+
+    private func toggleTranslation(key: String, bookId: String, text: String) {
+        if translations[key] != nil {
+            translations.removeValue(forKey: key)
+            translationErrors.removeValue(forKey: key)
+            return
+        }
+        guard !translatingKeys.contains(key) else { return }
+        translatingKeys.insert(key)
+        translationErrors.removeValue(forKey: key)
+        Task {
+            do {
+                let engine = try ReaderEngineHolder.shared.engine()
+                let sec = KeychainCredentialStore.shared.loadTranslationSecrets()
+                let secDto = TranslationSecretsDto(
+                    apiKey: sec.apiKey,
+                    extraHeaders: sec.extraHeaders.map { TranslationHeaderDto(name: $0.name, value: $0.value) }
+                )
+                let reqId = "vocab-tr-\(UUID().uuidString)"
+                let res = try await engine.translateSelection(
+                    requestId: reqId,
+                    bookId: bookId,
+                    text: text,
+                    isPdf: false,
+                    secrets: secDto
+                )
+                await MainActor.run {
+                    translatingKeys.remove(key)
+                    translations[key] = res.text
+                }
+            } catch {
+                await MainActor.run {
+                    translatingKeys.remove(key)
+                    translationErrors[key] = error.localizedDescription
+                }
+            }
+        }
+    }
 
     /// Removes the matching entry for the active reading context.
     private func removeContext(_ entry: VocabEntryDto) {
@@ -150,6 +219,18 @@ struct WordDetailSheet: View {
                         HStack(alignment: .center, spacing: 8) {
                             Text(lemma)
                                 .font(.title2.weight(.bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Button {
+                                speaker.speak(lemma)
+                            } label: {
+                                Image(systemName: "speaker.wave.2")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .fixedSize()
+                            .accessibilityLabel(L10n.string("vocab_speak_word"))
                             if !entries.isEmpty {
                                 let badge = HStack(spacing: 4) {
                                     Text(L10n.format("vocab_saved_badge_fmt", entries.count))
@@ -163,6 +244,7 @@ struct WordDetailSheet: View {
                                 .padding(.vertical, 3)
                                 .background(Color.accentColor.opacity(0.14), in: Capsule())
                                 .foregroundStyle(Color.accentColor)
+                                .fixedSize()
 
                                 if let onUnsaveWord {
                                     Button(action: onUnsaveWord) {
@@ -231,12 +313,65 @@ struct WordDetailSheet: View {
                 if !examples.isEmpty {
                     Section(L10n.string("vocab_examples")) {
                         ForEach(Array(examples.enumerated()), id: \.offset) { _, example in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(example.en)
-                                if let zh = example.zh, !zh.isEmpty {
-                                    Text(zh)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                            let exKey = "ex:\(example.en)"
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(alignment: .top, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(example.en)
+                                        if let zh = example.zh, !zh.isEmpty {
+                                            Text(zh)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        if let translated = translations[exKey] {
+                                            Text(translated)
+                                                .font(.caption)
+                                                .foregroundStyle(Color.accentColor)
+                                                .padding(.top, 2)
+                                        }
+                                        if let err = translationErrors[exKey] {
+                                            Text(err)
+                                                .font(.caption2)
+                                                .foregroundStyle(.red)
+                                                .padding(.top, 2)
+                                        }
+                                    }
+                                    Spacer(minLength: 4)
+                                    HStack(spacing: 12) {
+                                        Button {
+                                            speaker.speak(example.en)
+                                        } label: {
+                                            Image(systemName: "speaker.wave.2")
+                                                .font(.system(size: 13))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .accessibilityLabel(L10n.string("vocab_speak_sentence"))
+
+                                        if translationEnabled {
+                                            Button {
+                                                toggleTranslation(
+                                                    key: exKey,
+                                                    bookId: currentBookId ?? "",
+                                                    text: example.en
+                                                )
+                                            } label: {
+                                                if translatingKeys.contains(exKey) {
+                                                    ProgressView()
+                                                        .controlSize(.small)
+                                                } else {
+                                                    Image(systemName: "character.bubble")
+                                                        .font(.system(size: 13))
+                                                        .foregroundStyle(
+                                                            translations[exKey] != nil ? Color.accentColor : Color.secondary
+                                                        )
+                                                }
+                                            }
+                                            .buttonStyle(.borderless)
+                                            .disabled(translatingKeys.contains(exKey))
+                                            .accessibilityLabel(L10n.string("vocab_translate_sentence"))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -248,6 +383,7 @@ struct WordDetailSheet: View {
                 if !entries.isEmpty {
                     Section {
                         ForEach(entries, id: \.entryId) { entry in
+                            let srcKey = "src:\(entry.entryId)"
                             // Quote first, then its citation, so the sentence
                             // reads as coming from that book and chapter.
                             VStack(alignment: .leading, spacing: 6) {
@@ -257,13 +393,57 @@ struct WordDetailSheet: View {
                                         .frame(width: 2)
                                     VStack(alignment: .leading, spacing: 6) {
                                         Text(highlightedSentence(entry))
+                                        if let translated = translations[srcKey] {
+                                            Text(translated)
+                                                .font(.caption)
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                        if let err = translationErrors[srcKey] {
+                                            Text(err)
+                                                .font(.caption2)
+                                                .foregroundStyle(.red)
+                                        }
                                         Text(citation(for: entry))
                                             .font(.caption)
                                             .foregroundStyle(Color.accentColor.opacity(0.85))
                                     }
                                 }
-                                HStack {
+                                HStack(spacing: 14) {
                                     Spacer()
+                                    Button {
+                                        speaker.speak(entry.sentence)
+                                    } label: {
+                                        Image(systemName: "speaker.wave.2")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel(L10n.string("vocab_speak_sentence"))
+
+                                    if translationEnabled {
+                                        Button {
+                                            toggleTranslation(
+                                                key: srcKey,
+                                                bookId: currentBookId ?? entry.bookId,
+                                                text: entry.sentence
+                                            )
+                                        } label: {
+                                            if translatingKeys.contains(srcKey) {
+                                                ProgressView()
+                                                    .controlSize(.small)
+                                            } else {
+                                                Image(systemName: "character.bubble")
+                                                    .font(.system(size: 13))
+                                                    .foregroundStyle(
+                                                        translations[srcKey] != nil ? Color.accentColor : Color.secondary
+                                                    )
+                                            }
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .disabled(translatingKeys.contains(srcKey))
+                                        .accessibilityLabel(L10n.string("vocab_translate_sentence"))
+                                    }
+
                                     // Small destructive action, tucked into the
                                     // corner so it does not compete with the quote.
                                     Button {
@@ -304,7 +484,16 @@ struct WordDetailSheet: View {
             guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
             dict = try? await engine.vocabLookup(lemma: lemma)
             entries = (try? await engine.vocabEntries(lemma: lemma)) ?? []
+            if let cfg = try? await engine.translationLoadConfig(), cfg.enabled, cfg.lastTestOk {
+                let sec = KeychainCredentialStore.shared.loadTranslationSecrets()
+                translationEnabled = TranslationHelpers.isTranslationAvailable(cfg, apiKey: sec.apiKey)
+            } else {
+                translationEnabled = false
+            }
             isLoaded = true
+        }
+        .onDisappear {
+            speaker.stop()
         }
     }
 }

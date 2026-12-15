@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,7 +37,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -47,6 +51,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
@@ -362,6 +367,9 @@ fun WordDetail(
     modifier: Modifier,
     state: VocabDetailState,
     onDeleteEntry: (String) -> Unit,
+    /// Book ID of the active reader, used to pick the book's translation
+    /// target language for examples and sources.
+    currentBookId: String? = null,
     /// True when the active reading context is already saved in `state.entries`.
     isCurrentContextSaved: Boolean = false,
     /// Toggles collection for the active reading context. `null` when the card
@@ -373,6 +381,33 @@ fun WordDetail(
     /// Shows the sheet title. Off inside the book screen, which has its own.
     showTitle: Boolean = true,
 ) {
+    val context = LocalContext.current
+    val speaker = rememberVocabSpeaker()
+    val coroutineScope = rememberCoroutineScope()
+    val translationEnabled by produceState(initialValue = false) {
+        value = isVocabTranslationAvailable(context)
+    }
+    val translations = remember(state.lemma) { mutableStateMapOf<String, String>() }
+    val translatingKeys = remember(state.lemma) { mutableStateMapOf<String, Boolean>() }
+    val translationErrors = remember(state.lemma) { mutableStateMapOf<String, String>() }
+
+    fun toggleTranslation(key: String, bookId: String, text: String) {
+        if (translations.containsKey(key)) {
+            translations.remove(key)
+            translationErrors.remove(key)
+            return
+        }
+        if (translatingKeys[key] == true) return
+        translatingKeys[key] = true
+        translationErrors.remove(key)
+        coroutineScope.launch {
+            val result = translateVocabSentence(context, bookId, text)
+            translatingKeys[key] = false
+            result.onSuccess { translations[key] = it }
+                .onFailure { translationErrors[key] = it.localizedMessage ?: "Translation failed" }
+        }
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
@@ -399,7 +434,21 @@ fun WordDetail(
                             state.lemma,
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
+                        IconButton(
+                            onClick = { speaker.speak(state.lemma) },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.VolumeUp,
+                                contentDescription = stringResource(R.string.vocab_speak_word),
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (state.isSaved) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
@@ -487,10 +536,71 @@ fun WordDetail(
                 Text(stringResource(R.string.vocab_examples), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
             }
             items(examples, key = { it.en }) { example ->
+                val exKey = "ex:${example.en}"
                 Column(Modifier.padding(top = 6.dp)) {
-                    Text(example.en, style = MaterialTheme.typography.bodyMedium)
-                    example.zh?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.Top) {
+                        Column(Modifier.weight(1f)) {
+                            Text(example.en, style = MaterialTheme.typography.bodyMedium)
+                            example.zh?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall)
+                            }
+                            translations[exKey]?.let { translated ->
+                                Text(
+                                    translated,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                            translationErrors[exKey]?.let { err ->
+                                Text(
+                                    err,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { speaker.speak(example.en) },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Outlined.VolumeUp,
+                                    contentDescription = stringResource(R.string.vocab_speak_sentence),
+                                    modifier = Modifier.size(17.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (translationEnabled) {
+                                IconButton(
+                                    onClick = {
+                                        toggleTranslation(exKey, currentBookId.orEmpty(), example.en)
+                                    },
+                                    modifier = Modifier.size(32.dp),
+                                    enabled = translatingKeys[exKey] != true,
+                                ) {
+                                    if (translatingKeys[exKey] == true) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Outlined.Translate,
+                                            contentDescription = stringResource(R.string.vocab_translate_sentence),
+                                            modifier = Modifier.size(17.dp),
+                                            tint = if (translations.containsKey(exKey)) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -505,16 +615,11 @@ fun WordDetail(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = 20.dp),
                 )
-                if (state.entries.size >= 3) {
-                    Text(
-                        stringResource(R.string.vocab_limit_reached),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
             }
         }
 
         items(state.entries, key = { it.entryId }) { entry ->
+            val srcKey = "src:${entry.entryId}"
             // The quote sits on its own tinted surface so it reads apart from the
             // citation and controls underneath.
             Surface(
@@ -530,6 +635,22 @@ fun WordDetail(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(end = 6.dp),
                     )
+                    translations[srcKey]?.let { translated ->
+                        Text(
+                            translated,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 6.dp, end = 6.dp),
+                        )
+                    }
+                    translationErrors[srcKey]?.let { err ->
+                        Text(
+                            err,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(top = 6.dp, end = 6.dp),
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         // Citation: quoted title then chapter, on its own row so
                         // it never reads as part of the sentence.
@@ -541,6 +662,48 @@ fun WordDetail(
                                 .weight(1f)
                                 .padding(top = 6.dp),
                         )
+                        IconButton(
+                            onClick = { speaker.speak(entry.sentence) },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.VolumeUp,
+                                contentDescription = stringResource(R.string.vocab_speak_sentence),
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (translationEnabled) {
+                            IconButton(
+                                onClick = {
+                                    toggleTranslation(
+                                        srcKey,
+                                        currentBookId ?: entry.bookId,
+                                        entry.sentence,
+                                    )
+                                },
+                                modifier = Modifier.size(36.dp),
+                                enabled = translatingKeys[srcKey] != true,
+                            ) {
+                                if (translatingKeys[srcKey] == true) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(15.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Outlined.Translate,
+                                        contentDescription = stringResource(R.string.vocab_translate_sentence),
+                                        modifier = Modifier.size(18.dp),
+                                        tint = if (translations.containsKey(srcKey)) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                            }
+                        }
                         // Removing a single source is destructive but small: a
                         // trash icon in the corner keeps it out of the way.
                         IconButton(

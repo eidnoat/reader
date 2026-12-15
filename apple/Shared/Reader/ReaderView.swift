@@ -1319,6 +1319,7 @@ struct ReaderView: View {
                 WordDetailSheet(
                     lemma: lemma,
                     pendingSource: vocabCardSource,
+                    currentBookId: vm.book?.bookId ?? initialBook.bookId,
                     reloadToken: vocabCardReloadToken,
                     onUnsaveWord: { confirmUnsaveWord = lemma },
                     onDeleteEntry: { _ in

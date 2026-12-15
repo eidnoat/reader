@@ -1270,6 +1270,7 @@ fun ReaderScreen(
                                             .fillMaxHeight(0.88f)
                                             .navigationBarsPadding(),
                                         state = current,
+                                        currentBookId = book.bookId,
                                         isCurrentContextSaved = isCurrentContextSaved,
                                         onToggleCurrentContext = toggleCurrentContext,
                                         isCollecting = isCollecting,

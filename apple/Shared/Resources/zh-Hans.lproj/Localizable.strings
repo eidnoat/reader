@@ -24,6 +24,9 @@
 "vocab_book_removed_fmt" = "%1$@（书籍已移除）";
 "vocab_book_quote_fmt" = "《%1$@》";
 "vocab_action_delete" = "删除";
+"vocab_speak_word" = "朗读单词";
+"vocab_speak_sentence" = "朗读例句";
+"vocab_translate_sentence" = "翻译例句";
 "sync_vocabulary_label" = "同步单词本";
 "cloud_sync_title" = "云同步";
 "default_reading_settings_title" = "默认阅读排版";
