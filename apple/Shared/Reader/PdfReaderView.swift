@@ -1281,7 +1281,7 @@ private struct PdfSinglePageView: View {
                             let h = max(0, CGFloat(mapped.bottom - mapped.top) * geo.size.height)
                             Rectangle()
                                 .fill(color)
-                                .frame(width: w, height: 1.6)
+                                .frame(width: w, height: 2)
                                 .position(x: x + w / 2, y: y + h - 1.2)
                         }
                     }
@@ -1291,11 +1291,16 @@ private struct PdfSinglePageView: View {
         }
     }
 
+    /// Three tints matching the reflow renderer; brighter on dark pages so the
+    /// line stays readable.
     private func vocabColor(depth: UInt8) -> Color {
+        let base = isDarkTheme
+            ? Color(red: 0.97, green: 0.44, blue: 0.44)
+            : Color(red: 0.86, green: 0.15, blue: 0.15)
         switch depth {
-        case 1: return Color(red: 0.86, green: 0.15, blue: 0.15).opacity(0.35)
-        case 2: return Color(red: 0.86, green: 0.15, blue: 0.15).opacity(0.65)
-        default: return Color(red: 0.86, green: 0.15, blue: 0.15).opacity(0.95)
+        case 1: return base.opacity(isDarkTheme ? 0.7 : 0.55)
+        case 2: return base.opacity(isDarkTheme ? 0.9 : 0.78)
+        default: return base
         }
     }
 

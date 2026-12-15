@@ -1318,11 +1318,17 @@ private fun PdfSinglePageCanvas(
                             }
                         }
 
+                        // Same three tints the reflow renderer uses, brightened
+                        // for dark pages so the line stays legible.
+                        // A colour filter inverts the page image, so the marks
+                        // need the brighter tint in that mode.
+                        val onDarkPage = colorFilter != null
+                        val vocabBase = if (onDarkPage) Color(0xFFF87171) else Color(0xFFDC2626)
                         vocabMarks.forEach { mark ->
                             val color = when (mark.depth.toInt()) {
-                                1 -> Color(0xFFDC2626).copy(alpha = 0.35f)
-                                2 -> Color(0xFFDC2626).copy(alpha = 0.65f)
-                                else -> Color(0xFFDC2626).copy(alpha = 0.95f)
+                                1 -> vocabBase.copy(alpha = if (onDarkPage) 0.7f else 0.55f)
+                                2 -> vocabBase.copy(alpha = if (onDarkPage) 0.9f else 0.78f)
+                                else -> vocabBase
                             }
                             mark.rects.forEach { rect ->
                                 val mapped = mapPdfRectToCroppedView(
@@ -1339,7 +1345,7 @@ private fun PdfSinglePageCanvas(
                                         color = color,
                                         start = Offset(left, lineY),
                                         end = Offset(left + w, lineY),
-                                        strokeWidth = underlineStrokePx * 0.6f,
+                                        strokeWidth = underlineStrokePx * 0.8f,
                                     )
                                 }
                             }

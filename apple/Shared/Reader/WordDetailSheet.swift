@@ -183,13 +183,19 @@ struct WordDetailSheet: View {
                                 }
                                 HStack {
                                     Spacer()
-                                    Button(L10n.string("vocab_action_delete"), role: .destructive) {
+                                    // Small destructive action, tucked into the
+                                    // corner so it does not compete with the quote.
+                                    Button {
                                         onDeleteEntry(entry.entryId)
                                         entries.removeAll { $0.entryId == entry.entryId }
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 13))
                                     }
+                                    .buttonStyle(.borderless)
+                                    .foregroundStyle(.red)
+                                    .accessibilityLabel(L10n.string("vocab_action_delete"))
                                 }
-                                .font(.footnote)
-                                .buttonStyle(.borderless)
                             }
                         }
                     } header: {

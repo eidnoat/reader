@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -70,6 +71,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -1135,20 +1137,37 @@ fun ReaderScreen(
                                     canCollectHere = pendingSource != null,
                                 )
                             }
+                            // Same sheet sizing as the read-aloud and settings
+                            // panels: two detents, content capped at 88%.
+                            val cardSheetState = rememberModalBottomSheetState(
+                                skipPartiallyExpanded = false,
+                            )
                             ModalBottomSheet(
                                 onDismissRequest = {
                                     vocabCardSource = null
                                     viewModel.dismissVocabDetail()
                                 },
+                                sheetState = cardSheetState,
+                                containerColor = surfaceHighColor,
+                                contentColor = fgColor,
                             ) {
                                 val current = vocabDetailState
                                 if (current == null) {
-                                    Box(Modifier.fillMaxWidth().height(160.dp), Alignment.Center) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .fillMaxHeight(0.88f)
+                                            .navigationBarsPadding(),
+                                        Alignment.Center,
+                                    ) {
                                         CircularProgressIndicator()
                                     }
                                 } else {
                                     WordDetail(
-                                        modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .fillMaxHeight(0.88f)
+                                            .navigationBarsPadding(),
                                         state = current,
                                         onCollectHere = pendingSource?.let {
                                             {

@@ -579,21 +579,24 @@ mark.reader-vocab {
   padding: 0;
   border-radius: 0;
   text-decoration: underline;
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
+  /* Thick enough to read against body text at any zoom. */
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: none;
   cursor: pointer;
 }
 
-mark.reader-vocab.vocab-d1 { text-decoration-color: var(--vocab-c1, rgba(220, 38, 38, 0.35)); }
-mark.reader-vocab.vocab-d2 { text-decoration-color: var(--vocab-c2, rgba(220, 38, 38, 0.65)); }
-mark.reader-vocab.vocab-d3 { text-decoration-color: var(--vocab-c3, rgba(220, 38, 38, 0.95)); }
+mark.reader-vocab.vocab-d1 { text-decoration-color: var(--vocab-c1, rgba(220, 38, 38, 0.55)); }
+mark.reader-vocab.vocab-d2 { text-decoration-color: var(--vocab-c2, rgba(220, 38, 38, 0.78)); }
+mark.reader-vocab.vocab-d3 { text-decoration-color: var(--vocab-c3, rgba(220, 38, 38, 1)); }
 
 /* Lighten the tints when the reader is in a dark appearance. The reader themes
    set colours inline, so this uses the system preference as the signal. */
 @media (prefers-color-scheme: dark) {
-  mark.reader-vocab.vocab-d1 { text-decoration-color: rgba(248, 113, 113, 0.45); }
-  mark.reader-vocab.vocab-d2 { text-decoration-color: rgba(248, 113, 113, 0.72); }
-  mark.reader-vocab.vocab-d3 { text-decoration-color: rgba(248, 113, 113, 1); }
+  /* Dark themes need brighter tints: the light values nearly vanish. */
+  mark.reader-vocab.vocab-d1 { text-decoration-color: rgba(252, 165, 165, 0.7); }
+  mark.reader-vocab.vocab-d2 { text-decoration-color: rgba(248, 113, 113, 0.9); }
+  mark.reader-vocab.vocab-d3 { text-decoration-color: rgba(239, 68, 68, 1); }
 }
 
 mark.reader-search-hit {

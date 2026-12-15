@@ -1,24 +1,23 @@
 package com.eidnoat.reader.ui.vocab
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import android.widget.Toast
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.Card
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -336,10 +336,14 @@ fun WordDetail(
     /// Shows the sheet title. Off inside the book screen, which has its own.
     showTitle: Boolean = true,
 ) {
-    LazyColumn(modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         if (showTitle) {
             item {
-                // Matches the read-aloud and settings sheets.
+                // Same spacing as the read-aloud and settings sheets.
                 Text(
                     stringResource(R.string.vocab_card_title),
                     style = MaterialTheme.typography.titleLarge,
@@ -401,7 +405,6 @@ fun WordDetail(
                     }
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
         }
 
         // Offline dictionary meanings, every sense and part of speech.
@@ -458,39 +461,44 @@ fun WordDetail(
         }
 
         items(state.entries, key = { it.entryId }) { entry ->
-            Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                Row(Modifier.padding(12.dp)) {
-                    // A leading rule ties the quote to the citation below it.
-                    Box(
-                        Modifier
-                            .padding(end = 10.dp)
-                            .width(2.dp)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            // The quote sits on its own tinted surface so it reads apart from the
+            // citation and controls underneath.
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+            ) {
+                Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+                    // Emphasise the collected word (or its inflection) so the
+                    // source reads at a glance.
+                    Text(
+                        highlightedSentence(entry.sentence, entry.lemma, entry.wordForm),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(end = 6.dp),
                     )
-                    Column(Modifier.weight(1f)) {
-                        // Emphasise the collected word (or its inflection) so
-                        // the source reads at a glance.
-                        Text(
-                            highlightedSentence(entry.sentence, entry.lemma, entry.wordForm),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        // Citation: always quoted title, then the chapter, so the
-                        // sentence reads as coming from that book and section.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Citation: quoted title then chapter, on its own row so
+                        // it never reads as part of the sentence.
                         Text(
                             citationFor(entry),
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                            modifier = Modifier.padding(top = 8.dp),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(top = 6.dp),
                         )
-                        Row(
-                            Modifier.padding(top = 2.dp),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically,
+                        // Removing a single source is destructive but small: a
+                        // trash icon in the corner keeps it out of the way.
+                        IconButton(
+                            onClick = { onDeleteEntry(entry.entryId) },
+                            modifier = Modifier.size(36.dp),
                         ) {
-                            TextButton(onClick = { onDeleteEntry(entry.entryId) }) {
-                                Text(stringResource(R.string.vocab_action_delete))
-                            }
+                            Icon(
+                                Icons.Outlined.DeleteOutline,
+                                contentDescription = stringResource(R.string.vocab_action_delete),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                 }
