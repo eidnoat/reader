@@ -1,6 +1,7 @@
 package com.eidnoat.reader.ui.vocab
 
 import android.content.Context
+import android.media.MediaPlayer
 import android.speech.tts.TextToSpeech
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -9,7 +10,12 @@ import androidx.compose.ui.platform.LocalContext
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.core.SecureCredentialStore
 import com.eidnoat.reader.ui.settings.TranslationHelpers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.TranslationHeaderDto
 import uniffi.reader_ffi.TranslationSecretsDto
@@ -17,13 +23,21 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Lightweight standalone system TTS wrapper for speaking words and example
- * sentences inside the word card without disturbing the book's `TtsPlayer`.
+ * Lightweight standalone TTS wrapper for speaking words and example sentences
+ * inside the word card without disturbing the book's `TtsPlayer`.
+ *
+ * Uses system `TextToSpeech` first (requires `<queries>` for `TTS_SERVICE` on
+ * Android 11+) and falls back to `ReaderCoreHolder.engine().ttsSynthesize` if
+ * the device has no working system TTS engine.
  */
 class VocabSpeaker(context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var ready = false
+    private var initFailed = false
     private var pendingText: String? = null
     private var tts: TextToSpeech? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var synthJob: Job? = null
 
     init {
         val appContext = context.applicationContext
@@ -39,6 +53,12 @@ class VocabSpeaker(context: Context) {
                     pendingText = null
                     speak(queued)
                 }
+            } else {
+                initFailed = true
+                pendingText?.let { queued ->
+                    pendingText = null
+                    speakWithCoreFallback(queued)
+                }
             }
         }
     }
@@ -46,16 +66,54 @@ class VocabSpeaker(context: Context) {
     fun speak(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        if (initFailed) {
+            speakWithCoreFallback(clean)
+            return
+        }
         if (!ready) {
             pendingText = clean
             return
         }
-        tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "vocab-${UUID.randomUUID()}")
+        val res = tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "vocab-${UUID.randomUUID()}")
+        if (res != TextToSpeech.SUCCESS) {
+            speakWithCoreFallback(clean)
+        }
+    }
+
+    private fun speakWithCoreFallback(text: String) {
+        synthJob?.cancel()
+        synthJob = scope.launch {
+            val audio = withContext(Dispatchers.IO) {
+                runCatching {
+                    ReaderCoreHolder.engine().ttsSynthesize(text, "en-US-AriaNeural", "en-US", 1.0)
+                }.getOrNull()
+            } ?: return@launch
+            runCatching {
+                mediaPlayer?.release()
+                mediaPlayer = MediaPlayer().apply {
+                    setDataSource(audio.audioPath)
+                    setOnCompletionListener { mp ->
+                        mp.release()
+                        if (mediaPlayer === mp) mediaPlayer = null
+                    }
+                    prepare()
+                    start()
+                }
+            }
+        }
     }
 
     fun shutdown() {
         pendingText = null
         ready = false
+        synthJob?.cancel()
+        synthJob = null
+        scope.cancel()
+        runCatching {
+            mediaPlayer?.stop()
+            mediaPlayer?.release()
+        }
+        mediaPlayer = null
         tts?.stop()
         tts?.shutdown()
         tts = null
