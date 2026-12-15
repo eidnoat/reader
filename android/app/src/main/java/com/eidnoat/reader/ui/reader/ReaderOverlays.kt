@@ -145,7 +145,7 @@ fun ReaderTocSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.92f)
+                .fillMaxHeight(0.88f)
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp),
@@ -196,7 +196,6 @@ fun ReaderTocSheet(
                         HorizontalDivider(color = contentColor.copy(alpha = 0.12f))
                     }
                 }
-            }
             }
         }
     }
@@ -353,6 +352,7 @@ fun ReaderSearchSheet(
                         HorizontalDivider(color = contentColor.copy(alpha = 0.12f))
                     }
                 }
+            }
             }
         }
     }
