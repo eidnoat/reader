@@ -1573,6 +1573,7 @@ final class ReflowWebPagerCoordinator: NSObject, WKNavigationDelegate {
         onSelectionMenuDismissed: @escaping () -> Void = {},
         onSelectionContextMenu: @escaping (Float, Float) -> Void = { _, _ in },
         onHighlightTap: @escaping (String) -> Void,
+        onVocabTap: @escaping (String) -> Void = { _ in },
         onImageTap: @escaping (String) -> Void,
         onFootnoteTap: @escaping (String, String, Float, Float, Float) -> Void,
         onInternalLink: @escaping (String) -> Void,
@@ -3007,6 +3008,8 @@ struct ReflowWebView: View {
     var onSelectionMenuDismissed: () -> Void = {}
     var onSelectionContextMenu: (Float, Float) -> Void = { _, _ in }
     var onHighlightTap: (String) -> Void
+    /// Fired when a vocabulary underline is tapped.
+    var onVocabTap: (String) -> Void = { _ in }
     var onImageTap: (String) -> Void
     var onFootnoteTap: (String, String, Float, Float, Float) -> Void
     var onInternalLink: (String) -> Void
@@ -3049,6 +3052,7 @@ struct ReflowWebView: View {
             onSelectionMenuDismissed: onSelectionMenuDismissed,
             onSelectionContextMenu: onSelectionContextMenu,
             onHighlightTap: onHighlightTap,
+            onVocabTap: onVocabTap,
             onImageTap: onImageTap,
             onFootnoteTap: onFootnoteTap,
             onInternalLink: onInternalLink,
@@ -3077,6 +3081,7 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
     let bridgeConfigJson: String
     let notes: [BookNoteDto]
     let vocabLexiconJson: String
+    var onVocabTap: (String) -> Void = { _ in }
     let pendingAnchor: String?
     let pendingSearchQuery: String?
     let isHorizontalPaginated: Bool
@@ -3146,6 +3151,7 @@ private struct PlatformReflowWebViewRepresentable: UIViewRepresentable {
             onSelectionMenuDismissed: onSelectionMenuDismissed,
             onSelectionContextMenu: onSelectionContextMenu,
             onHighlightTap: onHighlightTap,
+            onVocabTap: onVocabTap,
             onImageTap: onImageTap,
             onFootnoteTap: onFootnoteTap,
             onInternalLink: onInternalLink,
@@ -3177,6 +3183,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
     let bridgeConfigJson: String
     let notes: [BookNoteDto]
     let vocabLexiconJson: String
+    var onVocabTap: (String) -> Void = { _ in }
     let pendingAnchor: String?
     let pendingSearchQuery: String?
     let isHorizontalPaginated: Bool
@@ -3246,6 +3253,7 @@ private struct PlatformReflowWebViewRepresentable: NSViewRepresentable {
             onSelectionMenuDismissed: onSelectionMenuDismissed,
             onSelectionContextMenu: onSelectionContextMenu,
             onHighlightTap: onHighlightTap,
+            onVocabTap: onVocabTap,
             onImageTap: onImageTap,
             onFootnoteTap: onFootnoteTap,
             onInternalLink: onInternalLink,
