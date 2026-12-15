@@ -147,10 +147,27 @@ import com.eidnoat.reader.ui.adaptive.rememberFoldableHingeGapDp
 import uniffi.reader_ffi.BookSummaryDto
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+/// Cache key for one page's vocabulary marks.
+///
+/// Crop insets participate because the returned rects are normalized against the
+/// cropped page, and a different crop must not reuse stale geometry.
+private fun markKeyOf(
+    bookId: String,
+    page: Int,
+    state: ReaderUiState,
+): String = listOf(bookId, page, state.vocabLexiconJson, state.pdfCropPaginated.toString())
+    .joinToString("|")
+
+/// Pages of vocabulary marks kept in memory. Several neighbours are prefetched
+/// on every page turn, so this stays well above that count.
+private const val MARK_CACHE_LIMIT = 48
+
 fun ReaderScreen(
     book: BookSummaryDto,
     layoutClass: DeviceLayoutClass,
@@ -737,8 +754,11 @@ fun ReaderScreen(
                         // paints its underlines immediately instead of blinking
                         // from empty to correct. A cache miss clears the marks
                         // first, which keeps a stale page from showing through.
+                        // Insertion-ordered: the first key is the oldest, so a
+                        // bounded cache evicts one entry instead of wiping the
+                        // prefetched neighbours.
                         val markCache = remember {
-                            mutableMapOf<String, List<uniffi.reader_ffi.PdfVocabMarkDto>>()
+                            LinkedHashMap<String, List<uniffi.reader_ffi.PdfVocabMarkDto>>()
                         }
                         val markKey = listOf(
                             state.book?.bookId,
@@ -746,22 +766,31 @@ fun ReaderScreen(
                             state.vocabLexiconJson,
                             state.pdfCropPaginated.toString(),
                         ).joinToString("|")
+                        // Read the cache synchronously for this page: a cache hit
+                        // renders the underlines in the very first frame of the
+                        // turn, so no empty frame is ever shown. `produceState`
+                        // alone could not do this because its initial value is
+                        // evaluated once, not per key.
+                        val cachedMarks = markCache[markKey]
                         val pdfVocabMarks by produceState(
-                            initialValue = markCache[markKey] ?: emptyList(),
+                            initialValue = cachedMarks ?: emptyList(),
                             markKey,
                         ) {
-                            markCache[markKey]?.let {
-                                value = it
+                            if (cachedMarks != null) {
+                                value = cachedMarks
                                 return@produceState
                             }
-                            value = emptyList()
+                            // Cache miss: keep whatever the previous page showed
+                            // out of frame by clearing only now, once the new
+                            // page's marks are ready below.
                             val bookId = state.book?.bookId ?: return@produceState
                             val marks = runCatching {
                                 ReaderCoreHolder.engine()
                                     .vocabPdfMarks(bookId, state.pdfPageIndex.toUInt())
                             }.getOrDefault(emptyList())
-                            // Keep the cache bounded; pages are revisited often.
-                            if (markCache.size > 32) markCache.clear()
+                            if (markCache.size >= MARK_CACHE_LIMIT) {
+                                markCache.keys.firstOrNull()?.let(markCache::remove)
+                            }
                             markCache[markKey] = marks
                             value = marks
 
@@ -769,7 +798,7 @@ fun ReaderScreen(
                             // its underlines ready and does not blink.
                             val bookIdForPrefetch = state.book?.bookId
                             if (bookIdForPrefetch != null) {
-                                for (delta in listOf(1, -1)) {
+                                for (delta in listOf(1, -1, 2, -2)) {
                                     val neighbour = state.pdfPageIndex + delta
                                     if (neighbour < 0 || neighbour >= state.pdfPageCount) continue
                                     val key = listOf(
@@ -804,6 +833,23 @@ fun ReaderScreen(
                                 cropInsets = activePdfCrop,
                                 notes = state.notes,
                                 vocabMarks = pdfVocabMarks,
+                                onPageTurnStarted = { targetPage ->
+                                    // Fetch the destination's underlines while the
+                                    // turn animates, so they are already cached
+                                    // when the page settles.
+                                    val bookId = state.book?.bookId
+                                    if (bookId != null && markCache[markKeyOf(bookId, targetPage, state)] == null) {
+                                        vocabScope.launch {
+                                            val marks = withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    ReaderCoreHolder.engine()
+                                                        .vocabPdfMarks(bookId, targetPage.toUInt())
+                                                }.getOrDefault(emptyList())
+                                            }
+                                            markCache[markKeyOf(bookId, targetPage, state)] = marks
+                                        }
+                                    }
+                                },
                                 activeSelection = pdfSelection,
                                 onSelectionChanged = { pdfSelection = it },
                                 onSelectionMenuRequested = viewModel::onSelectionMenuRequested,

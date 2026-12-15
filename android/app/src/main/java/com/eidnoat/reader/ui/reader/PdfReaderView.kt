@@ -446,6 +446,9 @@ fun PdfReaderView(
     /// Fired when a vocabulary underline is tapped.
     onVocabTap: (String) -> Unit = {},
     onPageSelected: (Int) -> Unit,
+    /// Fired when a turn begins, before it settles. Used to prefetch page data;
+    /// it must not record navigation or progress.
+    onPageTurnStarted: (Int) -> Unit = {},
     onPrevPage: () -> Unit = {},
     onNextPage: () -> Unit = {},
     onTap: (Float, Float) -> Unit,
@@ -478,6 +481,7 @@ fun PdfReaderView(
     val latestOnSelectionChanged by rememberUpdatedState(onSelectionChanged)
     val latestOnSelectionMenuRequested by rememberUpdatedState(onSelectionMenuRequested)
     val latestOnHighlightTap by rememberUpdatedState(onHighlightTap)
+    val latestOnPageTurnStarted by rememberUpdatedState(onPageTurnStarted)
     val latestOnVocabTap by rememberUpdatedState(onVocabTap)
     val latestCrop by rememberUpdatedState(cropInsets)
 
@@ -560,6 +564,24 @@ fun PdfReaderView(
                             if (page != null) {
                                 onPageSelected(page)
                             }
+                        }
+                    }
+            }
+
+            // Reports the destination as the turn starts, so its vocabulary
+            // marks can be fetched during the animation rather than after the
+            // page settles (which showed the underlines popping in).
+            LaunchedEffect(pagerState, spreads) {
+                snapshotFlow { pagerState.targetPage to pagerState.isScrollInProgress }
+                    .distinctUntilChanged()
+                    .collect { (target, scrolling) ->
+                        if (!scrolling) return@collect
+                        val page = resolvePdfSpreadPageChange(
+                            spread = spreads.getOrNull(target),
+                            currentPage = latestCurrentPage,
+                        )
+                        if (page != null) {
+                            latestOnPageTurnStarted(page)
                         }
                     }
             }

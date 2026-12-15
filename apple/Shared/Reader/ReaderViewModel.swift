@@ -1692,6 +1692,29 @@ final class ReaderViewModel: ObservableObject {
                 self.pdfMarkCache[cacheKey] = marks
                 self.pdfVocabMarks = marks
             }
+            self.prefetchPdfVocabMarks(around: page)
+        }
+    }
+
+    /// Fetches the neighbouring pages' marks so the next turn has them ready.
+    private func prefetchPdfVocabMarks(around page: UInt32) {
+        guard let bookId = book?.bookId else { return }
+        let lexicon = vocabLexiconJson
+        let crop = pdfCropKey()
+        let total = max(0, pdfPageCount)
+        for delta in [1, -1, 2, -2] {
+            let neighbour = Int(page) + delta
+            guard neighbour >= 0, neighbour < total else { continue }
+            let key = "\(bookId)|\(neighbour)|\(lexicon)|\(crop)"
+            if pdfMarkCache[key] != nil { continue }
+            Task {
+                guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+                let marks = (try? await engine.vocabPdfMarks(
+                    bookId: bookId,
+                    pageIndex: UInt32(neighbour)
+                )) ?? []
+                await MainActor.run { self.pdfMarkCache[key] = marks }
+            }
         }
     }
 
