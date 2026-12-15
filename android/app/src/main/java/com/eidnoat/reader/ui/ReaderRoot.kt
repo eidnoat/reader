@@ -102,6 +102,8 @@ fun ReaderRoot(
     var showVocabularyBook by rememberSaveable { mutableStateOf(false) }
     /// Section/locator to jump to once the next book opens (vocabulary sources).
     var pendingVocabJump: Pair<Int, String>? by remember { mutableStateOf(null) }
+    /// Book to open once the current reader has finished closing.
+    var bookToOpenAfterClose: BookSummaryDto? by remember { mutableStateOf(null) }
     var settingsSubPage by rememberSaveable { mutableStateOf(SettingsSubPage.Main) }
     var displayedSubPage by remember { mutableStateOf(settingsSubPage) }
     val settingsProgress = remember { Animatable(if (showSettings) 1f else 0f) }
@@ -261,6 +263,12 @@ fun ReaderRoot(
             activeBook = null
             activeBookOrigin = null
             isTransitioningBook = false
+            // A vocabulary jump may be waiting for this close to finish.
+            bookToOpenAfterClose?.let { next ->
+                bookToOpenAfterClose = null
+                openBookWithHero(next, null)
+                return@launch
+            }
             // Phase 3: Refresh shelf strictly AFTER landing back in its original slot,
             // guarded so a later book open cancels/defers later refreshes.
             postCloseSyncJob?.cancel()
@@ -605,16 +613,17 @@ fun ReaderRoot(
                         book = openingBook,
                         initialJump = pendingVocabJump,
                         onOpenBookSource = { sourceBookId, sectionIndex, locator ->
-                            // Leaving the current reader to open another book at
-                            // the source location.
+                            // `closeBookWithHero` holds `isTransitioningBook` for its
+                            // whole animation, so opening straight away would be
+                            // dropped. Stash the target and open it once closed.
                             scope.launch {
                                 val target = runCatching {
                                     ReaderCoreHolder.engine().getBook(sourceBookId)
                                 }.getOrNull()
                                 if (target != null) {
                                     pendingVocabJump = sectionIndex to locator
+                                    bookToOpenAfterClose = target
                                     closeBookWithHero()
-                                    openBookWithHero(target, null)
                                 }
                             }
                         },

@@ -2107,16 +2107,36 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /// the action immediately, without waiting for the state update that
     /// `resolveVocabSelection` performs.
     fun vocabCollectibleNow(selectedText: String, locator: String): VocabCollectibleDto? {
-        val bookId = _uiState.value.book?.bookId ?: return null
-        if (selectedText.isBlank()) return null
-        return runCatching {
-            ReaderCoreHolder.engine().vocabInspect(
+        val state = _uiState.value
+        val bookId = state.book?.bookId
+        if (bookId == null || selectedText.isBlank()) {
+            android.util.Log.d("VocabInspect", "skip bookId=$bookId blank=${selectedText.isBlank()}")
+            return null
+        }
+        val engine = runCatching { ReaderCoreHolder.engine() }.getOrElse { err ->
+            android.util.Log.w("VocabInspect", "engine unavailable", err)
+            return null
+        }
+        if (!engine.vocabIsAvailable()) {
+            android.util.Log.w("VocabInspect", "dictionary unavailable; collection is disabled")
+            return null
+        }
+        val result = runCatching {
+            engine.vocabInspect(
                 bookId,
-                _uiState.value.sectionIndex.toUInt(),
+                state.sectionIndex.toUInt(),
                 locator,
                 selectedText,
             )
-        }.getOrNull()
+        }.getOrElse { err ->
+            android.util.Log.w("VocabInspect", "vocabInspect threw", err)
+            return null
+        }
+        android.util.Log.d(
+            "VocabInspect",
+            "text='${selectedText.take(30)}' section=${state.sectionIndex} -> $result",
+        )
+        return result
     }
 
     fun clearVocabSelection() {

@@ -1158,6 +1158,7 @@ fun ReaderScreen(
                                             onCopy = handleCopy,
                                             onTranslate = handleTranslate,
                                             onDeleteHighlight = handleDeleteHighlight,
+                                            onCollectWord = handleCollectWord,
                                             onDismiss = { clearActiveSelection() },
                                             onShowAllActions = { showExpandedSelectionCard = true },
                                         )

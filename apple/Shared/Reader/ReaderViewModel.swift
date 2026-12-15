@@ -147,6 +147,15 @@ final class ReaderViewModel: ObservableObject {
     @Published var vocabDetailLemma: String?
     /// Vocabulary underlines for the visible PDF page.
     @Published var pdfVocabMarks: [PdfVocabMarkDto] = []
+    /// Page-scoped cache so turning back to a page paints at once.
+    private var pdfMarkCache: [String: [PdfVocabMarkDto]] = [:]
+
+    /// Crop insets participate in the cache key because rects are normalized
+    /// against the cropped page.
+    private func pdfCropKey() -> String {
+        let c = pdfCropPaginated
+        return "\(c.top),\(c.bottom),\(c.left),\(c.right)"
+    }
     @Published var txtEncoding: String = "UTF-8"
     @Published var txtCustomRegex: String? = nil
     @Published var isTablet: Bool = ReaderEngineHolder.isTabletLike
@@ -1656,13 +1665,24 @@ final class ReaderViewModel: ObservableObject {
             return
         }
         let page = UInt32(max(0, pdfPageIndex))
+        let cacheKey = "\(bookId)|\(page)|\(vocabLexiconJson)|\(pdfCropKey())"
+
+        // Served from cache, a revisit paints immediately instead of blinking.
+        if let cached = pdfMarkCache[cacheKey] {
+            pdfVocabMarks = cached
+            return
+        }
+        pdfVocabMarks = []
         Task {
             guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
             let marks = (try? await engine.vocabPdfMarks(
                 bookId: bookId,
                 pageIndex: page
             )) ?? []
-            await MainActor.run { self.pdfVocabMarks = marks }
+            await MainActor.run {
+                self.pdfMarkCache[cacheKey] = marks
+                self.pdfVocabMarks = marks
+            }
         }
     }
 
