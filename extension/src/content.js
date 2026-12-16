@@ -20,12 +20,8 @@ const Dict = globalThis.ReaderVocabDict;
 const Locator = globalThis.ReaderVocabLocator;
 const WordCard = globalThis.ReaderVocabCard;
 
-const MENU_ATTR = "data-reader-vocab-menu";
 const MARK_ATTR = "data-reader-vocab-mark";
 const CONTEXT_RADIUS = 160;
-
-let menuElement = null;
-let menuSelection = null;
 
 /**
  * Sends a message to the service worker and unwraps the reply.
@@ -156,51 +152,6 @@ async function currentSelectionInfo() {
     canonicalUrl,
     anchor: Locator.paragraphAnchor(range.startContainer),
   };
-}
-
-function hideMenu() {
-  if (menuElement) {
-    menuElement.remove();
-    menuElement = null;
-  }
-  menuSelection = null;
-}
-
-function showMenu(info) {
-  hideMenu();
-  const menu = document.createElement("div");
-  menu.setAttribute(MENU_ATTR, "");
-  menu.textContent = "Word";
-  Object.assign(menu.style, {
-    all: "initial",
-    position: "absolute",
-    zIndex: "2147483647",
-    padding: "5px 11px",
-    borderRadius: "8px",
-    background: "#1f2937",
-    color: "#fff",
-    font: "13px/1.3 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-    cursor: "pointer",
-    boxShadow: "0 3px 12px rgba(0,0,0,.35)",
-    userSelect: "none",
-  });
-  menu.style.left = `${window.scrollX + info.rect.left}px`;
-  menu.style.top = `${window.scrollY + info.rect.bottom + 6}px`;
-  menu.addEventListener("mousedown", (event) => {
-    // Keep the browser's selection alive while the click resolves.
-    event.preventDefault();
-    event.stopPropagation();
-  });
-  menu.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const target = menuSelection;
-    hideMenu();
-    if (target) openCard(target);
-  });
-  document.documentElement.append(menu);
-  menuElement = menu;
-  menuSelection = info;
 }
 
 /** Builds the locator for a selection, reusing a stable title. */
@@ -485,6 +436,14 @@ function clearMarkers() {
 
 // ---- events ----------------------------------------------------------------
 
+/**
+ * Opens the card as soon as a collectible word is selected.
+ *
+ * There used to be an intermediate "Word" button. Selecting a valid English word
+ * is already an unambiguous intent -- the native readers open the card on
+ * selection too -- so the extra click was pure friction, and an invalid
+ * selection never showed the button anyway.
+ */
 document.addEventListener("mouseup", (event) => {
   if (event.button !== 0) return;
   if (WordCard.isCardVisible()) return;
@@ -494,25 +453,13 @@ document.addEventListener("mouseup", (event) => {
   // itself crosses to the service worker, hence the async callback.
   setTimeout(async () => {
     const info = await currentSelectionInfo();
-    if (info) showMenu(info);
-    else hideMenu();
+    if (info) openCard(info);
   }, 0);
 });
 
-document.addEventListener("mousedown", (event) => {
-  const target = event.target;
-  if (target instanceof Element && target.closest(`[${MENU_ATTR}]`)) return;
-  if (!WordCard.isCardVisible()) hideMenu();
-});
-
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") {
-    hideMenu();
-    WordCard.hideCard();
-  }
+  if (event.key === "Escape") WordCard.hideCard();
 });
-
-document.addEventListener("scroll", hideMenu, true);
 
 document.addEventListener(
   "click",

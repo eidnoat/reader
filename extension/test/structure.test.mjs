@@ -74,3 +74,21 @@ test("wrapWord guards before touching a Range", () => {
   assert.ok(guardAt > 0, "the bounds guard must exist");
   assert.ok(guardAt < rangeAt, "the guard must run before createRange");
 });
+
+test("selecting a word opens the card directly", () => {
+  // The intermediate "Word" button was removed: a valid selection already says
+  // what the reader wants, and the native apps open the card on selection.
+  assert.doesNotMatch(source, /showMenu\(/, "no intermediate menu should remain");
+  assert.doesNotMatch(source, /data-reader-vocab-menu/, "no menu element should remain");
+  const mouseup = source.slice(source.indexOf('addEventListener("mouseup"'));
+  const handler = mouseup.slice(0, mouseup.indexOf("});") + 3);
+  assert.match(handler, /openCard\(info\)/, "the mouseup handler must open the card");
+});
+
+test("an invalid selection still does nothing", () => {
+  // Only a collectible word reaches openCard; the guard lives in
+  // currentSelectionInfo, which returns null for everything else.
+  const body = functionBody("currentSelectionInfo");
+  assert.match(body, /return null/);
+  assert.match(source, /if \(info\) openCard\(info\)/, "no card without a resolved word");
+});

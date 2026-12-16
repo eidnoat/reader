@@ -16,6 +16,8 @@
   position: relative;
   cursor: pointer;
   text-decoration: none;
+  /* The page must not animate the marker's appearance. */
+  transition: none !important;
   /* Light pages: the reader's default red. */
   --vocab-dot: rgba(220, 38, 38, 0.88);
 }
@@ -64,11 +66,6 @@
     linear-gradient(var(--vocab-dot), var(--vocab-dot));
   background-size: 28% 2.5px;
   background-position: 0 center, 50% center, 100% center;
-}
-
-[data-reader-vocab-menu],
-[data-reader-vocab-mark] {
-  transition: none !important;
 }
 
 [data-reader-vocab-mark]:hover {

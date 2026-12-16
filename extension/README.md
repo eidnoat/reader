@@ -13,7 +13,7 @@ yet. See "Status" below.
 
 | Piece | State |
 |---|---|
-| Selection detection + "Word" menu | ✅ |
+| Selection detection, card opens on selection | ✅ |
 | Word card overlay (shadow DOM) | ✅ |
 | Star / unstar a source, mark mastered, remove one source | ✅ |
 | Speak the word (`speechSynthesis`), delete the whole word | ✅ |
@@ -28,8 +28,9 @@ yet. See "Status" below.
 | Example-translation button | ❌ out of scope (needs the user's LLM key) |
 
 Whether a selection is collectible is decided by the dictionary, exactly as in
-the native apps: if the word cannot be resolved to a headword, no menu appears.
-That rejects typos and accepts real words that a regex would miss.
+the native apps: a valid word opens the card immediately, and anything that
+cannot be resolved to a headword does nothing. There is no intermediate button --
+selecting a word already states the intent.
 
 ## Load it locally
 
