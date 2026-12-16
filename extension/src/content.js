@@ -418,22 +418,16 @@ function wrapWord(node, start, end, info, expected) {
   const mark = document.createElement("span");
   mark.setAttribute(MARK_ATTR, "");
   mark.setAttribute("data-lemma", info.lemma);
+  // The bars themselves are drawn by content.css from `data-depth`. They used to
+  // be inline `text-shadow` values, which never rendered: text-shadow takes at
+  // most three lengths (x, y, blur) and a fourth "spread" length makes the whole
+  // declaration invalid, so the browser dropped it silently. Even with valid
+  // syntax text-shadow only offsets a copy of the glyphs -- it cannot draw a bar.
+  //
+  // `box-decoration-break: clone` keeps a per-line underline when the word wraps
+  // across lines, which a single positioned pseudo-element would not.
+  mark.style.cssText = "cursor: pointer; box-decoration-break: clone;";
   mark.setAttribute("data-depth", String(Math.min(3, Math.max(1, info.count))));
-  mark.style.cssText =
-    "position: relative; cursor: pointer; text-decoration: none; box-decoration-break: clone;";
-  // Bars sit just inside the line box rather than a fixed pixel step: at
-  // 3 bars a hard 3px pitch reaches ~8px, which collides with the next line on
-  // tight `line-height` pages. Scaling with the computed font size keeps the
-  // group inside the descender area.
-  const bars = Math.min(3, Math.max(1, info.count));
-  const fontSize = parseFloat(getComputedStyle(node.parentElement || document.body).fontSize) || 16;
-  const pitch = Math.max(1.5, Math.min(2.5, fontSize * 0.12));
-  const base = Math.max(1, fontSize * 0.06);
-  const shadow = [];
-  for (let i = 0; i < bars; i += 1) {
-    shadow.push(`0 ${(base + i * pitch).toFixed(2)}px 0 -0.6px currentColor`);
-  }
-  mark.style.textShadow = shadow.join(", ");
   mark.title = info.lemma;
   try {
     range.surroundContents(mark);
