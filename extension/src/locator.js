@@ -68,12 +68,94 @@ function canonicalizeUrl(rawUrl) {
 }
 
 /** The host used as the site-book id suffix, e.g. `medium.com`. */
+/**
+ * Multi-label public suffixes that would otherwise be mistaken for a site.
+ *
+ * A full Public Suffix List is ~90 KB and changes weekly; this covers the
+ * ccTLD second levels people actually read on. Everything else falls back to
+ * "last two labels", which is right for `.com`, `.org`, `.io`, `.dev`, ...
+ */
+const MULTI_LABEL_SUFFIXES = new Set([
+  "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk", "ltd.uk", "plc.uk",
+  "com.au", "net.au", "org.au", "edu.au", "gov.au",
+  "co.jp", "or.jp", "ne.jp", "ac.jp", "go.jp",
+  "co.nz", "net.nz", "org.nz", "govt.nz",
+  "co.za", "org.za", "net.za",
+  "com.br", "net.br", "org.br",
+  "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
+  "com.hk", "org.hk", "net.hk",
+  "com.tw", "org.tw", "net.tw",
+  "co.kr", "or.kr",
+  "co.in", "net.in", "org.in",
+  "com.sg", "com.my", "com.tr", "com.mx", "com.ar", "com.pl",
+  "co.il", "co.id", "co.th", "com.vn",
+]);
+
+/** Hosts that host unrelated sites under a shared label (`user.github.io`). */
+const SHARED_HOSTING_SUFFIXES = new Set([
+  "github.io",
+  "gitlab.io",
+  "blogspot.com",
+  "substack.com",
+  "wordpress.com",
+  "vercel.app",
+  "netlify.app",
+  "pages.dev",
+  "workers.dev",
+  "herokuapp.com",
+  "azurewebsites.net",
+  "appspot.com",
+  "neocities.org",
+  "tumblr.com",
+  "medium.com",
+  "notion.site",
+  "readthedocs.io",
+  "web.app",
+]);
+
+/**
+ * Site key for a URL: the registrable domain, i.e. one site book per site.
+ *
+ * `en.wikipedia.org` and `zh.wikipedia.org` are the same site and must share a
+ * book, so a naive "keep the last two labels" is not enough; the rules below
+ * fold subdomains down to the registered domain:
+ *
+ *   en.wikipedia.org  -> wikipedia.org
+ *   blog.example.co.uk -> example.co.uk
+ *   user.github.io    -> kept whole, because every user is a separate site
+ */
 function siteHost(canonicalUrl) {
+  let hostname;
   try {
-    return new URL(canonicalUrl).hostname.toLowerCase().replace(/^www\./, "");
+    hostname = new URL(canonicalUrl).hostname.toLowerCase();
   } catch {
     return "";
   }
+  hostname = hostname.replace(/\.$/, "");
+  if (!hostname) return "";
+  // `canonicalizeUrl` already drops `www.`, but this helper is also called with
+  // raw hosts, and `www.example.com` is three labels, so strip it here too.
+  if (hostname.startsWith("www.") && hostname.split(".").length > 2) {
+    hostname = hostname.slice(4);
+  }
+  const labels = hostname.split(".");
+  if (labels.length <= 2) return hostname;
+
+  // Shared hosting: the label under the suffix identifies the site itself.
+  for (const suffix of SHARED_HOSTING_SUFFIXES) {
+    if (hostname === suffix) return hostname;
+    if (hostname.endsWith(`.${suffix}`)) {
+      const prefix = hostname.slice(0, -suffix.length - 1);
+      const owner = prefix.split(".").pop();
+      if (owner) return `${owner}.${suffix}`;
+    }
+  }
+
+  // Registrable domain: suffix may be one or two labels.
+  const lastTwo = labels.slice(-2).join(".");
+  const suffixLength = MULTI_LABEL_SUFFIXES.has(lastTwo) ? 3 : 2;
+  if (labels.length <= suffixLength) return hostname;
+  return labels.slice(-suffixLength).join(".");
 }
 
 /** `web:<host>` — the `book_id` of the virtual site book. */

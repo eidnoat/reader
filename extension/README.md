@@ -155,6 +155,31 @@ Two consequences worth knowing:
   headword. This is the native behaviour and the tests pin it.
 - **Trailing punctuation is trimmed**, so `run.` resolves to `run`.
 
+## Site books and domains
+
+A site book is one **registrable domain**, not one hostname. Every subdomain of
+the same site shares a book:
+
+| URL | Book |
+|---|---|
+| `en.wikipedia.org/wiki/X` | `wikipedia.org` |
+| `zh.wikipedia.org/wiki/Y` | `wikipedia.org` |
+| `blog.example.co.uk/p` | `example.co.uk` |
+| `user.github.io/repo` | `user.github.io` |
+
+Subdomains fold into their registrable domain so `en.`/`zh.`/`m.` editions of
+one site do not become three separate books. Shared-hosting platforms
+(`*.github.io`, `*.substack.com`, …) are the exception: each owner is its own
+site, so the owner label is kept.
+
+The suffix rules cover the ccTLD second levels people actually read on; a full
+Public Suffix List is ~90 KB and would need weekly updates.
+
+> **Existing data:** books created before this rule was fixed are keyed by the
+> old host (for example `web:en.wikipedia.org`). They stay separate until those
+> sources are re-collected, because changing the key would break the uniqueness
+> constraint the native core enforces.
+
 ## Sync
 
 S3 only. Each site book round-trips as `books/<web:host>/state.json` and mastery

@@ -78,9 +78,44 @@ test("canonicalizeUrl keeps the root path but drops trailing slashes", () => {
   assert.equal(Locator.canonicalizeUrl("https://example.com/a/b/"), "https://example.com/a/b");
 });
 
-test("siteBookId uses the bare host without www", () => {
+test("siteBookId uses the registrable domain without www", () => {
   assert.equal(Locator.siteBookId("https://www.medium.com/a"), "web:medium.com");
   assert.equal(Locator.siteBookId("https://zenn.dev/x"), "web:zenn.dev");
+});
+
+test("subdomains of one site share a single book", () => {
+  // Reported bug: the card labelled an English Wikipedia article
+  // "en.wikipedia.org". Every language edition is the same site.
+  for (const url of [
+    "https://en.wikipedia.org/wiki/Vocabulary",
+    "https://zh.wikipedia.org/wiki/X",
+    "https://ja.wikipedia.org/wiki/Y",
+    "https://www.wikipedia.org/",
+  ]) {
+    assert.equal(Locator.siteHost(url), "wikipedia.org", url);
+  }
+  assert.equal(Locator.siteHost("https://news.ycombinator.com/item?id=1"), "ycombinator.com");
+  assert.equal(Locator.siteHost("https://m.zhihu.com/q"), "zhihu.com");
+});
+
+test("multi-label public suffixes keep their registrable domain", () => {
+  assert.equal(Locator.siteHost("https://blog.example.co.uk/p"), "example.co.uk");
+  assert.equal(Locator.siteHost("https://www.example.co.uk/p"), "example.co.uk");
+  assert.equal(Locator.siteHost("https://shop.example.com.au/p"), "example.com.au");
+});
+
+test("shared hosting keeps the owner label", () => {
+  // Each user is a separate site, so folding to github.io would merge unrelated
+  // blogs into one book.
+  assert.equal(Locator.siteHost("https://user.github.io/repo"), "user.github.io");
+  assert.equal(Locator.siteHost("https://docs.github.io/x"), "docs.github.io");
+  assert.equal(Locator.siteHost("https://someone.substack.com/p"), "someone.substack.com");
+});
+
+test("a bare host is returned unchanged", () => {
+  assert.equal(Locator.siteHost("https://medium.com/a"), "medium.com");
+  assert.equal(Locator.siteHost("http://localhost:3000/a"), "localhost");
+  assert.equal(Locator.siteHost("not a url"), "");
 });
 
 test("buildWebLocator produces the four-segment wire format", () => {
