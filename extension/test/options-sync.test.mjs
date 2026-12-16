@@ -71,3 +71,34 @@ test("failures are explained in terms a reader can act on", () => {
   assert.match(store, /Bucket or prefix not found/);
   assert.match(store, /CORS policy/);
 });
+
+test("the wordbook hides Sync unless the configuration is complete", () => {
+  const page = fs.readFileSync(path.join(SRC, "wordbook-page.js"), "utf8");
+  // A stale `enabled: true` from before Save verified the bucket must not show
+  // a button that can only report "Not configured".
+  const fn = page.slice(page.indexOf("async function refreshSyncButton()"));
+  const body = fn.slice(0, fn.indexOf("\n}"));
+  assert.match(body, /settings\.enabled/);
+  for (const field of ["endpoint", "bucket", "accessKey", "secretKey"]) {
+    assert.match(body, new RegExp(`settings\\.${field}`), `${field} must be required`);
+  }
+  assert.match(body, /button\.hidden = !configured/);
+});
+
+test("hidden wins over the header's flex layout", () => {
+  // The attribute alone lost to display rules, which is why the button kept
+  // showing after the flag said it should be hidden.
+  const book = fs.readFileSync(path.join(SRC, "wordbook.html"), "utf8");
+  assert.ok(
+    book.includes("[hidden] { display: none !important; }"),
+    "a global [hidden] rule must exist so display declarations cannot win",
+  );
+});
+
+test("a stale enabled flag is shown as off in settings", () => {
+  const page = fs.readFileSync(path.join(SRC, "options.js"), "utf8");
+  const fn = page.slice(page.indexOf("function fillForm("));
+  const body = fn.slice(0, fn.indexOf("\n}"));
+  assert.match(body, /const complete = Boolean\(/);
+  assert.match(body, /enabledEl\.checked = Boolean\(settings\.enabled\) && complete/);
+});

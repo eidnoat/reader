@@ -70,6 +70,8 @@
         color: #fff;
       }
       button.icon { padding: 3px 8px; }
+      /* `hidden` must beat the flex layout in the header. */
+      [hidden] { display: none !important; }
       button.danger { border-color: var(--danger); color: var(--danger); }
       button:disabled { opacity: .45; cursor: default; }
 
@@ -270,7 +272,9 @@
       <h1>Vocabulary Book</h1>
       <span class="total" id="total"></span>
       <span class="spacer"></span>
-      <button id="syncNow" class="icon" title="Sync with my bucket">Sync</button>
+      <!-- Only shown once sync is configured: a button whose only outcome is
+           "Not configured" is worse than no button. -->
+      <button id="syncNow" class="icon" title="Sync now" hidden>Sync</button>
       <button id="settings" class="icon" title="Settings">Settings</button>
     </header>
 

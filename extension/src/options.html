@@ -111,7 +111,8 @@
         width: 34px;
         height: 20px;
         border-radius: 999px;
-        background: var(--border-strong);
+        /* Falls back to --border, which this page does define. */
+        background: var(--border-strong, var(--border));
         transition: background 120ms ease;
       }
       .switch .knob {

@@ -53,7 +53,13 @@ function readForm() {
 
 function fillForm(settings) {
   if (!settings) return;
-  enabledEl.checked = Boolean(settings.enabled);
+  // A configuration saved before Save verified the bucket can carry
+  // `enabled: true` with empty credentials. Show it as off so the switch never
+  // claims a sync that cannot run.
+  const complete = Boolean(
+    settings.endpoint && settings.bucket && settings.accessKey && settings.secretKey,
+  );
+  enabledEl.checked = Boolean(settings.enabled) && complete;
   document.getElementById("endpoint").value = settings.endpoint || "";
   document.getElementById("region").value = settings.region || "auto";
   document.getElementById("bucket").value = settings.bucket || "";

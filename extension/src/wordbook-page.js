@@ -425,13 +425,44 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+/**
+ * Shows the sync button only when sync is actually configured.
+ *
+ * Saving sync settings verifies the bucket, so `enabled` being true means the
+ * configuration worked at least once. Hiding it otherwise avoids a control
+ * whose only possible outcome is "Not configured".
+ */
+async function refreshSyncButton() {
+  const button = el("syncNow");
+  try {
+    const { settings } = await send("vocab:syncStatus");
+    // `enabled` alone is not enough: a configuration saved before Save started
+    // verifying can have the flag set with empty credentials, and a Sync button
+    // that can only fail is worse than none.
+    const configured = Boolean(
+      settings &&
+        settings.enabled &&
+        settings.endpoint &&
+        settings.bucket &&
+        settings.accessKey &&
+        settings.secretKey,
+    );
+    button.hidden = !configured;
+  } catch {
+    button.hidden = true;
+  }
+}
+
+// Explicit rule: `hidden` otherwise loses to a `display` declaration.
+el("syncNow").hidden = true;
+
 el("syncNow").addEventListener("click", async () => {
   const button = el("syncNow");
   button.disabled = true;
   button.textContent = "Syncing…";
   try {
     const result = await send("vocab:syncNow");
-    button.textContent = result.skipped ? "Not configured" : "Synced";
+    button.textContent = result.skipped ? "Sync" : "Synced";
     await reload({ keepSelection: true });
   } catch {
     button.textContent = "Failed";
@@ -459,6 +490,7 @@ async function boot() {
     state.sort = stored.wordbookSort;
   }
   markActiveSort();
+  await refreshSyncButton();
   const wanted = new URL(location.href).searchParams.get("word");
   await reload({ keepSelection: false });
   if (wanted && state.words.some((w) => w.lemma === wanted)) {
