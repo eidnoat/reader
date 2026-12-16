@@ -2,7 +2,7 @@ use reader_model::{ChineseConversionMode, ReaderError, ReaderResult, ViewSetting
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashSet;
 
-const LATEST_SCHEMA_VERSION: u32 = 5;
+const LATEST_SCHEMA_VERSION: u32 = 6;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS books (
@@ -262,6 +262,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_vocab_entry_active
     ON vocab_entries(lemma, book_id, locator) WHERE deleted_at IS NULL;
 "#;
 
+const MIGRATION_V6: &str = r#"
+ALTER TABLE vocab_words ADD COLUMN mastered_at INTEGER;
+"#;
+
 pub fn apply_migrations(conn: &mut Connection) -> ReaderResult<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -4000; PRAGMA foreign_keys = ON;",
@@ -322,6 +326,17 @@ pub fn apply_migrations(conn: &mut Connection) -> ReaderResult<()> {
             .transaction()
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         tx.execute_batch(MIGRATION_V5)
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.pragma_update(None, "user_version", 5u32)
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+    }
+    if current < 6 {
+        let tx = conn
+            .transaction()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        tx.execute_batch(MIGRATION_V6)
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         tx.pragma_update(None, "user_version", LATEST_SCHEMA_VERSION)
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
@@ -389,7 +404,7 @@ mod tests {
         let version: u32 = conn
             .query_row("PRAGMA user_version;", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
 
         let backfilled: Option<(String, i64)> = conn
             .query_row(

@@ -350,6 +350,7 @@ pub struct VocabWordDto {
     /// 1..=3, drives the underline darkness.
     pub depth: u8,
     pub last_created_at: i64,
+    pub mastered_at: Option<i64>,
 }
 
 impl From<VocabWord> for VocabWordDto {
@@ -359,6 +360,7 @@ impl From<VocabWord> for VocabWordDto {
             lemma: w.lemma,
             count: w.count,
             last_created_at: w.last_created_at,
+            mastered_at: w.mastered_at,
         }
     }
 }
@@ -1027,6 +1029,20 @@ impl ReaderEngine {
 
     pub async fn vocab_remove_entry(&self, entry_id: String) -> Result<bool, FfiError> {
         self.blocking(move |core| core.vocab_remove_entry(&entry_id))
+            .await
+    }
+
+    pub async fn vocab_set_mastered(
+        &self,
+        lemma: String,
+        mastered: bool,
+    ) -> Result<bool, FfiError> {
+        self.blocking(move |core| core.vocab_set_mastered(&lemma, mastered))
+            .await
+    }
+
+    pub async fn vocab_is_mastered(&self, lemma: String) -> Result<bool, FfiError> {
+        self.blocking(move |core| core.vocab_is_mastered(&lemma))
             .await
     }
 

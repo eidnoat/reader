@@ -3,6 +3,25 @@ import SwiftUI
 import AppKit
 #endif
 
+private enum VocabFilterMode: String, CaseIterable {
+    case all
+    case learning
+    case mastered
+
+    var titleKey: String {
+        switch self {
+        case .all: return "vocab_status_all"
+        case .learning: return "vocab_status_learning"
+        case .mastered: return "vocab_status_mastered"
+        }
+    }
+}
+
+private enum VocabSortMode: String {
+    case recent
+    case alpha
+}
+
 /// Vocabulary book list: collected words plus the selected word's detail.
 struct VocabularyBookView: View {
     @State private var words: [VocabWordDto] = []
@@ -12,10 +31,47 @@ struct VocabularyBookView: View {
     /// Word waiting for a confirmation before every source is removed.
     @State private var confirmUnsaveLemma: String?
     @State private var isAvailable = true
+    @State private var searchQuery = ""
+    @State private var filterMode: VocabFilterMode = .all
+    @AppStorage("vocab_sort_mode") private var sortModeRaw: String = VocabSortMode.recent.rawValue
     #if os(macOS)
     @AppStorage("mac_vocab_sidebar_width") private var sidebarWidth: Double = 210
     @State private var dragStartWidth: Double?
     #endif
+
+    private var sortMode: VocabSortMode {
+        VocabSortMode(rawValue: sortModeRaw) ?? .recent
+    }
+
+    private var displayedWords: [VocabWordDto] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = words.filter { word in
+            let matchesQuery = q.isEmpty || word.lemma.lowercased().contains(q)
+            let matchesFilter: Bool
+            switch filterMode {
+            case .all:
+                matchesFilter = true
+            case .learning:
+                matchesFilter = word.masteredAt == nil
+            case .mastered:
+                matchesFilter = word.masteredAt != nil
+            }
+            return matchesQuery && matchesFilter
+        }
+        switch sortMode {
+        case .recent:
+            return filtered.sorted {
+                if $0.lastCreatedAt != $1.lastCreatedAt {
+                    return $0.lastCreatedAt > $1.lastCreatedAt
+                }
+                return $0.lemma.localizedCaseInsensitiveCompare($1.lemma) == .orderedAscending
+            }
+        case .alpha:
+            return filtered.sorted {
+                $0.lemma.localizedCaseInsensitiveCompare($1.lemma) == .orderedAscending
+            }
+        }
+    }
 
     var body: some View {
         Group {
@@ -26,18 +82,21 @@ struct VocabularyBookView: View {
             } else {
                 #if os(macOS)
                 HStack(spacing: 0) {
-                    List(words, id: \.lemma, selection: $selected) { word in
-                        HStack {
-                            Text(word.lemma)
-                                .fontWeight(selected == word.lemma ? .semibold : .regular)
-                            Spacer()
-                            CountBadge(count: word.count)
+                    VStack(spacing: 0) {
+                        macControlsHeader
+                        Divider()
+                        if displayedWords.isEmpty {
+                            placeholder(L10n.string("vocab_search_empty"), systemImage: "magnifyingglass")
+                        } else {
+                            List(displayedWords, id: \.lemma, selection: $selected) { word in
+                                wordRow(word)
+                                    .padding(.vertical, 2)
+                                    .contentShape(Rectangle())
+                                    .tag(word.lemma)
+                            }
+                            .listStyle(.sidebar)
                         }
-                        .padding(.vertical, 2)
-                        .contentShape(Rectangle())
-                        .tag(word.lemma)
                     }
-                    .listStyle(.sidebar)
                     .frame(width: min(max(sidebarWidth, 160), 340))
 
                     Divider()
@@ -68,7 +127,7 @@ struct VocabularyBookView: View {
                         }
 
                     Group {
-                        if let lemma = selected ?? words.first?.lemma {
+                        if let lemma = selected ?? displayedWords.first?.lemma {
                             WordDetailSheet(
                                 lemma: lemma,
                                 reloadToken: detailReloadToken,
@@ -78,37 +137,47 @@ struct VocabularyBookView: View {
                                         detailReloadToken += 1
                                     }
                                 },
+                                onCollected: {
+                                    Task { await reload() }
+                                },
                                 onUnsaveWord: { confirmUnsaveLemma = lemma },
                                 embedded: true
                             )
                             .id(lemma)
                         } else {
-                            placeholder(L10n.string("vocab_empty"), systemImage: "bookmark")
+                            placeholder(
+                                L10n.string(displayedWords.isEmpty ? "vocab_search_empty" : "vocab_empty"),
+                                systemImage: displayedWords.isEmpty ? "magnifyingglass" : "bookmark"
+                            )
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 #else
-                List(words, id: \.lemma, selection: $selected) { word in
-                    HStack {
-                        Text(word.lemma)
-                            .fontWeight(selected == word.lemma ? .bold : .regular)
-                        Spacer()
-                        CountBadge(count: word.count)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        selected = word.lemma
-                        detailLemma = word.lemma
+                VStack(spacing: 0) {
+                    iosFilterBar
+                    Divider()
+                    if displayedWords.isEmpty {
+                        placeholder(L10n.string("vocab_search_empty"), systemImage: "magnifyingglass")
+                    } else {
+                        List(displayedWords, id: \.lemma, selection: $selected) { word in
+                            wordRow(word)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    selected = word.lemma
+                                    detailLemma = word.lemma
+                                }
+                        }
+                        .listStyle(.inset)
                     }
                 }
-                .listStyle(.inset)
                 #endif
             }
         }
         #if os(iOS)
         .navigationTitle(L10n.string("nav_vocabulary_book"))
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $searchQuery, prompt: L10n.string("vocab_search_placeholder"))
         #else
         .onReceive(NotificationCenter.default.publisher(for: .readerLibraryDidChange)) { _ in
             Task {
@@ -133,6 +202,9 @@ struct VocabularyBookView: View {
                                 detailLemma = nil
                             }
                         }
+                    },
+                    onCollected: {
+                        Task { await reload() }
                     },
                     onUnsaveWord: { confirmUnsaveLemma = lemma }
                 )
@@ -169,6 +241,116 @@ struct VocabularyBookView: View {
             Text(L10n.string("vocab_unsave_confirm_body"))
         }
         .task { await reload() }
+        .onChange(of: searchQuery) { _ in syncSelectionToDisplayed() }
+        .onChange(of: filterMode) { _ in syncSelectionToDisplayed() }
+        .onChange(of: sortModeRaw) { _ in syncSelectionToDisplayed() }
+    }
+
+    @ViewBuilder
+    private func wordRow(_ word: VocabWordDto) -> some View {
+        HStack(spacing: 6) {
+            Text(word.lemma)
+                .fontWeight(selected == word.lemma ? .semibold : .regular)
+                .lineLimit(1)
+            if word.masteredAt != nil {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.green)
+                    .accessibilityLabel(L10n.string("vocab_status_mastered"))
+            }
+            Spacer(minLength: 4)
+            CountBadge(count: word.count)
+        }
+    }
+
+    #if os(macOS)
+    private var macControlsHeader: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                TextField(L10n.string("vocab_search_placeholder"), text: $searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                if !searchQuery.isEmpty {
+                    Button {
+                        searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+            HStack(spacing: 6) {
+                Picker("", selection: $filterMode) {
+                    ForEach(VocabFilterMode.allCases, id: \.self) { mode in
+                        Text(L10n.string(mode.titleKey)).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+
+                Button {
+                    sortModeRaw = (sortMode == .recent ? VocabSortMode.alpha : VocabSortMode.recent).rawValue
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 11.5))
+                }
+                .buttonStyle(.borderless)
+                .help(L10n.string(sortMode == .recent ? "vocab_sort_recent" : "vocab_sort_alpha"))
+            }
+        }
+        .padding(8)
+    }
+    #else
+    private var iosFilterBar: some View {
+        HStack(spacing: 8) {
+            Picker("", selection: $filterMode) {
+                ForEach(VocabFilterMode.allCases, id: \.self) { mode in
+                    Text(L10n.string(mode.titleKey)).tag(mode)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+
+            Button {
+                sortModeRaw = (sortMode == .recent ? VocabSortMode.alpha : VocabSortMode.recent).rawValue
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 12))
+                    Text(L10n.string(sortMode == .recent ? "vocab_sort_recent" : "vocab_sort_alpha"))
+                        .font(.caption.weight(.medium))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.secondary.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+    #endif
+
+    private func syncSelectionToDisplayed() {
+        let currentList = displayedWords
+        if let selected, !currentList.contains(where: { $0.lemma == selected }) {
+            self.selected = currentList.first?.lemma
+        }
+        #if os(macOS)
+        if self.selected == nil {
+            self.selected = currentList.first?.lemma
+        }
+        #endif
     }
 
     /// iOS 16 has no `ContentUnavailableView`, so the empty states are drawn by
@@ -190,14 +372,7 @@ struct VocabularyBookView: View {
         isAvailable = engine.vocabIsAvailable()
         words = (try? await engine.vocabList()) ?? []
         // Drop a stale selection once the word has no sources left.
-        if let selected, !words.contains(where: { $0.lemma == selected }) {
-            self.selected = words.first?.lemma
-        }
-        #if os(macOS)
-        if self.selected == nil {
-            self.selected = words.first?.lemma
-        }
-        #endif
+        syncSelectionToDisplayed()
     }
 }
 

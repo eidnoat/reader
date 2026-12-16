@@ -38,7 +38,7 @@ struct WordDetailSheet: View {
     /// Changes when the host wants this card to refetch its sources.
     var reloadToken: Int = 0
     var onDeleteEntry: (String) -> Void = { _ in }
-    /// Called after a successful save so the reader can repaint its marks.
+    /// Called after a successful save or mastery toggle so the host can repaint/reload.
     var onCollected: () -> Void = {}
     /// Removes the word entirely; the host confirms before calling.
     var onUnsaveWord: (() -> Void)? = nil
@@ -51,6 +51,7 @@ struct WordDetailSheet: View {
     @State private var entries: [VocabEntryDto] = []
     @State private var isLoaded = false
     @State private var isCollecting = false
+    @State private var isMastered = false
     @State private var preservedWordForm: String?
     @StateObject private var speaker = VocabSpeaker()
     @State private var translationEnabled = false
@@ -153,8 +154,23 @@ struct WordDetailSheet: View {
             let refreshed = (try? await engine.vocabEntries(lemma: lemma)) ?? []
             await MainActor.run {
                 entries = refreshed
+                isMastered = false
                 isCollecting = false
                 onCollected()
+            }
+        }
+    }
+
+    private func toggleMastered() {
+        let next = !isMastered
+        Task {
+            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+            let changed = (try? await engine.vocabSetMastered(lemma: lemma, mastered: next)) ?? false
+            if changed {
+                await MainActor.run {
+                    isMastered = next
+                    onCollected()
+                }
             }
         }
     }
@@ -238,6 +254,7 @@ struct WordDetailSheet: View {
             guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
             dict = try? await engine.vocabLookup(lemma: lemma)
             entries = (try? await engine.vocabEntries(lemma: lemma)) ?? []
+            isMastered = (try? await engine.vocabIsMastered(lemma: lemma)) ?? false
             if let cfg = try? await engine.translationLoadConfig(), cfg.enabled, cfg.lastTestOk {
                 let sec = KeychainCredentialStore.shared.loadTranslationSecrets()
                 translationEnabled = TranslationHelpers.isTranslationAvailable(cfg, apiKey: sec.apiKey)
@@ -295,6 +312,29 @@ struct WordDetailSheet: View {
                                 } else {
                                     badge
                                 }
+
+                                Button {
+                                    toggleMastered()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: isMastered ? "checkmark.circle.fill" : "checkmark.circle")
+                                            .font(.system(size: 11, weight: .semibold))
+                                        Text(L10n.string(isMastered ? "vocab_status_mastered" : "vocab_mark_mastered"))
+                                            .font(.caption2.weight(.medium))
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        (isMastered ? Color.green : Color.secondary).opacity(0.14),
+                                        in: Capsule()
+                                    )
+                                    .foregroundStyle(isMastered ? Color.green : Color.secondary)
+                                    .fixedSize()
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel(
+                                    L10n.string(isMastered ? "vocab_unmark_mastered" : "vocab_mark_mastered")
+                                )
                             }
                             Spacer()
                             // The right bookmark strictly reflects the active reading context.

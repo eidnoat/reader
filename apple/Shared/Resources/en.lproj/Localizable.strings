@@ -27,6 +27,15 @@
 "vocab_speak_word" = "Pronounce word";
 "vocab_speak_sentence" = "Read sentence aloud";
 "vocab_translate_sentence" = "Translate sentence";
+"vocab_status_all" = "All";
+"vocab_status_learning" = "Learning";
+"vocab_status_mastered" = "Mastered";
+"vocab_mark_mastered" = "Mark mastered";
+"vocab_unmark_mastered" = "Resume learning";
+"vocab_sort_recent" = "Recent";
+"vocab_sort_alpha" = "A–Z";
+"vocab_search_placeholder" = "Search words";
+"vocab_search_empty" = "No matching words";
 "sync_vocabulary_label" = "Sync vocabulary book";
 "cloud_sync_title" = "Cloud Sync";
 "default_reading_settings_title" = "Default Reading Layout";

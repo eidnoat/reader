@@ -1277,6 +1277,23 @@ fun ReaderScreen(
                                         onUnsaveWord = {
                                             confirmUnsaveWord = true
                                         },
+                                        onToggleMastered = {
+                                            vocabScope.launch {
+                                                val next = !current.isMastered
+                                                val ok = runCatching {
+                                                    ReaderCoreHolder.engine().vocabSetMastered(current.lemma, next)
+                                                }.getOrDefault(false)
+                                                if (ok) {
+                                                    viewModel.onVocabChanged()
+                                                    if (!isPdf) {
+                                                        webController.applyVocabMarks(
+                                                            viewModel.currentVocabLexiconJson(),
+                                                        )
+                                                    }
+                                                    vocabDetailReload += 1
+                                                }
+                                            }
+                                        },
                                         onDeleteEntry = { entryId ->
                                             vocabScope.launch {
                                                 val removed = runCatching {

@@ -1693,7 +1693,7 @@ mod tests {
     #[test]
     fn migration_and_book_crud_work() {
         let db = Storage::open_in_memory().unwrap();
-        assert_eq!(db.schema_version().unwrap(), 5);
+        assert_eq!(db.schema_version().unwrap(), 6);
         let book = sample_book("0123456789abcdef0123456789abcdef");
         db.upsert_book(&book).unwrap();
         let loaded = db.get_book(&book.book_id).unwrap().unwrap();

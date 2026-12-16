@@ -27,6 +27,15 @@
 "vocab_speak_word" = "朗读单词";
 "vocab_speak_sentence" = "朗读例句";
 "vocab_translate_sentence" = "翻译例句";
+"vocab_status_all" = "全部";
+"vocab_status_learning" = "学习中";
+"vocab_status_mastered" = "已完成";
+"vocab_mark_mastered" = "标记完成";
+"vocab_unmark_mastered" = "恢复学习";
+"vocab_sort_recent" = "收藏时间";
+"vocab_sort_alpha" = "字典序";
+"vocab_search_placeholder" = "搜索单词";
+"vocab_search_empty" = "没有匹配的单词";
 "sync_vocabulary_label" = "同步单词本";
 "cloud_sync_title" = "云同步";
 "default_reading_settings_title" = "默认阅读排版";

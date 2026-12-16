@@ -1744,6 +1744,22 @@ impl AppCore {
         Ok(removed)
     }
 
+    /// Marks or unmarks a lemma as mastered and refreshes the marker version.
+    pub fn vocab_set_mastered(&self, lemma: &str, mastered: bool) -> ReaderResult<bool> {
+        let changed = self
+            .storage
+            .vocab_set_mastered(lemma, mastered, now_epoch_ms())?;
+        if changed {
+            self.bump_vocab_version();
+        }
+        Ok(changed)
+    }
+
+    /// Returns whether `lemma` is currently marked mastered.
+    pub fn vocab_is_mastered(&self, lemma: &str) -> ReaderResult<bool> {
+        self.storage.vocab_is_mastered(lemma)
+    }
+
     /// Lemmas with at least one live source, newest first.
     pub fn vocab_list(&self) -> ReaderResult<Vec<VocabWord>> {
         self.storage.vocab_list_words()
@@ -1820,7 +1836,12 @@ impl AppCore {
     /// This is intentionally global rather than per-book — a collected word is
     /// highlighted in every book.
     pub fn vocab_mark_lexicon(&self) -> ReaderResult<Vec<VocabLexiconItem>> {
-        let words = self.storage.vocab_list_words()?;
+        let words: Vec<VocabWord> = self
+            .storage
+            .vocab_list_words()?
+            .into_iter()
+            .filter(|w| w.mastered_at.is_none())
+            .collect();
         let vocab = reader_vocab::Vocabulary::new(self.dict.as_ref());
         let lemmas: Vec<String> = words.iter().map(|w| w.lemma.clone()).collect();
         let mut lexicon = vocab.build_lexicon(&lemmas);
@@ -2649,7 +2670,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
         let health = core.health_check().unwrap();
-        assert_eq!(health.schema_version, 5);
+        assert_eq!(health.schema_version, 6);
         assert_eq!(health.active_books, 0);
         assert!(root.join("data/reader.db").exists());
         assert!(root.join("data/books").exists());
@@ -3815,6 +3836,30 @@ mod vocab_tests {
         let remaining = core.vocab_entries("run").unwrap();
         core.vocab_remove_entry(&remaining[0].entry_id).unwrap();
         assert!(core.vocab_mark_lexicon().unwrap().is_empty());
+    }
+
+    #[test]
+    fn mastered_words_hide_from_lexicon_but_stay_in_vocab_list() {
+        let root = test_root("mastered");
+        let core = core_with_dict(&root);
+        for id in ["b1", "b2"] {
+            core.storage.upsert_book(&sample_book(id)).unwrap();
+        }
+        core.vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+        assert!(core.vocab_set_mastered("run", true).unwrap());
+        assert!(core.vocab_is_mastered("run").unwrap());
+        assert!(core.vocab_mark_lexicon().unwrap().is_empty());
+
+        let listed = core.vocab_list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].mastered_at.is_some());
+
+        // Re-collecting a mastered word brings it back into active study.
+        core.vocab_add_entry("b2", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+        assert!(!core.vocab_is_mastered("run").unwrap());
+        assert_eq!(core.vocab_mark_lexicon().unwrap().len(), 1);
     }
 
     #[test]

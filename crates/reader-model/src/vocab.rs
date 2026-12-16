@@ -32,6 +32,18 @@ pub struct VocabWord {
     pub lemma: String,
     pub count: u32,
     pub last_created_at: i64,
+    #[serde(default)]
+    pub mastered_at: Option<i64>,
+}
+
+/// Word-level mastery status synced across devices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VocabWordStatus {
+    pub lemma: String,
+    #[serde(default)]
+    pub mastered_at: Option<i64>,
+    pub updated_at: i64,
 }
 
 /// Per-lemma marker payload handed to the renderer.

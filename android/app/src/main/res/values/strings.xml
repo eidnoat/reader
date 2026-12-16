@@ -318,6 +318,15 @@
     <string name="vocab_speak_sentence">Read sentence aloud</string>
     <string name="vocab_translate_sentence">Translate sentence</string>
     <string name="vocab_entry_delete_failed">Could not remove word</string>
+    <string name="vocab_status_all">All</string>
+    <string name="vocab_status_learning">Learning</string>
+    <string name="vocab_status_mastered">Mastered</string>
+    <string name="vocab_mark_mastered">Mark mastered</string>
+    <string name="vocab_unmark_mastered">Resume learning</string>
+    <string name="vocab_sort_recent">Recent</string>
+    <string name="vocab_sort_alpha">A–Z</string>
+    <string name="vocab_search_placeholder">Search words</string>
+    <string name="vocab_search_empty">No matching words</string>
     <string name="sync_enable_webdav">Enable Cloud Sync (WebDAV)</string>
     <string name="sync_server_url_label">Server URL (https://host/dav)</string>
     <string name="sync_username_label">Username</string>

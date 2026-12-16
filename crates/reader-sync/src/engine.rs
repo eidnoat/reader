@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, Weak};
 use reader_model::{
     compute_file_sha256, Book, BookFormat, BookNote, BookProgress, ChineseConversionMode,
     ConflictPolicy, NoteType, PdfCropInsets, ReaderError, ReaderResult, ReadingStatus, ShelfState,
-    SyncResult, TranslationSecrets, VocabEntry, WebDavConfig, WebDavEntry,
+    SyncResult, TranslationSecrets, VocabEntry, VocabWordStatus, WebDavConfig, WebDavEntry,
 };
 use reader_storage::{LibraryQuery, Storage};
 use serde::{Deserialize, Serialize};
@@ -707,6 +707,95 @@ fn merge_vocab_entries(
     let mut merged: Vec<VocabEntry> = map.into_values().collect();
     merged.sort_by(|a, b| a.entry_id.cmp(&b.entry_id));
     (merged, local_changed, remote_changed)
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteVocabStatus {
+    #[serde(default)]
+    words: Vec<VocabWordStatus>,
+}
+
+/// Last-writer-wins merge for word-level mastery status.
+fn merge_vocab_word_statuses(
+    local: &[VocabWordStatus],
+    remote: &[VocabWordStatus],
+) -> (Vec<VocabWordStatus>, bool, bool) {
+    let mut map: HashMap<String, VocabWordStatus> = HashMap::new();
+    let mut local_changed = false;
+    let mut remote_changed = false;
+    let local_map: HashMap<&str, &VocabWordStatus> =
+        local.iter().map(|s| (s.lemma.as_str(), s)).collect();
+    let remote_map: HashMap<&str, &VocabWordStatus> =
+        remote.iter().map(|s| (s.lemma.as_str(), s)).collect();
+
+    for s in local {
+        map.insert(s.lemma.clone(), s.clone());
+    }
+    for r in remote {
+        match local_map.get(r.lemma.as_str()) {
+            None => {
+                map.insert(r.lemma.clone(), r.clone());
+                local_changed = true;
+            }
+            Some(l) => {
+                if r.updated_at > l.updated_at
+                    || (r.updated_at == l.updated_at
+                        && r.mastered_at != l.mastered_at
+                        && r.mastered_at.is_some())
+                {
+                    map.insert(r.lemma.clone(), r.clone());
+                    local_changed = true;
+                } else if r.updated_at < l.updated_at {
+                    remote_changed = true;
+                }
+            }
+        }
+    }
+    for l in local {
+        if !remote_map.contains_key(l.lemma.as_str()) {
+            remote_changed = true;
+        }
+    }
+
+    let mut merged: Vec<VocabWordStatus> = map.into_values().collect();
+    merged.sort_by(|a, b| a.lemma.cmp(&b.lemma));
+    (merged, local_changed, remote_changed)
+}
+
+fn sync_vocab_word_statuses(
+    storage: &Storage,
+    client: &RemoteClient,
+    base: &str,
+) -> ReaderResult<()> {
+    let path = format!("{base}/vocab_status.json");
+    let local = storage.vocab_list_word_statuses()?;
+    let (had_remote, remote) = match client.get_opt(&path)? {
+        Some(bytes) => {
+            let parsed: RemoteVocabStatus = serde_json::from_slice(&bytes)
+                .map_err(|e| ReaderError::Sync(format!("invalid vocab_status.json: {e}")))?;
+            (true, parsed.words)
+        }
+        None => (false, Vec::new()),
+    };
+
+    if !had_remote && !local.iter().any(|w| w.mastered_at.is_some()) {
+        return Ok(());
+    }
+
+    let (merged, local_changed, remote_changed) = merge_vocab_word_statuses(&local, &remote);
+    if local_changed {
+        for status in &merged {
+            storage.vocab_upsert_word_status(status)?;
+        }
+    }
+    if remote_changed || (!had_remote && merged.iter().any(|w| w.mastered_at.is_some())) {
+        let payload = RemoteVocabStatus { words: merged };
+        let bytes = serde_json::to_vec(&payload)
+            .map_err(|e| ReaderError::Sync(format!("encode vocab_status.json: {e}")))?;
+        let _ = client.put_with_etag(&path, bytes)?;
+    }
+    Ok(())
 }
 
 pub fn test_connection(cfg: &WebDavConfig) -> ReaderResult<()> {
@@ -1717,6 +1806,9 @@ fn sync_with_options(
                             .push(format!("{}: vocab trim {}", book.title, err));
                     }
                 }
+            }
+            if let Err(err) = sync_vocab_word_statuses(storage, client, &base) {
+                out.result.failures.push(format!("vocab_status: {err}"));
             }
         }
     } else if !include_states && !pending_state_resets.is_empty() {

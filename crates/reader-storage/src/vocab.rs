@@ -1,4 +1,4 @@
-use reader_model::{ReaderError, ReaderResult, VocabEntry, VocabWord};
+use reader_model::{ReaderError, ReaderResult, VocabEntry, VocabWord, VocabWordStatus};
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::Storage;
@@ -60,6 +60,15 @@ impl Storage {
 
         tx.execute(
             "INSERT OR IGNORE INTO vocab_words(lemma, created_at, updated_at) VALUES (?1, ?2, ?2)",
+            params![lemma, now],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+
+        // Re-collecting a previously mastered word brings it back into active study.
+        tx.execute(
+            "UPDATE vocab_words
+                SET mastered_at = NULL, updated_at = ?2
+              WHERE lemma = ?1 AND mastered_at IS NOT NULL",
             params![lemma, now],
         )
         .map_err(|e| ReaderError::Storage(e.to_string()))?;
@@ -167,12 +176,13 @@ impl Storage {
         let conn = self.lock()?;
         let mut stmt = conn
             .prepare(
-                "SELECT lemma, COUNT(*) AS cnt, MAX(created_at) AS last_at
-                   FROM vocab_entries
-                  WHERE deleted_at IS NULL
-                  GROUP BY lemma
+                "SELECT e.lemma, COUNT(*) AS cnt, MAX(e.created_at) AS last_at, w.mastered_at
+                   FROM vocab_entries e
+                   LEFT JOIN vocab_words w ON w.lemma = e.lemma
+                  WHERE e.deleted_at IS NULL
+                  GROUP BY e.lemma
                   HAVING cnt > 0
-                  ORDER BY last_at DESC, lemma ASC",
+                  ORDER BY last_at DESC, e.lemma ASC",
             )
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         let rows = stmt
@@ -181,6 +191,7 @@ impl Storage {
                     lemma: row.get(0)?,
                     count: row.get::<_, i64>(1)? as u32,
                     last_created_at: row.get(2)?,
+                    mastered_at: row.get(3)?,
                 })
             })
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
@@ -189,6 +200,74 @@ impl Storage {
             out.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
         }
         Ok(out)
+    }
+
+    /// Marks or unmarks a lemma as mastered.
+    pub fn vocab_set_mastered(&self, lemma: &str, mastered: bool, now: i64) -> ReaderResult<bool> {
+        let conn = self.lock()?;
+        let mastered_at = if mastered { Some(now) } else { None };
+        let changed = conn
+            .execute(
+                "UPDATE vocab_words SET mastered_at = ?2, updated_at = ?3 WHERE lemma = ?1",
+                params![lemma, mastered_at, now],
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(changed > 0)
+    }
+
+    /// Returns whether `lemma` is currently marked mastered.
+    pub fn vocab_is_mastered(&self, lemma: &str) -> ReaderResult<bool> {
+        let conn = self.lock()?;
+        let mastered: Option<Option<i64>> = conn
+            .query_row(
+                "SELECT mastered_at FROM vocab_words WHERE lemma = ?1",
+                params![lemma],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(mastered.flatten().is_some())
+    }
+
+    /// Lists all word-level mastery statuses for cross-device sync.
+    pub fn vocab_list_word_statuses(&self) -> ReaderResult<Vec<VocabWordStatus>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT lemma, mastered_at, updated_at
+                   FROM vocab_words
+                  ORDER BY lemma ASC",
+            )
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(VocabWordStatus {
+                    lemma: row.get(0)?,
+                    mastered_at: row.get(1)?,
+                    updated_at: row.get(2)?,
+                })
+            })
+            .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| ReaderError::Storage(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    /// Inserts or updates one word-level mastery status (used by sync merge).
+    pub fn vocab_upsert_word_status(&self, status: &VocabWordStatus) -> ReaderResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO vocab_words(lemma, created_at, updated_at, mastered_at)
+             VALUES (?1, ?2, ?2, ?3)
+             ON CONFLICT(lemma) DO UPDATE SET
+                mastered_at = excluded.mastered_at,
+                updated_at = excluded.updated_at",
+            params![status.lemma, status.updated_at, status.mastered_at],
+        )
+        .map_err(|e| ReaderError::Storage(e.to_string()))?;
+        Ok(())
     }
 
     /// Live source count for a lemma.

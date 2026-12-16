@@ -1,15 +1,20 @@
 package com.eidnoat.reader.ui.vocab
 
+import android.content.Context
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,23 +22,30 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -64,11 +77,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private enum class VocabFilterMode { ALL, LEARNING, MASTERED }
+private enum class VocabSortMode { RECENT, ALPHA }
+
+private const val VOCAB_PREFS_NAME = "reader_vocab_prefs"
+private const val VOCAB_SORT_PREF_KEY = "sort_mode"
+
 /**
  * Vocabulary book: the collected word list plus a detail pane showing the
  * offline dictionary meaning and every collected sentence with its book.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun VocabularyBookScreen(
     modifier: Modifier = Modifier,
@@ -76,11 +95,44 @@ fun VocabularyBookScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val prefs = remember(context) {
+        context.getSharedPreferences(VOCAB_PREFS_NAME, Context.MODE_PRIVATE)
+    }
+    val isWide = LocalConfiguration.current.screenWidthDp >= 600
     var words by remember { mutableStateOf<List<VocabWordDto>>(emptyList()) }
     var selected by remember { mutableStateOf<String?>(null) }
+    var showPhoneDetail by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<VocabDetailState?>(null) }
     var unavailable by remember { mutableStateOf(false) }
     var confirmUnsaveLemma by remember { mutableStateOf<String?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var filterMode by remember { mutableStateOf(VocabFilterMode.ALL) }
+    var sortMode by remember {
+        val saved = prefs.getString(VOCAB_SORT_PREF_KEY, VocabSortMode.RECENT.name)
+        mutableStateOf(
+            runCatching { VocabSortMode.valueOf(saved ?: VocabSortMode.RECENT.name) }
+                .getOrDefault(VocabSortMode.RECENT),
+        )
+    }
+
+    val filteredWords = remember(words, searchQuery, filterMode, sortMode) {
+        val q = searchQuery.trim().lowercase()
+        val filtered = words.filter { word ->
+            val matchesQuery = q.isEmpty() || word.lemma.lowercase().contains(q)
+            val matchesFilter = when (filterMode) {
+                VocabFilterMode.ALL -> true
+                VocabFilterMode.LEARNING -> word.masteredAt == null
+                VocabFilterMode.MASTERED -> word.masteredAt != null
+            }
+            matchesQuery && matchesFilter
+        }
+        when (sortMode) {
+            VocabSortMode.RECENT -> filtered.sortedWith(
+                compareByDescending<VocabWordDto> { it.lastCreatedAt }.thenBy { it.lemma },
+            )
+            VocabSortMode.ALPHA -> filtered.sortedBy { it.lemma.lowercase() }
+        }
+    }
 
     /// Pushes one book's vocabulary to the remote after a local change.
     suspend fun syncBook(bookId: String?) {
@@ -110,13 +162,18 @@ fun VocabularyBookScreen(
     }
 
     // Keep the detail pane consistent when the selected word loses its last
-    // source (e.g. the user deleted every entry) or disappears after a sync.
-    LaunchedEffect(words) {
-        val current = selected ?: return@LaunchedEffect
-        if (words.none { it.lemma == current }) {
-            val next = words.firstOrNull()
+    // source (e.g. the user deleted every entry) or disappears after filtering.
+    LaunchedEffect(filteredWords) {
+        val current = selected
+        if (current == null || filteredWords.none { it.lemma == current }) {
+            val next = filteredWords.firstOrNull()
             selected = next?.lemma
-            if (next != null) loadDetail(next.lemma) else detail = null
+            if (next != null) {
+                loadDetail(next.lemma)
+            } else {
+                detail = null
+                showPhoneDetail = false
+            }
         }
     }
 
@@ -125,14 +182,33 @@ fun VocabularyBookScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = {
+                            if (!isWide && showPhoneDetail) {
+                                showPhoneDetail = false
+                            } else {
+                                onBack()
+                            }
+                        },
+                    ) {
                         Icon(
                             Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = "Back",
                         )
                     }
                 },
-                title = { Text(stringResource(R.string.nav_vocabulary_book), fontWeight = FontWeight.SemiBold) },
+                title = {
+                    Text(
+                        text = if (!isWide && showPhoneDetail && detail != null) {
+                            detail!!.lemma
+                        } else {
+                            stringResource(R.string.nav_vocabulary_book)
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
             )
         },
     ) { padding ->
@@ -149,33 +225,140 @@ fun VocabularyBookScreen(
             return@Scaffold
         }
 
-        Row(Modifier.fillMaxSize().padding(padding)) {
-            // Word list (newest first, exactly as the core returns it).
-            LazyColumn(Modifier.fillMaxWidth(0.36f)) {
-                items(words, key = { it.lemma }) { word ->
-                    WordRow(
-                        word = word,
-                        selected = word.lemma == selected,
-                        onClick = {
-                            selected = word.lemma
-                            scope.launch { loadDetail(word.lemma) }
+        val listPane: @Composable (Modifier) -> Unit = { listMod ->
+            Column(listMod) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text(stringResource(R.string.vocab_search_placeholder)) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Outlined.Search,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        Icons.Outlined.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
                         },
                     )
-                    HorizontalDivider()
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        FilterChip(
+                            selected = filterMode == VocabFilterMode.ALL,
+                            onClick = { filterMode = VocabFilterMode.ALL },
+                            label = { Text(stringResource(R.string.vocab_status_all)) },
+                        )
+                        FilterChip(
+                            selected = filterMode == VocabFilterMode.LEARNING,
+                            onClick = { filterMode = VocabFilterMode.LEARNING },
+                            label = { Text(stringResource(R.string.vocab_status_learning)) },
+                        )
+                        FilterChip(
+                            selected = filterMode == VocabFilterMode.MASTERED,
+                            onClick = { filterMode = VocabFilterMode.MASTERED },
+                            label = { Text(stringResource(R.string.vocab_status_mastered)) },
+                        )
+                        TextButton(
+                            onClick = {
+                                val next = if (sortMode == VocabSortMode.RECENT) {
+                                    VocabSortMode.ALPHA
+                                } else {
+                                    VocabSortMode.RECENT
+                                }
+                                sortMode = next
+                                prefs.edit().putString(VOCAB_SORT_PREF_KEY, next.name).apply()
+                            },
+                        ) {
+                            Icon(
+                                Icons.Outlined.SwapVert,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                stringResource(
+                                    if (sortMode == VocabSortMode.RECENT) {
+                                        R.string.vocab_sort_recent
+                                    } else {
+                                        R.string.vocab_sort_alpha
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider()
+                if (filteredWords.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            stringResource(R.string.vocab_search_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        items(filteredWords, key = { it.lemma }) { word ->
+                            WordRow(
+                                word = word,
+                                selected = word.lemma == selected,
+                                onClick = {
+                                    selected = word.lemma
+                                    if (!isWide) showPhoneDetail = true
+                                    scope.launch { loadDetail(word.lemma) }
+                                },
+                            )
+                            HorizontalDivider()
+                        }
+                    }
                 }
             }
+        }
 
+        val detailPane: @Composable (Modifier) -> Unit = { detailMod ->
             val current = detail
             if (current == null) {
-                Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(detailMod.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(stringResource(R.string.vocab_select_hint), style = MaterialTheme.typography.bodySmall)
                 }
             } else {
                 WordDetail(
-                    modifier = Modifier.weight(1f),
+                    modifier = detailMod,
                     state = current,
                     showTitle = false,
                     onUnsaveWord = { confirmUnsaveLemma = current.lemma },
+                    onToggleMastered = {
+                        scope.launch {
+                            val next = !current.isMastered
+                            val ok = runCatching {
+                                ReaderCoreHolder.engine().vocabSetMastered(current.lemma, next)
+                            }.getOrDefault(false)
+                            if (ok) {
+                                refresh()
+                                loadDetail(current.lemma)
+                            }
+                        }
+                    },
                     onDeleteEntry = { entryId ->
                         scope.launch {
                             runCatching { ReaderCoreHolder.engine().vocabRemoveEntry(entryId) }
@@ -184,13 +367,34 @@ fun VocabularyBookScreen(
                             if (currentLemma != null && words.any { it.lemma == currentLemma }) {
                                 loadDetail(currentLemma)
                             } else {
-                                val next = words.firstOrNull()
+                                val next = filteredWords.firstOrNull()
                                 selected = next?.lemma
-                                if (next != null) loadDetail(next.lemma) else detail = null
+                                if (next != null) {
+                                    loadDetail(next.lemma)
+                                } else {
+                                    detail = null
+                                    showPhoneDetail = false
+                                }
                             }
                         }
                     },
                 )
+            }
+        }
+
+        if (isWide) {
+            Row(Modifier.fillMaxSize().padding(padding)) {
+                listPane(Modifier.fillMaxWidth(0.36f).fillMaxSize())
+                VerticalDivider()
+                detailPane(Modifier.weight(1f).fillMaxSize())
+            }
+        } else {
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                if (showPhoneDetail && detail != null) {
+                    detailPane(Modifier.fillMaxSize())
+                } else {
+                    listPane(Modifier.fillMaxSize())
+                }
             }
         }
     }
@@ -241,6 +445,7 @@ data class VocabDetailState(
     /// True when the card was opened from a selection, so the bookmark can save
     /// that location. Saving is refused when it is already stored or full.
     val canCollectHere: Boolean = false,
+    val isMastered: Boolean = false,
 ) {
     /// The word counts as collected as soon as it has any source.
     val isSaved: Boolean get() = entries.isNotEmpty()
@@ -257,6 +462,7 @@ suspend fun loadVocabDetail(
         dict = runCatching { engine.vocabLookup(lemma) }.getOrNull(),
         entries = runCatching { engine.vocabEntries(lemma) }.getOrDefault(emptyList()),
         canCollectHere = canCollectHere,
+        isMastered = runCatching { engine.vocabIsMastered(lemma) }.getOrDefault(false),
     )
 }
 
@@ -273,10 +479,23 @@ private fun WordRow(word: VocabWordDto, selected: Boolean, onClick: () -> Unit) 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = onClick) {
-                Text(
-                    word.lemma,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        word.lemma,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    )
+                    if (word.masteredAt != null) {
+                        Icon(
+                            Icons.Filled.CheckCircle,
+                            contentDescription = stringResource(R.string.vocab_status_mastered),
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
             }
             CountBadge(count = word.count)
         }
@@ -377,6 +596,8 @@ fun WordDetail(
     onToggleCurrentContext: (() -> Unit)? = null,
     /// Removes the word entirely; the caller confirms before calling.
     onUnsaveWord: (() -> Unit)? = null,
+    /// Toggles the word's mastered status.
+    onToggleMastered: (() -> Unit)? = null,
     isCollecting: Boolean = false,
     /// Shows the sheet title. Off inside the book screen, which has its own.
     showTitle: Boolean = true,
@@ -482,6 +703,53 @@ fun WordDetail(
                                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                         )
                                     }
+                                }
+                            }
+                        }
+                        if (state.isSaved && onToggleMastered != null) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (state.isMastered) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                onClick = onToggleMastered,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        if (state.isMastered) {
+                                            Icons.Filled.CheckCircle
+                                        } else {
+                                            Icons.Outlined.CheckCircle
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp),
+                                        tint = if (state.isMastered) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            if (state.isMastered) {
+                                                R.string.vocab_status_mastered
+                                            } else {
+                                                R.string.vocab_mark_mastered
+                                            },
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (state.isMastered) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
                                 }
                             }
                         }
