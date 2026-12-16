@@ -225,7 +225,6 @@ final class ReflowWebController: ObservableObject {
                     startChar: start,
                     endChar: end,
                     readSnippet: rawSnippet.isEmpty ? quote : rawSnippet,
-                    sectionIndex: self.activeSlot.sectionIndex >= 0 ? self.activeSlot.sectionIndex : nil,
                     contextText: contextText,
                     contextStart: contextStart,
                     contextEnd: contextEnd

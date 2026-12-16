@@ -109,6 +109,7 @@ fun VocabularyBookScreen(
     var showPhoneDetail by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<VocabDetailState?>(null) }
     var unavailable by remember { mutableStateOf(false) }
+    var confirmUnsaveLemma by remember { mutableStateOf<String?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var filterMode by remember { mutableStateOf(VocabFilterMode.ALL) }
