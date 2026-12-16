@@ -30,6 +30,17 @@ const ICONS = {
     },
     { d: "M15.4 9.2a4 4 0 0 1 0 5.6M17.8 6.8a7.4 7.4 0 0 1 0 10.4", stroke: true, cap: true },
   ],
+  // SF Symbols `waveform`: the runtime-level symbol the reader uses beside the
+  // phonetic. Not a speaker -- a speaker reads as "play", which is the separate
+  // button.
+  waveform: [
+    { d: "M3.2 12h1.1", stroke: true, cap: true },
+    { d: "M6.4 9.2v5.6", stroke: true, cap: true },
+    { d: "M9.6 6.4v11.2", stroke: true, cap: true },
+    { d: "M12.8 8.4v7.2", stroke: true, cap: true },
+    { d: "M16 5.6v12.8", stroke: true, cap: true },
+    { d: "M19.2 9.2v5.6", stroke: true, cap: true },
+  ],
   // `star`.
   star: [
     {

@@ -74,3 +74,33 @@ test("the tooltip still spells out the current rule", () => {
   assert.match(page, /Sort by collection time/);
   assert.match(page, /stored\.wordbookSort/);
 });
+
+// ---- detail header parity with the card -----------------------------------
+
+test("the book's detail header uses the card's structure", async () => {
+  const page = fs.readFileSync(path.join(SRC, "wordbook-page.js"), "utf8");
+  const css = fs.readFileSync(path.join(SRC, "wordbook.html"), "utf8");
+  // Left column stacks lemma over phonetic; actions sit right.
+  assert.match(css, /\.head-main \{ display: flex; flex-direction: column/);
+  assert.match(css, /\.phonetic-row \{/);
+  assert.match(css, /\.title-actions \{/);
+  assert.match(css, /\.detail-actions \{ margin-left: auto/);
+});
+
+test("speak sits beside the lemma, not in the corner", () => {
+  const page = fs.readFileSync(path.join(SRC, "wordbook-page.js"), "utf8");
+  const titleBlock = page.slice(page.indexOf("const titleActions"));
+  const rowAppend = titleBlock.slice(0, titleBlock.indexOf("headMain.append(titleRow)"));
+  assert.match(rowAppend, /icon\("speaker"\)/, "speak belongs to the title row");
+
+  const actionsBlock = page.slice(page.indexOf("actions.append("));
+  const firstActions = actionsBlock.slice(0, actionsBlock.indexOf("head.append(actions)"));
+  assert.doesNotMatch(firstActions, /icon\("speaker"\)/, "speak must not repeat on the right");
+});
+
+test("the phonetic uses the waveform glyph, like the reader", () => {
+  for (const file of ["wordcard.js", "wordbook-page.js"]) {
+    const text = fs.readFileSync(path.join(SRC, file), "utf8");
+    assert.match(text, /icon\("waveform"\)/, `${file} should use waveform, not a speaker`);
+  }
+});

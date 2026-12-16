@@ -208,10 +208,22 @@
       .placeholder { color: var(--muted); text-align: center; margin-top: 18vh; }
       .placeholder strong { display: block; margin-bottom: 6px; color: var(--fg); font-size: 15px; }
 
-      .detail-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-      .detail-head .lemma-lg { font-size: 24px; font-weight: 650; }
-      .phonetic { color: var(--muted); font-size: 14px; }
-      .detail-actions { margin-left: auto; display: flex; gap: 6px; }
+      /* Header mirrors the word card: a left column (lemma row, phonetic row)
+         and the whole-word actions pinned right. */
+      .detail-head { display: flex; align-items: flex-start; gap: 8px; }
+      .head-main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+      .title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .detail-head .lemma-lg {
+        font-size: 24px; font-weight: 650; line-height: 1.25;
+        overflow-wrap: anywhere; min-width: 0;
+      }
+      .title-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+      /* The star marks "in the book" here, so it is always filled and passive. */
+      .collected-mark { color: var(--star); display: inline-flex; }
+      .phonetic-row { display: flex; align-items: center; gap: 4px; margin-top: 3px; color: var(--muted); }
+      .phonetic-row .wave { font-size: 11px; opacity: .75; display: inline-flex; }
+      .phonetic { font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+      .detail-actions { margin-left: auto; display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
 
       h2 {
         margin: 22px 0 8px;

@@ -48,7 +48,15 @@ function loadIcons() {
 }
 
 const icon = loadIcons();
-const NAMES = ["speaker", "star", "starFilled", "checkCircle", "checkCircleFilled", "trash"];
+const NAMES = [
+  "speaker",
+  "waveform",
+  "star",
+  "starFilled",
+  "checkCircle",
+  "checkCircleFilled",
+  "trash",
+];
 
 test("every icon builds an SVG element with paths", () => {
   for (const name of NAMES) {

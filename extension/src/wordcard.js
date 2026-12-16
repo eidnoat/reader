@@ -374,7 +374,9 @@ function showCard(
   if (state.phonetic) {
     const phoneticRow = el("div", "phonetic-row");
     const wave = el("span", "wave");
-    wave.append(Icons.icon("speaker"));
+    // `waveform`, matching the reader: a speaker here reads as a second play
+    // button next to the one in the header.
+    wave.append(Icons.icon("waveform"));
     wave.setAttribute("aria-hidden", "true");
     phoneticRow.append(wave, el("span", "phonetic", `/${state.phonetic}/`));
     headMain.append(phoneticRow);

@@ -189,28 +189,60 @@ function renderDetail() {
     return;
   }
 
+  // Same header shape as the word card: lemma with speak/collect beside it, the
+  // phonetic on its own line under a waveform glyph, and the whole-word actions
+  // on the right. The page previously put the phonetic inline and dropped the
+  // star entirely, so the two views of one word looked unrelated.
   const head = document.createElement("div");
   head.className = "detail-head";
+
+  const headMain = document.createElement("div");
+  headMain.className = "head-main";
+
+  const titleRow = document.createElement("div");
+  titleRow.className = "title-row";
   const lemma = document.createElement("span");
   lemma.className = "lemma-lg";
   lemma.textContent = word.lemma;
-  head.append(lemma);
+  titleRow.append(lemma);
 
-  if (word.entry && word.entry.phonetic) {
-    const phonetic = document.createElement("span");
-    phonetic.className = "phonetic";
-    phonetic.textContent = `/${word.entry.phonetic}/`;
-    head.append(phonetic);
-  }
-
-  const actions = document.createElement("div");
-  actions.className = "detail-actions";
-  actions.append(
+  // Speak sits beside the word, as in the reader -- not in the corner with the
+  // whole-word actions. The page has no "collect this occurrence" action (every
+  // source is already in the book), so the star here is a passive marker.
+  const titleActions = document.createElement("div");
+  titleActions.className = "title-actions";
+  titleActions.append(
     actionButton(icon("speaker"), {
       title: "Read the word aloud",
       onClick: () => speak(word.lemma),
       bare: true,
     }),
+  );
+  const marker = icon("starFilled");
+  marker.setAttribute("aria-hidden", "true");
+  marker.classList.add("collected-mark");
+  titleActions.append(marker);
+  titleRow.append(titleActions);
+  headMain.append(titleRow);
+
+  if (word.entry && word.entry.phonetic) {
+    const phoneticRow = document.createElement("div");
+    phoneticRow.className = "phonetic-row";
+    const wave = document.createElement("span");
+    wave.className = "wave";
+    wave.setAttribute("aria-hidden", "true");
+    wave.append(icon("waveform"));
+    const phonetic = document.createElement("span");
+    phonetic.className = "phonetic";
+    phonetic.textContent = `/${word.entry.phonetic}/`;
+    phoneticRow.append(wave, phonetic);
+    headMain.append(phoneticRow);
+  }
+  head.append(headMain);
+
+  const actions = document.createElement("div");
+  actions.className = "detail-actions";
+  actions.append(
     actionButton(icon(word.mastered ? "checkCircleFilled" : "checkCircle"), {
       title: word.mastered ? "Mark as learning again" : "Mark as mastered",
       onClick: () => toggleMastered(word.lemma, !word.mastered),
