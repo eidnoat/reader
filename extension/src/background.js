@@ -396,6 +396,71 @@ function resolveSelection(text) {
   };
 }
 
+/**
+ * Full local vocabulary, for export and for restoring after a reinstall.
+ *
+ * Uninstalling an extension wipes its IndexedDB, so a user without sync loses
+ * everything. Export is the only escape hatch in that case, and it is also what
+ * makes the development cycle bearable: reload (button) keeps data, remove +
+ * load does not.
+ */
+async function exportVocabulary() {
+  const db = await openDb();
+  const entries = await promisify(tx(db, "entries", "readonly").objectStore("entries").getAll());
+  const words = await promisify(tx(db, "words", "readonly").objectStore("words").getAll());
+  const titles = await promisify(tx(db, "titles", "readonly").objectStore("titles").getAll());
+  return {
+    format: "reader-vocabulary-export",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    entries,
+    words,
+    titles,
+  };
+}
+
+/**
+ * Validates and normalises an export payload.
+ *
+ * Separated from storage so the rules are testable: a foreign JSON file must be
+ * rejected (never treated as "empty book", which would look like data loss), and
+ * individual malformed rows are skipped rather than aborting the whole import.
+ */
+function normalizeImportPayload(payload) {
+  if (!payload || payload.format !== "reader-vocabulary-export") {
+    throw new Error("not a vocabulary export file");
+  }
+  const entries = (payload.entries || []).filter((e) => e && e.entryId && e.lemma);
+  const words = (payload.words || []).filter((w) => w && w.lemma);
+  const titles = (payload.titles || []).filter((t) => t && t.identity);
+  return { entries, words, titles };
+}
+
+/**
+ * Restores an exported payload.
+ *
+ * Merges rather than replaces: rows are keyed by `entryId` / `lemma` /
+ * `identity`, so re-importing the same file is idempotent and importing into a
+ * non-empty book adds to it instead of destroying what is there.
+ */
+async function importVocabulary(payload) {
+  const { entries, words, titles } = normalizeImportPayload(payload);
+  const db = await openDb();
+  const transaction = tx(db, ["entries", "words", "titles"], "readwrite");
+  const entriesStore = transaction.objectStore("entries");
+  const wordsStore = transaction.objectStore("words");
+  const titlesStore = transaction.objectStore("titles");
+
+  for (const entry of entries) entriesStore.put(entry);
+  for (const word of words) wordsStore.put(word);
+  for (const title of titles) titlesStore.put(title);
+  await new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+  });
+  return { entries: entries.length };
+}
+
 const HANDLERS = {
   "vocab:card": (msg) => cardData(msg.lemma),
   "vocab:add": async (msg) => {
@@ -418,6 +483,13 @@ const HANDLERS = {
   },
   "vocab:counts": () => wordCounts(),
   "vocab:wordbook": () => wordbookList(),
+  "vocab:export": () => exportVocabulary(),
+  "vocab:import": async (msg) => {
+    const result = await importVocabulary(msg.payload);
+    await broadcastCounts();
+    scheduleSync();
+    return result;
+  },
   "vocab:openWordbook": (msg) => {
     openWordbook(msg.lemma);
     return { opened: true };

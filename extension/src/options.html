@@ -156,6 +156,20 @@
         <legend>Last sync</legend>
         <div id="lastSync" class="hint">Never synced.</div>
       </fieldset>
+
+      <fieldset>
+        <legend>Backup</legend>
+        <p class="hint">
+          Words are stored inside the extension. Uninstalling it deletes them, so export a
+          backup before removing the extension if you are not syncing.
+        </p>
+        <div class="actions">
+          <button id="export">Export JSON</button>
+          <button id="import">Import JSON…</button>
+          <input type="file" id="importFile" accept="application/json,.json" hidden />
+          <span id="backupStatus" class="hint"></span>
+        </div>
+      </fieldset>
     </main>
     <script src="options.js"></script>
   </body>

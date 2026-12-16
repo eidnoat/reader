@@ -134,3 +134,48 @@ document.getElementById("syncNow").addEventListener("click", async () => {
 });
 
 refresh().catch((error) => setStatus(String(error), "err"));
+
+// ---- backup ----------------------------------------------------------------
+
+const backupStatus = document.getElementById("backupStatus");
+
+function setBackupStatus(text, kind) {
+  backupStatus.textContent = text;
+  backupStatus.className = kind || "hint";
+}
+
+document.getElementById("export").addEventListener("click", async () => {
+  try {
+    const payload = await send("vocab:export");
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `reader-vocabulary-${stamp}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    const count = (payload.entries || []).length;
+    setBackupStatus(`Exported ${count} source(s).`, "ok");
+  } catch (error) {
+    setBackupStatus(String(error), "err");
+  }
+});
+
+document.getElementById("import").addEventListener("click", () => {
+  document.getElementById("importFile").click();
+});
+
+document.getElementById("importFile").addEventListener("change", async (event) => {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  try {
+    const payload = JSON.parse(await file.text());
+    const result = await send("vocab:import", { payload });
+    setBackupStatus(`Imported ${result.entries} source(s).`, "ok");
+  } catch (error) {
+    setBackupStatus(String(error), "err");
+  } finally {
+    event.target.value = "";
+  }
+});

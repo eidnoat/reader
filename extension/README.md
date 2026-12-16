@@ -119,6 +119,32 @@ never change for a given `(url, anchor)` — see `webSourceTitles` in the design
 notes. P3 adds that cache; until then re-collecting after a page rename would
 create a second source.
 
+## Where the data lives
+
+Collected words are stored in the extension's own IndexedDB
+(`chrome-extension://<id>/`). That has one consequence worth knowing before it
+surprises you:
+
+| Action | Data |
+|---|---|
+| Click the extension's **Reload** button | **Kept** |
+| Close / reopen the browser | **Kept** |
+| **Remove** the extension, then **Load unpacked** | **Deleted** |
+
+Removing an extension makes Chrome destroy everything under its origin, so a
+remove/reload cycle starts from an empty book. This is Chrome's behaviour, not a
+bug -- but it means a user who is not syncing has no copy anywhere.
+
+Two ways to bridge that:
+
+- **Sync** (S3): the durable answer, and the only one that spans devices.
+- **Export / Import** in the settings page: writes a
+  `reader-vocabulary-export` JSON file and merges it back on import. Importing
+  a foreign file is rejected rather than treated as an empty book, so a wrong
+  file can never look like data loss.
+
+During development, prefer the **Reload** button for exactly this reason.
+
 ## Known limitations
 
 - **Markers scale with the font.** The 1–3 bars are drawn with `text-shadow`
