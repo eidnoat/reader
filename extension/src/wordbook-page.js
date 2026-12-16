@@ -376,15 +376,45 @@ el("statusFilter").addEventListener("click", (event) => {
   renderList();
 });
 
-el("sortMode").addEventListener("click", (event) => {
-  const button = event.target.closest("button[data-sort]");
-  if (!button) return;
-  state.sort = button.dataset.sort;
-  for (const other of el("sortMode").querySelectorAll("button")) {
-    other.setAttribute("aria-pressed", String(other === button));
+/** Reflects the active sort in the menu's check marks. */
+function markActiveSort() {
+  for (const item of el("sortMenu").querySelectorAll("[data-sort]")) {
+    item.setAttribute("aria-checked", String(item.dataset.sort === state.sort));
   }
+}
+
+function setSortMenuOpen(open) {
+  el("sortMenu").hidden = !open;
+  el("sortButton").setAttribute("aria-expanded", String(open));
+}
+
+el("sortButton").addEventListener("click", (event) => {
+  event.stopPropagation();
+  setSortMenuOpen(el("sortMenu").hidden);
+});
+
+el("sortMenu").addEventListener("click", (event) => {
+  const item = event.target.closest("button[data-sort]");
+  if (!item) return;
+  state.sort = item.dataset.sort;
+  markActiveSort();
+  setSortMenuOpen(false);
   chrome.storage.local.set({ wordbookSort: state.sort });
   renderList();
+});
+
+// Click anywhere else, or press Escape, closes the menu.
+document.addEventListener("click", (event) => {
+  if (el("sortMenu").hidden) return;
+  if (event.target.closest(".sort-wrap")) return;
+  setSortMenuOpen(false);
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !el("sortMenu").hidden) {
+    setSortMenuOpen(false);
+    el("sortButton").focus();
+  }
 });
 
 el("syncNow").addEventListener("click", async () => {
@@ -419,10 +449,8 @@ async function boot() {
   const stored = await chrome.storage.local.get("wordbookSort");
   if (stored.wordbookSort === SORT.ALPHABETICAL || stored.wordbookSort === SORT.RECENT) {
     state.sort = stored.wordbookSort;
-    for (const button of el("sortMode").querySelectorAll("button")) {
-      button.setAttribute("aria-pressed", String(button.dataset.sort === state.sort));
-    }
   }
+  markActiveSort();
   const wanted = new URL(location.href).searchParams.get("word");
   await reload({ keepSelection: false });
   if (wanted && state.words.some((w) => w.lemma === wanted)) {

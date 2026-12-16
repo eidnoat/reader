@@ -115,9 +115,54 @@
         background: var(--accent);
         color: #fff;
       }
-      .sort-row { display: flex; align-items: center; gap: 8px; }
-      .sort-row .segmented { flex: 1; }
-      .sort-label { font-size: 12px; color: var(--muted); }
+      /* Filter and sort share one row: the sort control is a single icon, so it
+         costs almost no width and the list gets the vertical space back. */
+      .filter-row { display: flex; align-items: stretch; gap: 6px; }
+      .filter-row .segmented { flex: 1 1 auto; min-width: 0; }
+      .sort-wrap { position: relative; flex: 0 0 auto; display: flex; }
+      #sortButton {
+        width: 34px;
+        padding: 0;
+        font-size: 15px;
+        line-height: 1;
+        color: var(--muted);
+      }
+      #sortButton[aria-expanded="true"] {
+        color: var(--fg);
+        background: var(--bg-subtle);
+      }
+      /* Anchored to the button, right-aligned so it cannot overflow the pane. */
+      .sort-menu {
+        position: absolute;
+        top: calc(100% + 4px);
+        right: 0;
+        z-index: 10;
+        min-width: 190px;
+        padding: 4px;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        background: var(--bg);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, .18);
+        display: flex;
+        flex-direction: column;
+      }
+      .sort-menu[hidden] { display: none; }
+      .sort-menu button {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        border: none;
+        border-radius: 6px;
+        padding: 6px 8px;
+        font-size: 13px;
+        text-align: left;
+        background: transparent;
+      }
+      .sort-menu button:hover { background: var(--bg-subtle); }
+      /* Reserved so the labels line up whether or not the row is checked. */
+      .sort-menu .check { width: 12px; flex: 0 0 auto; color: var(--accent); }
+      .sort-menu button[aria-checked="false"] .check { visibility: hidden; }
 
       ul.words {
         margin: 0;
@@ -233,16 +278,31 @@
       <section class="list-pane">
         <div class="controls">
           <input type="search" id="search" placeholder="Search" autocomplete="off" />
-          <div class="segmented" id="statusFilter" role="group" aria-label="Filter">
-            <button data-status="all" aria-pressed="true">All</button>
-            <button data-status="learning" aria-pressed="false">Learning</button>
-            <button data-status="mastered" aria-pressed="false">Mastered</button>
-          </div>
-          <div class="sort-row">
-            <span class="sort-label">Sort</span>
-            <div class="segmented" id="sortMode" role="group" aria-label="Sort">
-              <button data-sort="recent" aria-pressed="true">Recent</button>
-              <button data-sort="az" aria-pressed="false">A–Z</button>
+          <div class="filter-row">
+            <div class="segmented" id="statusFilter" role="group" aria-label="Filter">
+              <button data-status="all" aria-pressed="true">All</button>
+              <button data-status="learning" aria-pressed="false">Learning</button>
+              <button data-status="mastered" aria-pressed="false">Mastered</button>
+            </div>
+            <!-- One icon button, like the native vocabulary screen: the menu
+                 carries the two rules and shows which one is active. -->
+            <div class="sort-wrap">
+              <button
+                id="sortButton"
+                class="icon"
+                aria-haspopup="menu"
+                aria-expanded="false"
+                title="Sort"
+                aria-label="Sort"
+              >⇅</button>
+              <div class="sort-menu" id="sortMenu" role="menu" hidden>
+                <button role="menuitemradio" data-sort="recent" aria-checked="true">
+                  <span class="check">✓</span>Collection time
+                </button>
+                <button role="menuitemradio" data-sort="az" aria-checked="false">
+                  <span class="check">✓</span>Alphabetical (A–Z)
+                </button>
+              </div>
             </div>
           </div>
         </div>
