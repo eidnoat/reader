@@ -59,13 +59,15 @@ that publish their exports on `globalThis`, so the tests load them into a VM
 context instead of relying on a bundler.
 
 ```sh
-node --test extension/test/logic.test.cjs \
-               extension/test/sync.test.mjs \
-               extension/test/s3.test.mjs \
-               extension/test/lint.test.mjs
+node --test extension/test/*.test.cjs extension/test/*.test.mjs
 ```
 
 `logic.test.cjs` needs `src/dict-data.js`, so run `build.sh` first.
+
+`background.test.mjs` loads the real service worker with a stubbed `chrome` and
+dispatches messages through it. That is how the settings page's `vocab:status`
+crash was found: the handler returns a plain object, and the dispatcher used to
+call `.then()` on it directly, so every settings load threw.
 
 `lint.test.mjs` boots the content scripts in a VM over a DOM stub and fails on a
 ReferenceError. That check exists because a refactor once dropped

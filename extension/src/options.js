@@ -57,23 +57,30 @@ function describeLastSync(last) {
   return failures ? `${base} ${failures} failure(s).` : base;
 }
 
-/** Shows a blocking banner when the generated dictionary index is missing. */
+/**
+ * Banner shown when the dictionary is unusable.
+ *
+ * "The query failed" and "the dictionary is empty" get different messages: the
+ * first version collapsed both into the build instruction, so a broken worker
+ * told the developer to re-run a script that had already run.
+ */
 async function refreshBanner() {
   const banner = document.getElementById("banner");
+  banner.hidden = true;
   try {
     const status = await send("vocab:status");
-    if (status.dictionaryReady) {
-      banner.hidden = true;
-      return;
-    }
-  } catch {
-    /* fall through to the warning */
+    if (status.dictionaryReady) return;
+    banner.innerHTML =
+      "The offline dictionary is empty, so no word can be collected. " +
+      "Run <code>./extension/scripts/build.sh</code> from the repository root, " +
+      "then reload the extension.";
+  } catch (error) {
+    banner.innerHTML =
+      "Could not reach the background worker, so the dictionary state is unknown. " +
+      "Open <code>chrome://extensions</code> and check the service worker errors. " +
+      `<br /><small>${String(error)}</small>`;
   }
   banner.hidden = false;
-  banner.innerHTML =
-    "The offline dictionary is missing, so no word can be collected. " +
-    "Run <code>./extension/scripts/build.sh</code> from the repository root, " +
-    "then reload the extension.";
 }
 
 async function refresh() {

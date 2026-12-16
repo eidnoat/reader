@@ -383,7 +383,11 @@ const HANDLERS = {
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const handler = HANDLERS[message && message.type];
   if (!handler) return false;
-  handler(message)
+  // `Promise.resolve` because some handlers are plain functions returning a
+  // value (`vocab:status`), and calling `.then` on a non-promise threw on
+  // every message from the settings page.
+  Promise.resolve()
+    .then(() => handler(message))
     .then((result) => sendResponse({ ok: true, result }))
     .catch((error) => sendResponse({ ok: false, error: String(error) }));
   return true; // keep the channel open for the async reply
