@@ -22,9 +22,10 @@ yet. See "Status" below.
 | URL canonicalisation, paragraph anchors, `web\|…` locator | ✅ |
 | Offline dictionary (ECDICT / Tatoeba) | ✅ |
 | Phonetic, grouped senses, examples in the card | ✅ |
-| WebDAV / S3 sync | ❌ P4 |
+| S3 sync (sources + mastery, LWW) | ✅ |
+| WebDAV sync | ❌ unsupported by browser CORS (see below) |
+| Stable-title cache | ✅ |
 | Example-translation button | ❌ out of scope (needs the user's LLM key) |
-| Stable-title cache (`webSourceTitles`) | ❌ P3 |
 
 Whether a selection is collectible is decided by the dictionary, exactly as in
 the native apps: if the word cannot be resolved to a headword, no menu appears.
@@ -56,8 +57,10 @@ that publish their exports on `self`, so the tests load them into a VM context
 instead of relying on a bundler.
 
 ```sh
-node --test extension/test/
+node --test extension/test/logic.test.cjs extension/test/sync.test.mjs
 ```
+
+`logic.test.cjs` needs `src/dict-data.js`, so run `build.sh` first.
 
 ## How it fits together
 
@@ -131,3 +134,20 @@ Two consequences worth knowing:
 - **`running` stays `running`**, not `run`, because ECDICT carries it as its own
   headword. This is the native behaviour and the tests pin it.
 - **Trailing punctuation is trimmed**, so `run.` resolves to `run`.
+
+## Sync
+
+S3 only. Each site book round-trips as `books/<web:host>/state.json` and mastery
+as `vocab_status.json`, both shaped exactly like the Rust `RemoteState` /
+`RemoteVocabStatus`, so the apps and the browser merge the same way:
+
+- sources are keyed by `entryId` with last-writer-wins on `updatedAt`;
+- soft-deleted rows travel as tombstones so a deletion is not resurrected;
+- mastery is keyed by lemma, with `masteredAt: null` propagating an un-master.
+
+WebDAV is not implemented. Most servers do not answer the CORS preflight that
+`PROPFIND` needs, so it cannot work from an extension origin; the settings page
+says as much rather than offering a control that would fail at runtime.
+
+Credentials live in `chrome.storage.local` and never leave the machine except as
+signed requests. The bucket needs `GET`/`PUT`/`HEAD` in its CORS policy.

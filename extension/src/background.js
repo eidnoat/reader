@@ -8,8 +8,10 @@
  * `host_permissions`.
  */
 
+import { syncAll, loadSettings } from "./syncstore.js";
+
 const DB_NAME = "reader-vocab";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise = null;
 
@@ -27,6 +29,12 @@ function openDb() {
       }
       if (!db.objectStoreNames.contains("words")) {
         db.createObjectStore("words", { keyPath: "lemma" });
+      }
+      if (!db.objectStoreNames.contains("titles")) {
+        // Remembers the title first captured for a source location. The title
+        // is part of the stored locator, which participates in the core's
+        // uniqueness constraint, so a page rename must not mint a second source.
+        db.createObjectStore("titles", { keyPath: "identity" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -146,24 +154,169 @@ async function cardData(lemma) {
   return { lemma, entries, mastered: Boolean(words && words.masteredAt) };
 }
 
+/**
+ * Returns the title to embed in a locator for `identity` (`url#anchor`).
+ *
+ * The first captured title wins for the lifetime of that location. Without this
+ * a page rename would produce a different locator for the same spot, and since
+ * `(lemma, bookId, locator)` is unique in the core, the same word would be
+ * collected twice.
+ */
+async function stableTitle(identity, title) {
+  const db = await openDb();
+  const store = tx(db, "titles", "readwrite").objectStore("titles");
+  const existing = await promisify(store.get(identity));
+  if (existing) return { title: existing.title, reused: true };
+  const record = { identity, title: title || "", capturedAt: Date.now() };
+  await promisify(store.put(record));
+  return { title: record.title, reused: false };
+}
+
+/**
+ * Storage adapter handed to the sync layer.
+ *
+ * The sync code is deliberately unaware of IndexedDB so its merge rules can be
+ * unit-tested; this object is the only bridge between the two.
+ */
+const syncStore = {
+  async siteBookIds() {
+    const db = await openDb();
+    const rows = await promisify(tx(db, "entries", "readonly").objectStore("entries").getAll());
+    const ids = new Set();
+    for (const row of rows) {
+      if (!row.deletedAt && row.bookId && row.bookId.startsWith("web:")) ids.add(row.bookId);
+    }
+    return [...ids];
+  },
+
+  async entriesForBook(bookId) {
+    const db = await openDb();
+    const index = tx(db, "entries", "readonly").objectStore("entries").index("bookId");
+    return promisify(index.getAll(bookId));
+  },
+
+  /** Applies rows fetched from the remote, including soft deletions. */
+  async applyRemoteEntries(entries) {
+    const db = await openDb();
+    const transaction = tx(db, ["entries", "words"], "readwrite");
+    const entriesStore = transaction.objectStore("entries");
+    const wordsStore = transaction.objectStore("words");
+    for (const entry of entries) {
+      entriesStore.put(entry);
+      if (!entry.deletedAt) {
+        const word = await promisify(wordsStore.get(entry.lemma));
+        if (!word || !word.createdAt) {
+          wordsStore.put({
+            lemma: entry.lemma,
+            masteredAt: word ? word.masteredAt : null,
+            updatedAt: word ? word.updatedAt : entry.updatedAt,
+            createdAt: word ? word.createdAt : entry.createdAt,
+          });
+        }
+      }
+    }
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+    });
+  },
+
+  async allWordStatuses() {
+    const db = await openDb();
+    const rows = await promisify(tx(db, "words", "readonly").objectStore("words").getAll());
+    return rows.map((row) => ({
+      lemma: row.lemma,
+      masteredAt: row.masteredAt || null,
+      updatedAt: row.updatedAt || 0,
+    }));
+  },
+
+  async applyRemoteWordStatuses(statuses) {
+    const db = await openDb();
+    const transaction = tx(db, "words", "readwrite");
+    const store = transaction.objectStore("words");
+    for (const status of statuses) {
+      const existing = await promisify(store.get(status.lemma));
+      store.put({
+        lemma: status.lemma,
+        masteredAt: status.masteredAt || null,
+        updatedAt: status.updatedAt || 0,
+        createdAt: existing ? existing.createdAt : Date.now(),
+      });
+    }
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+    });
+  },
+};
+
+let syncInFlight = false;
+
+/**
+ * Runs a full sync, coalescing concurrent requests.
+ *
+ * Solves the "collect three words quickly" case: each mutation schedules a sync
+ * but only one pass runs at a time.
+ */
+async function runSync() {
+  if (syncInFlight) return { skipped: true, reason: "already running" };
+  syncInFlight = true;
+  try {
+    const result = await syncAll(syncStore);
+    lastSyncResult = { ...result, at: Date.now() };
+    return result;
+  } catch (error) {
+    lastSyncResult = { error: String(error), at: Date.now() };
+    throw error;
+  } finally {
+    syncInFlight = false;
+  }
+}
+
+let lastSyncResult = null;
+let debounceTimer = null;
+
+/** Debounced sync, used after every mutation. */
+function scheduleSync() {
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null;
+    runSync().catch(() => {
+      /* surfaced through lastSyncResult */
+    });
+  }, 2000);
+}
+
 const HANDLERS = {
   "vocab:card": (msg) => cardData(msg.lemma),
   "vocab:add": async (msg) => {
     const result = await addEntry(msg.payload);
     await broadcastCounts();
+    scheduleSync();
     return result;
   },
   "vocab:remove": async (msg) => {
     const result = await removeEntry(msg.entryId);
     await broadcastCounts();
+    scheduleSync();
     return result;
   },
   "vocab:mastered": async (msg) => {
     const result = await setMastered(msg.lemma, msg.mastered);
     await broadcastCounts();
+    scheduleSync();
     return result;
   },
   "vocab:counts": () => wordCounts(),
+  "vocab:title": (msg) => stableTitle(msg.identity, msg.title),
+  "vocab:syncNow": () => runSync(),
+  "vocab:syncStatus": async () => ({ last: lastSyncResult, settings: await loadSettings() }),
+  "vocab:saveSyncSettings": async (msg) => {
+    const { saveSettings } = await import("./syncstore.js");
+    await saveSettings(msg.settings);
+    return { saved: true };
+  },
 };
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -189,7 +342,17 @@ async function broadcastCounts() {
   }
 }
 
+// No popup: clicking the toolbar icon opens the settings page.
+chrome.action.onClicked.addListener(() => {
+  chrome.runtime.openOptionsPage();
+});
+
+chrome.runtime.onStartup?.addListener(() => {
+  scheduleSync();
+});
+
 chrome.runtime.onInstalled.addListener(() => {
+  scheduleSync();
   chrome.contextMenus.create({
     id: "reader-add-word",
     title: "Add to vocabulary book",

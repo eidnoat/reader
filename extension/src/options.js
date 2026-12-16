@@ -1,0 +1,102 @@
+/** Settings page: reads and writes the sync configuration via the worker. */
+
+const FIELDS = ["endpoint", "region", "bucket", "rootPath", "accessKey", "secretKey"];
+
+const statusEl = document.getElementById("status");
+const lastSyncEl = document.getElementById("lastSync");
+const enabledEl = document.getElementById("enabled");
+
+function setStatus(text, kind) {
+  statusEl.textContent = text;
+  statusEl.className = kind || "";
+}
+
+function send(type, payload = {}) {
+  return chrome.runtime.sendMessage({ type, ...payload }).then((response) => {
+    if (!response) throw new Error("no response from background");
+    if (!response.ok) throw new Error(response.error || "background error");
+    return response.result;
+  });
+}
+
+function readForm() {
+  const settings = {
+    enabled: enabledEl.checked,
+    endpoint: document.getElementById("endpoint").value.trim(),
+    region: document.getElementById("region").value.trim() || "auto",
+    bucket: document.getElementById("bucket").value.trim(),
+    rootPath: document.getElementById("rootPath").value.trim() || "Reader",
+    accessKey: document.getElementById("accessKey").value.trim(),
+    secretKey: document.getElementById("secretKey").value,
+  };
+  return settings;
+}
+
+function fillForm(settings) {
+  if (!settings) return;
+  enabledEl.checked = Boolean(settings.enabled);
+  document.getElementById("endpoint").value = settings.endpoint || "";
+  document.getElementById("region").value = settings.region || "auto";
+  document.getElementById("bucket").value = settings.bucket || "";
+  document.getElementById("rootPath").value = settings.rootPath || "Reader";
+  document.getElementById("accessKey").value = settings.accessKey || "";
+  document.getElementById("secretKey").value = settings.secretKey || "";
+}
+
+function describeLastSync(last) {
+  if (!last) return "Never synced.";
+  const when = new Date(last.at).toLocaleString();
+  if (last.error) return `Failed at ${when}: ${last.error}`;
+  if (last.skipped) return `Skipped at ${when} (${last.reason}).`;
+  const books = last.books || [];
+  const pulled = books.filter((b) => b.pulled).length;
+  const pushed = books.filter((b) => b.pushed).length;
+  const words = last.statuses ? last.statuses.total : 0;
+  const failures = (last.failures || []).length;
+  const base = `Last sync ${when}: ${books.length} site(s), ${pulled} updated locally, ${pushed} uploaded, ${words} word statuses.`;
+  return failures ? `${base} ${failures} failure(s).` : base;
+}
+
+async function refresh() {
+  const { last, settings } = await send("vocab:syncStatus");
+  fillForm(settings);
+  lastSyncEl.textContent = describeLastSync(last);
+}
+
+document.getElementById("save").addEventListener("click", async () => {
+  const settings = readForm();
+  if (settings.enabled && (!settings.endpoint || !settings.bucket || !settings.accessKey || !settings.secretKey)) {
+    setStatus("Endpoint, bucket and credentials are required.", "err");
+    return;
+  }
+  try {
+    await send("vocab:saveSyncSettings", { settings });
+    setStatus("Saved.", "ok");
+    await refresh();
+  } catch (error) {
+    setStatus(String(error), "err");
+  }
+});
+
+document.getElementById("syncNow").addEventListener("click", async () => {
+  const button = document.getElementById("syncNow");
+  button.disabled = true;
+  setStatus("Syncing…");
+  try {
+    const result = await send("vocab:syncNow");
+    if (result.skipped) {
+      setStatus(`Skipped: ${result.reason}.`, "err");
+    } else if ((result.failures || []).length) {
+      setStatus(`Synced with ${result.failures.length} failure(s).`, "err");
+    } else {
+      setStatus("Sync complete.", "ok");
+    }
+    await refresh();
+  } catch (error) {
+    setStatus(String(error), "err");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+refresh().catch((error) => setStatus(String(error), "err"));

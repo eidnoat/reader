@@ -149,6 +149,24 @@ function locatorFor(info, title) {
 }
 
 /**
+ * Title to embed for this location, reusing the one captured the first time.
+ *
+ * The title is part of the locator and the locator is part of the core's
+ * uniqueness key, so re-reading `document.title` on every visit would create a
+ * duplicate source after a page rename.
+ */
+async function stableTitleFor(info) {
+  const identity = `${info.canonicalUrl}#${info.anchor}`;
+  try {
+    const result = await send("vocab:title", { identity, title: document.title || "" });
+    return result.title;
+  } catch {
+    // Storage unavailable: fall back to the live title rather than blocking.
+    return document.title || "";
+  }
+}
+
+/**
  * Flattens the dictionary record into what the card renders.
  *
  * The Rust side groups senses by part of speech and localises the `other`
@@ -180,7 +198,7 @@ async function openCard(info) {
   if (!resolved) return;
 
   const bookId = siteBookId(info.canonicalUrl);
-  const title = document.title || "";
+  const title = await stableTitleFor(info);
   const locator = locatorFor(info, title);
 
   const render = async () => {

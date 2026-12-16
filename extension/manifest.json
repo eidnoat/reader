@@ -4,16 +4,26 @@
   "version": "0.1.0",
   "description": "Collect English words from any page into your Reader vocabulary book.",
   "minimum_chrome_version": "120",
-  "permissions": ["storage", "scripting", "contextMenus"],
-  "host_permissions": ["<all_urls>"],
+  "permissions": [
+    "storage",
+    "scripting",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "background": {
     "service_worker": "src/background.js",
     "type": "module"
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "exclude_matches": ["*://*.chromewebstore.google.com/*"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "exclude_matches": [
+        "*://*.chromewebstore.google.com/*"
+      ],
       "js": [
         "src/dict-data.js",
         "src/dictionary.js",
@@ -22,12 +32,21 @@
         "src/wordcard.js",
         "src/content.js"
       ],
-      "css": ["src/content.css"],
+      "css": [
+        "src/content.css"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "options_ui": {
+    "page": "src/options.html",
+    "open_in_tab": true
+  },
+  "action": {
+    "default_title": "Reader Vocabulary settings"
   }
 }
