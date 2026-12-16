@@ -80,12 +80,23 @@ export class S3Client {
     return this.rootPath ? `${this.rootPath}/${clean}` : clean;
   }
 
+  /**
+   * Request path for a key.
+   *
+   * Bucket-scoped operations (ListObjectsV2) pass no key: the prefix belongs in
+   * the `prefix` query parameter, not in the path. Treating `rootPath` as a key
+   * here sent list requests to `/bucket/Reader`, which only ever 404s.
+   */
   canonicalUri(path) {
-    const key = this.objectKey(path);
     const segments = [];
     if (this.basePath) segments.push(...this.basePath.split("/").filter(Boolean).map(encodeSegment));
     if (this.pathStyle) segments.push(encodeSegment(this.bucket));
-    segments.push(...key.split("/").filter(Boolean).map(encodeSegment));
+
+    const clean = (path || "").replace(/^\/+/, "");
+    if (clean) {
+      const key = this.objectKey(clean);
+      segments.push(...key.split("/").filter(Boolean).map(encodeSegment));
+    }
     return `/${segments.join("/")}`;
   }
 

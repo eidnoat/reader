@@ -103,3 +103,46 @@ test("listSiteBookIds works without a root prefix", async () => {
   c.list = async () => ["books/web:a.com/state.json", "books/bk/state.json"];
   assert.deepEqual(await c.listSiteBookIds(), ["web:a.com"]);
 });
+
+test("a bucket-scoped request carries no key in the path", async () => {
+  // Reported as "Bucket or prefix not found (HTTP 404)". `rootPath` is a query
+  // prefix, not a key: putting it in the path turned the list into
+  // GET /bucket/Reader, which can only 404.
+  const c = client();
+  assert.equal(c.canonicalUri(""), "/reader", "bucket only");
+  assert.equal(c.canonicalUri("/"), "/reader");
+});
+
+test("the probe lists the bucket with the prefix as a query parameter", async () => {
+  const c = client();
+  let seen = null;
+  c.request = async (method, path, options) => {
+    seen = { method, path, query: options.query };
+    return { ok: true };
+  };
+  const result = await c.testConnection();
+  assert.equal(result.ok, true);
+  assert.equal(seen.method, "GET");
+  assert.equal(seen.path, "", "no object key");
+  const query = new Map(seen.query);
+  assert.equal(query.get("list-type"), "2");
+  assert.equal(query.get("max-keys"), "1");
+  assert.equal(query.get("prefix"), "Reader/");
+});
+
+test("object keys still include the root prefix", () => {
+  const c = client();
+  assert.equal(c.canonicalUri("books/web:a.com/state.json"), "/reader/Reader/books/web%3Aa.com/state.json");
+});
+
+test("with no prefix the probe omits the parameter", async () => {
+  const c = client({ rootPath: "" });
+  let seen = null;
+  c.request = async (m, p, o) => {
+    seen = o.query;
+    return { ok: true };
+  };
+  await c.testConnection();
+  assert.equal(new Map(seen).has("prefix"), false);
+  assert.equal(c.canonicalUri(""), "/reader");
+});
