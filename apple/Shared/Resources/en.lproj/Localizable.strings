@@ -37,7 +37,7 @@
 "vocab_search_placeholder" = "Search";
 "vocab_search_empty" = "No matching words";
 "vocab_pos_other" = "Other";
-"vocab_sort_recent_long" = "By Collection Time";
+"vocab_sort_recent_long" = "Collection Time";
 "vocab_sort_alpha_long" = "Alphabetical (A–Z)";
 "sync_vocabulary_label" = "Sync vocabulary book";
 "cloud_sync_title" = "Cloud Sync";

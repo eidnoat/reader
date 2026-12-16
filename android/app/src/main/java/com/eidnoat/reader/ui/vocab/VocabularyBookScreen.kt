@@ -22,15 +22,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Button
@@ -699,6 +699,34 @@ fun WordDetail(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        if (onToggleCurrentContext != null) {
+                            IconButton(
+                                onClick = onToggleCurrentContext,
+                                enabled = !isCollecting,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                if (isCollecting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else if (isCurrentContextSaved) {
+                                    Icon(
+                                        Icons.Filled.Star,
+                                        contentDescription = stringResource(R.string.vocab_unsave_context),
+                                        modifier = Modifier.size(19.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Outlined.StarBorder,
+                                        contentDescription = stringResource(R.string.vocab_save_context),
+                                        modifier = Modifier.size(19.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -740,34 +768,8 @@ fun WordDetail(
                                     Icons.Outlined.DeleteOutline,
                                     contentDescription = stringResource(R.string.vocab_unsave_word),
                                     modifier = Modifier.size(19.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = MaterialTheme.colorScheme.error,
                                 )
-                            }
-                        }
-                        // The right bookmark strictly reflects the active reading context.
-                        if (onToggleCurrentContext != null) {
-                            IconButton(
-                                onClick = onToggleCurrentContext,
-                                enabled = !isCollecting,
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                if (isCollecting) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                } else if (isCurrentContextSaved) {
-                                    Icon(
-                                        Icons.Filled.Bookmark,
-                                        contentDescription = stringResource(R.string.vocab_unsave_context),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                } else {
-                                    Icon(
-                                        Icons.Outlined.BookmarkBorder,
-                                        contentDescription = stringResource(R.string.vocab_save_context),
-                                    )
-                                }
                             }
                         }
                     }

@@ -1822,50 +1822,118 @@ impl CachedPageText {
             Some((s, e, box_r))
         };
 
-        let (mut para_s, mut para_e, anchor_box) = line_bounds(hit_idx)?;
-        let mut top_box = anchor_box.clone();
-        while para_s > 0 {
-            let mut probe = para_s - 1;
+        let (anchor_s, anchor_e, anchor_box) = line_bounds(hit_idx)?;
+        // Collect consecutive visual lines in the same column around the hit line
+        // so we know the column's left/right margins and can detect indents,
+        // short paragraph-ending lines, font-size changes, and vertical gaps.
+        let mut lines: Vec<(usize, usize, PdfNormalizedRect)> =
+            vec![(anchor_s, anchor_e, anchor_box.clone())];
+        let mut anchor_line_idx = 0usize;
+
+        // Scan upward (up to 40 lines)
+        let mut cur_s = anchor_s;
+        let mut cur_box = anchor_box.clone();
+        for _ in 0..40 {
+            if cur_s == 0 {
+                break;
+            }
+            let mut probe = cur_s - 1;
             while probe > 0 && self.chars[probe].rect.is_none() {
                 probe -= 1;
             }
-            let Some((ls, _le, lbox)) = line_bounds(probe) else {
+            let Some((ls, le, lbox)) = line_bounds(probe) else {
                 break;
             };
-            let h = (top_box.bottom - top_box.top)
+            let h = (cur_box.bottom - cur_box.top)
                 .abs()
                 .max((lbox.bottom - lbox.top).abs())
                 .max(0.004);
-            let v_gap = top_box.top - lbox.bottom;
-            let h_overlap = top_box.right.min(lbox.right) > top_box.left.max(lbox.left);
-            if v_gap > h * 1.15 || v_gap < -h * 0.5 || !h_overlap {
+            let v_gap = cur_box.top - lbox.bottom;
+            let h_overlap = cur_box.right.min(lbox.right) > cur_box.left.max(lbox.left);
+            if v_gap > h * 2.5 || v_gap < -h * 0.5 || !h_overlap {
                 break;
             }
-            para_s = ls;
-            top_box = lbox;
+            lines.insert(0, (ls, le, lbox.clone()));
+            anchor_line_idx += 1;
+            cur_s = ls;
+            cur_box = lbox;
         }
 
-        let mut bot_box = anchor_box;
-        while para_e < total {
-            let mut probe = para_e;
+        // Scan downward (up to 40 lines)
+        let mut cur_e = anchor_e;
+        let mut cur_box = anchor_box;
+        for _ in 0..40 {
+            if cur_e >= total {
+                break;
+            }
+            let mut probe = cur_e;
             while probe + 1 < total && self.chars[probe].rect.is_none() {
                 probe += 1;
             }
-            let Some((_ls, le, lbox)) = line_bounds(probe) else {
+            let Some((ls, le, lbox)) = line_bounds(probe) else {
                 break;
             };
-            let h = (bot_box.bottom - bot_box.top)
+            let h = (cur_box.bottom - cur_box.top)
                 .abs()
                 .max((lbox.bottom - lbox.top).abs())
                 .max(0.004);
-            let v_gap = lbox.top - bot_box.bottom;
-            let h_overlap = bot_box.right.min(lbox.right) > bot_box.left.max(lbox.left);
-            if v_gap > h * 1.15 || v_gap < -h * 0.5 || !h_overlap {
+            let v_gap = lbox.top - cur_box.bottom;
+            let h_overlap = cur_box.right.min(lbox.right) > cur_box.left.max(lbox.left);
+            if v_gap > h * 2.5 || v_gap < -h * 0.5 || !h_overlap {
                 break;
             }
-            para_e = le;
-            bot_box = lbox;
+            lines.push((ls, le, lbox.clone()));
+            cur_e = le;
+            cur_box = lbox;
         }
+
+        let col_left = lines
+            .iter()
+            .map(|(_, _, r)| r.left)
+            .fold(f32::INFINITY, f32::min);
+        let col_right = lines
+            .iter()
+            .map(|(_, _, r)| r.right)
+            .fold(f32::NEG_INFINITY, f32::max);
+
+        let is_break_between = |upper: &PdfNormalizedRect, lower: &PdfNormalizedRect| -> bool {
+            let uh = (upper.bottom - upper.top).abs().max(0.004);
+            let lh = (lower.bottom - lower.top).abs().max(0.004);
+            let h = uh.max(lh);
+            let min_h = uh.min(lh);
+            // Font-size jump (e.g. heading vs body text).
+            if (uh - lh).abs() > min_h * 0.25 {
+                return true;
+            }
+            // Paragraph spacing noticeably larger than single-line leading.
+            let v_gap = lower.top - upper.bottom;
+            if v_gap > h * 0.55 {
+                return true;
+            }
+            // First-line indent on the lower line.
+            if lower.left > col_left + h * 0.8 {
+                return true;
+            }
+            // Upper line ended noticeably before the column's right margin.
+            if upper.right < col_right - h * 2.5 {
+                return true;
+            }
+            false
+        };
+
+        let mut start_line = anchor_line_idx;
+        while start_line > 0 && !is_break_between(&lines[start_line - 1].2, &lines[start_line].2) {
+            start_line -= 1;
+        }
+        let mut end_line = anchor_line_idx;
+        while end_line + 1 < lines.len()
+            && !is_break_between(&lines[end_line].2, &lines[end_line + 1].2)
+        {
+            end_line += 1;
+        }
+
+        let mut para_s = lines[start_line].0;
+        let mut para_e = lines[end_line].1;
 
         while para_s < para_e
             && self.chars[para_s]

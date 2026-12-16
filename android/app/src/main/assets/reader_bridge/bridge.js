@@ -4079,6 +4079,7 @@
     document.addEventListener("click", (e) => {
       if (Date.now() - lastTouchEndMs < 550) return;
       if (e.button !== undefined && e.button !== 0) return;
+      if (e.detail >= 2) return;
       if (Math.hypot(e.clientX - mouseDownX, e.clientY - mouseDownY) > 8) return;
       if (hadSelectionAtMouseDown) {
         hadSelectionAtMouseDown = false;

@@ -34,6 +34,7 @@ struct VocabularyBookView: View {
     @State private var isAvailable = true
     @State private var searchQuery = ""
     @State private var filterMode: VocabFilterMode = .all
+    @State private var showSortPopover = false
     @AppStorage("vocab_sort_mode") private var sortModeRaw: String = VocabSortMode.recent.rawValue
     #if os(macOS)
     @AppStorage("mac_vocab_sidebar_width") private var sidebarWidth: Double = 250
@@ -291,25 +292,68 @@ struct VocabularyBookView: View {
 
     @ViewBuilder
     private var sortMenu: some View {
+        #if os(macOS)
+        Button {
+            showSortPopover.toggle()
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.system(size: 12, weight: .medium))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .popover(isPresented: $showSortPopover, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(
+                    [(VocabSortMode.recent, "vocab_sort_recent_long"), (VocabSortMode.alpha, "vocab_sort_alpha_long")],
+                    id: \.0.rawValue
+                ) { mode, titleKey in
+                    let isSelected = sortMode == mode
+                    Button {
+                        showSortPopover = false
+                        sortModeRaw = mode.rawValue
+                    } label: {
+                        HStack(spacing: 12) {
+                            Text(L10n.string(titleKey))
+                                .font(.system(size: 13))
+                                .foregroundColor(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(.accentColor)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(minWidth: 165, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(6)
+        }
+        .help(L10n.string(sortMode == .recent ? "vocab_sort_recent_long" : "vocab_sort_alpha_long"))
+        #else
         Menu {
             Button {
                 sortModeRaw = VocabSortMode.recent.rawValue
             } label: {
-                HStack {
+                if sortMode == .recent {
+                    Label(L10n.string("vocab_sort_recent_long"), systemImage: "checkmark")
+                } else {
                     Text(L10n.string("vocab_sort_recent_long"))
-                    if sortMode == .recent {
-                        Image(systemName: "checkmark")
-                    }
                 }
             }
             Button {
                 sortModeRaw = VocabSortMode.alpha.rawValue
             } label: {
-                HStack {
+                if sortMode == .alpha {
+                    Label(L10n.string("vocab_sort_alpha_long"), systemImage: "checkmark")
+                } else {
                     Text(L10n.string("vocab_sort_alpha_long"))
-                    if sortMode == .alpha {
-                        Image(systemName: "checkmark")
-                    }
                 }
             }
         } label: {
@@ -318,11 +362,7 @@ struct VocabularyBookView: View {
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
-        #if os(macOS)
-        .menuStyle(.borderlessButton)
-        .fixedSize()
         #endif
-        .help(L10n.string(sortMode == .recent ? "vocab_sort_recent_long" : "vocab_sort_alpha_long"))
     }
 
     #if os(macOS)

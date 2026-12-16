@@ -19,10 +19,13 @@ struct ReaderTocSheet: View {
     let isPdf: Bool
     var onSelect: (TocItemDto) -> Void
     var onDismiss: () -> Void
+    var showInlineHeader: Bool = true
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelTitle(L10n.string("panel_title_toc"), background: PanelSurface.plain)
+            if showInlineHeader {
+                PanelTitle(L10n.string("panel_title_toc"), background: PanelSurface.plain)
+            }
             if toc.isEmpty {
                 Text(L10n.string("toc_empty"))
                     .font(.subheadline)
@@ -222,6 +225,7 @@ struct ReaderNotesSheet: View {
     var onDelete: (BookNoteDto) -> Void
     var onAddPageNote: (() -> Void)? = nil
     var onDismiss: () -> Void
+    var showInlineHeader: Bool = true
 
     // No "All" tab: the three real filters cover every kind of entry, and All only
     // repeated what the list already showed.
@@ -253,7 +257,9 @@ struct ReaderNotesSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelTitle(L10n.string("panel_title_notes"), background: PanelSurface.plain)
+            if showInlineHeader {
+                PanelTitle(L10n.string("panel_title_notes"), background: PanelSurface.plain)
+            }
             VStack(spacing: 0) {
                 Picker("", selection: $filterTab) {
                     Text(L10n.format("notes_filter_highlights_fmt", highlightCount)).tag("highlights")

@@ -1238,19 +1238,24 @@ struct ReaderView: View {
         #if os(iOS)
         .sheet(isPresented: $showTts) {
             let activeBook = vm.book ?? initialBook
-            TtsPanelView(
-                bookId: activeBook.bookId,
-                bookTitle: activeBook.title,
-                section: isPdf ? vm.pdfPageIndex : vm.sectionIndex,
-                onStartFromCurrentPage: { ttsSettings in
-                    startTtsFromCurrentPage(activeBook: activeBook, ttsSettings: ttsSettings)
-                },
-                onLocateReadingPosition: {
-                    showTts = false
-                    locateTtsReadingPosition()
-                },
-                onDismiss: { showTts = false }
-            )
+            NavigationStack {
+                TtsPanelView(
+                    bookId: activeBook.bookId,
+                    bookTitle: activeBook.title,
+                    section: isPdf ? vm.pdfPageIndex : vm.sectionIndex,
+                    onStartFromCurrentPage: { ttsSettings in
+                        startTtsFromCurrentPage(activeBook: activeBook, ttsSettings: ttsSettings)
+                    },
+                    onLocateReadingPosition: {
+                        showTts = false
+                        locateTtsReadingPosition()
+                    },
+                    onDismiss: { showTts = false },
+                    showInlineHeader: false
+                )
+                .navigationTitle(L10n.string("tts_panel_title"))
+                .navigationBarTitleDisplayMode(.inline)
+            }
             .presentationDetents([.medium])
             .presentationDragIndicator(.visible)
             .readerSheetAppearance(isDark: palette.isDark, grouped: true, interactiveThroughHalf: true)
@@ -1260,39 +1265,48 @@ struct ReaderView: View {
             set: { if !$0 { vm.showSettings = false } }
         )) {
             let activeBook = vm.book ?? initialBook
-            ViewSettingsEditor(
-                settings: vm.settings,
-                isGlobalDefaultMode: false,
-                isTablet: vm.isTablet,
-                isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
-                isPdf: isPdf,
-                txtEncoding: vm.txtEncoding,
-                txtCustomRegex: vm.txtCustomRegex,
-                pdfFitWidth: vm.pdfFitWidth,
-                pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
-                showInlineHeader: true,
-                onUpdateSettings: { vm.updateSettings($0) },
-                onTxtEncodingChange: { vm.setTxtEncoding($0) },
-                onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
-                onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
-                onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
-                onDismiss: { vm.showSettings = false }
-            )
+            NavigationStack {
+                ViewSettingsEditor(
+                    settings: vm.settings,
+                    isGlobalDefaultMode: false,
+                    isTablet: vm.isTablet,
+                    isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
+                    isPdf: isPdf,
+                    txtEncoding: vm.txtEncoding,
+                    txtCustomRegex: vm.txtCustomRegex,
+                    pdfFitWidth: vm.pdfFitWidth,
+                    pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
+                    showInlineHeader: false,
+                    onUpdateSettings: { vm.updateSettings($0) },
+                    onTxtEncodingChange: { vm.setTxtEncoding($0) },
+                    onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
+                    onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
+                    onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
+                    onDismiss: { vm.showSettings = false }
+                )
+                .navigationTitle(L10n.string("settings_sheet_title"))
+                .navigationBarTitleDisplayMode(.inline)
+            }
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
             .readerSheetAppearance(isDark: palette.isDark, grouped: true, interactiveThroughHalf: true)
         }
         .sheet(isPresented: $vm.showToc) {
-            ReaderTocSheet(
-                toc: vm.toc,
-                currentTocIndex: currentTocIdx,
-                isPdf: isPdf,
-                onSelect: {
-                    pauseAutoFollowIfTtsActive()
-                    vm.jumpToTocItem($0)
-                },
-                onDismiss: { vm.showToc = false }
-            )
+            NavigationStack {
+                ReaderTocSheet(
+                    toc: vm.toc,
+                    currentTocIndex: currentTocIdx,
+                    isPdf: isPdf,
+                    onSelect: {
+                        pauseAutoFollowIfTtsActive()
+                        vm.jumpToTocItem($0)
+                    },
+                    onDismiss: { vm.showToc = false },
+                    showInlineHeader: false
+                )
+                .navigationTitle(L10n.string("panel_title_toc"))
+                .navigationBarTitleDisplayMode(.inline)
+            }
             .presentationDragIndicator(.visible)
             .readerSheetAppearance(isDark: palette.isDark, grouped: false)
         }
@@ -1316,26 +1330,31 @@ struct ReaderView: View {
             .readerSheetAppearance(isDark: palette.isDark, grouped: false)
         }
         .sheet(isPresented: $vm.showNotes) {
-            ReaderNotesSheet(
-                notes: vm.notes,
-                toc: vm.toc,
-                isPdf: isPdf,
-                format: vm.book?.format ?? initialBook.format,
-                epubSpine: vm.epubSpine,
-                onJump: {
-                    pauseAutoFollowIfTtsActive()
-                    vm.jumpToNote($0)
-                },
-                onEdit: { note in
-                    vm.showNotes = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        vm.onHighlightTap(note.noteId)
-                    }
-                },
-                onDelete: { vm.deleteNote($0) },
-                onAddPageNote: nil,
-                onDismiss: { vm.showNotes = false }
-            )
+            NavigationStack {
+                ReaderNotesSheet(
+                    notes: vm.notes,
+                    toc: vm.toc,
+                    isPdf: isPdf,
+                    format: vm.book?.format ?? initialBook.format,
+                    epubSpine: vm.epubSpine,
+                    onJump: {
+                        pauseAutoFollowIfTtsActive()
+                        vm.jumpToNote($0)
+                    },
+                    onEdit: { note in
+                        vm.showNotes = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            vm.onHighlightTap(note.noteId)
+                        }
+                    },
+                    onDelete: { vm.deleteNote($0) },
+                    onAddPageNote: nil,
+                    onDismiss: { vm.showNotes = false },
+                    showInlineHeader: false
+                )
+                .navigationTitle(L10n.string("panel_title_notes"))
+                .navigationBarTitleDisplayMode(.inline)
+            }
             .presentationDragIndicator(.visible)
             .readerSheetAppearance(isDark: palette.isDark, grouped: false)
         }

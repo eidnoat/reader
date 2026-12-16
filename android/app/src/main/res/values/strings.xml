@@ -328,7 +328,7 @@
     <string name="vocab_search_placeholder">Search</string>
     <string name="vocab_search_empty">No matching words</string>
     <string name="vocab_pos_other">Other</string>
-    <string name="vocab_sort_recent_long">By Collection Time</string>
+    <string name="vocab_sort_recent_long">Collection Time</string>
     <string name="vocab_sort_alpha_long">Alphabetical (A–Z)</string>
     <string name="sync_enable_webdav">Enable Cloud Sync (WebDAV)</string>
     <string name="sync_server_url_label">Server URL (https://host/dav)</string>

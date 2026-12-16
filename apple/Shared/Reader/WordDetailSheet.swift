@@ -319,6 +319,35 @@ struct WordDetailSheet: View {
                             .fixedSize()
                             .accessibilityLabel(L10n.string("vocab_speak_word"))
 
+                            if let source = pendingSource {
+                                let activeEntry = matchingEntry(for: source)
+                                Button {
+                                    if let activeEntry {
+                                        removeContext(activeEntry)
+                                    } else {
+                                        collect(source)
+                                    }
+                                } label: {
+                                    if isCollecting {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                    } else {
+                                        Image(systemName: activeEntry != nil ? "star.fill" : "star")
+                                            .font(.system(size: 15))
+                                            .foregroundStyle(activeEntry != nil ? Color.accentColor : Color.primary.opacity(0.65))
+                                    }
+                                }
+                                .buttonStyle(.borderless)
+                                .fixedSize()
+                                .disabled(isCollecting || !isLoaded)
+                                .help(
+                                    L10n.string(activeEntry != nil ? "vocab_unsave_context" : "vocab_save_context")
+                                )
+                                .accessibilityLabel(
+                                    L10n.string(activeEntry != nil ? "vocab_unsave_context" : "vocab_save_context")
+                                )
+                            }
+
                             Spacer(minLength: 4)
 
                             HStack(spacing: 12) {
@@ -342,41 +371,12 @@ struct WordDetailSheet: View {
                                             Image(systemName: "trash")
                                                 .font(.system(size: 15))
                                                 .symbolRenderingMode(.monochrome)
-                                                .foregroundStyle(Color.primary.opacity(0.65))
+                                                .foregroundStyle(.red)
                                         }
                                         .buttonStyle(.borderless)
                                         .help(L10n.string("vocab_unsave_word"))
                                         .accessibilityLabel(L10n.string("vocab_unsave_word"))
                                     }
-                                }
-
-                                // The right bookmark strictly reflects the active reading context.
-                                if let source = pendingSource {
-                                    let activeEntry = matchingEntry(for: source)
-                                    Button {
-                                        if let activeEntry {
-                                            removeContext(activeEntry)
-                                        } else {
-                                            collect(source)
-                                        }
-                                    } label: {
-                                        if isCollecting {
-                                            ProgressView()
-                                                .controlSize(.small)
-                                        } else {
-                                            Image(systemName: activeEntry != nil ? "bookmark.fill" : "bookmark")
-                                                .font(.system(size: 16))
-                                                .foregroundStyle(activeEntry != nil ? Color.accentColor : Color.primary.opacity(0.65))
-                                        }
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .disabled(isCollecting || !isLoaded)
-                                    .help(
-                                        L10n.string(activeEntry != nil ? "vocab_unsave_context" : "vocab_save_context")
-                                    )
-                                    .accessibilityLabel(
-                                        L10n.string(activeEntry != nil ? "vocab_unsave_context" : "vocab_save_context")
-                                    )
                                 }
                             }
                         }
