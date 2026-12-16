@@ -146,5 +146,36 @@ function urlPathLabel(canonicalUrl) {
   }
 }
 
+const SENTENCE_END = /[.!?\u3002\uff01\uff1f]/;
+
+/**
+ * Widens a selection inside `text` to its enclosing sentence, plus a bounded
+ * context window, and reports UTF-16 offsets into the returned window.
+ *
+ * Pure so it can be unit-tested without a DOM; `content.js` feeds it the
+ * paragraph's `textContent` and the offsets measured inside that paragraph.
+ */
+function sentenceWindow(text, start, end, radius) {
+  if (start > end || end > text.length) {
+    return { contextText: null, contextStart: null, contextEnd: null };
+  }
+  let sentenceStart = start;
+  while (sentenceStart > 0 && !SENTENCE_END.test(text[sentenceStart - 1])) sentenceStart -= 1;
+  // Skip the whitespace that separated the previous sentence's terminator.
+  while (sentenceStart < start && /\s/.test(text[sentenceStart])) sentenceStart += 1;
+  let sentenceEnd = end;
+  while (sentenceEnd < text.length && !SENTENCE_END.test(text[sentenceEnd])) sentenceEnd += 1;
+  if (sentenceEnd < text.length) sentenceEnd += 1; // include the terminator
+
+  const windowStart = Math.max(0, Math.min(sentenceStart, start - radius));
+  const windowEnd = Math.min(text.length, Math.max(sentenceEnd, end + radius));
+
+  return {
+    contextText: text.slice(windowStart, windowEnd),
+    contextStart: start - windowStart,
+    contextEnd: end - windowStart,
+  };
+}
+
 // Exposed as a global because content scripts are classic scripts.
-self.ReaderVocabLocator = { PARAGRAPH_SELECTOR, TRACKING_PARAMS, TRACKING_PREFIXES, WEB_LOCATOR_PREFIX, buildWebLocator, canonicalizeUrl, fnv1a32, normalizeWhitespace, paragraphAnchor, parseWebLocator, sanitizeTitle, siteBookId, siteHost, urlPathLabel };
+self.ReaderVocabLocator = { sentenceWindow,  PARAGRAPH_SELECTOR, TRACKING_PARAMS, TRACKING_PREFIXES, WEB_LOCATOR_PREFIX, buildWebLocator, canonicalizeUrl, fnv1a32, normalizeWhitespace, paragraphAnchor, parseWebLocator, sanitizeTitle, siteBookId, siteHost, urlPathLabel };

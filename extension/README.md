@@ -15,13 +15,16 @@ yet. See "Status" below.
 |---|---|
 | Selection detection + "Word" menu | ✅ |
 | Word card overlay (shadow DOM) | ✅ |
-| Star / unstar a source, mark mastered, remove | ✅ |
+| Star / unstar a source, mark mastered, remove one source | ✅ |
+| Speak the word (`speechSynthesis`), delete the whole word | ✅ |
 | 1–3 underline bars on collected words | ✅ |
 | Local storage (IndexedDB) | ✅ |
 | URL canonicalisation, paragraph anchors, `web\|…` locator | ✅ |
 | Offline dictionary (ECDICT / Tatoeba) | ❌ P2 |
 | WebDAV / S3 sync | ❌ P4 |
 | Sense & example rendering in the card | ❌ P2 |
+| Example-translation button | ❌ out of scope (needs the user's LLM key) |
+| Stable-title cache (`webSourceTitles`) | ❌ P3 |
 
 Until P2 lands, `resolveWord()` returns `null` for every word, so the "Word"
 menu never appears. That is deliberate: without the dictionary we cannot tell a
@@ -89,3 +92,13 @@ Because the locator participates in the uniqueness constraint, the title must
 never change for a given `(url, anchor)` — see `webSourceTitles` in the design
 notes. P3 adds that cache; until then re-collecting after a page rename would
 create a second source.
+
+## Known limitations
+
+- **Markers scale with the font.** The 1–3 bars are drawn with `text-shadow`
+  offsets proportional to the computed `font-size` so they stay inside the line
+  box; pages with very tight `line-height` still need a visual pass in P5.
+- **The context window is paragraph-scoped.** Offsets are measured inside the
+  containing paragraph, then widened to the full sentence, so a word that also
+  appears earlier on the page can no longer capture the wrong context.
+- **Selections spanning two blocks offer no menu**, matching the native readers.

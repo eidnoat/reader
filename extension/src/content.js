@@ -16,6 +16,7 @@ const {
   urlPathLabel,
 } = ReaderVocabLocator;
 const { hideCard, isCardVisible, showCard } = ReaderVocabCard;
+const { sentenceWindow } = ReaderVocabLocator;
 
 const MENU_ATTR = "data-reader-vocab-menu";
 const MARK_ATTR = "data-reader-vocab-mark";
@@ -33,30 +34,41 @@ function send(type, payload = {}) {
   });
 }
 
-/** Plain text of the whole document, used to derive UTF-16 offsets. */
-function documentText() {
-  return document.body ? document.body.innerText || "" : "";
+const PARAGRAPH_SELECTOR = "p, li, blockquote, h1, h2, h3, h4, h5, h6, td, dd";
+
+/** Nearest block-level ancestor that holds a whole sentence or paragraph. */
+function paragraphOf(node) {
+  const element = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+  if (!element || !element.closest) return null;
+  return element.closest(PARAGRAPH_SELECTOR) || element;
+}
+
+/** Character offset of `node`'s start relative to an ancestor element. */
+function offsetWithin(ancestor, node, offset) {
+  const range = document.createRange();
+  range.setStart(ancestor, 0);
+  range.setEnd(node, offset);
+  return range.toString().length;
 }
 
 /**
- * Context window handed to the core so it can slice the sentence.
+ * Sentence around the selection, plus a context window for the core.
  *
- * The Rust side expects UTF-16 code-unit offsets into `contextText`, exactly
- * like the EPUB renderer.
+ * Searching the whole document for the selected text would pick the first
+ * occurrence, which is often a heading or a previous paragraph. The offsets are
+ * therefore measured inside the paragraph that actually contains the selection,
+ * then widened to the enclosing sentence by `sentenceWindow`.
+ *
+ * Offsets are UTF-16 code units, matching `sentence_at_utf16` on the Rust side.
  */
-function contextFor(selectionText) {
-  const full = documentText();
-  const index = selectionText ? full.indexOf(selectionText) : -1;
-  if (index < 0) {
-    return { contextText: null, contextStart: null, contextEnd: null };
-  }
-  const start = Math.max(0, index - CONTEXT_RADIUS);
-  const end = Math.min(full.length, index + selectionText.length + CONTEXT_RADIUS);
-  return {
-    contextText: full.slice(start, end),
-    contextStart: index - start,
-    contextEnd: index - start + selectionText.length,
-  };
+function contextFor(range) {
+  const paragraph = paragraphOf(range.startContainer);
+  if (!paragraph) return { contextText: null, contextStart: null, contextEnd: null };
+
+  const text = paragraph.textContent || "";
+  const start = offsetWithin(paragraph, range.startContainer, range.startOffset);
+  const end = offsetWithin(paragraph, range.endContainer, range.endOffset);
+  return sentenceWindow(text, start, end, CONTEXT_RADIUS);
 }
 
 function currentSelectionInfo() {
@@ -66,6 +78,7 @@ function currentSelectionInfo() {
   if (!isCollectibleWord(text)) return null;
 
   const range = selection.getRangeAt(0);
+  if (spansMultipleBlocks(range)) return null;
   const rect = range.getBoundingClientRect();
   if (!rect || (rect.width === 0 && rect.height === 0)) return null;
 
@@ -172,7 +185,7 @@ async function openCard(info) {
           if (here) {
             await send("vocab:remove", { entryId: here.entryId });
           } else {
-            const context = contextFor(info.text);
+            const context = contextFor(info.range);
             await send("vocab:add", {
               payload: {
                 lemma: resolved.lemma,
@@ -190,6 +203,15 @@ async function openCard(info) {
           await send("vocab:remove", { entryId });
           await refreshMarkers();
           await render();
+        },
+        onRemoveAll: async () => {
+          // Delete the word outright: every source goes, and the card closes.
+          const latest = await send("vocab:card", { lemma: resolved.lemma });
+          for (const entry of latest.entries) {
+            await send("vocab:remove", { entryId: entry.entryId });
+          }
+          await refreshMarkers();
+          hideCard();
         },
         onToggleMastered: async (next) => {
           await send("vocab:mastered", { lemma: resolved.lemma, mastered: next });
@@ -221,7 +243,8 @@ function* walkWords(root) {
       return NodeFilter.FILTER_ACCEPT;
     },
   });
-  const wordRe = /[A-Za-z]+(?:['\u2019][A-Za-z]+)*/g;
+  // Same shape as `bridge.js`'s VOCAB_TOKEN_RE so hyphenated words match.
+  const wordRe = /[A-Za-z]+(?:['\u2019\-][A-Za-z]+)*/g;
   let node;
   while ((node = walker.nextNode())) {
     const text = node.nodeValue;
@@ -284,10 +307,17 @@ function wrapWord(node, start, end, info) {
   mark.setAttribute("data-depth", String(Math.min(3, Math.max(1, info.count))));
   mark.style.cssText =
     "position: relative; cursor: pointer; text-decoration: none; box-decoration-break: clone;";
+  // Bars sit just inside the line box rather than a fixed pixel step: at
+  // 3 bars a hard 3px pitch reaches ~8px, which collides with the next line on
+  // tight `line-height` pages. Scaling with the computed font size keeps the
+  // group inside the descender area.
   const bars = Math.min(3, Math.max(1, info.count));
+  const fontSize = parseFloat(getComputedStyle(node.parentElement || document.body).fontSize) || 16;
+  const pitch = Math.max(1.5, Math.min(2.5, fontSize * 0.12));
+  const base = Math.max(1, fontSize * 0.06);
   const shadow = [];
   for (let i = 0; i < bars; i += 1) {
-    shadow.push(`0 ${2 + i * 3}px 0 -0.55px currentColor`);
+    shadow.push(`0 ${(base + i * pitch).toFixed(2)}px 0 -0.6px currentColor`);
   }
   mark.style.textShadow = shadow.join(", ");
   mark.title = info.lemma;
@@ -375,6 +405,7 @@ document.addEventListener(
     openCard({
       text: mark.textContent || "",
       rect,
+      range: rangeOfElement(mark),
       canonicalUrl: canonicalizeUrl(location.href),
       anchor: paragraphAnchor(mark),
     });

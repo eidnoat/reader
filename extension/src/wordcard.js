@@ -35,6 +35,8 @@ button {
   color: inherit; padding: 3px 9px; line-height: 1.4;
 }
 button:hover { background: rgba(128, 128, 128, .14); }
+button.icon { padding: 2px 6px; font-size: 13px; line-height: 1.5; }
+button.icon[data-on="true"] { border-color: #2f9e44; color: #2f9e44; }
 button.star[data-on="true"] { border-color: #e0a53a; color: #e0a53a; }
 button.danger { border-color: #d9534f; color: #d9534f; }
 button:disabled { opacity: .45; cursor: default; }
@@ -141,6 +143,25 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * Reads a word with the browser's built-in speech synthesis.
+ *
+ * The native apps use an Edge TTS voice; here the local engine is good enough
+ * and needs no network or key.
+ */
+function speakWord(text) {
+  if (!text || typeof speechSynthesis === "undefined") return;
+  try {
+    speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "en-US";
+    utterance.rate = 0.95;
+    speechSynthesis.speak(utterance);
+  } catch {
+    /* speech is a nicety; ignore failures */
+  }
+}
+
 function positionPanel(rect) {
   if (!hostElement) return;
   const margin = 8;
@@ -160,7 +181,10 @@ function positionPanel(rect) {
  * `state` is `{ lemma, phonetic?, senses?, examples?, sources, mastered,
  * canCollect, collectedHere }`.
  */
-function showCard(state, { rect, onCollect, onRemove, onToggleMastered, onDismiss: dismiss }) {
+function showCard(
+  state,
+  { rect, onCollect, onRemove, onRemoveAll, onToggleMastered, onDismiss: dismiss },
+) {
   ensureRoot();
   currentState = state;
   onDismiss = dismiss;
@@ -170,18 +194,37 @@ function showCard(state, { rect, onCollect, onRemove, onToggleMastered, onDismis
   head.append(el("span", "lemma", state.lemma));
   if (state.phonetic) head.append(el("span", "phonetic", `/${state.phonetic}/`));
 
+  // Compact icon row, mirroring the native card: speak, collect, mastered,
+  // delete. Long lemmas must not get squeezed out by wide text buttons.
   const actions = el("div", "actions");
+
+  const speak = el("button", "icon", "\u{1f50a}");
+  speak.title = "Read the word aloud";
+  speak.setAttribute("aria-label", "Read the word aloud");
+  speak.addEventListener("click", () => speakWord(state.lemma));
+  actions.append(speak);
+
   if (state.canCollect) {
-    const star = el("button", "star", state.collectedHere ? "★" : "☆");
+    const star = el("button", "star icon", state.collectedHere ? "★" : "☆");
     star.dataset.on = String(Boolean(state.collectedHere));
     star.title = state.collectedHere ? "Remove this source" : "Collect this word";
+    star.setAttribute("aria-label", star.title);
     star.addEventListener("click", () => onCollect());
     actions.append(star);
   }
   if (state.sources && state.sources.length) {
-    const mastered = el("button", null, state.mastered ? "✓ Mastered" : "✓ Mark mastered");
+    const mastered = el("button", "icon", state.mastered ? "\u2713" : "\u2713");
+    mastered.dataset.on = String(Boolean(state.mastered));
+    mastered.title = state.mastered ? "Mark as learning again" : "Mark as mastered";
+    mastered.setAttribute("aria-label", mastered.title);
     mastered.addEventListener("click", () => onToggleMastered(!state.mastered));
     actions.append(mastered);
+
+    const removeAll = el("button", "danger icon", "\u{1f5d1}");
+    removeAll.title = "Delete this word and all its sources";
+    removeAll.setAttribute("aria-label", removeAll.title);
+    removeAll.addEventListener("click", () => onRemoveAll());
+    actions.append(removeAll);
   }
   head.append(actions);
   panel.append(head);

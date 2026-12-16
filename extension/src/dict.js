@@ -7,8 +7,8 @@
  * async entry points are already shaped for an out-of-process call.
  */
 
-/** Letters plus the two apostrophes English contractions use. */
-const WORD_RE = /^[A-Za-z]+(?:['\u2019][A-Za-z]+)*$/;
+/** Letters plus the apostrophes and hyphen that English words use. */
+const WORD_RE = /^[A-Za-z]+(?:['\u2019\-][A-Za-z]+)*$/;
 
 const MIN_LEN = 2;
 const MAX_LEN = 45;
@@ -28,8 +28,11 @@ function isCollectibleWord(text) {
 
 const SUFFIX_RULES = [
   [/ies$/, "y"],
+  // `lives` -> `life`, `knives` -> `knife`
   [/ves$/, "f"],
+  [/ves$/, "fe"],
   [/es$/, ""],
+  [/es$/, "e"],
   [/s$/, ""],
   [/ied$/, "y"],
   [/ed$/, ""],
@@ -45,23 +48,42 @@ const SUFFIX_RULES = [
 /**
  * Candidate base forms for a surface form, most likely first.
  *
- * Mirrors the fallback order in `reader-dict`: the exact word wins, then the
- * suffix rules, then doubled-consonant undoubling (`running` -> `run`).
+ * Mirrors `reader-dict::suffix_candidates`: the exact word wins, then the
+ * suffix rules (including the `es` -> `+e` and `ves` -> `fe` rewrites), then
+ * doubled-consonant undoubling (`running` -> `run`). The blocked plurals
+ * (`ss`/`us`/`is`) match the Rust side so `glass` and `status` stay intact.
  */
 function lemmaCandidates(surface) {
   const word = (surface || "").trim().toLowerCase();
   if (!word) return [];
   const out = [word];
-  for (const [pattern, replacement] of SUFFIX_RULES) {
-    if (pattern.test(word)) {
-      const stem = word.replace(pattern, replacement);
-      if (stem.length >= 2) out.push(stem);
-    }
+  const push = (candidate) => {
+    if (candidate.length >= 2 && !out.includes(candidate)) out.push(candidate);
+  };
+
+  // Plurals.
+  if (word.endsWith("ies")) push(`${word.slice(0, -3)}y`);
+  if (word.endsWith("ves")) {
+    push(`${word.slice(0, -3)}f`);
+    push(`${word.slice(0, -3)}fe`);
   }
-  if (/([b-df-hj-np-tv-z])\1(ed|ing|er|est)$/.test(word)) {
-    out.push(word.replace(/([b-df-hj-np-tv-z])\1(ed|ing|er|est)$/, "$1"));
+  if (word.endsWith("es")) {
+    push(word.slice(0, -2));
+    push(`${word.slice(0, -2)}e`);
   }
-  return [...new Set(out)];
+  if (word.endsWith("s") && !/(ss|us|is)$/.test(word)) push(word.slice(0, -1));
+
+  // Past tense, participles and comparatives.
+  if (word.endsWith("ied")) push(`${word.slice(0, -3)}y`);
+  for (const suffix of ["ed", "ing", "est", "er"]) {
+    if (!word.endsWith(suffix)) continue;
+    const stem = word.slice(0, -suffix.length);
+    push(stem);
+    push(`${stem}e`);
+    if (/([b-df-hj-np-tv-z])\1$/.test(stem)) push(stem.slice(0, -1));
+  }
+
+  return out;
 }
 
 /** Placeholder until P2 wires the real offline dictionary. */

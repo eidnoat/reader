@@ -140,3 +140,73 @@ test("lemmaCandidates covers the common suffixes", () => {
 test("lemmaCandidates puts the surface form first", () => {
   assert.equal(Dict.lemmaCandidates("ran")[0], "ran");
 });
+
+test("lemmaCandidates handles -ves as both -f and -fe", () => {
+  // `lives` may be `life` or `live`; the dictionary decides, we offer both.
+  assert.ok(Dict.lemmaCandidates("lives").includes("life"));
+  assert.ok(Dict.lemmaCandidates("lives").includes("lif"));
+  assert.ok(Dict.lemmaCandidates("knives").includes("knife"));
+  assert.ok(Dict.lemmaCandidates("wolves").includes("wolf"));
+});
+
+test("lemmaCandidates offers the +e form for -es", () => {
+  assert.ok(Dict.lemmaCandidates("boxes").includes("box"));
+  assert.ok(Dict.lemmaCandidates("places").includes("place"));
+});
+
+test("lemmaCandidates leaves non-plural -s endings alone", () => {
+  for (const word of ["glass", "status", "basis"]) {
+    const candidates = Dict.lemmaCandidates(word);
+    assert.equal(candidates.length, 1, `${word} -> ${candidates}`);
+  }
+});
+
+test("isCollectibleWord accepts hyphenated compounds", () => {
+  for (const word of ["well-known", "mother-in-law", "self-esteem"]) {
+    assert.equal(Dict.isCollectibleWord(word), true, word);
+  }
+});
+
+test("isCollectibleWord still rejects non-words", () => {
+  for (const bad of ["a-", "-run", "run--on", "1-2", "-"]) {
+    assert.equal(Dict.isCollectibleWord(bad), false, bad);
+  }
+});
+
+// ---- sentence window (drives the stored context) ----------------------------
+
+test("sentenceWindow widens to the enclosing sentence", () => {
+  const text = "First sentence. It was ubiquitous in code. Third one.";
+  const start = text.indexOf("ubiquitous");
+  const win = Locator.sentenceWindow(text, start, start + "ubiquitous".length, 0);
+  assert.equal(win.contextText, "It was ubiquitous in code.");
+  assert.equal(win.contextText.slice(win.contextStart, win.contextEnd), "ubiquitous");
+});
+
+test("sentenceWindow pads with neighbouring text within the radius", () => {
+  const text = "Alpha. Beta gamma. Delta epsilon.";
+  const start = text.indexOf("gamma");
+  const win = Locator.sentenceWindow(text, start, start + 5, 40);
+  assert.ok(win.contextText.includes("Alpha."));
+  assert.ok(win.contextText.includes("Delta"));
+  assert.equal(win.contextText.slice(win.contextStart, win.contextEnd), "gamma");
+});
+
+test("sentenceWindow offsets stay correct when the window is clamped at 0", () => {
+  const text = "Ubiquitous is the first word here.";
+  const win = Locator.sentenceWindow(text, 0, 10, 100);
+  assert.equal(win.contextText.slice(win.contextStart, win.contextEnd), "Ubiquitous");
+});
+
+test("sentenceWindow handles a selection at the very end", () => {
+  const text = "Something happened. Last word";
+  const start = text.indexOf("word");
+  const win = Locator.sentenceWindow(text, start, start + 4, 10);
+  assert.equal(win.contextText.slice(win.contextStart, win.contextEnd), "word");
+});
+
+test("sentenceWindow rejects impossible offsets", () => {
+  const win = Locator.sentenceWindow("abc", 2, 1, 10);
+  assert.equal(win.contextText, null);
+  assert.equal(win.contextStart, null);
+});
