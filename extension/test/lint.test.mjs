@@ -191,6 +191,13 @@ test("every file referenced by the manifest exists", () => {
   }
   if (manifest.options_ui?.page) referenced.push(manifest.options_ui.page);
 
+  // Pages the worker opens by URL are not listed in the manifest, so check them
+  // explicitly or a rename would only fail when a user clicks the toolbar icon.
+  const openedByWorker = fs.readFileSync(path.join(SRC, "background.js"), "utf8");
+  for (const m of openedByWorker.matchAll(/getURL\("([^"]+)"\)/g)) {
+    referenced.push(m[1]);
+  }
+
   for (const rel of referenced) {
     const full = path.join(SRC, "..", rel);
     assert.ok(fs.existsSync(full), `manifest references a missing file: ${rel}`);

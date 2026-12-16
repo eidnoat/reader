@@ -299,11 +299,69 @@ async function openCard(info) {
             });
           }
           await refreshMarkers().catch((error) => reportLookupError(error));
+
+/**
+ * Console diagnostics: `ReaderVocabDebug.markers()`.
+ *
+ * Wrapping failures are invisible by nature (the text simply stays plain), so
+ * there has to be a way to ask the page what it actually computed.
+ */
+globalThis.ReaderVocabDebug = {
+  async markers() {
+    const counts = await send("vocab:counts");
+    const index = buildFormIndex(Array.isArray(counts) ? counts : []);
+    const candidates = [];
+    for (const item of walkWords(document.body)) {
+      const info = index.get(item.word.toLowerCase());
+      if (info) candidates.push({ word: item.word, lemma: info.lemma });
+    }
+    return {
+      collectedLemmas: (counts || []).map((c) => c.lemma),
+      indexSize: index.size,
+      formSamples: [...index.keys()].slice(0, 20),
+      matchedOnPage: candidates,
+      existingMarks: document.querySelectorAll(`[${MARK_ATTR}]`).length,
+    };
+  },
+  async recollect() {
+    await refreshMarkers();
+    return document.querySelectorAll(`[${MARK_ATTR}]`).length;
+  },
+};
           await render();
         },
         onRemove: async (entryId) => {
           await send("vocab:remove", { entryId });
           await refreshMarkers().catch((error) => reportLookupError(error));
+
+/**
+ * Console diagnostics: `ReaderVocabDebug.markers()`.
+ *
+ * Wrapping failures are invisible by nature (the text simply stays plain), so
+ * there has to be a way to ask the page what it actually computed.
+ */
+globalThis.ReaderVocabDebug = {
+  async markers() {
+    const counts = await send("vocab:counts");
+    const index = buildFormIndex(Array.isArray(counts) ? counts : []);
+    const candidates = [];
+    for (const item of walkWords(document.body)) {
+      const info = index.get(item.word.toLowerCase());
+      if (info) candidates.push({ word: item.word, lemma: info.lemma });
+    }
+    return {
+      collectedLemmas: (counts || []).map((c) => c.lemma),
+      indexSize: index.size,
+      formSamples: [...index.keys()].slice(0, 20),
+      matchedOnPage: candidates,
+      existingMarks: document.querySelectorAll(`[${MARK_ATTR}]`).length,
+    };
+  },
+  async recollect() {
+    await refreshMarkers();
+    return document.querySelectorAll(`[${MARK_ATTR}]`).length;
+  },
+};
           await render();
         },
         onRemoveAll: async () => {
@@ -313,12 +371,73 @@ async function openCard(info) {
             await send("vocab:remove", { entryId: entry.entryId });
           }
           await refreshMarkers().catch((error) => reportLookupError(error));
+
+/**
+ * Console diagnostics: `ReaderVocabDebug.markers()`.
+ *
+ * Wrapping failures are invisible by nature (the text simply stays plain), so
+ * there has to be a way to ask the page what it actually computed.
+ */
+globalThis.ReaderVocabDebug = {
+  async markers() {
+    const counts = await send("vocab:counts");
+    const index = buildFormIndex(Array.isArray(counts) ? counts : []);
+    const candidates = [];
+    for (const item of walkWords(document.body)) {
+      const info = index.get(item.word.toLowerCase());
+      if (info) candidates.push({ word: item.word, lemma: info.lemma });
+    }
+    return {
+      collectedLemmas: (counts || []).map((c) => c.lemma),
+      indexSize: index.size,
+      formSamples: [...index.keys()].slice(0, 20),
+      matchedOnPage: candidates,
+      existingMarks: document.querySelectorAll(`[${MARK_ATTR}]`).length,
+    };
+  },
+  async recollect() {
+    await refreshMarkers();
+    return document.querySelectorAll(`[${MARK_ATTR}]`).length;
+  },
+};
           WordCard.hideCard();
         },
         onToggleMastered: async (next) => {
           await send("vocab:mastered", { lemma: resolved.lemma, mastered: next });
           await refreshMarkers().catch((error) => reportLookupError(error));
+
+/**
+ * Console diagnostics: `ReaderVocabDebug.markers()`.
+ *
+ * Wrapping failures are invisible by nature (the text simply stays plain), so
+ * there has to be a way to ask the page what it actually computed.
+ */
+globalThis.ReaderVocabDebug = {
+  async markers() {
+    const counts = await send("vocab:counts");
+    const index = buildFormIndex(Array.isArray(counts) ? counts : []);
+    const candidates = [];
+    for (const item of walkWords(document.body)) {
+      const info = index.get(item.word.toLowerCase());
+      if (info) candidates.push({ word: item.word, lemma: info.lemma });
+    }
+    return {
+      collectedLemmas: (counts || []).map((c) => c.lemma),
+      indexSize: index.size,
+      formSamples: [...index.keys()].slice(0, 20),
+      matchedOnPage: candidates,
+      existingMarks: document.querySelectorAll(`[${MARK_ATTR}]`).length,
+    };
+  },
+  async recollect() {
+    await refreshMarkers();
+    return document.querySelectorAll(`[${MARK_ATTR}]`).length;
+  },
+};
           await render();
+        },
+        onOpenWordbook: (lemma) => {
+          send("vocab:openWordbook", { lemma }).catch(reportLookupError);
         },
         onDismiss: () => {},
       },
@@ -408,10 +527,12 @@ function wrapWord(node, start, end, info) {
   mark.title = info.lemma;
   try {
     range.surroundContents(mark);
+    return true;
   } catch {
-    // Ranges crossing element boundaries cannot be wrapped; skip that word.
+    // `surroundContents` refuses a range that partially selects a non-text
+    // node, which happens when the word spans multiple inline elements.
+    return false;
   }
-  return mark;
 }
 
 async function refreshMarkers() {
@@ -434,10 +555,28 @@ async function refreshMarkers() {
     const info = index.get(item.word.toLowerCase());
     if (info) hits.push({ ...item, info });
   }
+
+  let wrapped = 0;
   for (const hit of hits) {
     if (!hit.node.isConnected) continue;
-    wrapWord(hit.node, hit.start, hit.end, hit.info);
+    if (wrapWord(hit.node, hit.start, hit.end, hit.info)) wrapped += 1;
   }
+
+  if (hits.length && !wrapped) {
+    // Every candidate failed to wrap. Silence here looked like "markers do not
+    // work" with no way to find out why, so report it once per page.
+    reportMarkerFailure(hits.length);
+  }
+}
+
+let markerFailureReported = false;
+function reportMarkerFailure(count) {
+  if (markerFailureReported) return;
+  markerFailureReported = true;
+  console.warn(
+    `[Reader Vocabulary] ${count} collected word(s) matched page text but could not be marked; ` +
+      "their text sits across element boundaries that cannot be split.",
+  );
 }
 
 function clearMarkers() {
@@ -529,3 +668,32 @@ chrome.runtime.onMessage.addListener((message) => {
 });
 
 refreshMarkers().catch((error) => reportLookupError(error));
+
+/**
+ * Console diagnostics: `ReaderVocabDebug.markers()`.
+ *
+ * Wrapping failures are invisible by nature (the text simply stays plain), so
+ * there has to be a way to ask the page what it actually computed.
+ */
+globalThis.ReaderVocabDebug = {
+  async markers() {
+    const counts = await send("vocab:counts");
+    const index = buildFormIndex(Array.isArray(counts) ? counts : []);
+    const candidates = [];
+    for (const item of walkWords(document.body)) {
+      const info = index.get(item.word.toLowerCase());
+      if (info) candidates.push({ word: item.word, lemma: info.lemma });
+    }
+    return {
+      collectedLemmas: (counts || []).map((c) => c.lemma),
+      indexSize: index.size,
+      formSamples: [...index.keys()].slice(0, 20),
+      matchedOnPage: candidates,
+      existingMarks: document.querySelectorAll(`[${MARK_ATTR}]`).length,
+    };
+  },
+  async recollect() {
+    await refreshMarkers();
+    return document.querySelectorAll(`[${MARK_ATTR}]`).length;
+  },
+};

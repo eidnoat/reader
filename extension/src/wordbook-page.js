@@ -1,0 +1,402 @@
+/**
+ * Vocabulary book page: list on the left, detail on the right.
+ *
+ * Mirrors the native vocabulary screen: substring search, an
+ * All/Learning/Mastered filter, and Recent / A–Z sorting. The data comes from
+ * the service worker; this module only shapes and renders it.
+ */
+
+import {
+  SORT,
+  STATUS,
+  searchWords,
+  shapeWords,
+  sortWords,
+  sourceDomain,
+  sourceTitle,
+  statusCounts,
+} from "./wordbook.js";
+
+const el = (id) => document.getElementById(id);
+
+const listEl = el("wordList");
+const detailEl = el("detail");
+const totalEl = el("total");
+const searchEl = el("search");
+
+/** UI state; the sort preference persists like it does on device. */
+const state = {
+  words: [],
+  query: "",
+  status: STATUS.ALL,
+  sort: SORT.RECENT,
+  selected: null,
+};
+
+function send(type, payload = {}) {
+  return chrome.runtime.sendMessage({ type, ...payload }).then((response) => {
+    if (!response) throw new Error("no response from background");
+    if (!response.ok) throw new Error(response.error || "background error");
+    return response.result;
+  });
+}
+
+// ---- rendering -------------------------------------------------------------
+
+function renderTotal() {
+  const counts = statusCounts(state.words);
+  totalEl.textContent = counts.all ? `${counts.all} words` : "";
+}
+
+function renderList() {
+  const visible = shapeWords(state.words, state);
+  const previous = listEl.scrollTop;
+  listEl.replaceChildren();
+
+  if (!visible.length) {
+    const empty = document.createElement("li");
+    empty.className = "empty";
+    empty.textContent = state.words.length ? "No matches." : "No words yet.";
+    listEl.append(empty);
+    return;
+  }
+
+  for (const word of visible) {
+    const item = document.createElement("li");
+    item.setAttribute("role", "option");
+    item.setAttribute("aria-selected", String(word.lemma === state.selected));
+
+    const lemma = document.createElement("span");
+    lemma.className = "lemma";
+    lemma.textContent = word.lemma;
+    item.append(lemma);
+
+    if (word.mastered) {
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = "✓";
+      badge.title = "Mastered";
+      item.append(badge);
+    }
+
+    const count = document.createElement("span");
+    count.className = "count";
+    count.textContent = String(word.count);
+    item.append(count);
+
+    item.addEventListener("click", () => select(word.lemma));
+    listEl.append(item);
+  }
+  listEl.scrollTop = previous;
+}
+
+/** Bolds the collected form inside a stored sentence. */
+function sentenceNode(sentence, lemma, wordForm) {
+  const node = document.createElement("div");
+  node.className = "sentence";
+  const forms = [wordForm, lemma].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
+  if (!forms.length) {
+    node.textContent = sentence;
+    return node;
+  }
+  const escaped = forms.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const pattern = new RegExp(`\\b(${escaped.join("|")})\\b`, "gi");
+  let last = 0;
+  let match;
+  while ((match = pattern.exec(sentence)) !== null) {
+    if (match.index > last) node.append(document.createTextNode(sentence.slice(last, match.index)));
+    const bold = document.createElement("b");
+    bold.textContent = match[0];
+    node.append(bold);
+    last = match.index + match[0].length;
+  }
+  if (last < sentence.length) node.append(document.createTextNode(sentence.slice(last)));
+  return node;
+}
+
+function section(title, children) {
+  const wrapper = document.createDocumentFragment();
+  const heading = document.createElement("h2");
+  heading.textContent = title;
+  wrapper.append(heading, ...children);
+  return wrapper;
+}
+
+function actionButton(label, { title, danger, onClick }) {
+  const button = document.createElement("button");
+  button.textContent = label;
+  if (title) button.title = title;
+  if (danger) button.classList.add("danger");
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+function renderDetail() {
+  const word = state.words.find((item) => item.lemma === state.selected);
+  detailEl.replaceChildren();
+  if (!word) {
+    const placeholder = document.createElement("div");
+    placeholder.className = "placeholder";
+    placeholder.innerHTML =
+      "<strong>No word selected</strong>Pick a word on the left, or collect one by selecting text on any page.";
+    detailEl.append(placeholder);
+    return;
+  }
+
+  const head = document.createElement("div");
+  head.className = "detail-head";
+  const lemma = document.createElement("span");
+  lemma.className = "lemma-lg";
+  lemma.textContent = word.lemma;
+  head.append(lemma);
+
+  if (word.entry && word.entry.phonetic) {
+    const phonetic = document.createElement("span");
+    phonetic.className = "phonetic";
+    phonetic.textContent = `/${word.entry.phonetic}/`;
+    head.append(phonetic);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "detail-actions";
+  actions.append(
+    actionButton("🔊", {
+      title: "Read the word aloud",
+      onClick: () => speak(word.lemma),
+    }),
+    actionButton(word.mastered ? "✓" : "○", {
+      title: word.mastered ? "Mark as learning again" : "Mark as mastered",
+      onClick: () => toggleMastered(word.lemma, !word.mastered),
+    }),
+    actionButton("🗑", {
+      title: "Delete this word and all its sources",
+      danger: true,
+      onClick: () => removeWord(word),
+    }),
+  );
+  head.append(actions);
+  detailEl.append(head);
+
+  if (word.entry && word.entry.senses && word.entry.senses.length) {
+    const senses = [];
+    for (const sense of word.entry.senses) {
+      const pos = sense.pos && sense.pos !== "other" ? sense.pos : "";
+      for (const meaning of sense.meanings || []) {
+        if (!meaning) continue;
+        const line = document.createElement("p");
+        line.className = "sense";
+        if (pos) {
+          const tag = document.createElement("span");
+          tag.className = "pos";
+          tag.textContent = pos;
+          line.append(tag);
+        }
+        line.append(document.createTextNode(meaning));
+        senses.push(line);
+      }
+    }
+    if (senses.length) detailEl.append(section("Senses", senses));
+  }
+
+  if (word.entry && word.entry.examples && word.entry.examples.length) {
+    const examples = [];
+    for (const item of word.entry.examples) {
+      if (!item || !item.en) continue;
+      const block = document.createElement("div");
+      block.className = "example";
+      const en = document.createElement("span");
+      en.className = "en";
+      en.textContent = item.en;
+      block.append(en);
+      if (item.zh) {
+        const zh = document.createElement("span");
+        zh.className = "zh";
+        zh.textContent = item.zh;
+        block.append(zh);
+      }
+      examples.push(block);
+    }
+    if (examples.length) detailEl.append(section("Examples", examples));
+  }
+
+  const sources = [];
+  if (!word.sources.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = "No sources.";
+    sources.push(empty);
+  }
+  for (const source of word.sources) {
+    const block = document.createElement("div");
+    block.className = "source";
+
+    const citation = document.createElement("div");
+    citation.className = "citation";
+    const domain = document.createElement("span");
+    domain.className = "domain";
+    domain.textContent = `《${sourceDomain(source.bookId)}》`;
+    citation.append(domain);
+
+    const title = sourceTitle(source.locator);
+    if (title) {
+      const titleEl = document.createElement("span");
+      titleEl.textContent = `· ${title}`;
+      citation.append(titleEl);
+    }
+
+    citation.append(
+      actionButton("Remove", {
+        title: "Remove this source only",
+        danger: true,
+        onClick: () => removeSource(source.entryId),
+      }),
+    );
+
+    block.append(citation, sentenceNode(source.sentence, word.lemma, source.wordForm));
+    sources.push(block);
+  }
+  detailEl.append(section("Sources", sources));
+}
+
+function renderAll() {
+  renderTotal();
+  renderList();
+  renderDetail();
+}
+
+// ---- actions ---------------------------------------------------------------
+
+function speak(text) {
+  if (!text || typeof speechSynthesis === "undefined") return;
+  try {
+    speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "en-US";
+    utterance.rate = 0.95;
+    speechSynthesis.speak(utterance);
+  } catch {
+    /* speech is a nicety */
+  }
+}
+
+async function select(lemma) {
+  state.selected = lemma;
+  renderAll();
+  // Deep-link the selection so a reload keeps the reader's place.
+  const url = new URL(location.href);
+  url.searchParams.set("word", lemma);
+  history.replaceState(null, "", url);
+}
+
+async function reload({ keepSelection = true } = {}) {
+  state.words = await send("vocab:wordbook");
+  if (!keepSelection || !state.words.some((w) => w.lemma === state.selected)) {
+    state.selected = null;
+  }
+  renderAll();
+  updateUrl();
+}
+
+async function toggleMastered(lemma, mastered) {
+  await send("vocab:mastered", { lemma, mastered });
+  await reload();
+}
+
+async function removeSource(entryId) {
+  await send("vocab:remove", { entryId });
+  await reload();
+}
+
+async function removeWord(word) {
+  // No modal: the button is already behind a confirmation label and every
+  // source is individually removable in the list above.
+  if (!window.confirm(`Delete "${word.lemma}" and all ${word.count} source(s)?`)) return;
+  for (const source of word.sources) {
+    await send("vocab:remove", { entryId: source.entryId });
+  }
+  state.selected = null;
+  await reload();
+}
+
+function updateUrl() {
+  const url = new URL(location.href);
+  if (state.selected) url.searchParams.set("word", state.selected);
+  else url.searchParams.delete("word");
+  history.replaceState(null, "", url);
+}
+
+// ---- controls --------------------------------------------------------------
+
+searchEl.addEventListener("input", () => {
+  state.query = searchEl.value;
+  renderList();
+});
+
+el("statusFilter").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-status]");
+  if (!button) return;
+  state.status = button.dataset.status;
+  for (const other of el("statusFilter").querySelectorAll("button")) {
+    other.setAttribute("aria-pressed", String(other === button));
+  }
+  renderList();
+});
+
+el("sortMode").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-sort]");
+  if (!button) return;
+  state.sort = button.dataset.sort;
+  for (const other of el("sortMode").querySelectorAll("button")) {
+    other.setAttribute("aria-pressed", String(other === button));
+  }
+  chrome.storage.local.set({ wordbookSort: state.sort });
+  renderList();
+});
+
+el("syncNow").addEventListener("click", async () => {
+  const button = el("syncNow");
+  button.disabled = true;
+  button.textContent = "Syncing…";
+  try {
+    const result = await send("vocab:syncNow");
+    button.textContent = result.skipped ? "Not configured" : "Synced";
+    await reload({ keepSelection: true });
+  } catch {
+    button.textContent = "Failed";
+  } finally {
+    setTimeout(() => {
+      button.disabled = false;
+      button.textContent = "Sync";
+    }, 1800);
+  }
+});
+
+el("settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
+
+// Another tab changed the vocabulary.
+chrome.runtime.onMessage.addListener((message) => {
+  if (message && message.type === "vocab:countsChanged") reload({ keepSelection: true });
+  return false;
+});
+
+// ---- boot ------------------------------------------------------------------
+
+async function boot() {
+  const stored = await chrome.storage.local.get("wordbookSort");
+  if (stored.wordbookSort === SORT.ALPHABETICAL || stored.wordbookSort === SORT.RECENT) {
+    state.sort = stored.wordbookSort;
+    for (const button of el("sortMode").querySelectorAll("button")) {
+      button.setAttribute("aria-pressed", String(button.dataset.sort === state.sort));
+    }
+  }
+  const wanted = new URL(location.href).searchParams.get("word");
+  await reload({ keepSelection: false });
+  if (wanted && state.words.some((w) => w.lemma === wanted)) {
+    state.selected = wanted;
+    renderAll();
+  }
+}
+
+boot().catch((error) => {
+  detailEl.innerHTML = `<div class="placeholder"><strong>Could not load the vocabulary book</strong>${String(error)}</div>`;
+});

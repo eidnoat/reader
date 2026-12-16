@@ -59,6 +59,12 @@ h4 {
 .sentence b { font-weight: 700; }
 .empty { color: #6b7280; font-size: 13px; }
 .notice { margin-top: 8px; font-size: 12px; color: #b45309; }
+.footer { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(128, 128, 128, .18); }
+button.link {
+  border: none; background: none; padding: 0; font-size: 12px;
+  color: #0969da; text-decoration: none;
+}
+button.link:hover { text-decoration: underline; background: none; }
 `;
 
 let hostElement = null;
@@ -183,7 +189,15 @@ function positionPanel(rect) {
  */
 function showCard(
   state,
-  { rect, onCollect, onRemove, onRemoveAll, onToggleMastered, onDismiss: dismiss },
+  {
+    rect,
+    onCollect,
+    onRemove,
+    onRemoveAll,
+    onToggleMastered,
+    onOpenWordbook,
+    onDismiss: dismiss,
+  },
 ) {
   ensureRoot();
   currentState = state;
@@ -259,6 +273,16 @@ function showCard(
       removable: Boolean(state.sources && state.sources.length),
     }),
   );
+
+  // One click from a single word to the whole book, mirroring the native card's
+  // route into the vocabulary list.
+  const footer = el("div", "footer");
+  const openBook = el("button", "link", "Open vocabulary book");
+  openBook.addEventListener("click", () => {
+    if (onOpenWordbook) onOpenWordbook(state.lemma);
+  });
+  footer.append(openBook);
+  panel.append(footer);
 
   if (state.notice) panel.append(el("div", "notice", state.notice));
 

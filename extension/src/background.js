@@ -98,6 +98,54 @@ async function wordCounts() {
   return out;
 }
 
+/**
+ * Aggregated view for the vocabulary page.
+ *
+ * One row per lemma with its live source count, mastery state, the timestamp of
+ * the newest source, and the sources themselves (the detail pane renders them).
+ */
+async function wordbookList() {
+  const db = await openDb();
+  const rows = await promisify(tx(db, "entries", "readonly").objectStore("entries").getAll());
+  const words = await promisify(tx(db, "words", "readonly").objectStore("words").getAll());
+  const mastery = new Map(words.map((w) => [w.lemma, w]));
+
+  const byLemma = new Map();
+  for (const row of rows) {
+    if (row.deletedAt) continue;
+    let record = byLemma.get(row.lemma);
+    if (!record) {
+      record = { lemma: row.lemma, sources: [], lastCreatedAt: 0 };
+      byLemma.set(row.lemma, record);
+    }
+    record.sources.push({
+      entryId: row.entryId,
+      wordForm: row.wordForm,
+      bookId: row.bookId,
+      locator: row.locator,
+      sentence: row.sentence,
+      createdAt: row.createdAt,
+    });
+    if ((row.createdAt || 0) > record.lastCreatedAt) record.lastCreatedAt = row.createdAt || 0;
+  }
+
+  const out = [];
+  for (const record of byLemma.values()) {
+    record.sources.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const word = mastery.get(record.lemma);
+    out.push({
+      lemma: record.lemma,
+      count: record.sources.length,
+      mastered: Boolean(word && word.masteredAt),
+      masteredAt: (word && word.masteredAt) || null,
+      lastCreatedAt: record.lastCreatedAt,
+      sources: record.sources,
+      entry: globalThis.ReaderVocabDictionary.lookup(record.lemma),
+    });
+  }
+  return out;
+}
+
 async function findActiveEntry(lemma, bookId, locator) {
   const rows = await entriesForLemma(lemma);
   return rows.find((row) => row.bookId === bookId && row.locator === locator) || null;
@@ -368,6 +416,11 @@ const HANDLERS = {
     return result;
   },
   "vocab:counts": () => wordCounts(),
+  "vocab:wordbook": () => wordbookList(),
+  "vocab:openWordbook": (msg) => {
+    openWordbook(msg.lemma);
+    return { opened: true };
+  },
   "vocab:resolve": (msg) => resolveSelection(msg.text),
   "vocab:title": (msg) => stableTitle(msg.identity, msg.title),
   "vocab:status": () => ({ dictionaryReady: dictionaryReady() }),
@@ -407,10 +460,18 @@ async function broadcastCounts() {
   }
 }
 
-// No popup: clicking the toolbar icon opens the settings page.
+// No popup: the toolbar icon opens the vocabulary book, which is the primary
+// surface; settings are one click further in from there.
 chrome.action.onClicked.addListener(() => {
-  chrome.runtime.openOptionsPage();
+  chrome.tabs.create({ url: chrome.runtime.getURL("src/wordbook.html") });
 });
+
+/** Opens the book, optionally focused on one lemma (used by the word card). */
+function openWordbook(lemma) {
+  const base = chrome.runtime.getURL("src/wordbook.html");
+  const url = lemma ? `${base}?word=${encodeURIComponent(lemma)}` : base;
+  chrome.tabs.create({ url });
+}
 
 chrome.runtime.onStartup?.addListener(() => {
   scheduleSync();

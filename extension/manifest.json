@@ -42,6 +42,7 @@
     "open_in_tab": true
   },
   "action": {
-    "default_title": "Reader Vocabulary settings"
-  }
+    "default_title": "Vocabulary book"
+  },
+  "web_accessible_resources": []
 }
