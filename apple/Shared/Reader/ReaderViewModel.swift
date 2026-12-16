@@ -514,6 +514,7 @@ final class ReaderViewModel: ObservableObject {
                 self.currentLocator = locator
                 self.pendingWebAnchor = (isPdf || liveTtsSec != nil) ? nil : locator
                 self.isLoading = false
+                self.refreshVocabLexicon()
                 self.scheduleDeferredOpenBookStateSync(
                     bookId: initialBook.bookId,
                     isPdf: isPdf,
@@ -1595,8 +1596,6 @@ final class ReaderViewModel: ObservableObject {
 
     /// Reloads the marker lexicon and publishes it for the renderer.
     func refreshVocabLexicon(syncAfterChange: Bool = false) {
-        // PDF markers are a separate, page-scoped query.
-        refreshPdfVocabMarks()
         if syncAfterChange, let bookId = book?.bookId {
             // Push immediately so a change made mid-book reaches other devices
             // without waiting for the reader to close.
@@ -1616,7 +1615,10 @@ final class ReaderViewModel: ObservableObject {
             }
             let data = try? JSONSerialization.data(withJSONObject: items, options: [])
             let json = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-            await MainActor.run { self.vocabLexiconJson = json }
+            await MainActor.run {
+                self.vocabLexiconJson = json
+                self.refreshPdfVocabMarks()
+            }
         }
     }
 
@@ -2051,6 +2053,7 @@ final class ReaderViewModel: ObservableObject {
 
             if outcome.statesDownloaded > 0 {
                 await self.refreshNotes(bookId: bookId)
+                self.refreshVocabLexicon()
                 if !isPdf && self.chineseConversionEditSeq == capturedConvSeq,
                    let engine = try? ReaderEngineHolder.shared.engine(),
                    let syncedConv = try? engine.getBookChineseConversion(bookId: bookId)

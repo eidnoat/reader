@@ -55,6 +55,9 @@ struct VocabularyBookView: View {
                     },
                     onUnsaveWord: { confirmUnsaveLemma = lemma }
                 )
+                #if os(macOS)
+                .frame(minWidth: 440, minHeight: 540)
+                #endif
             }
         }
         .confirmationDialog(

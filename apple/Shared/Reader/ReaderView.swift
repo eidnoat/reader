@@ -1312,6 +1312,31 @@ struct ReaderView: View {
             .presentationDragIndicator(.visible)
             .readerSheetAppearance(isDark: palette.isDark, grouped: false)
         }
+        .sheet(isPresented: $vm.showNotes) {
+            ReaderNotesSheet(
+                notes: vm.notes,
+                toc: vm.toc,
+                isPdf: isPdf,
+                format: vm.book?.format ?? initialBook.format,
+                epubSpine: vm.epubSpine,
+                onJump: {
+                    pauseAutoFollowIfTtsActive()
+                    vm.jumpToNote($0)
+                },
+                onEdit: { note in
+                    vm.showNotes = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        vm.onHighlightTap(note.noteId)
+                    }
+                },
+                onDelete: { vm.deleteNote($0) },
+                onAddPageNote: nil,
+                onDismiss: { vm.showNotes = false }
+            )
+            .presentationDragIndicator(.visible)
+            .readerSheetAppearance(isDark: palette.isDark, grouped: false)
+        }
+        #endif
         .sheet(
             isPresented: Binding(
                 get: { vocabDetailLemmaPresented != nil },
@@ -1340,6 +1365,11 @@ struct ReaderView: View {
                     },
                     onUnsaveWord: { confirmUnsaveWord = lemma }
                 )
+                #if os(macOS)
+                .frame(minWidth: 440, minHeight: 540)
+                #else
+                .readerSheetAppearance(isDark: palette.isDark, grouped: false)
+                #endif
                 .confirmationDialog(
                     L10n.string("vocab_unsave_confirm_title"),
                     isPresented: Binding(
@@ -1370,31 +1400,6 @@ struct ReaderView: View {
                 }
             }
         }
-        .sheet(isPresented: $vm.showNotes) {
-            ReaderNotesSheet(
-                notes: vm.notes,
-                toc: vm.toc,
-                isPdf: isPdf,
-                format: vm.book?.format ?? initialBook.format,
-                epubSpine: vm.epubSpine,
-                onJump: {
-                    pauseAutoFollowIfTtsActive()
-                    vm.jumpToNote($0)
-                },
-                onEdit: { note in
-                    vm.showNotes = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        vm.onHighlightTap(note.noteId)
-                    }
-                },
-                onDelete: { vm.deleteNote($0) },
-                onAddPageNote: nil,
-                onDismiss: { vm.showNotes = false }
-            )
-            .presentationDragIndicator(.visible)
-            .readerSheetAppearance(isDark: palette.isDark, grouped: false)
-        }
-        #endif
         .sheet(item: $vm.pendingNoteEdit) { ctx in
             let isPage = ctx.isPageNote || (ctx.existingNote?.locator.hasPrefix("page:") == true)
             let pageIdx = ctx.existingNote.map { Int($0.sectionIndex) } ?? vm.pdfPageIndex

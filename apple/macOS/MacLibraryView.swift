@@ -22,6 +22,7 @@ enum MacLibrarySidebarItem: Hashable {
     case shelf(String)
     /// Books that are not assigned to any shelf.
     case ungrouped
+    case vocabularyBook
 }
 
 private let macSidebarWidth: CGFloat = 216
@@ -43,7 +44,7 @@ struct MacLibraryView: View {
         vm.allBooksSnapshot.isEmpty ? vm.books : vm.allBooksSnapshot
     }
 
-    private func countFor(_ item: MacLibrarySidebarItem) -> Int {
+    private func countFor(_ item: MacLibrarySidebarItem) -> Int? {
         switch item {
         case .all:
             return allSnapshot.count
@@ -53,6 +54,8 @@ struct MacLibraryView: View {
             }.count
         case .ungrouped:
             return vm.ungroupedBookCount
+        case .vocabularyBook:
+            return nil
         }
     }
 
@@ -211,6 +214,8 @@ struct MacLibraryView: View {
                 if !vm.ungroupedFilter {
                     vm.onUngroupedFilterSelected()
                 }
+            case .vocabularyBook:
+                break
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .readerTriggerSync)) { _ in
@@ -326,6 +331,19 @@ struct MacLibraryView: View {
                     ) {
                         selectedSidebar = .ungrouped
                     }
+
+                    Divider()
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 8)
+
+                    MacSidebarRowButton(
+                        title: L10n.string("nav_vocabulary_book"),
+                        icon: "book",
+                        count: nil,
+                        isSelected: selectedSidebar == .vocabularyBook
+                    ) {
+                        selectedSidebar = .vocabularyBook
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.bottom, 16)
@@ -386,7 +404,9 @@ struct MacLibraryView: View {
             Color(nsColor: .windowBackgroundColor)
                 .ignoresSafeArea()
 
-            if vm.books.isEmpty && !vm.isLoading {
+            if selectedSidebar == .vocabularyBook {
+                VocabularyBookView()
+            } else if vm.books.isEmpty && !vm.isLoading {
                 emptyStateView
             } else {
                 gridBooksView(availableWidth: availableWidth)
@@ -565,7 +585,7 @@ struct MacLibraryView: View {
 private struct MacSidebarRowButton: View {
     let title: String
     let icon: String
-    let count: Int
+    let count: Int?
     let isSelected: Bool
     var action: () -> Void
 
@@ -588,10 +608,12 @@ private struct MacSidebarRowButton: View {
 
                 // Always render the count, including 0, so every platform agrees on
                 // the rule that an empty shelf shows "0" instead of nothing.
-                Text("\(count)")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
-                    .monospacedDigit()
+                if let count {
+                    Text("\(count)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
+                        .monospacedDigit()
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
