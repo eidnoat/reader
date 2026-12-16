@@ -1055,7 +1055,8 @@ struct ReaderView: View {
 
     @ViewBuilder
     private func attachLifecycleHandlers<Content: View>(_ content: Content) -> some View {
-        content
+        attachSelectionLifecycleHandlers(
+            content
         // The window's own scheme is fixed by the palette, so an OS appearance change
         // never reaches us through the environment. Watch the system directly, and only
         // while following it.
@@ -1175,6 +1176,12 @@ struct ReaderView: View {
         .onChange(of: vm.errorMessage) { _ in
             checkContentReady()
         }
+        )
+    }
+
+    @ViewBuilder
+    private func attachSelectionLifecycleHandlers<Content: View>(_ content: Content) -> some View {
+        content
         .onChange(of: vm.hasTextSelection) { hasSel in
             #if os(iOS)
             if !hasSel {
