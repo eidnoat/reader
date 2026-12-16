@@ -378,10 +378,7 @@ fn has_local_syncable_state(
             }
         }
     }
-    if cfg.sync_vocabulary && !storage.vocab_entries_for_book(book_id, true)?.is_empty() {
-        return Ok(true);
-    }
-    Ok(false)
+    Ok(cfg.sync_vocabulary && !storage.vocab_entries_for_book(book_id, true)?.is_empty())
 }
 
 fn persist_book_state_cache_update(
