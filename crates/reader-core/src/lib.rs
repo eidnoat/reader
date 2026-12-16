@@ -1716,6 +1716,10 @@ impl AppCore {
             now,
         )? {
             VocabAddOutcome::Inserted(entry) => {
+                // Keep site-book rows in sync with the sources that reference
+                // them. The normal discovery path is the remote `books/`
+                // listing; this covers rows that went missing locally.
+                let _ = self.ensure_web_site_books(now);
                 self.bump_vocab_version();
                 Ok(entry)
             }
@@ -1813,9 +1817,16 @@ impl AppCore {
             let (book_title, book_available, section_title) =
                 match self.storage.get_book(&entry.book_id)? {
                     Some(book) => {
-                        let title = self
-                            .section_title_for(&book, entry.section_index)
-                            .unwrap_or_default();
+                        let title = if reader_model::is_web_site_book(&book) {
+                            // Browser sources carry the page title in their
+                            // locator. Site books have no TOC, so the reader's
+                            // section resolver would report the same "第 1 节"
+                            // for every source.
+                            reader_model::web_source_title(&entry.locator)
+                        } else {
+                            self.section_title_for(&book, entry.section_index)
+                                .unwrap_or_default()
+                        };
                         (book.title, book.deleted_at.is_none(), title)
                     }
                     None => (String::new(), false, String::new()),
@@ -1828,6 +1839,28 @@ impl AppCore {
             });
         }
         Ok(out)
+    }
+
+    /// Fallback that materializes `books` rows for browser sources whose site
+    /// book is missing locally.
+    ///
+    /// The normal discovery path is the remote `books/` listing performed by
+    /// `reader_sync::sync_all`, which runs before any `vocab_entries` write
+    /// because `book_id` is a foreign key. This only repairs rows that went
+    /// missing out of band (for example a partially restored database).
+    ///
+    /// Idempotent and O(distinct sites): returns 0 when nothing was missing.
+    pub fn ensure_web_site_books(&self, now: i64) -> ReaderResult<usize> {
+        let mut created = 0;
+        for book_id in self.storage.vocab_distinct_web_book_ids()? {
+            if self.storage.get_book(&book_id)?.is_some() {
+                continue;
+            }
+            self.storage
+                .upsert_book(&reader_model::web_site_book(&book_id, now))?;
+            created += 1;
+        }
+        Ok(created)
     }
 
     /// Dictionary entry for a lemma, or `None` when absent/unavailable.
@@ -4027,6 +4060,84 @@ mod vocab_book_tests {
         let entries = core.vocab_entries_with_books("run").unwrap();
         assert_eq!(entries[0].book_title, "Old Title");
         assert!(!entries[0].book_available, "jumping must be disabled");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn web_sources_report_the_page_title_as_their_section() {
+        let (core, root) = core_with_dict("websource");
+        core.storage
+            .upsert_book(&reader_model::web_site_book("web:medium.com", 10))
+            .unwrap();
+        let context = "It was ubiquitous in the codebase.";
+        core.vocab_add_entry(
+            "web:medium.com",
+            0,
+            "web|https://medium.com/@u/post|p3f2a1b8|How I Learned Rust",
+            "running",
+            Some(context),
+            Some(7),
+            Some(17),
+        )
+        .unwrap();
+
+        let entries = core.vocab_entries_with_books("run").unwrap();
+        assert_eq!(entries.len(), 1);
+        // The domain is the book, the page title is the "section" slot.
+        assert_eq!(entries[0].book_title, "medium.com");
+        assert_eq!(entries[0].section_title, "How I Learned Rust");
+        assert!(entries[0].book_available);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn web_source_without_a_title_falls_back_to_the_url_path() {
+        let (core, root) = core_with_dict("websourcepath");
+        core.storage
+            .upsert_book(&reader_model::web_site_book("web:example.org", 10))
+            .unwrap();
+        core.vocab_add_entry(
+            "web:example.org",
+            0,
+            "web|https://example.org/docs/setup||",
+            "run",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        let entries = core.vocab_entries_with_books("run").unwrap();
+        assert_eq!(entries[0].book_title, "example.org");
+        assert_eq!(entries[0].section_title, "docs/setup");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ensure_web_site_books_is_idempotent_when_rows_already_exist() {
+        let (core, root) = core_with_dict("websitefix");
+        core.storage
+            .upsert_book(&reader_model::web_site_book("web:repair.io", 10))
+            .unwrap();
+        core.vocab_add_entry(
+            "web:repair.io",
+            0,
+            "web|https://repair.io/a|p1|T",
+            "run",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        // Every referenced site already has a row, so nothing is created.
+        assert_eq!(core.ensure_web_site_books(20).unwrap(), 0);
+        let row = core.storage.get_book("web:repair.io").unwrap().unwrap();
+        assert_eq!(row.title, "repair.io");
+        assert_eq!(
+            row.group_name.as_deref(),
+            Some(reader_model::WEB_SITE_GROUP)
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

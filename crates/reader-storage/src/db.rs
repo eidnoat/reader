@@ -28,6 +28,13 @@ pub struct LibraryQuery {
     pub ungrouped_only: bool,
     pub sort: LibrarySort,
     pub include_deleted: bool,
+    /// Include virtual site books created by the browser extension
+    /// (`group_name = '__web_site__'`).
+    ///
+    /// Defaults to `false`, so every library surface filters them out without
+    /// opting in. Only maintenance scans that must see every row — currently
+    /// the sync engine — set this to `true`.
+    pub include_web_sites: bool,
 }
 
 pub struct Storage {
@@ -166,6 +173,7 @@ impl Storage {
               AND (?4 IS NULL OR group_name = ?4)
               AND (?5 = 0 OR group_name IS NULL OR TRIM(group_name) = '')
               AND (?6 IS NULL OR title LIKE ?6 ESCAPE '\' OR author LIKE ?6 ESCAPE '\')
+              AND (?7 = 1 OR group_name IS NULL OR group_name != '__web_site__')
             ORDER BY {order_by}
             "#
         );
@@ -192,6 +200,7 @@ impl Storage {
                         .filter(|_| !query.ungrouped_only),
                     query.ungrouped_only as i32,
                     like_pattern.as_deref(),
+                    query.include_web_sites as i32,
                 ],
                 row_to_book,
             )
@@ -207,7 +216,7 @@ impl Storage {
     pub fn count_active_books(&self) -> ReaderResult<u32> {
         let conn = self.lock()?;
         conn.query_row(
-            "SELECT COUNT(*) FROM books WHERE deleted_at IS NULL",
+            "SELECT COUNT(*) FROM books WHERE deleted_at IS NULL AND (group_name IS NULL OR group_name != '__web_site__')",
             [],
             |row| row.get::<_, u32>(0),
         )
@@ -1069,7 +1078,7 @@ impl Storage {
         let conn = self.lock()?;
         let mut stmt = conn
             .prepare(
-                "SELECT DISTINCT group_name FROM books WHERE deleted_at IS NULL AND group_name IS NOT NULL AND TRIM(group_name) != '' ORDER BY group_name COLLATE NOCASE ASC",
+                "SELECT DISTINCT group_name FROM books WHERE deleted_at IS NULL AND group_name IS NOT NULL AND TRIM(group_name) != '' AND group_name != '__web_site__' ORDER BY group_name COLLATE NOCASE ASC",
             )
             .map_err(|e| ReaderError::Storage(e.to_string()))?;
         let rows = stmt

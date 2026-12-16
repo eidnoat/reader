@@ -67,3 +67,112 @@ impl VocabWord {
         self.count.clamp(1, MAX_VOCAB_ENTRIES_PER_LEMMA) as u8
     }
 }
+
+/// Splits a browser locator (`web|<url>|<anchor>|<title>`) into its parts.
+///
+/// Returns `None` for locators that are not browser sources, so callers can
+/// fall back to the reader's own section resolution.
+fn split_web_locator(locator: &str) -> Option<(&str, &str, &str)> {
+    let rest = locator.strip_prefix(crate::book::WEB_LOCATOR_PREFIX)?;
+    let mut parts = rest.splitn(3, '|');
+    let url = parts.next()?;
+    let anchor = parts.next()?;
+    let title = parts.next().unwrap_or("");
+    Some((url, anchor, title))
+}
+
+/// Display title for a browser source, read out of its locator.
+///
+/// Site books carry only the domain as their `Book::title`, so without this the
+/// vocabulary card would show the same "第 1 节" for every web source. The page
+/// title captured at collection time lives in the locator
+/// (`web|<url>|<anchor>|<title>`) and is what the citation line renders.
+///
+/// Falls back to the URL path when no title was captured, and to an empty
+/// string for non-web or malformed locators.
+pub fn web_source_title(locator: &str) -> String {
+    let Some((url, _anchor, title)) = split_web_locator(locator) else {
+        return String::new();
+    };
+    let title = title.trim();
+    if !title.is_empty() {
+        return title.to_string();
+    }
+    web_url_path(url)
+}
+
+/// Path portion of an already-canonicalized URL (`https://x.com/a/b` -> `a/b`).
+///
+/// Deliberately string-only: `reader-model` has no `url` dependency, and the
+/// extension always hands us normalized `http(s)` URLs.
+fn web_url_path(url: &str) -> String {
+    let without_scheme = match url.find("://") {
+        Some(idx) => &url[idx + 3..],
+        None => url,
+    };
+    let without_query = without_scheme.split(['?', '#']).next().unwrap_or("");
+    let path = match without_query.find('/') {
+        Some(idx) => &without_query[idx..],
+        None => "",
+    };
+    path.trim_start_matches('/')
+        .trim_end_matches('/')
+        .to_string()
+}
+
+#[cfg(test)]
+mod web_source_title_tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_captured_title() {
+        assert_eq!(
+            web_source_title("web|https://medium.com/@u/post|p3f2a1b8|How I Learned Rust"),
+            "How I Learned Rust"
+        );
+    }
+
+    #[test]
+    fn trims_surrounding_whitespace_in_the_title() {
+        assert_eq!(
+            web_source_title("web|https://x.com/a|p0000|   Padded Title  "),
+            "Padded Title"
+        );
+    }
+
+    #[test]
+    fn empty_title_falls_back_to_the_url_path() {
+        assert_eq!(
+            web_source_title("web|https://medium.com/@u/how-i-learned-rust|p3f2|"),
+            "@u/how-i-learned-rust"
+        );
+    }
+
+    #[test]
+    fn missing_title_segment_falls_back_to_the_url_path() {
+        assert_eq!(web_source_title("web|https://x.com/a/b|p1"), "a/b");
+    }
+
+    #[test]
+    fn a_title_containing_the_separator_is_preserved() {
+        // The extension escapes `|` to a full-width bar, but be forgiving if a
+        // legacy row still carries one: splitn(3) keeps the remainder intact.
+        assert_eq!(
+            web_source_title("web|https://x.com/a|p1|Part 1 | Part 2"),
+            "Part 1 | Part 2"
+        );
+    }
+
+    #[test]
+    fn root_url_without_path_yields_empty() {
+        assert_eq!(web_source_title("web|https://x.com/|p1|"), "");
+        assert_eq!(web_source_title("web|https://x.com|p1|"), "");
+    }
+
+    #[test]
+    fn non_web_locators_yield_empty() {
+        assert_eq!(web_source_title("range:12:34"), "");
+        assert_eq!(web_source_title("pdf:3:12:34"), "");
+        assert_eq!(web_source_title(""), "");
+    }
+}

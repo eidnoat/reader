@@ -612,6 +612,8 @@ impl ReaderEngine {
                 _ => LibrarySort::UpdatedDesc,
             },
             include_deleted: false,
+            // Library surfaces never show browser site books.
+            include_web_sites: false,
         };
         let books = self
             .blocking(move |core| core.list_books_filtered(&query))

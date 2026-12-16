@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use reader_model::{
-    compute_file_sha256, Book, BookFormat, BookNote, BookProgress, ChineseConversionMode,
-    ConflictPolicy, NoteType, PdfCropInsets, ReaderError, ReaderResult, ReadingStatus, ShelfState,
-    SyncResult, TranslationSecrets, VocabEntry, VocabWordStatus, WebDavConfig, WebDavEntry,
+    compute_file_sha256, is_web_site_book, web_site_book, Book, BookFormat, BookNote, BookProgress,
+    ChineseConversionMode, ConflictPolicy, NoteType, PdfCropInsets, ReaderError, ReaderResult,
+    ReadingStatus, ShelfState, SyncResult, TranslationSecrets, VocabEntry, VocabWordStatus,
+    WebDavConfig, WebDavEntry, WEB_BOOK_PREFIX,
 };
 use reader_storage::{LibraryQuery, Storage};
 use serde::{Deserialize, Serialize};
@@ -1426,6 +1427,10 @@ fn sync_with_options(
 
     let locals = storage.list_books(&LibraryQuery {
         include_deleted: true,
+        // Site books must be visible here so the state pass syncs their
+        // `books/<id>/state.json`. Every library surface keeps the default
+        // (`false`) and therefore never sees them.
+        include_web_sites: true,
         ..Default::default()
     })?;
     let mut local_map: HashMap<String, Book> =
@@ -1438,6 +1443,21 @@ fn sync_with_options(
     let mut cover_tasks: Vec<CoverDownloadTask> = Vec::new();
 
     // ---- index merge ----
+    // Drop any site book that leaked into the remote index (an older build or a
+    // manual write). Leaving it there would make `book_from_entry` re-create it
+    // as an ordinary book below, losing `group_name` and surfacing it on the
+    // shelf of every device that trusts the index.
+    let leaked_web_ids: Vec<String> = index
+        .books
+        .iter()
+        .filter(|e| e.book_id.starts_with(WEB_BOOK_PREFIX))
+        .map(|e| e.book_id.clone())
+        .collect();
+    if !leaked_web_ids.is_empty() {
+        index.books.retain(|e| !leaked_web_ids.contains(&e.book_id));
+        index_dirty = true;
+    }
+
     let mut remote_pos: HashMap<String, usize> = index
         .books
         .iter()
@@ -1447,6 +1467,12 @@ fn sync_with_options(
     let ids: Vec<String> = local_map.keys().cloned().collect();
     for id in &ids {
         let local = local_map.get(id).cloned().expect("present");
+        // Site books live only in `books/<id>/state.json`. Pushing them into
+        // `index.json` would leak them to old clients and to any device that
+        // trusts the index, so they are excluded from the index merge entirely.
+        if is_web_site_book(&local) {
+            continue;
+        }
         match remote_pos.get(id) {
             None => {
                 if local.deleted_at.is_some() {
@@ -1671,11 +1697,44 @@ fn sync_with_options(
     }
 
     // ---- priority per-book state sync (concurrent, before large file uploads) ----
-    let active_books: Vec<Book> = local_map
+    let mut active_books: Vec<Book> = local_map
         .values()
         .filter(|b| b.deleted_at.is_none())
         .cloned()
         .collect();
+
+    // ---- web site book discovery ----
+    // A brand-new device may have zero imported books and still want its web
+    // vocabulary back, so this must run *before* the `!active_books.is_empty()`
+    // gate below. Site books are also invisible to the index merge, so they can
+    // only be found by listing the remote `books/` directory. Rows are
+    // materialized here — before any `vocab_entries` is written — because
+    // `vocab_entries.book_id` is a foreign key.
+    if include_states && cfg.sync_vocabulary {
+        let listing = client.list_book_state_etags(&format!("{base}/books"))?;
+        if let Some(listing) = listing.as_ref() {
+            let now = now_epoch_ms();
+            let mut added = false;
+            for book_id in listing.keys() {
+                if !book_id.starts_with(WEB_BOOK_PREFIX) || local_map.contains_key(book_id) {
+                    continue;
+                }
+                let book = web_site_book(book_id, now);
+                storage.upsert_book(&book)?;
+                local_map.insert(book_id.clone(), book);
+                added = true;
+                out.result.books_added += 1;
+            }
+            if added {
+                active_books = local_map
+                    .values()
+                    .filter(|b| b.deleted_at.is_none())
+                    .cloned()
+                    .collect();
+            }
+        }
+    }
+
     if include_states
         && !active_books.is_empty()
         && (cfg.sync_progress
