@@ -11,28 +11,50 @@
 const MIN_LEN = 2;
 const MAX_LEN = 45;
 
-/** Cheap structural check, kept as a guard before touching the network. */
+/** Cheap structural check, kept as a guard before the round trip. */
 const WORD_SHAPE = /^[A-Za-z]+(?:['\u2019-][A-Za-z]+)*$/;
+
+/** A worker that is mid-restart answers with this rather than a reply. */
+const NO_RECEIVER = /Receiving end does not exist|message port closed/i;
+
+/**
+ * Sends a message, retrying once when the worker was simply not awake.
+ *
+ * MV3 workers are evicted after ~30 s idle, so the first message after a pause
+ * routinely fails while the worker boots. Treating that as "not a word" made
+ * the menu silently never appear, which is indistinguishable from a broken
+ * extension.
+ */
+async function askWorker(message) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await chrome.runtime.sendMessage(message);
+    } catch (error) {
+      lastError = error;
+      if (!NO_RECEIVER.test(String(error))) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+  }
+  throw lastError;
+}
 
 /**
  * Asks the service worker to resolve a selection.
  *
- * Returns `{ lemma, wordForm, entry }` or `null`. Async because it crosses a
- * process boundary; callers already `await` it.
+ * Returns `{ lemma, wordForm, entry }`, or `null` when the word is genuinely
+ * not collectible. Throws when the worker cannot be reached, so the caller can
+ * tell "no" apart from "could not ask".
  */
 async function resolveWord(text) {
   const raw = (text || "").trim();
   if (raw.length < MIN_LEN || raw.length > MAX_LEN) return null;
   if (!WORD_SHAPE.test(raw)) return null;
 
-  try {
-    const response = await chrome.runtime.sendMessage({ type: "vocab:resolve", text: raw });
-    if (!response || !response.ok) return null;
-    return response.result;
-  } catch {
-    // Worker asleep or unreachable: decline rather than offering a broken card.
-    return null;
-  }
+  const response = await askWorker({ type: "vocab:resolve", text: raw });
+  if (!response) return null;
+  if (!response.ok) throw new Error(response.error || "background error");
+  return response.result;
 }
 
 /** True when the selection would produce a card. */
@@ -44,6 +66,7 @@ globalThis.ReaderVocabDict = {
   MIN_LEN,
   MAX_LEN,
   WORD_SHAPE,
+  askWorker,
   resolveWord,
   isCollectibleWord,
 };

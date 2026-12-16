@@ -7,7 +7,7 @@
  */
 
 /* global ReaderVocabDict, ReaderVocabLocator, ReaderVocabCard */
-const { isCollectibleWord, resolveWord } = ReaderVocabDict;
+const { askWorker, isCollectibleWord, resolveWord } = ReaderVocabDict;
 const {
   buildWebLocator,
   canonicalizeUrl,
@@ -25,13 +25,17 @@ const CONTEXT_RADIUS = 160;
 let menuElement = null;
 let menuSelection = null;
 
-/** Sends a message to the service worker and unwraps the reply. */
-function send(type, payload = {}) {
-  return chrome.runtime.sendMessage({ type, ...payload }).then((response) => {
-    if (!response) throw new Error("no response from background");
-    if (!response.ok) throw new Error(response.error || "background error");
-    return response.result;
-  });
+/**
+ * Sends a message to the service worker and unwraps the reply.
+ *
+ * Goes through `askWorker` so a worker that is still booting gets a retry
+ * instead of surfacing as a failed lookup.
+ */
+async function send(type, payload = {}) {
+  const response = await askWorker({ type, ...payload });
+  if (!response) throw new Error("no response from background");
+  if (!response.ok) throw new Error(response.error || "background error");
+  return response.result;
 }
 
 const PARAGRAPH_SELECTOR = "p, li, blockquote, h1, h2, h3, h4, h5, h6, td, dd";
@@ -93,6 +97,24 @@ function contextFor(range) {
 }
 
 /**
+ * Reports a failed lookup instead of failing silently.
+ *
+ * A missing menu is indistinguishable from a broken extension, so a worker
+ * problem is surfaced once per page rather than swallowed. Genuine "not a word"
+ * answers never reach here.
+ */
+let lookupErrorReported = false;
+function reportLookupError(error) {
+  if (lookupErrorReported) return;
+  lookupErrorReported = true;
+  console.error(
+    "[Reader Vocabulary] Could not reach the dictionary worker; selections will not offer a word. " +
+      "Check chrome://extensions for service worker errors.",
+    error,
+  );
+}
+
+/**
  * Snapshot of the current selection, or `null` when it would not produce a card.
  *
  * Async because the dictionary lookup runs in the service worker.
@@ -101,7 +123,12 @@ async function currentSelectionInfo() {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed) return null;
   const text = selection.toString().trim();
-  if (!(await isCollectibleWord(text))) return null;
+  try {
+    if (!(await isCollectibleWord(text))) return null;
+  } catch (error) {
+    reportLookupError(error);
+    return null;
+  }
 
   const range = selection.getRangeAt(0);
   if (spansMultipleBlocks(range)) return null;
