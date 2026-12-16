@@ -5,8 +5,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  MARQUEE_PX_PER_SECOND,
   SORT,
   STATUS,
+  marqueePlan,
   filterByStatus,
   searchWords,
   shapeWords,
@@ -126,4 +128,47 @@ test("sourceTitle ignores native locators", () => {
   assert.equal(sourceTitle("range:12:34"), "");
   assert.equal(sourceTitle("pdf:3:12:34"), "");
   assert.equal(sourceTitle(""), "");
+});
+
+// ---- citation marquee ------------------------------------------------------
+
+test("a title that fits does not scroll", () => {
+  assert.equal(marqueePlan(120, 300).scroll, false);
+  assert.equal(marqueePlan(300, 300).scroll, false);
+});
+
+test("sub-pixel rounding does not start a pointless animation", () => {
+  // Up to two pixels of overflow is layout noise, not a real overflow.
+  assert.equal(marqueePlan(300.4, 300).scroll, false);
+  assert.equal(marqueePlan(302, 300).scroll, false, "2px is still inside tolerance");
+  assert.equal(marqueePlan(303, 300).scroll, true, "3px is a genuine overflow");
+});
+
+test("an overflowing title scrolls by its overflow plus a margin", () => {
+  const plan = marqueePlan(500, 300);
+  assert.equal(plan.scroll, true);
+  assert.equal(plan.distance, 200 + 12);
+});
+
+test("scroll duration keeps a constant speed regardless of length", () => {
+  const long = marqueePlan(1000, 300);
+  const longSpeed = long.distance / long.duration;
+  assert.ok(
+    Math.abs(longSpeed - MARQUEE_PX_PER_SECOND) < 2,
+    `expected ~${MARQUEE_PX_PER_SECOND}px/s, got ${longSpeed.toFixed(1)}`,
+  );
+  // A short overflow hits the 3s floor and therefore travels slower; that is
+  // the intended trade so it does not flicker past.
+  const short = marqueePlan(340, 300);
+  assert.ok(short.distance / short.duration < longSpeed);
+});
+
+test("the duration never drops below three seconds", () => {
+  // A barely-overflowing title would otherwise loop jarringly fast.
+  assert.ok(marqueePlan(303, 300).duration >= 3);
+});
+
+test("unknown widths are treated as fitting", () => {
+  assert.equal(marqueePlan(NaN, 300).scroll, false);
+  assert.equal(marqueePlan(500, NaN).scroll, false);
 });

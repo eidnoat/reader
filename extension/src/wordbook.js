@@ -79,3 +79,32 @@ export function statusCounts(words) {
     mastered,
   };
 }
+
+/**
+ * Scroll speed for the citation marquee, in pixels per second.
+ *
+ * Constant speed rather than a fixed duration, so a slightly-too-long title does
+ * not crawl while a very long one races past.
+ */
+export const MARQUEE_PX_PER_SECOND = 28;
+
+/**
+ * Whether a title needs to scroll, and how far.
+ *
+ * `contentWidth` is the text's natural width and `containerWidth` the visible
+ * box. A small tolerance avoids animating for a one-pixel overflow caused by
+ * sub-pixel rounding.
+ */
+export function marqueePlan(contentWidth, containerWidth) {
+  const overflow = Math.ceil(contentWidth) - Math.floor(containerWidth);
+  if (!Number.isFinite(overflow) || overflow <= 2) {
+    return { scroll: false, distance: 0, duration: 0 };
+  }
+  // Leave a little breathing room at the end before looping back.
+  const distance = overflow + 12;
+  return {
+    scroll: true,
+    distance,
+    duration: Math.max(3, Math.round((distance / MARQUEE_PX_PER_SECOND) * 10) / 10),
+  };
+}

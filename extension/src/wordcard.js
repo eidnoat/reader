@@ -52,9 +52,31 @@ h4 {
 .example .zh { display: block; font-size: 13px; color: #6b7280; }
 .source { padding: 8px 0; border-top: 1px solid rgba(128, 128, 128, .18); }
 .source:first-of-type { border-top: none; }
-.citation { font-size: 12px; color: #6b7280; display: flex; align-items: center; gap: 6px; }
-.citation .domain { font-weight: 600; color: inherit; }
-.citation button { margin-left: auto; font-size: 11px; padding: 1px 6px; }
+.citation { font-size: 12px; color: #6b7280; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.citation .domain { font-weight: 600; color: inherit; flex: 0 0 auto; }
+.citation button { margin-left: auto; flex: 0 0 auto; font-size: 11px; padding: 1px 6px; }
+
+/* Long article titles scroll on one line rather than wrapping the citation. */
+.marquee {
+  flex: 1 1 auto; min-width: 0; overflow: hidden;
+  white-space: nowrap; text-overflow: ellipsis;
+}
+.marquee > span { display: inline-block; white-space: nowrap; will-change: transform; }
+.marquee[data-scrolling="true"] {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+}
+.marquee[data-scrolling="true"] > span {
+  animation: marquee-slide var(--marquee-duration, 8s) linear infinite;
+}
+.marquee[data-scrolling="true"]:hover > span { animation-play-state: paused; }
+@keyframes marquee-slide {
+  from { transform: translateX(0); }
+  to { transform: translateX(calc(-1 * var(--marquee-distance, 0px))); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .marquee[data-scrolling="true"] > span { animation: none; }
+}
 .sentence { margin-top: 4px; padding-left: 9px; border-left: 2px solid rgba(128,128,128,.3); }
 .sentence b { font-weight: 700; }
 .empty { color: #6b7280; font-size: 13px; }
@@ -106,7 +128,12 @@ function renderSources(sources, { onRemove, removable }) {
     const block = el("div", "source");
     const citation = el("div", "citation");
     citation.append(el("span", "domain", `《${source.domain}》`));
-    if (source.sectionTitle) citation.append(el("span", null, `· ${source.sectionTitle}`));
+    if (source.sectionTitle) {
+      const box = el("span", "marquee");
+      box.title = source.sectionTitle;
+      box.append(el("span", null, `· ${source.sectionTitle}`));
+      citation.append(box);
+    }
     if (removable) {
       const remove = el("button", "danger", "Remove");
       remove.addEventListener("click", () => onRemove(source.entryId));
@@ -165,6 +192,25 @@ function speakWord(text) {
     speechSynthesis.speak(utterance);
   } catch {
     /* speech is a nicety; ignore failures */
+  }
+}
+
+/**
+ * Starts the citation marquees inside the card.
+ *
+ * The card lives in a shadow root, so the page-level measurements cannot see
+ * these nodes; widths have to be read here after the card is in the document.
+ */
+function activateMarquees(root) {
+  for (const box of root.querySelectorAll(".marquee")) {
+    const inner = box.firstElementChild;
+    if (!inner) continue;
+    const overflow = Math.ceil(inner.scrollWidth) - Math.floor(box.clientWidth);
+    if (!Number.isFinite(overflow) || overflow <= 2) continue;
+    const distance = overflow + 12;
+    box.dataset.scrolling = "true";
+    box.style.setProperty("--marquee-distance", `${distance}px`);
+    box.style.setProperty("--marquee-duration", `${Math.max(3, Math.round((distance / 28) * 10) / 10)}s`);
   }
 }
 
@@ -287,6 +333,8 @@ function showCard(
   if (state.notice) panel.append(el("div", "notice", state.notice));
 
   if (rect) positionPanel(rect);
+  // Runs after layout so clientWidth reflects the final card width.
+  requestAnimationFrame(() => activateMarquees(panel));
 }
 
 function hideCard() {

@@ -9,6 +9,7 @@
 import {
   SORT,
   STATUS,
+  marqueePlan,
   searchWords,
   shapeWords,
   sortWords,
@@ -91,6 +92,43 @@ function renderList() {
 }
 
 /** Bolds the collected form inside a stored sentence. */
+/**
+ * One-line title that scrolls when it overflows instead of wrapping.
+ *
+ * Measured after insertion because the width depends on the final layout; a
+ * ResizeObserver re-checks it so opening the sidebar or resizing the window does
+ * not leave a stale scroll offset.
+ */
+function marqueeTitle(text) {
+  const box = document.createElement("div");
+  box.className = "marquee";
+  box.title = text;
+  const inner = document.createElement("span");
+  inner.textContent = text;
+  box.append(inner);
+
+  const measure = () => {
+    const plan = marqueePlan(inner.scrollWidth, box.clientWidth);
+    if (!plan.scroll) {
+      box.removeAttribute("data-scrolling");
+      box.style.removeProperty("--marquee-distance");
+      box.style.removeProperty("--marquee-duration");
+      return;
+    }
+    box.dataset.scrolling = "true";
+    box.style.setProperty("--marquee-distance", `${plan.distance}px`);
+    box.style.setProperty("--marquee-duration", `${plan.duration}s`);
+  };
+
+  // Layout is not ready until the node is in the document, so defer one frame.
+  requestAnimationFrame(measure);
+  if (typeof ResizeObserver !== "undefined") {
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+  }
+  return box;
+}
+
 function sentenceNode(sentence, lemma, wordForm) {
   const node = document.createElement("div");
   node.className = "sentence";
@@ -238,11 +276,7 @@ function renderDetail() {
     citation.append(domain);
 
     const title = sourceTitle(source.locator);
-    if (title) {
-      const titleEl = document.createElement("span");
-      titleEl.textContent = `· ${title}`;
-      citation.append(titleEl);
-    }
+    if (title) citation.append(marqueeTitle(`· ${title}`));
 
     citation.append(
       actionButton("Remove", {

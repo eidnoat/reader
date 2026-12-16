@@ -173,9 +173,44 @@
 
       .source { padding: 10px 0; border-top: 1px solid var(--border); }
       .source:first-of-type { border-top: none; }
-      .citation { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
-      .citation .domain { font-weight: 600; color: var(--fg); }
-      .citation button { margin-left: auto; font-size: 11px; padding: 1px 7px; }
+      .citation { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); min-width: 0; }
+      .citation .domain { font-weight: 600; color: var(--fg); flex: 0 0 auto; }
+      .citation button { margin-left: auto; flex: 0 0 auto; font-size: 11px; padding: 1px 7px; }
+
+      /* A long article title stays on one line and scrolls instead of wrapping,
+         so the citation keeps a predictable single-row height. */
+      .marquee {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .marquee > span {
+        display: inline-block;
+        white-space: nowrap;
+        will-change: transform;
+      }
+      .marquee[data-scrolling="true"] {
+        -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+        mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+      }
+      .marquee[data-scrolling="true"] > span {
+        animation: marquee-slide var(--marquee-duration, 8s) linear infinite;
+      }
+      /* Pause while the reader is looking at it closely or pointing at it. */
+      .marquee[data-scrolling="true"]:hover > span,
+      .marquee[data-scrolling="true"]:focus-within > span {
+        animation-play-state: paused;
+      }
+      @keyframes marquee-slide {
+        from { transform: translateX(0); }
+        to { transform: translateX(calc(-1 * var(--marquee-distance, 0px))); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .marquee[data-scrolling="true"] > span { animation: none; }
+        .marquee { text-overflow: ellipsis; }
+      }
       .sentence {
         margin-top: 5px;
         padding-left: 10px;
