@@ -501,10 +501,31 @@ function buildFormIndex(counts) {
   return index;
 }
 
-function wrapWord(node, start, end, info) {
+function wrapWord(node, start, end, info, expected) {
+  // The offsets are node-relative, but `clearMarkers()` calls `normalize()`,
+  // which merges adjacent text nodes and can leave a cached node shorter than
+  // the text it was measured against. Without this guard `setStart` throws
+  // ("Offset is larger than the node's length") and aborts the whole pass.
+  const text = node && node.nodeValue;
+  if (typeof text !== "string" || start < 0 || end > text.length || end <= start) {
+    return false;
+  }
+  // Only mark the exact word, even if the node shifted under us.
+  const slice = text.slice(start, end);
+  if (!slice.trim()) return false;
+
   const range = document.createRange();
-  range.setStart(node, start);
-  range.setEnd(node, end);
+  try {
+    range.setStart(node, start);
+    range.setEnd(node, end);
+  } catch {
+    return false;
+  }
+  // The page can mutate the DOM during the `await` in refreshMarkers, so
+  // confirm the range still covers the word that was matched while walking.
+  if (expected && range.toString().toLowerCase() !== expected.toLowerCase()) {
+    return false;
+  }
   const mark = document.createElement("span");
   mark.setAttribute(MARK_ATTR, "");
   mark.setAttribute("data-lemma", info.lemma);
@@ -559,7 +580,7 @@ async function refreshMarkers() {
   let wrapped = 0;
   for (const hit of hits) {
     if (!hit.node.isConnected) continue;
-    if (wrapWord(hit.node, hit.start, hit.end, hit.info)) wrapped += 1;
+    if (wrapWord(hit.node, hit.start, hit.end, hit.info, hit.word)) wrapped += 1;
   }
 
   if (hits.length && !wrapped) {
@@ -655,7 +676,7 @@ chrome.runtime.onMessage.addListener((message) => {
       }
       for (const hit of hits) {
         if (!hit.node.isConnected) continue;
-        wrapWord(hit.node, hit.start, hit.end, hit.info);
+        wrapWord(hit.node, hit.start, hit.end, hit.info, hit.word);
       }
     }
   }
