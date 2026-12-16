@@ -595,6 +595,9 @@ struct PdfReaderView: View {
                     )
                     .simultaneousGesture(
                         SpatialTapGesture(count: 1).onEnded { value in
+                            if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
+                                return
+                            }
                             let now = ProcessInfo.processInfo.systemUptime
                             if isPdfSelecting || (now - lastSelectionEndUptime < 0.18) {
                                 return

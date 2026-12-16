@@ -400,6 +400,23 @@ object WebDavActions {
         }
     }
 
+    /** Lightweight global vocabulary mastery status sync (`vocab_status.json` only). */
+    suspend fun syncVocabStatusIfEnabled(ctx: Context) {
+        val cfg = runCatching { loadConfig(ctx.applicationContext) }.getOrNull() ?: return
+        if (!cfg.enabled || !cfg.syncVocabulary || !isSyncConfigured(cfg)) return
+        withContext(Dispatchers.IO) {
+            runCatching { ReaderCoreHolder.engine().syncWebdavVocabStatus(cfg) }
+        }
+    }
+
+    /** Fire-and-forget global vocabulary mastery status sync. */
+    fun triggerVocabStatusSync(ctx: Context) {
+        val appCtx = ctx.applicationContext
+        backgroundScope.launch {
+            syncVocabStatusIfEnabled(appCtx)
+        }
+    }
+
     /** Cooldown-throttled full sync for cold launch & foreground resume (only called outside reading). */
     fun triggerForegroundSyncIfNeeded(
         ctx: Context,

@@ -1461,6 +1461,11 @@ impl ReaderEngine {
         Ok(sync_outcome_to_dto(o))
     }
 
+    pub async fn sync_webdav_vocab_status(&self, cfg: WebDavConfigDto) -> Result<(), FfiError> {
+        self.blocking(move |core| core.webdav_sync_vocab_status(cfg.into()))
+            .await
+    }
+
     pub async fn resolve_sync_conflict(
         &self,
         cfg: WebDavConfigDto,

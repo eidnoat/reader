@@ -469,6 +469,22 @@ enum WebDavActions {
         }
     }
 
+    /// Lightweight global vocabulary mastery status sync (`vocab_status.json` only).
+    static func syncVocabStatusIfEnabled() async {
+        guard let cfg = try? await loadConfig(),
+              cfg.enabled,
+              cfg.syncVocabulary,
+              isSyncConfigured(cfg)
+        else { return }
+        _ = try? await ReaderEngineHolder.shared.engine().syncWebdavVocabStatus(cfg: cfg)
+    }
+
+    static func triggerVocabStatusSync() {
+        Task {
+            await syncVocabStatusIfEnabled()
+        }
+    }
+
     /// Cooldown-throttled full sync for cold launch & foreground resume (only called outside reading).
     static func triggerForegroundSyncIfNeeded(
         cooldown: TimeInterval = foregroundSyncCooldown,

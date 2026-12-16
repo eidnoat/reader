@@ -1284,6 +1284,7 @@ fun ReaderScreen(
                                                     ReaderCoreHolder.engine().vocabSetMastered(current.lemma, next)
                                                 }.getOrDefault(false)
                                                 if (ok) {
+                                                    WebDavActions.triggerVocabStatusSync(context)
                                                     viewModel.onVocabChanged()
                                                     if (!isPdf) {
                                                         webController.applyVocabMarks(

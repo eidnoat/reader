@@ -1887,10 +1887,6 @@ impl CachedPageText {
             cur_box = lbox;
         }
 
-        let col_left = lines
-            .iter()
-            .map(|(_, _, r)| r.left)
-            .fold(f32::INFINITY, f32::min);
         let col_right = lines
             .iter()
             .map(|(_, _, r)| r.right)
@@ -1910,8 +1906,8 @@ impl CachedPageText {
             if v_gap > h * 0.55 {
                 return true;
             }
-            // First-line indent on the lower line.
-            if lower.left > col_left + h * 0.8 {
+            // First-line indent on the lower line relative to the previous line.
+            if lower.left > upper.left + h * 0.8 {
                 return true;
             }
             // Upper line ended noticeably before the column's right margin.
@@ -3109,5 +3105,45 @@ mod tests {
         let cjk: Vec<Option<char>> = "自私的基因".chars().map(Some).collect();
         assert_eq!(expand_initial_char_range(&cjk, 0), (0, 2));
         assert_eq!(expand_initial_char_range(&cjk, 4), (4, 5));
+    }
+
+    #[test]
+    fn paragraph_range_at_respects_indents_and_ignores_left_protruding_headers() {
+        let mut raw = Vec::new();
+        // Left-protruding header/table label at x = 0.05
+        push_test_line(&mut raw, "Table 1", 0.05, 0.015, 0.08, 0.105);
+        raw.push(CachedPdfChar {
+            ch: Some('\n'),
+            rect: None,
+        });
+        // Body paragraph 1 (two wrapped lines at x = 0.15)
+        push_test_line(&mut raw, "First line of para one", 0.15, 0.012, 0.14, 0.160);
+        raw.push(CachedPdfChar {
+            ch: Some('\n'),
+            rect: None,
+        });
+        push_test_line(
+            &mut raw,
+            "Second line of para one",
+            0.15,
+            0.012,
+            0.165,
+            0.185,
+        );
+        raw.push(CachedPdfChar {
+            ch: Some('\n'),
+            rect: None,
+        });
+        // Indented paragraph 2 starting at x = 0.19
+        push_test_line(&mut raw, "Indented para two", 0.19, 0.012, 0.190, 0.210);
+
+        let cached = CachedPageText::from_raw_chars((PathBuf::from("para.pdf"), 1, 0), raw);
+        let sel = cached
+            .paragraph_range_at(0.20, 0.15)
+            .expect("should select paragraph 1");
+        assert!(sel.text.contains("First line of para one"));
+        assert!(sel.text.contains("Second line of para one"));
+        assert!(!sel.text.contains("Table 1"));
+        assert!(!sel.text.contains("Indented para two"));
     }
 }

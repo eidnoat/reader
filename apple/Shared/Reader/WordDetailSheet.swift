@@ -117,6 +117,7 @@ struct WordDetailSheet: View {
                 if removed {
                     entries.removeAll { $0.entryId == entryId }
                     onDeleteEntry(entryId)
+                    NotificationCenter.default.post(name: .readerVocabDidChange, object: "wordDetail")
                 }
                 isCollecting = false
             }
@@ -157,6 +158,7 @@ struct WordDetailSheet: View {
                 isMastered = false
                 isCollecting = false
                 onCollected()
+                NotificationCenter.default.post(name: .readerVocabDidChange, object: "wordDetail")
             }
         }
     }
@@ -167,9 +169,11 @@ struct WordDetailSheet: View {
             guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
             let changed = (try? await engine.vocabSetMastered(lemma: lemma, mastered: next)) ?? false
             if changed {
+                WebDavActions.triggerVocabStatusSync()
                 await MainActor.run {
                     isMastered = next
                     onCollected()
+                    NotificationCenter.default.post(name: .readerVocabDidChange, object: "wordDetail")
                 }
             }
         }

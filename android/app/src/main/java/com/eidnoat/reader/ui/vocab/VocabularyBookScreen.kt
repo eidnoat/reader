@@ -391,14 +391,18 @@ fun VocabularyBookScreen(
                                 ReaderCoreHolder.engine().vocabSetMastered(current.lemma, next)
                             }.getOrDefault(false)
                             if (ok) {
+                                WebDavActions.triggerVocabStatusSync(context)
                                 refresh()
                                 loadDetail(current.lemma)
                             }
                         }
                     },
                     onDeleteEntry = { entryId ->
+                        val bookId = current.entries.firstOrNull { it.entryId == entryId }?.bookId
                         scope.launch {
-                            runCatching { ReaderCoreHolder.engine().vocabRemoveEntry(entryId) }
+                            val removed = runCatching {
+                                ReaderCoreHolder.engine().vocabRemoveEntry(entryId)
+                            }.getOrDefault(false)
                             refresh()
                             val currentLemma = selected
                             if (currentLemma != null && words.any { it.lemma == currentLemma }) {
@@ -412,6 +416,9 @@ fun VocabularyBookScreen(
                                     detail = null
                                     showPhoneDetail = false
                                 }
+                            }
+                            if (removed) {
+                                syncBook(bookId)
                             }
                         }
                     },
@@ -446,10 +453,15 @@ fun VocabularyBookScreen(
                 TextButton(
                     onClick = {
                         confirmUnsaveLemma = null
+                        val entriesSnapshot = detail?.entries.orEmpty()
                         scope.launch {
-                            detail?.entries?.forEach { entry ->
-                                runCatching {
+                            val affectedBookIds = mutableSetOf<String>()
+                            entriesSnapshot.forEach { entry ->
+                                val removed = runCatching {
                                     ReaderCoreHolder.engine().vocabRemoveEntry(entry.entryId)
+                                }.getOrDefault(false)
+                                if (removed) {
+                                    affectedBookIds.add(entry.bookId)
                                 }
                             }
                             refresh()
@@ -461,6 +473,7 @@ fun VocabularyBookScreen(
                                 context.getString(R.string.vocab_unsaved_toast),
                                 Toast.LENGTH_SHORT,
                             ).show()
+                            affectedBookIds.forEach { syncBook(it) }
                         }
                     },
                 ) { Text(stringResource(R.string.vocab_unsave_confirm_ok)) }

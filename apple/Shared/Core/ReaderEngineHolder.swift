@@ -4,6 +4,10 @@ import Foundation
 import UIKit
 #endif
 
+extension Notification.Name {
+    static let readerVocabDidChange = Notification.Name("com.eidnoat.reader.vocabDidChange")
+}
+
 /// Singleton wrapper around the Rust `ReaderEngine`.
 final class ReaderEngineHolder {
     static let shared = ReaderEngineHolder()

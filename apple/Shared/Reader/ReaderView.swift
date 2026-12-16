@@ -1065,6 +1065,10 @@ struct ReaderView: View {
             #endif
             systemAppearanceTick &+= 1
         }
+        .onReceive(NotificationCenter.default.publisher(for: .readerVocabDidChange)) { notification in
+            if (notification.object as? String) == "reader" { return }
+            vm.refreshVocabLexicon(syncAfterChange: false)
+        }
         #if os(iOS)
         .onChange(of: vm.settings.colorMode) { mode in
             if mode == "system" {
@@ -1415,6 +1419,7 @@ struct ReaderView: View {
                     }
                     vm.refreshVocabLexicon(syncAfterChange: true)
                     vocabCardReloadToken += 1
+                    NotificationCenter.default.post(name: .readerVocabDidChange, object: "reader")
                 }
             }
             Button(L10n.string("action_cancel"), role: .cancel) { confirmUnsaveWord = nil }
@@ -1474,6 +1479,7 @@ struct ReaderView: View {
                             // bookmark flips back to hollow.
                             vm.refreshVocabLexicon(syncAfterChange: true)
                             vocabCardReloadToken += 1
+                            NotificationCenter.default.post(name: .readerVocabDidChange, object: "reader")
                         }
                     }
                     Button(L10n.string("action_cancel"), role: .cancel) { confirmUnsaveWord = nil }

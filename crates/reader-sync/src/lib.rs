@@ -15,8 +15,8 @@ pub use engine::{
     sync_all_with_locks, sync_all_with_translation, sync_book_state, sync_book_state_with_client,
     sync_book_state_with_locks, sync_library_changes, sync_library_changes_with_client,
     sync_library_changes_with_locks, sync_library_changes_with_translation,
-    sync_translation_config, sync_translation_config_with_client, test_connection, BookStateLocks,
-    ProgressConflict, SyncOutcome,
+    sync_translation_config, sync_translation_config_with_client, sync_vocab_status,
+    sync_vocab_status_with_client, test_connection, BookStateLocks, ProgressConflict, SyncOutcome,
 };
 pub use translation::{
     decrypt_translation_secrets, derive_sync_key_from_passphrase, derive_sync_key_with_salt,

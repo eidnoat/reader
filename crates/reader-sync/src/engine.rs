@@ -2101,6 +2101,28 @@ pub fn sync_book_state_with_client(
     sync_book_state_with_locks(storage, cfg, client, book_id, None)
 }
 
+/// Sync only global vocabulary mastery statuses (`vocab_status.json`).
+/// Used when toggling a word's mastered state outside full library sync.
+pub fn sync_vocab_status(storage: &Storage, cfg: &WebDavConfig) -> ReaderResult<()> {
+    if !cfg.enabled || !cfg.sync_vocabulary || !is_backend_configured(cfg) {
+        return Ok(());
+    }
+    let client = RemoteClient::new(cfg)?;
+    sync_vocab_status_with_client(storage, cfg, &client)
+}
+
+pub fn sync_vocab_status_with_client(
+    storage: &Storage,
+    cfg: &WebDavConfig,
+    client: &RemoteClient,
+) -> ReaderResult<()> {
+    if !cfg.enabled || !cfg.sync_vocabulary || !is_backend_configured(cfg) {
+        return Ok(());
+    }
+    let base = build_sync_base_path(cfg);
+    sync_vocab_word_statuses(storage, client, &base)
+}
+
 pub fn sync_book_state_with_locks(
     storage: &Storage,
     cfg: &WebDavConfig,

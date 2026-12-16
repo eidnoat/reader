@@ -108,10 +108,13 @@ struct VocabularyBookView: View {
                                 .contentShape(Rectangle())
                                 .onHover { inside in
                                     if inside {
-                                        NSCursor.resizeLeftRight.push()
+                                        NSCursor.resizeLeftRight.set()
                                     } else {
-                                        NSCursor.pop()
+                                        NSCursor.arrow.set()
                                     }
+                                }
+                                .onDisappear {
+                                    NSCursor.arrow.set()
                                 }
                                 .gesture(
                                     DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -187,6 +190,13 @@ struct VocabularyBookView: View {
             }
         }
         #endif
+        .onReceive(NotificationCenter.default.publisher(for: .readerVocabDidChange)) { notification in
+            if (notification.object as? String) == "vocabBook" { return }
+            Task {
+                await reload()
+                detailReloadToken += 1
+            }
+        }
         .sheet(
             isPresented: Binding(
                 get: { detailLemma != nil },
@@ -236,6 +246,7 @@ struct VocabularyBookView: View {
                         _ = try? await engine.vocabRemoveEntry(entryId: entry.entryId)
                     }
                     detailLemma = nil
+                    NotificationCenter.default.post(name: .readerVocabDidChange, object: "vocabBook")
                     await reload()
                     detailReloadToken += 1
                 }
@@ -271,6 +282,8 @@ struct VocabularyBookView: View {
                 Task {
                     guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
                     if (try? await engine.vocabSetMastered(lemma: word.lemma, mastered: !isMastered)) == true {
+                        WebDavActions.triggerVocabStatusSync()
+                        NotificationCenter.default.post(name: .readerVocabDidChange, object: "vocabBook")
                         await reload()
                         detailReloadToken += 1
                     }

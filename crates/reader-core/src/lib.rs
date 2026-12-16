@@ -2158,6 +2158,16 @@ impl AppCore {
         Ok(outcome)
     }
 
+    pub fn webdav_sync_vocab_status(&self, cfg: WebDavConfig) -> ReaderResult<()> {
+        let cfg = self.webdav_with_device(cfg)?;
+        let client = self.get_or_create_sync_client(&cfg)?;
+        reader_sync::sync_vocab_status_with_client(&self.storage, &cfg, &client)?;
+        if cfg.sync_vocabulary {
+            self.bump_vocab_version();
+        }
+        Ok(())
+    }
+
     pub fn webdav_delete_remote_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<()> {
         let _guard = self
             .library_sync_mutex
