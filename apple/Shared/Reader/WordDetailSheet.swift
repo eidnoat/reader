@@ -265,7 +265,8 @@ struct WordDetailSheet: View {
                             } label: {
                                 Image(systemName: "speaker.wave.2")
                                     .font(.system(size: 14))
-                                    .foregroundStyle(.secondary)
+                                    .symbolRenderingMode(.monochrome)
+                                    .foregroundStyle(Color.primary.opacity(0.65))
                             }
                             .buttonStyle(.borderless)
                             .fixedSize()
@@ -382,7 +383,8 @@ struct WordDetailSheet: View {
                                         } label: {
                                             Image(systemName: "speaker.wave.2")
                                                 .font(.system(size: 13))
-                                                .foregroundStyle(.secondary)
+                                                .symbolRenderingMode(.monochrome)
+                                                .foregroundStyle(Color.primary.opacity(0.65))
                                         }
                                         .buttonStyle(.borderless)
                                         .accessibilityLabel(L10n.string("vocab_speak_sentence"))
@@ -401,8 +403,9 @@ struct WordDetailSheet: View {
                                                 } else {
                                                     Image(systemName: "character.bubble")
                                                         .font(.system(size: 13))
+                                                        .symbolRenderingMode(.monochrome)
                                                         .foregroundStyle(
-                                                            translations[exKey] != nil ? Color.accentColor : Color.secondary
+                                                            translations[exKey] != nil ? Color.accentColor : Color.primary.opacity(0.65)
                                                         )
                                                 }
                                             }
@@ -454,7 +457,8 @@ struct WordDetailSheet: View {
                                     } label: {
                                         Image(systemName: "speaker.wave.2")
                                             .font(.system(size: 13))
-                                            .foregroundStyle(.secondary)
+                                            .symbolRenderingMode(.monochrome)
+                                            .foregroundStyle(Color.primary.opacity(0.65))
                                     }
                                     .buttonStyle(.borderless)
                                     .accessibilityLabel(L10n.string("vocab_speak_sentence"))
@@ -473,8 +477,9 @@ struct WordDetailSheet: View {
                                             } else {
                                                 Image(systemName: "character.bubble")
                                                     .font(.system(size: 13))
+                                                    .symbolRenderingMode(.monochrome)
                                                     .foregroundStyle(
-                                                        translations[srcKey] != nil ? Color.accentColor : Color.secondary
+                                                        translations[srcKey] != nil ? Color.accentColor : Color.primary.opacity(0.65)
                                                     )
                                             }
                                         }

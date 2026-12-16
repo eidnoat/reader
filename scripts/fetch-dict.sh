@@ -26,7 +26,7 @@ DICT_CACHE_DIR="${DICT_CACHE_DIR:-$REPO_ROOT/.cache/dict}"
 # ECDICT mirrors the CSV inside its repo and on GitHub releases. The release
 # asset is a stable URL, which keeps CI reproducible.
 ECDICT_URL="${ECDICT_URL:-https://raw.githubusercontent.com/skywind3000/ECDICT/master/ecdict.csv}"
-TATOEBA_URL="${TATOEBA_URL:-}"
+TATOEBA_URL="${TATOEBA_URL:-https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2}"
 
 mkdir -p "$DICT_DIR" "$DICT_CACHE_DIR"
 
@@ -56,8 +56,30 @@ if [[ ! -s "$ECdict_CSV" ]]; then
 fi
 
 ARGS=(--ecdict "$ECdict_CSV" --out "$DICT_DIR/dict.sqlite")
-if [[ -n "$TATOEBA_URL" ]] && download "$TATOEBA_URL" "$TATOEBA_TSV"; then
-  ARGS+=(--tatoeba "$TATOEBA_TSV")
+if [[ -n "$TATOEBA_URL" ]]; then
+  if [[ "$TATOEBA_URL" == *.bz2 ]]; then
+    TATOEBA_BZ2="$DICT_CACHE_DIR/tatoeba-eng.tsv.bz2"
+    if [[ -s "$TATOEBA_TSV" ]] || download "$TATOEBA_URL" "$TATOEBA_BZ2"; then
+      if [[ ! -s "$TATOEBA_TSV" ]]; then
+        echo "Decompressing $(basename "$TATOEBA_BZ2")"
+        python3 - "$TATOEBA_BZ2" "$TATOEBA_TSV" <<'PY'
+import bz2, pathlib, shutil, sys
+src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+tmp = dst.with_suffix(".tsv.part")
+with bz2.open(src, "rb") as fin, tmp.open("wb") as fout:
+    shutil.copyfileobj(fin, fout)
+tmp.replace(dst)
+PY
+      fi
+      ARGS+=(--tatoeba "$TATOEBA_TSV")
+    else
+      echo "warning: could not download Tatoeba sentences; building dictionary without examples." >&2
+    fi
+  elif download "$TATOEBA_URL" "$TATOEBA_TSV"; then
+    ARGS+=(--tatoeba "$TATOEBA_TSV")
+  else
+    echo "warning: could not download Tatoeba sentences; building dictionary without examples." >&2
+  fi
 fi
 if [[ -n "${DICT_LIMIT:-}" ]]; then
   ARGS+=(--limit "$DICT_LIMIT")

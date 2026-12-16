@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// Vocabulary book list: collected words plus the selected word's detail.
 struct VocabularyBookView: View {
@@ -9,6 +12,10 @@ struct VocabularyBookView: View {
     /// Word waiting for a confirmation before every source is removed.
     @State private var confirmUnsaveLemma: String?
     @State private var isAvailable = true
+    #if os(macOS)
+    @AppStorage("mac_vocab_sidebar_width") private var sidebarWidth: Double = 210
+    @State private var dragStartWidth: Double?
+    #endif
 
     var body: some View {
         Group {
@@ -18,7 +25,7 @@ struct VocabularyBookView: View {
                 placeholder(L10n.string("vocab_empty"), systemImage: "bookmark")
             } else {
                 #if os(macOS)
-                HSplitView {
+                HStack(spacing: 0) {
                     List(words, id: \.lemma, selection: $selected) { word in
                         HStack {
                             Text(word.lemma)
@@ -31,7 +38,34 @@ struct VocabularyBookView: View {
                         .tag(word.lemma)
                     }
                     .listStyle(.sidebar)
-                    .frame(minWidth: 220, idealWidth: 260, maxWidth: 340)
+                    .frame(width: min(max(sidebarWidth, 160), 340))
+
+                    Divider()
+                        .overlay {
+                            Color.clear
+                                .frame(width: 7)
+                                .contentShape(Rectangle())
+                                .onHover { inside in
+                                    if inside {
+                                        NSCursor.resizeLeftRight.push()
+                                    } else {
+                                        NSCursor.pop()
+                                    }
+                                }
+                                .gesture(
+                                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                        .onChanged { value in
+                                            let base = dragStartWidth ?? sidebarWidth
+                                            if dragStartWidth == nil {
+                                                dragStartWidth = base
+                                            }
+                                            sidebarWidth = min(max(base + value.translation.width, 160), 340)
+                                        }
+                                        .onEnded { _ in
+                                            dragStartWidth = nil
+                                        }
+                                )
+                        }
 
                     Group {
                         if let lemma = selected ?? words.first?.lemma {
