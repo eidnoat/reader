@@ -176,7 +176,7 @@ fn translation_is_grouped_by_part_of_speech() {
 #[test]
 fn translation_lines_without_markers_fall_into_a_catch_all_group() {
     let senses = parse_translation("〈医〉 综合征\nn. 症状");
-    assert_eq!(senses[0].pos, "其他");
+    assert_eq!(senses[0].pos, "other");
     assert_eq!(senses[0].meanings, vec!["〈医〉 综合征".to_string()]);
     assert_eq!(senses[1].pos, "n.");
 }

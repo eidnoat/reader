@@ -557,15 +557,38 @@ struct PdfReaderView: View {
                             }
                     )
                     .simultaneousGesture(
-                        SpatialTapGesture(count: 2).onEnded { _ in
+                        SpatialTapGesture(count: 3).onEnded { value in
                             guard !isPdfSelecting else { return }
-                            activeSelection?.wrappedValue = nil
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                if zoomScale > 1.2 {
-                                    zoomScale = 1.0
-                                    macPanOffset = .zero
-                                } else {
-                                    zoomScale = 2.0
+                            Task {
+                                _ = await selectPdfTextAtTap(
+                                    viewportPoint: value.location,
+                                    spread: activeSpread,
+                                    pageSize: geo.size,
+                                    paragraph: true
+                                )
+                            }
+                        }
+                    )
+                    .simultaneousGesture(
+                        SpatialTapGesture(count: 2).onEnded { value in
+                            guard !isPdfSelecting else { return }
+                            Task {
+                                let selectedText = await selectPdfTextAtTap(
+                                    viewportPoint: value.location,
+                                    spread: activeSpread,
+                                    pageSize: geo.size,
+                                    paragraph: false
+                                )
+                                if !selectedText {
+                                    activeSelection?.wrappedValue = nil
+                                    withAnimation(.easeInOut(duration: 0.18)) {
+                                        if zoomScale > 1.2 {
+                                            zoomScale = 1.0
+                                            macPanOffset = .zero
+                                        } else {
+                                            zoomScale = 2.0
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -801,6 +824,75 @@ struct PdfReaderView: View {
             }
         }
         return nil
+    }
+
+    @MainActor
+    private func selectPdfTextAtTap(
+        viewportPoint: CGPoint,
+        spread: PdfSpread,
+        pageSize: CGSize,
+        paragraph: Bool
+    ) async -> Bool {
+        guard pageSize.width > 1, pageSize.height > 1,
+              let engine = try? ReaderEngineHolder.shared.engine()
+        else { return false }
+
+        let candidatePages = Array(Set([spread.leftPage, spread.rightPage, currentPage].compactMap { $0 }))
+        for pIdx in candidatePages {
+            let frame = pageFrames[pIdx]
+            let box = (frame != nil && frame!.width > 1 && frame!.height > 1)
+                ? frame!
+                : CGRect(origin: .zero, size: pageSize)
+            guard box.contains(viewportPoint) else { continue }
+            let mapped = mapCroppedViewPointToPdfNorm(
+                viewX: viewportPoint.x - box.minX,
+                viewY: viewportPoint.y - box.minY,
+                viewW: box.width,
+                viewH: box.height,
+                crop: cropInsets
+            )
+            let dto: PdfTextSelectionDto?
+            if paragraph {
+                dto = try? await engine.pdfParagraphRangeAt(
+                    bookId: bookId,
+                    pageIndex: UInt32(pIdx),
+                    normX: mapped.normX,
+                    normY: mapped.normY
+                )
+            } else {
+                dto = try? await engine.pdfWordRangeAt(
+                    bookId: bookId,
+                    pageIndex: UInt32(pIdx),
+                    normX: mapped.normX,
+                    normY: mapped.normY
+                )
+            }
+            guard let dto, !dto.rects.isEmpty else { continue }
+            let rects = dto.rects.map {
+                PdfNormRect(left: $0.left, top: $0.top, right: $0.right, bottom: $0.bottom)
+            }
+            let anchor = computePdfSelectionViewportAnchor(
+                rects: rects,
+                crop: cropInsets,
+                pageFrame: box,
+                viewportSize: pageSize
+            )
+            let sel = PdfActiveSelection(
+                pageIndex: pIdx,
+                startChar: Int(dto.startChar),
+                endChar: Int(dto.endChar),
+                text: dto.text,
+                rects: rects,
+                anchorNormX: anchor.anchorX,
+                topNormY: anchor.topY,
+                bottomNormY: anchor.bottomY
+            )
+            activeSelection?.wrappedValue = sel
+            lastSelectionEndUptime = ProcessInfo.processInfo.systemUptime
+            onSelectionMenuRequested?(sel.anchorNormX, sel.topNormY, sel.bottomNormY)
+            return true
+        }
+        return false
     }
 
     @ViewBuilder

@@ -19,7 +19,7 @@
 "vocab_dict_unavailable" = "Dictionary unavailable";
 "vocab_dict_unavailable_hint" = "Dictionary unavailable; the vocabulary book cannot be shown.";
 "vocab_empty" = "No saved words yet";
-"vocab_examples" = "Dictionary examples";
+"vocab_examples" = "Examples";
 "vocab_book_removed" = "Book removed";
 "vocab_book_removed_fmt" = "%1$@ (book removed)";
 "vocab_book_quote_fmt" = "%1$@";
@@ -34,8 +34,11 @@
 "vocab_unmark_mastered" = "Resume learning";
 "vocab_sort_recent" = "Recent";
 "vocab_sort_alpha" = "A–Z";
-"vocab_search_placeholder" = "Search words";
+"vocab_search_placeholder" = "Search";
 "vocab_search_empty" = "No matching words";
+"vocab_pos_other" = "Other";
+"vocab_sort_recent_long" = "By Collection Time";
+"vocab_sort_alpha_long" = "Alphabetical (A–Z)";
 "sync_vocabulary_label" = "Sync vocabulary book";
 "cloud_sync_title" = "Cloud Sync";
 "default_reading_settings_title" = "Default Reading Layout";

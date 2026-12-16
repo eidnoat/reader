@@ -230,6 +230,24 @@ struct WordDetailSheet: View {
         return localizedPage
     }
 
+    private func displayPos(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "其他" || trimmed.caseInsensitiveCompare("other") == .orderedSame {
+            return L10n.string("vocab_pos_other")
+        }
+        return trimmed
+    }
+
+    private func formattedPhonetic(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if (trimmed.hasPrefix("/") && trimmed.hasSuffix("/"))
+            || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]"))
+        {
+            return trimmed
+        }
+        return "/\(trimmed)/"
+    }
+
     var body: some View {
         Group {
             if embedded {
@@ -242,11 +260,6 @@ struct WordDetailSheet: View {
                         #if os(iOS)
                         .navigationBarTitleDisplayMode(.inline)
                         #endif
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button(L10n.string("action_done")) { dismiss() }
-                            }
-                        }
                 }
             }
         }
@@ -268,15 +281,32 @@ struct WordDetailSheet: View {
         }
     }
 
+    @ViewBuilder
+    private func cardContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        #if os(iOS)
+        content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        #else
+        content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        #endif
+    }
+
     private var detailList: some View {
-        List {
-                Section {
-                    VStack(alignment: .leading, spacing: 4) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                cardContainer {
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .center, spacing: 8) {
                             Text(lemma)
                                 .font(.title2.weight(.bold))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
+                                .layoutPriority(1)
                             Button {
                                 speaker.speak(lemma)
                             } label: {
@@ -288,99 +318,103 @@ struct WordDetailSheet: View {
                             .buttonStyle(.borderless)
                             .fixedSize()
                             .accessibilityLabel(L10n.string("vocab_speak_word"))
-                            if !entries.isEmpty {
-                                let badge = HStack(spacing: 4) {
-                                    Text(L10n.format("vocab_saved_badge_fmt", entries.count))
-                                        .font(.caption2.weight(.medium))
-                                    if onUnsaveWord != nil {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 9, weight: .semibold))
-                                    }
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                .foregroundStyle(Color.accentColor)
-                                .fixedSize()
 
-                                if let onUnsaveWord {
-                                    Button(action: onUnsaveWord) {
-                                        badge
+                            Spacer(minLength: 4)
+
+                            HStack(spacing: 12) {
+                                if !entries.isEmpty {
+                                    Button {
+                                        toggleMastered()
+                                    } label: {
+                                        Image(systemName: isMastered ? "checkmark.circle.fill" : "checkmark.circle")
+                                            .font(.system(size: 16))
+                                            .symbolRenderingMode(.monochrome)
+                                            .foregroundStyle(isMastered ? Color.green : Color.primary.opacity(0.65))
                                     }
                                     .buttonStyle(.borderless)
-                                    .accessibilityLabel(L10n.string("vocab_unsave_word"))
-                                } else {
-                                    badge
+                                    .help(L10n.string(isMastered ? "vocab_unmark_mastered" : "vocab_mark_mastered"))
+                                    .accessibilityLabel(
+                                        L10n.string(isMastered ? "vocab_unmark_mastered" : "vocab_mark_mastered")
+                                    )
+
+                                    if let onUnsaveWord {
+                                        Button(action: onUnsaveWord) {
+                                            Image(systemName: "trash")
+                                                .font(.system(size: 15))
+                                                .symbolRenderingMode(.monochrome)
+                                                .foregroundStyle(Color.primary.opacity(0.65))
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .help(L10n.string("vocab_unsave_word"))
+                                        .accessibilityLabel(L10n.string("vocab_unsave_word"))
+                                    }
                                 }
 
-                                Button {
-                                    toggleMastered()
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: isMastered ? "checkmark.circle.fill" : "checkmark.circle")
-                                            .font(.system(size: 11, weight: .semibold))
-                                        Text(L10n.string(isMastered ? "vocab_status_mastered" : "vocab_mark_mastered"))
-                                            .font(.caption2.weight(.medium))
+                                // The right bookmark strictly reflects the active reading context.
+                                if let source = pendingSource {
+                                    let activeEntry = matchingEntry(for: source)
+                                    Button {
+                                        if let activeEntry {
+                                            removeContext(activeEntry)
+                                        } else {
+                                            collect(source)
+                                        }
+                                    } label: {
+                                        if isCollecting {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                        } else {
+                                            Image(systemName: activeEntry != nil ? "bookmark.fill" : "bookmark")
+                                                .font(.system(size: 16))
+                                                .foregroundStyle(activeEntry != nil ? Color.accentColor : Color.primary.opacity(0.65))
+                                        }
                                     }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        (isMastered ? Color.green : Color.secondary).opacity(0.14),
-                                        in: Capsule()
+                                    .buttonStyle(.borderless)
+                                    .disabled(isCollecting || !isLoaded)
+                                    .help(
+                                        L10n.string(activeEntry != nil ? "vocab_unsave_context" : "vocab_save_context")
                                     )
-                                    .foregroundStyle(isMastered ? Color.green : Color.secondary)
-                                    .fixedSize()
+                                    .accessibilityLabel(
+                                        L10n.string(activeEntry != nil ? "vocab_unsave_context" : "vocab_save_context")
+                                    )
                                 }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel(
-                                    L10n.string(isMastered ? "vocab_unmark_mastered" : "vocab_mark_mastered")
-                                )
-                            }
-                            Spacer()
-                            // The right bookmark strictly reflects the active reading context.
-                            if let source = pendingSource {
-                                let activeEntry = matchingEntry(for: source)
-                                Button {
-                                    if let activeEntry {
-                                        removeContext(activeEntry)
-                                    } else {
-                                        collect(source)
-                                    }
-                                } label: {
-                                    if isCollecting {
-                                        ProgressView()
-                                    } else {
-                                        Image(systemName: activeEntry != nil ? "bookmark.fill" : "bookmark")
-                                    }
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(isCollecting || !isLoaded)
-                                .accessibilityLabel(
-                                    L10n.string(activeEntry != nil ? "vocab_unsave_context" : "vocab_save_context")
-                                )
                             }
                         }
                         if let phonetic = dict?.phonetic, !phonetic.isEmpty {
-                            Text(phonetic)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            HStack(spacing: 5) {
+                                Image(systemName: "waveform")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                Text(formattedPhonetic(phonetic))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
 
                 // Meanings, grouped by part of speech, shown in full.
                 let senses = dict?.senses ?? []
-                if senses.isEmpty {
-                    Section {
-                        Text(L10n.string("vocab_dict_unavailable")).foregroundStyle(.secondary)
-                    }
-                } else {
-                    Section(L10n.string("vocab_senses")) {
-                        ForEach(Array(senses.enumerated()), id: \.offset) { _, sense in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(sense.pos).font(.subheadline.weight(.semibold))
-                                ForEach(sense.meanings, id: \.self) { meaning in
-                                    Text(meaning).font(.body)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.string("vocab_senses"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+
+                    cardContainer {
+                        if senses.isEmpty {
+                            Text(L10n.string("vocab_dict_unavailable"))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            VStack(alignment: .leading, spacing: 12) {
+                                ForEach(Array(senses.enumerated()), id: \.offset) { _, sense in
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(displayPos(sense.pos))
+                                            .font(.subheadline.weight(.semibold))
+                                        ForEach(sense.meanings, id: \.self) { meaning in
+                                            Text(meaning).font(.body)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -391,68 +425,76 @@ struct WordDetailSheet: View {
                 // the entry has none.
                 let examples = dict?.examples ?? []
                 if !examples.isEmpty {
-                    Section(L10n.string("vocab_examples")) {
-                        ForEach(Array(examples.enumerated()), id: \.offset) { _, example in
-                            let exKey = "ex:\(example.en)"
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(alignment: .top, spacing: 8) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(example.en)
-                                        if let zh = example.zh, !zh.isEmpty {
-                                            Text(zh)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        if let translated = translations[exKey] {
-                                            Text(translated)
-                                                .font(.caption)
-                                                .foregroundStyle(Color.accentColor)
-                                                .padding(.top, 2)
-                                        }
-                                        if let err = translationErrors[exKey] {
-                                            Text(err)
-                                                .font(.caption2)
-                                                .foregroundStyle(.red)
-                                                .padding(.top, 2)
-                                        }
-                                    }
-                                    Spacer(minLength: 4)
-                                    HStack(spacing: 12) {
-                                        Button {
-                                            speaker.speak(example.en)
-                                        } label: {
-                                            Image(systemName: "speaker.wave.2")
-                                                .font(.system(size: 13))
-                                                .symbolRenderingMode(.monochrome)
-                                                .foregroundStyle(Color.primary.opacity(0.65))
-                                        }
-                                        .buttonStyle(.borderless)
-                                        .accessibilityLabel(L10n.string("vocab_speak_sentence"))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L10n.string("vocab_examples"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
 
-                                        if translationEnabled {
+                        cardContainer {
+                            VStack(alignment: .leading, spacing: 12) {
+                                ForEach(Array(examples.enumerated()), id: \.offset) { _, example in
+                                    let exKey = "ex:\(example.en)"
+                                    HStack(alignment: .top, spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(example.en)
+                                            if let zh = example.zh, !zh.isEmpty {
+                                                Text(zh)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            if let translated = translations[exKey] {
+                                                Text(translated)
+                                                    .font(.caption)
+                                                    .foregroundStyle(Color.accentColor)
+                                                    .padding(.top, 2)
+                                            }
+                                            if let err = translationErrors[exKey] {
+                                                Text(err)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.red)
+                                                    .padding(.top, 2)
+                                            }
+                                        }
+                                        Spacer(minLength: 4)
+                                        HStack(spacing: 12) {
                                             Button {
-                                                toggleTranslation(
-                                                    key: exKey,
-                                                    bookId: currentBookId ?? "",
-                                                    text: example.en
-                                                )
+                                                speaker.speak(example.en)
                                             } label: {
-                                                if translatingKeys.contains(exKey) {
-                                                    ProgressView()
-                                                        .controlSize(.small)
-                                                } else {
-                                                    Image(systemName: "character.bubble")
-                                                        .font(.system(size: 13))
-                                                        .symbolRenderingMode(.monochrome)
-                                                        .foregroundStyle(
-                                                            translations[exKey] != nil ? Color.accentColor : Color.primary.opacity(0.65)
-                                                        )
-                                                }
+                                                Image(systemName: "speaker.wave.2")
+                                                    .font(.system(size: 13))
+                                                    .symbolRenderingMode(.monochrome)
+                                                    .foregroundStyle(Color.primary.opacity(0.65))
                                             }
                                             .buttonStyle(.borderless)
-                                            .disabled(translatingKeys.contains(exKey))
-                                            .accessibilityLabel(L10n.string("vocab_translate_sentence"))
+                                            .accessibilityLabel(L10n.string("vocab_speak_sentence"))
+
+                                            if translationEnabled {
+                                                Button {
+                                                    toggleTranslation(
+                                                        key: exKey,
+                                                        bookId: currentBookId ?? "",
+                                                        text: example.en
+                                                    )
+                                                } label: {
+                                                    if translatingKeys.contains(exKey) {
+                                                        ProgressView()
+                                                            .controlSize(.small)
+                                                    } else {
+                                                        Image(systemName: "character.bubble")
+                                                            .font(.system(size: 13))
+                                                            .symbolRenderingMode(.monochrome)
+                                                            .foregroundStyle(
+                                                                translations[exKey] != nil ? Color.accentColor : Color.primary.opacity(0.65)
+                                                            )
+                                                    }
+                                                }
+                                                .buttonStyle(.borderless)
+                                                .disabled(translatingKeys.contains(exKey))
+                                                .accessibilityLabel(L10n.string("vocab_translate_sentence"))
+                                            }
                                         }
+                                        .padding(.top, 2)
                                     }
                                 }
                             }
@@ -463,95 +505,108 @@ struct WordDetailSheet: View {
                 // Hidden entirely while the word has no sources: an empty
                 // "Sources" heading only adds noise to a lookup.
                 if !entries.isEmpty {
-                    Section {
-                        ForEach(entries, id: \.entryId) { entry in
-                            let srcKey = "src:\(entry.entryId)"
-                            // Quote first, then its citation, so the sentence
-                            // reads as coming from that book and chapter.
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(alignment: .top, spacing: 10) {
-                                    Rectangle()
-                                        .fill(Color.accentColor.opacity(0.35))
-                                        .frame(width: 2)
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text(highlightedSentence(entry))
-                                        if let translated = translations[srcKey] {
-                                            Text(translated)
-                                                .font(.caption)
-                                                .foregroundStyle(Color.accentColor)
-                                        }
-                                        if let err = translationErrors[srcKey] {
-                                            Text(err)
-                                                .font(.caption2)
-                                                .foregroundStyle(.red)
-                                        }
-                                        Text(citation(for: entry))
-                                            .font(.caption)
-                                            .foregroundStyle(Color.accentColor.opacity(0.85))
-                                    }
-                                }
-                                HStack(spacing: 14) {
-                                    Spacer()
-                                    Button {
-                                        speaker.speak(entry.sentence)
-                                    } label: {
-                                        Image(systemName: "speaker.wave.2")
-                                            .font(.system(size: 13))
-                                            .symbolRenderingMode(.monochrome)
-                                            .foregroundStyle(Color.primary.opacity(0.65))
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .accessibilityLabel(L10n.string("vocab_speak_sentence"))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L10n.string("vocab_my_sources"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
 
-                                    if translationEnabled {
-                                        Button {
-                                            toggleTranslation(
-                                                key: srcKey,
-                                                bookId: currentBookId ?? entry.bookId,
-                                                text: entry.sentence
-                                            )
-                                        } label: {
-                                            if translatingKeys.contains(srcKey) {
-                                                ProgressView()
-                                                    .controlSize(.small)
-                                            } else {
-                                                Image(systemName: "character.bubble")
-                                                    .font(.system(size: 13))
-                                                    .symbolRenderingMode(.monochrome)
-                                                    .foregroundStyle(
-                                                        translations[srcKey] != nil ? Color.accentColor : Color.primary.opacity(0.65)
-                                                    )
+                        cardContainer {
+                            VStack(alignment: .leading, spacing: 14) {
+                                ForEach(entries, id: \.entryId) { entry in
+                                    let srcKey = "src:\(entry.entryId)"
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack(alignment: .top, spacing: 8) {
+                                            Text(citation(for: entry))
+                                                .font(.caption)
+                                                .foregroundStyle(Color.accentColor.opacity(0.85))
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                                            HStack(spacing: 12) {
+                                                Button {
+                                                    speaker.speak(entry.sentence)
+                                                } label: {
+                                                    Image(systemName: "speaker.wave.2")
+                                                        .font(.system(size: 13))
+                                                        .symbolRenderingMode(.monochrome)
+                                                        .foregroundStyle(Color.primary.opacity(0.65))
+                                                }
+                                                .buttonStyle(.borderless)
+                                                .accessibilityLabel(L10n.string("vocab_speak_sentence"))
+
+                                                if translationEnabled {
+                                                    Button {
+                                                        toggleTranslation(
+                                                            key: srcKey,
+                                                            bookId: currentBookId ?? entry.bookId,
+                                                            text: entry.sentence
+                                                        )
+                                                    } label: {
+                                                        if translatingKeys.contains(srcKey) {
+                                                            ProgressView()
+                                                                .controlSize(.small)
+                                                        } else {
+                                                            Image(systemName: "character.bubble")
+                                                                .font(.system(size: 13))
+                                                                .symbolRenderingMode(.monochrome)
+                                                                .foregroundStyle(
+                                                                    translations[srcKey] != nil ? Color.accentColor : Color.primary.opacity(0.65)
+                                                                )
+                                                        }
+                                                    }
+                                                    .buttonStyle(.borderless)
+                                                    .disabled(translatingKeys.contains(srcKey))
+                                                    .accessibilityLabel(L10n.string("vocab_translate_sentence"))
+                                                }
+
+                                                Button {
+                                                    deleteEntry(entry.entryId)
+                                                } label: {
+                                                    Image(systemName: "trash")
+                                                        .font(.system(size: 13))
+                                                }
+                                                .buttonStyle(.borderless)
+                                                .foregroundStyle(.red)
+                                                .accessibilityLabel(L10n.string("vocab_action_delete"))
                                             }
                                         }
-                                        .buttonStyle(.borderless)
-                                        .disabled(translatingKeys.contains(srcKey))
-                                        .accessibilityLabel(L10n.string("vocab_translate_sentence"))
-                                    }
 
-                                    // Small destructive action, tucked into the
-                                    // corner so it does not compete with the quote.
-                                    Button {
-                                        deleteEntry(entry.entryId)
-                                    } label: {
-                                        Image(systemName: "trash")
-                                            .font(.system(size: 13))
+                                        HStack(alignment: .top, spacing: 10) {
+                                            Rectangle()
+                                                .fill(Color.accentColor.opacity(0.35))
+                                                .frame(width: 2)
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                Text(highlightedSentence(entry))
+                                                if let translated = translations[srcKey] {
+                                                    Text(translated)
+                                                        .font(.caption)
+                                                        .foregroundStyle(Color.accentColor)
+                                                }
+                                                if let err = translationErrors[srcKey] {
+                                                    Text(err)
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.red)
+                                                }
+                                            }
+                                        }
                                     }
-                                    .buttonStyle(.borderless)
-                                    .foregroundStyle(.red)
-                                    .accessibilityLabel(L10n.string("vocab_action_delete"))
                                 }
                             }
                         }
-                    } header: {
-                        Text(L10n.string("vocab_my_sources"))
                     }
                 }
 
                 if isLoaded && entries.isEmpty && senses.isEmpty {
-                    Section {
-                        Text(L10n.string("vocab_empty")).foregroundStyle(.secondary)
+                    cardContainer {
+                        Text(L10n.string("vocab_empty"))
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
+            .padding(16)
+        }
+        #if os(iOS)
+        .background(Color(uiColor: .systemGroupedBackground))
+        #endif
     }
 }

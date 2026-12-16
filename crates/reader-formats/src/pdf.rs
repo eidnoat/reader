@@ -114,6 +114,13 @@ enum PdfCommand {
         norm_y: f32,
         reply: mpsc::SyncSender<ReaderResult<Option<PdfTextSelection>>>,
     },
+    ParagraphRangeAt {
+        path: PathBuf,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+        reply: mpsc::SyncSender<ReaderResult<Option<PdfTextSelection>>>,
+    },
     SelectionInfo {
         path: PathBuf,
         page_index: u32,
@@ -1762,6 +1769,131 @@ impl CachedPageText {
         }
     }
 
+    fn paragraph_range_at(&self, norm_x: f32, norm_y: f32) -> Option<PdfTextSelection> {
+        let hit_idx = self.hit_test_norm(norm_x, norm_y, HitTestMode::Word)?;
+        let total = self.chars.len();
+        if hit_idx >= total {
+            return None;
+        }
+        // Build visual lines around `hit_idx` from chars with valid rects,
+        // then expand up/down while consecutive lines share normal spacing
+        // and horizontal overlap (preserving column boundaries).
+        let line_bounds = |idx: usize| -> Option<(usize, usize, PdfNormalizedRect)> {
+            let anchor_rect = self.chars[idx].rect.as_ref()?;
+            let anchor_cy = (anchor_rect.top + anchor_rect.bottom) * 0.5;
+            let anchor_h = (anchor_rect.bottom - anchor_rect.top).abs().max(0.004);
+            let tol = anchor_h * 0.65;
+
+            let mut s = idx;
+            let mut box_r = anchor_rect.clone();
+            while s > 0 {
+                let prev = &self.chars[s - 1];
+                if let Some(ref r) = prev.rect {
+                    let cy = (r.top + r.bottom) * 0.5;
+                    if (cy - anchor_cy).abs() > tol {
+                        break;
+                    }
+                    box_r.left = box_r.left.min(r.left);
+                    box_r.top = box_r.top.min(r.top);
+                    box_r.right = box_r.right.max(r.right);
+                    box_r.bottom = box_r.bottom.max(r.bottom);
+                } else if matches!(prev.ch, Some('\n' | '\r')) {
+                    break;
+                }
+                s -= 1;
+            }
+            let mut e = idx + 1;
+            while e < total {
+                let next = &self.chars[e];
+                if let Some(ref r) = next.rect {
+                    let cy = (r.top + r.bottom) * 0.5;
+                    if (cy - anchor_cy).abs() > tol {
+                        break;
+                    }
+                    box_r.left = box_r.left.min(r.left);
+                    box_r.top = box_r.top.min(r.top);
+                    box_r.right = box_r.right.max(r.right);
+                    box_r.bottom = box_r.bottom.max(r.bottom);
+                } else if matches!(next.ch, Some('\n' | '\r')) {
+                    break;
+                }
+                e += 1;
+            }
+            Some((s, e, box_r))
+        };
+
+        let (mut para_s, mut para_e, anchor_box) = line_bounds(hit_idx)?;
+        let mut top_box = anchor_box.clone();
+        while para_s > 0 {
+            let mut probe = para_s - 1;
+            while probe > 0 && self.chars[probe].rect.is_none() {
+                probe -= 1;
+            }
+            let Some((ls, _le, lbox)) = line_bounds(probe) else {
+                break;
+            };
+            let h = (top_box.bottom - top_box.top)
+                .abs()
+                .max((lbox.bottom - lbox.top).abs())
+                .max(0.004);
+            let v_gap = top_box.top - lbox.bottom;
+            let h_overlap = top_box.right.min(lbox.right) > top_box.left.max(lbox.left);
+            if v_gap > h * 1.15 || v_gap < -h * 0.5 || !h_overlap {
+                break;
+            }
+            para_s = ls;
+            top_box = lbox;
+        }
+
+        let mut bot_box = anchor_box;
+        while para_e < total {
+            let mut probe = para_e;
+            while probe + 1 < total && self.chars[probe].rect.is_none() {
+                probe += 1;
+            }
+            let Some((_ls, le, lbox)) = line_bounds(probe) else {
+                break;
+            };
+            let h = (bot_box.bottom - bot_box.top)
+                .abs()
+                .max((lbox.bottom - lbox.top).abs())
+                .max(0.004);
+            let v_gap = lbox.top - bot_box.bottom;
+            let h_overlap = bot_box.right.min(lbox.right) > bot_box.left.max(lbox.left);
+            if v_gap > h * 1.15 || v_gap < -h * 0.5 || !h_overlap {
+                break;
+            }
+            para_e = le;
+            bot_box = lbox;
+        }
+
+        while para_s < para_e
+            && self.chars[para_s]
+                .ch
+                .map(|c| c.is_whitespace())
+                .unwrap_or(true)
+        {
+            para_s += 1;
+        }
+        while para_e > para_s
+            && self.chars[para_e - 1]
+                .ch
+                .map(|c| c.is_whitespace())
+                .unwrap_or(true)
+        {
+            para_e -= 1;
+        }
+        if para_s >= para_e {
+            return None;
+        }
+        let sel = self.selection_info(para_s as u32, para_e as u32);
+        if sel.rects.is_empty() {
+            None
+        } else {
+            Some(sel)
+        }
+    }
+
     fn drag_selection(
         &self,
         anchor_start: u32,
@@ -2093,6 +2225,25 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
                 })();
                 let _ = reply.send(res);
             }
+            PdfCommand::ParagraphRangeAt {
+                path,
+                page_index,
+                norm_x,
+                norm_y,
+                reply,
+            } => {
+                let res = (|| {
+                    let cached = get_or_load_cached_page_text(
+                        pdfium,
+                        &mut cache,
+                        &mut text_cache,
+                        &path,
+                        page_index,
+                    )?;
+                    Ok(cached.paragraph_range_at(norm_x, norm_y))
+                })();
+                let _ = reply.send(res);
+            }
             PdfCommand::SelectionInfo {
                 path,
                 page_index,
@@ -2334,6 +2485,22 @@ pub fn pdf_word_range_at(
 ) -> ReaderResult<Option<PdfTextSelection>> {
     let p = path.to_path_buf();
     call_worker(|reply| PdfCommand::WordRangeAt {
+        path: p,
+        page_index,
+        norm_x,
+        norm_y,
+        reply,
+    })
+}
+
+pub fn pdf_paragraph_range_at(
+    path: &Path,
+    page_index: u32,
+    norm_x: f32,
+    norm_y: f32,
+) -> ReaderResult<Option<PdfTextSelection>> {
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::ParagraphRangeAt {
         path: p,
         page_index,
         norm_x,

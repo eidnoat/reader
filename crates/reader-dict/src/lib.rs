@@ -34,7 +34,7 @@ use std::path::Path;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DictSense {
-    /// Part-of-speech marker such as `n.`, `v.`, `adj.`, or `其他`.
+    /// Part-of-speech marker such as `n.`, `v.`, `adj.`, or `other`.
     pub pos: String,
     pub meanings: Vec<String>,
 }
@@ -492,7 +492,7 @@ pub fn parse_translation(translation: &str) -> Vec<DictSense> {
         }
         let (pos, text) = match split_pos(line) {
             Some((pos, rest)) if MARKERS.contains(&pos) => (pos.to_string(), rest),
-            _ => ("其他".to_string(), line.to_string()),
+            _ => ("other".to_string(), line.to_string()),
         };
         if let Some(group) = groups.iter_mut().find(|g| g.pos == pos) {
             group.meanings.push(text);

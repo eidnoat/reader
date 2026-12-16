@@ -24,6 +24,7 @@ private enum VocabSortMode: String {
 
 /// Vocabulary book list: collected words plus the selected word's detail.
 struct VocabularyBookView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @State private var words: [VocabWordDto] = []
     @State private var selected: String?
     @State private var detailLemma: String?
@@ -35,7 +36,7 @@ struct VocabularyBookView: View {
     @State private var filterMode: VocabFilterMode = .all
     @AppStorage("vocab_sort_mode") private var sortModeRaw: String = VocabSortMode.recent.rawValue
     #if os(macOS)
-    @AppStorage("mac_vocab_sidebar_width") private var sidebarWidth: Double = 210
+    @AppStorage("mac_vocab_sidebar_width") private var sidebarWidth: Double = 250
     @State private var dragStartWidth: Double?
     #endif
 
@@ -97,7 +98,7 @@ struct VocabularyBookView: View {
                             .listStyle(.sidebar)
                         }
                     }
-                    .frame(width: min(max(sidebarWidth, 160), 340))
+                    .frame(width: min(max(sidebarWidth, 240), 380))
 
                     Divider()
                         .overlay {
@@ -118,7 +119,7 @@ struct VocabularyBookView: View {
                                             if dragStartWidth == nil {
                                                 dragStartWidth = base
                                             }
-                                            sidebarWidth = min(max(base + value.translation.width, 160), 340)
+                                            sidebarWidth = min(max(base + value.translation.width, 240), 380)
                                         }
                                         .onEnded { _ in
                                             dragStartWidth = nil
@@ -177,7 +178,6 @@ struct VocabularyBookView: View {
         #if os(iOS)
         .navigationTitle(L10n.string("nav_vocabulary_book"))
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $searchQuery, prompt: L10n.string("vocab_search_placeholder"))
         #else
         .onReceive(NotificationCenter.default.publisher(for: .readerLibraryDidChange)) { _ in
             Task {
@@ -210,6 +210,9 @@ struct VocabularyBookView: View {
                 )
                 #if os(macOS)
                 .frame(minWidth: 440, minHeight: 540)
+                #else
+                .presentationDragIndicator(.visible)
+                .readerSheetAppearance(isDark: colorScheme == .dark, grouped: true)
                 #endif
             }
         }
@@ -261,6 +264,65 @@ struct VocabularyBookView: View {
             Spacer(minLength: 4)
             CountBadge(count: word.count)
         }
+        .contextMenu {
+            let isMastered = word.masteredAt != nil
+            Button {
+                Task {
+                    guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+                    if (try? await engine.vocabSetMastered(lemma: word.lemma, mastered: !isMastered)) == true {
+                        await reload()
+                        detailReloadToken += 1
+                    }
+                }
+            } label: {
+                Label(
+                    L10n.string(isMastered ? "vocab_unmark_mastered" : "vocab_mark_mastered"),
+                    systemImage: isMastered ? "arrow.uturn.backward.circle" : "checkmark.circle"
+                )
+            }
+            Divider()
+            Button(role: .destructive) {
+                confirmUnsaveLemma = word.lemma
+            } label: {
+                Label(L10n.string("vocab_unsave_word"), systemImage: "trash")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var sortMenu: some View {
+        Menu {
+            Button {
+                sortModeRaw = VocabSortMode.recent.rawValue
+            } label: {
+                HStack {
+                    Text(L10n.string("vocab_sort_recent_long"))
+                    if sortMode == .recent {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
+            Button {
+                sortModeRaw = VocabSortMode.alpha.rawValue
+            } label: {
+                HStack {
+                    Text(L10n.string("vocab_sort_alpha_long"))
+                    if sortMode == .alpha {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        #endif
+        .help(L10n.string(sortMode == .recent ? "vocab_sort_recent_long" : "vocab_sort_alpha_long"))
     }
 
     #if os(macOS)
@@ -298,43 +360,50 @@ struct VocabularyBookView: View {
                 .pickerStyle(.segmented)
                 .controlSize(.small)
 
-                Button {
-                    sortModeRaw = (sortMode == .recent ? VocabSortMode.alpha : VocabSortMode.recent).rawValue
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 11.5))
-                }
-                .buttonStyle(.borderless)
-                .help(L10n.string(sortMode == .recent ? "vocab_sort_recent" : "vocab_sort_alpha"))
+                sortMenu
             }
         }
         .padding(8)
     }
     #else
     private var iosFilterBar: some View {
-        HStack(spacing: 8) {
-            Picker("", selection: $filterMode) {
-                ForEach(VocabFilterMode.allCases, id: \.self) { mode in
-                    Text(L10n.string(mode.titleKey)).tag(mode)
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+                TextField(L10n.string("vocab_search_placeholder"), text: $searchQuery)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if !searchQuery.isEmpty {
+                    Button {
+                        searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-            Button {
-                sortModeRaw = (sortMode == .recent ? VocabSortMode.alpha : VocabSortMode.recent).rawValue
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 12))
-                    Text(L10n.string(sortMode == .recent ? "vocab_sort_recent" : "vocab_sort_alpha"))
-                        .font(.caption.weight(.medium))
+            HStack(spacing: 8) {
+                Picker("", selection: $filterMode) {
+                    ForEach(VocabFilterMode.allCases, id: \.self) { mode in
+                        Text(L10n.string(mode.titleKey)).tag(mode)
+                    }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Color.secondary.opacity(0.12), in: Capsule())
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(maxWidth: .infinity)
+
+                sortMenu
+                    .frame(width: 32, height: 32)
+                    .background(Color.secondary.opacity(0.12), in: Circle())
             }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

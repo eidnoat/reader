@@ -140,7 +140,7 @@ def fallback_pos(pos_hint: str) -> str:
         mapped = POS_CODE_MAP.get(code.strip().lower())
         if mapped:
             return mapped
-    return "其他"
+    return "other"
 
 
 def iter_ecdict(path: Path) -> Iterator[dict]:

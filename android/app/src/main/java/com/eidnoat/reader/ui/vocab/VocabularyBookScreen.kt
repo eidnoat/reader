@@ -1,6 +1,7 @@
 package com.eidnoat.reader.ui.vocab
 
 import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
@@ -22,16 +23,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -104,7 +109,7 @@ fun VocabularyBookScreen(
     var showPhoneDetail by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<VocabDetailState?>(null) }
     var unavailable by remember { mutableStateOf(false) }
-    var confirmUnsaveLemma by remember { mutableStateOf<String?>(null) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var filterMode by remember { mutableStateOf(VocabFilterMode.ALL) }
     var sortMode by remember {
@@ -278,32 +283,50 @@ fun VocabularyBookScreen(
                             onClick = { filterMode = VocabFilterMode.MASTERED },
                             label = { Text(stringResource(R.string.vocab_status_mastered)) },
                         )
-                        TextButton(
-                            onClick = {
-                                val next = if (sortMode == VocabSortMode.RECENT) {
-                                    VocabSortMode.ALPHA
-                                } else {
-                                    VocabSortMode.RECENT
-                                }
-                                sortMode = next
-                                prefs.edit().putString(VOCAB_SORT_PREF_KEY, next.name).apply()
-                            },
-                        ) {
-                            Icon(
-                                Icons.Outlined.SwapVert,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                stringResource(
-                                    if (sortMode == VocabSortMode.RECENT) {
-                                        R.string.vocab_sort_recent
-                                    } else {
-                                        R.string.vocab_sort_alpha
+                        Box {
+                            IconButton(
+                                onClick = { sortMenuExpanded = true },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.SwapVert,
+                                    contentDescription = stringResource(
+                                        if (sortMode == VocabSortMode.RECENT) {
+                                            R.string.vocab_sort_recent_long
+                                        } else {
+                                            R.string.vocab_sort_alpha_long
+                                        },
+                                    ),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = sortMenuExpanded,
+                                onDismissRequest = { sortMenuExpanded = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.vocab_sort_recent_long)) },
+                                    trailingIcon = if (sortMode == VocabSortMode.RECENT) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        sortMenuExpanded = false
+                                        sortMode = VocabSortMode.RECENT
+                                        prefs.edit().putString(VOCAB_SORT_PREF_KEY, VocabSortMode.RECENT.name).apply()
                                     },
-                                ),
-                            )
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.vocab_sort_alpha_long)) },
+                                    trailingIcon = if (sortMode == VocabSortMode.ALPHA) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        sortMenuExpanded = false
+                                        sortMode = VocabSortMode.ALPHA
+                                        prefs.edit().putString(VOCAB_SORT_PREF_KEY, VocabSortMode.ALPHA.name).apply()
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -468,37 +491,37 @@ suspend fun loadVocabDetail(
 
 @Composable
 private fun WordRow(word: VocabWordDto, selected: Boolean, onClick: () -> Unit) {
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            TextButton(onClick = onClick) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        word.lemma,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    )
-                    if (word.masteredAt != null) {
-                        Icon(
-                            Icons.Filled.CheckCircle,
-                            contentDescription = stringResource(R.string.vocab_status_mastered),
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
+            Text(
+                word.lemma,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (word.masteredAt != null) {
+                Icon(
+                    Icons.Filled.CheckCircle,
+                    contentDescription = stringResource(R.string.vocab_status_mastered),
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             }
-            CountBadge(count = word.count)
         }
+        Spacer(Modifier.width(8.dp))
+        CountBadge(count = word.count)
     }
 }
 
@@ -675,110 +698,105 @@ fun WordDetail(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (state.isSaved) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                onClick = { onUnsaveWord?.invoke() },
-                                enabled = onUnsaveWord != null,
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(
-                                            R.string.vocab_saved_badge_fmt,
-                                            state.entries.size,
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    )
-                                    if (onUnsaveWord != null) {
-                                        Icon(
-                                            Icons.Outlined.Close,
-                                            contentDescription = stringResource(R.string.vocab_unsave_word),
-                                            modifier = Modifier.size(12.dp),
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (state.isSaved && onToggleMastered != null) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (state.isMastered) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                onClick = onToggleMastered,
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        if (state.isMastered) {
-                                            Icons.Filled.CheckCircle
-                                        } else {
-                                            Icons.Outlined.CheckCircle
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(12.dp),
-                                        tint = if (state.isMastered) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                    Text(
-                                        text = stringResource(
-                                            if (state.isMastered) {
-                                                R.string.vocab_status_mastered
-                                            } else {
-                                                R.string.vocab_mark_mastered
-                                            },
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (state.isMastered) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
-                            }
-                        }
                     }
-                    // The right bookmark strictly reflects the active reading context.
-                    if (onToggleCurrentContext != null) {
-                        IconButton(onClick = onToggleCurrentContext, enabled = !isCollecting) {
-                            if (isCollecting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                            } else if (isCurrentContextSaved) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (state.isSaved && onToggleMastered != null) {
+                            IconButton(
+                                onClick = onToggleMastered,
+                                modifier = Modifier.size(32.dp),
+                            ) {
                                 Icon(
-                                    Icons.Filled.Bookmark,
-                                    contentDescription = stringResource(R.string.vocab_unsave_context),
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    if (state.isMastered) {
+                                        Icons.Filled.CheckCircle
+                                    } else {
+                                        Icons.Outlined.CheckCircle
+                                    },
+                                    contentDescription = stringResource(
+                                        if (state.isMastered) {
+                                            R.string.vocab_unmark_mastered
+                                        } else {
+                                            R.string.vocab_mark_mastered
+                                        },
+                                    ),
+                                    modifier = Modifier.size(19.dp),
+                                    tint = if (state.isMastered) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
-                            } else {
+                            }
+                        }
+                        if (state.isSaved && onUnsaveWord != null) {
+                            IconButton(
+                                onClick = onUnsaveWord,
+                                modifier = Modifier.size(32.dp),
+                            ) {
                                 Icon(
-                                    Icons.Outlined.BookmarkBorder,
-                                    contentDescription = stringResource(R.string.vocab_save_context),
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = stringResource(R.string.vocab_unsave_word),
+                                    modifier = Modifier.size(19.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                        }
+                        // The right bookmark strictly reflects the active reading context.
+                        if (onToggleCurrentContext != null) {
+                            IconButton(
+                                onClick = onToggleCurrentContext,
+                                enabled = !isCollecting,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                if (isCollecting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else if (isCurrentContextSaved) {
+                                    Icon(
+                                        Icons.Filled.Bookmark,
+                                        contentDescription = stringResource(R.string.vocab_unsave_context),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Outlined.BookmarkBorder,
+                                        contentDescription = stringResource(R.string.vocab_save_context),
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                state.dict?.phonetic?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall)
+                state.dict?.phonetic?.takeIf { it.isNotBlank() }?.let { rawPhonetic ->
+                    val trimmed = rawPhonetic.trim()
+                    val formatted = if ((trimmed.startsWith("/") && trimmed.endsWith("/")) ||
+                        (trimmed.startsWith("[") && trimmed.endsWith("]"))
+                    ) {
+                        trimmed
+                    } else {
+                        "/$trimmed/"
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(top = 2.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.GraphicEq,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            formatted,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -793,8 +811,13 @@ fun WordDetail(
             // `items(List)` avoids relying on the indexed overload, which needs
             // an explicit import and tripped Kotlin's overload resolution.
             items(senses, key = { it.pos + it.meanings.joinToString() }) { sense ->
+                val displayPos = if (sense.pos.trim() == "其他" || sense.pos.trim().equals("other", ignoreCase = true)) {
+                    stringResource(R.string.vocab_pos_other)
+                } else {
+                    sense.pos
+                }
                 Column(Modifier.padding(bottom = 10.dp)) {
-                    Text(sense.pos, fontWeight = FontWeight.SemiBold)
+                    Text(displayPos, fontWeight = FontWeight.SemiBold)
                     sense.meanings.forEach { meaning ->
                         Text(meaning, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -834,10 +857,10 @@ fun WordDetail(
                                 )
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.Top) {
                             IconButton(
                                 onClick = { speaker.speak(example.en) },
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(28.dp),
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Outlined.VolumeUp,
@@ -851,7 +874,7 @@ fun WordDetail(
                                     onClick = {
                                         toggleTranslation(exKey, currentBookId.orEmpty(), example.en)
                                     },
-                                    modifier = Modifier.size(32.dp),
+                                    modifier = Modifier.size(28.dp),
                                     enabled = translatingKeys[exKey] != true,
                                 ) {
                                     if (translatingKeys[exKey] == true) {
@@ -900,13 +923,77 @@ fun WordDetail(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
             ) {
-                Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
-                    // Emphasise the collected word (or its inflection) so the
-                    // source reads at a glance.
+                Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(
+                            citationFor(entry),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(top = 4.dp, end = 4.dp),
+                        )
+                        IconButton(
+                            onClick = { speaker.speak(entry.sentence) },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.VolumeUp,
+                                contentDescription = stringResource(R.string.vocab_speak_sentence),
+                                modifier = Modifier.size(17.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (translationEnabled) {
+                            IconButton(
+                                onClick = {
+                                    toggleTranslation(
+                                        srcKey,
+                                        currentBookId ?: entry.bookId,
+                                        entry.sentence,
+                                    )
+                                },
+                                modifier = Modifier.size(28.dp),
+                                enabled = translatingKeys[srcKey] != true,
+                            ) {
+                                if (translatingKeys[srcKey] == true) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Outlined.Translate,
+                                        contentDescription = stringResource(R.string.vocab_translate_sentence),
+                                        modifier = Modifier.size(17.dp),
+                                        tint = if (translations.containsKey(srcKey)) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = { onDeleteEntry(entry.entryId) },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                Icons.Outlined.DeleteOutline,
+                                contentDescription = stringResource(R.string.vocab_action_delete),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
                     Text(
                         highlightedSentence(entry.sentence, entry.lemma, entry.wordForm),
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(end = 6.dp),
+                        modifier = Modifier.padding(top = 6.dp, end = 6.dp),
                     )
                     translations[srcKey]?.let { translated ->
                         Text(
@@ -923,73 +1010,6 @@ fun WordDetail(
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(top = 6.dp, end = 6.dp),
                         )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Citation: quoted title then chapter, on its own row so
-                        // it never reads as part of the sentence.
-                        Text(
-                            citationFor(entry),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(top = 6.dp),
-                        )
-                        IconButton(
-                            onClick = { speaker.speak(entry.sentence) },
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.VolumeUp,
-                                contentDescription = stringResource(R.string.vocab_speak_sentence),
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (translationEnabled) {
-                            IconButton(
-                                onClick = {
-                                    toggleTranslation(
-                                        srcKey,
-                                        currentBookId ?: entry.bookId,
-                                        entry.sentence,
-                                    )
-                                },
-                                modifier = Modifier.size(36.dp),
-                                enabled = translatingKeys[srcKey] != true,
-                            ) {
-                                if (translatingKeys[srcKey] == true) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(15.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                } else {
-                                    Icon(
-                                        Icons.Outlined.Translate,
-                                        contentDescription = stringResource(R.string.vocab_translate_sentence),
-                                        modifier = Modifier.size(18.dp),
-                                        tint = if (translations.containsKey(srcKey)) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                        // Removing a single source is destructive but small: a
-                        // trash icon in the corner keeps it out of the way.
-                        IconButton(
-                            onClick = { onDeleteEntry(entry.entryId) },
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                Icons.Outlined.DeleteOutline,
-                                contentDescription = stringResource(R.string.vocab_action_delete),
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
                     }
                 }
             }

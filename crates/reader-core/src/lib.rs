@@ -5,9 +5,9 @@ use reader_formats::epub::{
 use reader_formats::pdf::{
     extract_pdf_page_plain_text, extract_pdf_page_text, inspect_pdf, inspect_pdf_without_cover,
     is_valid_pdf_header, pdf_drag_selection, pdf_highlight_rects, pdf_hit_test_char,
-    pdf_match_words, pdf_page_chars, pdf_selection_info, pdf_word_range_at, render_pdf_page,
-    set_pdfium_search_dir, PdfHighlightRangeRects, PdfPageTextData, PdfRenderedPage,
-    PdfTextSelection,
+    pdf_match_words, pdf_page_chars, pdf_paragraph_range_at, pdf_selection_info, pdf_word_range_at,
+    render_pdf_page, set_pdfium_search_dir, PdfHighlightRangeRects, PdfPageTextData,
+    PdfRenderedPage, PdfTextSelection,
 };
 /// A collected source together with the book it came from.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -1337,6 +1337,17 @@ impl AppCore {
     ) -> ReaderResult<Option<PdfTextSelection>> {
         let path = self.require_local_pdf(book_id)?;
         pdf_word_range_at(&path, page_index, norm_x, norm_y)
+    }
+
+    pub fn pdf_paragraph_range_at(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+    ) -> ReaderResult<Option<PdfTextSelection>> {
+        let path = self.require_local_pdf(book_id)?;
+        pdf_paragraph_range_at(&path, page_index, norm_x, norm_y)
     }
 
     pub fn pdf_selection_info(

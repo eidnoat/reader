@@ -19,7 +19,7 @@
 "vocab_dict_unavailable" = "词典不可用";
 "vocab_dict_unavailable_hint" = "词典不可用，暂时无法查看单词本";
 "vocab_empty" = "还没有收藏的单词";
-"vocab_examples" = "词典例句";
+"vocab_examples" = "例句";
 "vocab_book_removed" = "书籍已移除";
 "vocab_book_removed_fmt" = "%1$@（书籍已移除）";
 "vocab_book_quote_fmt" = "《%1$@》";
@@ -34,8 +34,11 @@
 "vocab_unmark_mastered" = "恢复学习";
 "vocab_sort_recent" = "收藏时间";
 "vocab_sort_alpha" = "字典序";
-"vocab_search_placeholder" = "搜索单词";
+"vocab_search_placeholder" = "搜索";
 "vocab_search_empty" = "没有匹配的单词";
+"vocab_pos_other" = "其他";
+"vocab_sort_recent_long" = "按收藏时间";
+"vocab_sort_alpha_long" = "按字典序 (A–Z)";
 "sync_vocabulary_label" = "同步单词本";
 "cloud_sync_title" = "云同步";
 "default_reading_settings_title" = "默认阅读排版";

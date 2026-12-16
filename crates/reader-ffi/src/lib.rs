@@ -865,6 +865,19 @@ impl ReaderEngine {
         Ok(sel.map(Into::into))
     }
 
+    pub async fn pdf_paragraph_range_at(
+        &self,
+        book_id: String,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+    ) -> Result<Option<PdfTextSelectionDto>, FfiError> {
+        let sel = self
+            .blocking(move |core| core.pdf_paragraph_range_at(&book_id, page_index, norm_x, norm_y))
+            .await?;
+        Ok(sel.map(Into::into))
+    }
+
     pub async fn pdf_selection_info(
         &self,
         book_id: String,

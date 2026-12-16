@@ -297,7 +297,7 @@
     <string name="vocab_empty">还没有收藏的单词</string>
     <string name="vocab_select_hint">选择一个单词查看详情</string>
     <string name="vocab_dict_unavailable">词典不可用</string>
-    <string name="vocab_examples">词典例句</string>
+    <string name="vocab_examples">例句</string>
     <string name="vocab_my_sources">来源</string>
     <string name="vocab_card_title">单词</string>
     <string name="vocab_save_word">收藏单词</string>
@@ -325,8 +325,11 @@
     <string name="vocab_unmark_mastered">恢复学习</string>
     <string name="vocab_sort_recent">收藏时间</string>
     <string name="vocab_sort_alpha">字典序</string>
-    <string name="vocab_search_placeholder">搜索单词</string>
+    <string name="vocab_search_placeholder">搜索</string>
     <string name="vocab_search_empty">没有匹配的单词</string>
+    <string name="vocab_pos_other">其他</string>
+    <string name="vocab_sort_recent_long">按收藏时间</string>
+    <string name="vocab_sort_alpha_long">按字典序 (A–Z)</string>
     <string name="sync_enable_webdav">启用 WebDAV 云同步</string>
     <string name="sync_server_url_label">服务器地址 (https://host/dav)</string>
     <string name="sync_username_label">用户名</string>

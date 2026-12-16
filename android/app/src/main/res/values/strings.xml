@@ -297,7 +297,7 @@
     <string name="vocab_empty">No saved words yet</string>
     <string name="vocab_select_hint">Select a word to see its details</string>
     <string name="vocab_dict_unavailable">Dictionary unavailable</string>
-    <string name="vocab_examples">Dictionary examples</string>
+    <string name="vocab_examples">Examples</string>
     <string name="vocab_my_sources">Sources</string>
     <string name="vocab_card_title">Word</string>
     <string name="vocab_save_word">Save word</string>
@@ -325,8 +325,11 @@
     <string name="vocab_unmark_mastered">Resume learning</string>
     <string name="vocab_sort_recent">Recent</string>
     <string name="vocab_sort_alpha">A–Z</string>
-    <string name="vocab_search_placeholder">Search words</string>
+    <string name="vocab_search_placeholder">Search</string>
     <string name="vocab_search_empty">No matching words</string>
+    <string name="vocab_pos_other">Other</string>
+    <string name="vocab_sort_recent_long">By Collection Time</string>
+    <string name="vocab_sort_alpha_long">Alphabetical (A–Z)</string>
     <string name="sync_enable_webdav">Enable Cloud Sync (WebDAV)</string>
     <string name="sync_server_url_label">Server URL (https://host/dav)</string>
     <string name="sync_username_label">Username</string>

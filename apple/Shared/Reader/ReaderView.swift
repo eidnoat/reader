@@ -485,6 +485,9 @@ struct ReaderView: View {
                                             vocabCardSource = payload.map { source in
                                                 var copy = source
                                                 copy.bookId = vm.book?.bookId ?? initialBook.bookId
+                                                if copy.sectionIndex == nil {
+                                                    copy.sectionIndex = isPdf ? vm.pdfPageIndex : vm.sectionIndex
+                                                }
                                                 return copy
                                             }
                                             clearActiveSelection()
@@ -1337,6 +1340,69 @@ struct ReaderView: View {
             .readerSheetAppearance(isDark: palette.isDark, grouped: false)
         }
         #endif
+        #if os(macOS)
+        .overlay {
+            if let lemma = vocabDetailLemmaPresented {
+                ZStack {
+                    Color.black.opacity(0.08)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            vocabDetailLemmaPresented = nil
+                            vocabCardSource = nil
+                        }
+                    WordDetailSheet(
+                        lemma: lemma,
+                        pendingSource: vocabCardSource,
+                        currentBookId: vm.book?.bookId ?? initialBook.bookId,
+                        reloadToken: vocabCardReloadToken,
+                        onDeleteEntry: { _ in
+                            vm.refreshVocabLexicon(syncAfterChange: true)
+                        },
+                        onCollected: {
+                            vm.refreshVocabLexicon(syncAfterChange: true)
+                        },
+                        onUnsaveWord: { confirmUnsaveWord = lemma },
+                        embedded: true
+                    )
+                    .frame(width: 440)
+                    .frame(maxHeight: 560)
+                    .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
+                    )
+                    .shadow(color: .black.opacity(0.22), radius: 20, y: 8)
+                }
+                .zIndex(40)
+            }
+        }
+        .confirmationDialog(
+            L10n.string("vocab_unsave_confirm_title"),
+            isPresented: Binding(
+                get: { confirmUnsaveWord != nil },
+                set: { if !$0 { confirmUnsaveWord = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(L10n.string("vocab_unsave_confirm_ok"), role: .destructive) {
+                let target = confirmUnsaveWord
+                confirmUnsaveWord = nil
+                guard let target else { return }
+                Task {
+                    guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+                    let entries = (try? await engine.vocabEntries(lemma: target)) ?? []
+                    for entry in entries {
+                        _ = try? await engine.vocabRemoveEntry(entryId: entry.entryId)
+                    }
+                    vm.refreshVocabLexicon(syncAfterChange: true)
+                    vocabCardReloadToken += 1
+                }
+            }
+            Button(L10n.string("action_cancel"), role: .cancel) { confirmUnsaveWord = nil }
+        } message: {
+            Text(L10n.string("vocab_unsave_confirm_body"))
+        }
+        #else
         .sheet(
             isPresented: Binding(
                 get: { vocabDetailLemmaPresented != nil },
@@ -1365,11 +1431,8 @@ struct ReaderView: View {
                     },
                     onUnsaveWord: { confirmUnsaveWord = lemma }
                 )
-                #if os(macOS)
-                .frame(minWidth: 440, minHeight: 540)
-                #else
-                .readerSheetAppearance(isDark: palette.isDark, grouped: false)
-                #endif
+                .presentationDragIndicator(.visible)
+                .readerSheetAppearance(isDark: palette.isDark, grouped: true)
                 .confirmationDialog(
                     L10n.string("vocab_unsave_confirm_title"),
                     isPresented: Binding(
@@ -1400,6 +1463,7 @@ struct ReaderView: View {
                 }
             }
         }
+        #endif
         .sheet(item: $vm.pendingNoteEdit) { ctx in
             let isPage = ctx.isPageNote || (ctx.existingNote?.locator.hasPrefix("page:") == true)
             let pageIdx = ctx.existingNote.map { Int($0.sectionIndex) } ?? vm.pdfPageIndex
