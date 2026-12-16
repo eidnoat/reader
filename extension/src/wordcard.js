@@ -27,35 +27,62 @@ const CARD_CSS = `
 @media (prefers-color-scheme: dark) {
   .panel { background: #1f1f22; color: #ececf1; box-shadow: 0 8px 32px rgba(0,0,0,.6); }
 }
+/* Header: lemma + speak/collect on line one, phonetic on line two, and the
+   whole-word actions pinned to the right. Matches the native card. */
 .head {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 8px;
-  /* Wrap the icon row onto its own line rather than letting it overflow the
-     panel; a long lemma plus phonetic leaves no room beside them. */
+}
+.head-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
   flex-wrap: wrap;
 }
 .lemma {
   font-size: 20px;
   font-weight: 650;
+  line-height: 1.25;
   /* Break an exceptionally long word instead of pushing the icons out. */
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.phonetic {
+.title-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.phonetic-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
   color: #6b7280;
+}
+.phonetic-row .wave {
+  font-size: 11px;
+  opacity: .75;
+}
+.phonetic {
   font-size: 13px;
-  /* Lets a long phonetic wrap before the icons are pushed out. */
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.actions {
+.word-actions {
   margin-left: auto;
   display: flex;
+  align-items: center;
   gap: 6px;
   flex: 0 0 auto;
-  /* Keeps the four icons together if they do wrap to their own row. */
-  justify-content: flex-end;
 }
 button {
   font: inherit; font-size: 13px; cursor: pointer; border-radius: 7px;
@@ -283,19 +310,24 @@ function showCard(
   onDismiss = dismiss;
   panel.replaceChildren();
 
+  // Header layout mirrors the native card: the lemma sits alone on the first
+  // line with speak + collect immediately to its right, and the phonetic gets
+  // its own line below. Keeping all of them on one row pushed the icons out on
+  // any long word.
   const head = el("div", "head");
-  head.append(el("span", "lemma", state.lemma));
-  if (state.phonetic) head.append(el("span", "phonetic", `/${state.phonetic}/`));
+  // Left column: lemma (+ speak/collect) on top, phonetic underneath.
+  const headMain = el("div", "head-main");
 
-  // Compact icon row, mirroring the native card: speak, collect, mastered,
-  // delete. Long lemmas must not get squeezed out by wide text buttons.
-  const actions = el("div", "actions");
+  const titleRow = el("div", "title-row");
+  titleRow.append(el("span", "lemma", state.lemma));
+
+  const titleActions = el("div", "title-actions");
 
   const speak = el("button", "icon", "\u{1f50a}");
   speak.title = "Read the word aloud";
   speak.setAttribute("aria-label", "Read the word aloud");
   speak.addEventListener("click", () => speakWord(state.lemma));
-  actions.append(speak);
+  titleActions.append(speak);
 
   if (state.canCollect) {
     const star = el("button", "star icon", state.collectedHere ? "★" : "☆");
@@ -303,23 +335,40 @@ function showCard(
     star.title = state.collectedHere ? "Remove this source" : "Collect this word";
     star.setAttribute("aria-label", star.title);
     star.addEventListener("click", () => onCollect());
-    actions.append(star);
+    titleActions.append(star);
   }
+  titleRow.append(titleActions);
+  headMain.append(titleRow);
+
+  if (state.phonetic) {
+    const phoneticRow = el("div", "phonetic-row");
+    const wave = el("span", "wave", "\u{1f50a}");
+    wave.setAttribute("aria-hidden", "true");
+    phoneticRow.append(wave, el("span", "phonetic", `/${state.phonetic}/`));
+    headMain.append(phoneticRow);
+  }
+  head.append(headMain);
+
+  // Mastered and delete stay on the right of the header, as in the reader: they
+  // act on the whole word, unlike the per-source star.
   if (state.sources && state.sources.length) {
-    const mastered = el("button", "icon", state.mastered ? "\u2713" : "\u2713");
+    const wordActions = el("div", "word-actions");
+
+    const mastered = el("button", "icon", "\u2713");
     mastered.dataset.on = String(Boolean(state.mastered));
     mastered.title = state.mastered ? "Mark as learning again" : "Mark as mastered";
     mastered.setAttribute("aria-label", mastered.title);
     mastered.addEventListener("click", () => onToggleMastered(!state.mastered));
-    actions.append(mastered);
+    wordActions.append(mastered);
 
     const removeAll = el("button", "danger icon", "\u{1f5d1}");
     removeAll.title = "Delete this word and all its sources";
     removeAll.setAttribute("aria-label", removeAll.title);
     removeAll.addEventListener("click", () => onRemoveAll());
-    actions.append(removeAll);
+    wordActions.append(removeAll);
+
+    head.append(wordActions);
   }
-  head.append(actions);
   panel.append(head);
 
   if (state.senses && state.senses.length) {

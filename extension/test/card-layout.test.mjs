@@ -1,9 +1,9 @@
-// Layout invariants for the word card.
+// Header layout of the word card, following the native one.
 //
-// Reported bug: after collecting, the delete icon sat past the panel edge --
-// a long lemma plus a phonetic plus four icon buttons do not fit on one row.
-// These assert the CSS carries the rules that make that impossible, since the
-// real fix is layout behaviour rather than a number.
+// The reader puts the lemma alone on the first line with speak and collect
+// beside it, the phonetic on its own line below, and the whole-word actions
+// (mastered, delete) on the right. The browser previously had all of them on one
+// row, which pushed the icons outside the panel for any long word.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -14,48 +14,69 @@ const SRC = path.join(import.meta.dirname, "..", "src");
 const source = fs.readFileSync(path.join(SRC, "wordcard.js"), "utf8");
 const css = source.match(/const CARD_CSS = `([\s\S]*?)`;/)[1];
 
-/** Body of a rule by selector, whitespace-normalised. */
+/** Declarations of a rule by selector, whitespace-normalised. */
 function rule(selector) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
-  return match ? match[1].replace(/\s+/g, " ") : "";
+  const match = css.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`));
+  if (!match) return null;
+  const out = {};
+  // Comments inside the block would otherwise be parsed as declarations.
+  const body = match[1].replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const line of body.split(";")) {
+    const idx = line.indexOf(":");
+    if (idx < 0) continue;
+    out[line.slice(0, idx).trim()] = line.slice(idx + 1).replace(/\s+/g, " ").trim();
+  }
+  return out;
 }
 
-test("the header wraps instead of overflowing", () => {
-  // Without this the icon row is pushed outside the panel on long lemmas.
-  assert.match(rule(".head"), /flex-wrap: wrap/);
+test("the lemma and phonetic occupy separate rows", () => {
+  // Both were siblings in one flex row, so the phonetic stole width from the
+  // icons.
+  assert.ok(rule(".title-row"), "lemma row needed");
+  assert.ok(rule(".phonetic-row"), "phonetic needs its own row");
+  assert.equal(rule(".head-main")["flex-direction"], "column", "left side stacks");
+  assert.match(rule(".phonetic-row")["margin-top"], /\d+px/, "small gap under the lemma");
 });
 
-test("the icon row never shrinks or wraps internally", () => {
-  const actions = rule(".actions");
-  assert.match(actions, /flex: 0 0 auto/, "icons must keep their size");
-  assert.match(actions, /margin-left: auto/, "icons stay right-aligned");
+test("speak and collect sit beside the lemma", () => {
+  const titleRow = rule(".title-row");
+  assert.equal(titleRow.display, "flex");
+  const titleActions = rule(".title-actions");
+  assert.ok(titleActions, "title actions row needed");
+  assert.equal(titleActions["flex"], "0 0 auto", "icons keep their size");
+  // They are rendered inside the title row, not in the word-actions row.
+  const titleBlock = source.slice(source.indexOf('const titleActions'), source.indexOf("titleRow.append(titleActions)"));
+  assert.match(titleBlock, /speak/);
+  assert.match(titleBlock, /star/);
 });
 
-test("long text can break rather than push the icons out", () => {
-  assert.match(rule(".lemma"), /overflow-wrap: anywhere/);
-  assert.match(rule(".phonetic"), /overflow-wrap: anywhere/);
-  assert.match(rule(".lemma"), /min-width: 0/);
+test("mastered and delete stay on the right of the header", () => {
+  const wordActions = rule(".word-actions");
+  assert.equal(wordActions["margin-left"], "auto", "pinned right");
+  assert.equal(wordActions["flex"], "0 0 auto");
+  const block = source.slice(source.indexOf("const wordActions"), source.indexOf("head.append(wordActions)"));
+  assert.match(block, /mastered/);
+  assert.match(block, /removeAll/);
 });
 
-test("the panel is responsive and never wider than the viewport", () => {
-  const panel = rule(".panel");
-  assert.match(panel, /width: min\(380px, calc\(100vw - 24px\)\)/);
+test("the phonetic carries the small wave glyph", () => {
+  const block = source.slice(source.indexOf("const phoneticRow"), source.indexOf("headMain.append(phoneticRow)"));
+  assert.match(block, /class.*wave|"wave"/, "wave icon before the phonetic");
+  assert.match(block, /`\/\$\{state\.phonetic\}\/`/, "wrapped in slashes");
 });
 
-test("positioning uses the same width as the stylesheet", () => {
-  // A hardcoded 340 here while the CSS said min(380px, ...) would clamp the
-  // panel to the wrong edge.
-  const source2 = source;
-  assert.match(source2, /const width = Math\.min\(380, window\.innerWidth - 24\)/);
-  assert.doesNotMatch(source2, /const width = 340/);
+test("a long lemma can break instead of pushing the icons out", () => {
+  assert.match(rule(".lemma")["overflow-wrap"], /anywhere/);
+  assert.equal(rule(".lemma")["min-width"], "0");
+});
+
+test("the panel never exceeds the viewport", () => {
+  assert.match(rule(".panel").width, /min\(380px, calc\(100vw - 24px\)\)/);
+  assert.match(source, /const width = Math\.min\(380, window\.innerWidth - 24\)/);
 });
 
 test("the marquee pass survives the card being dismissed first", () => {
-  // `hideCard()` nulls `panel`; the animation frame used to read it afterwards
-  // and threw "Cannot read properties of null (reading 'querySelectorAll')" on
-  // every close.
-  const source2 = source;
-  assert.match(source2, /if \(!root \|\| !root\.isConnected\) return;/);
-  assert.match(source2, /const card = panel;[\s\S]{0,80}requestAnimationFrame\(\(\) => activateMarquees\(card\)\)/);
+  assert.match(source, /if \(!root \|\| !root\.isConnected\) return;/);
+  assert.match(source, /const card = panel;[\s\S]{0,80}requestAnimationFrame\(\(\) => activateMarquees\(card\)\)/);
 });
