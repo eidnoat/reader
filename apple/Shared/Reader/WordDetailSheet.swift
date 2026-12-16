@@ -328,14 +328,10 @@ struct WordDetailSheet: View {
                                         collect(source)
                                     }
                                 } label: {
-                                    if isCollecting {
-                                        ProgressView()
-                                            .controlSize(.small)
-                                    } else {
-                                        Image(systemName: activeEntry != nil ? "star.fill" : "star")
-                                            .font(.system(size: 15))
-                                            .foregroundStyle(activeEntry != nil ? Color.accentColor : Color.primary.opacity(0.65))
-                                    }
+                                    Image(systemName: activeEntry != nil ? "star.fill" : "star")
+                                        .font(.system(size: 13.5))
+                                        .symbolRenderingMode(.monochrome)
+                                        .foregroundStyle(activeEntry != nil ? Color.accentColor : Color.primary.opacity(0.65))
                                 }
                                 .buttonStyle(.borderless)
                                 .fixedSize()
