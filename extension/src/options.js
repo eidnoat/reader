@@ -6,6 +6,11 @@ const statusEl = document.getElementById("status");
 const lastSyncEl = document.getElementById("lastSync");
 const enabledEl = document.getElementById("enabled");
 const syncDetailsEl = document.getElementById("syncDetails");
+const backendStatusEl = document.getElementById("backendStatus");
+const saveEl = document.getElementById("save");
+
+/** Fields that must be filled before sync can be enabled. */
+const REQUIRED = ["endpoint", "bucket", "accessKey", "secretKey"];
 
 /** Chrome rejects with DOMException too; String() hides its message. */
 function describeError(error) {
@@ -14,15 +19,50 @@ function describeError(error) {
   return error.message ? `${name}${error.message}` : String(error);
 }
 
+function fieldValue(id) {
+  return (document.getElementById(id).value || "").trim();
+}
+
 /**
- * Shows the credential fields only while sync is on.
+ * Applies the enabled/complete state to the whole card.
  *
- * Leaving them visible when sync was off suggested they took effect on their
- * own; "Sync now" also only produced "Skipped (sync disabled)".
+ * Follows the native cloud-sync screen: the switch is only honoured once every
+ * required field is filled, the fields dim and disable instead of disappearing,
+ * and Save is disabled rather than failing on click.
  */
-function syncEnabledChanged() {
+function syncStateChanged() {
+  const complete = REQUIRED.every((id) => fieldValue(id));
+  // Turning the switch on with fields still blank leaves it visually on, but
+  // nothing is enabled until the form is complete.
   const on = enabledEl.checked;
-  syncDetailsEl.hidden = !on;
+  const active = on && complete;
+
+  syncDetailsEl.dataset.off = String(!on);
+  for (const input of syncDetailsEl.querySelectorAll("input")) {
+    input.disabled = !on;
+  }
+  saveEl.disabled = !active;
+
+  backendStatusEl.textContent = active
+    ? `● ${backendLabel()}`
+    : complete
+      ? "● Ready — turn sync on to start"
+      : on
+        ? "● Not configured — fill in the fields below"
+        : "● Not configured";
+  backendStatusEl.dataset.active = String(active);
+}
+
+/** `S3 · host / bucket`, mirroring the reader's "● provider · endpoint" line. */
+function backendLabel() {
+  const bucket = fieldValue("bucket");
+  let host = fieldValue("endpoint");
+  try {
+    host = new URL(host).host || host;
+  } catch {
+    /* keep the raw text; the verify step will report the problem */
+  }
+  return ["S3", host, bucket].filter(Boolean).join(" · ");
 }
 
 function setStatus(text, kind) {
@@ -66,14 +106,16 @@ function fillForm(settings) {
   document.getElementById("rootPath").value = settings.rootPath || "Reader";
   document.getElementById("accessKey").value = settings.accessKey || "";
   document.getElementById("secretKey").value = settings.secretKey || "";
-  syncEnabledChanged();
+  syncStateChanged();
 }
 
+/** Summary line under Save; empty when there is nothing worth saying. */
 function describeLastSync(last) {
-  if (!last) return "Never synced.";
+  if (!last) return "";
+  // "Skipped (sync disabled)" says nothing the switch does not already show.
+  if (last.skipped) return "";
   const when = new Date(last.at).toLocaleString();
   if (last.error) return `Failed at ${when}: ${last.error}`;
-  if (last.skipped) return `Skipped at ${when} (${last.reason}).`;
   const books = last.books || [];
   const pulled = books.filter((b) => b.pulled).length;
   const pushed = books.filter((b) => b.pushed).length;
@@ -124,32 +166,38 @@ document.getElementById("save").addEventListener("click", async () => {
   }
 
   const button = document.getElementById("save");
-  button.disabled = true;
-  setStatus(settings.enabled ? "Checking the connection…" : "Saving…");
+  saveEl.disabled = true;
+  setStatus("Checking the connection…");
 
   try {
     const result = await send("vocab:saveSyncSettings", { settings });
     if (!result.saved) {
       // Nothing was stored, so the switch must not claim sync is on.
       enabledEl.checked = false;
-      syncEnabledChanged();
       setStatus(`Not saved. ${result.error}`, "err");
       return;
     }
-    setStatus(settings.enabled ? "Connected and saved." : "Saved.", "ok");
+    setStatus(
+      settings.enabled ? "Connected and saved." : "Saved. Turn sync on to start.",
+      "ok",
+    );
     await refresh();
   } catch (error) {
     enabledEl.checked = false;
-    syncEnabledChanged();
     setStatus(`Not saved. ${describeError(error)}`, "err");
   } finally {
-    button.disabled = false;
+    // `refresh()` normally restores this; the early returns above do not.
+    syncStateChanged();
   }
 });
 
-// The switch drives which parts of the form are visible.
-enabledEl.addEventListener("change", syncEnabledChanged);
-syncEnabledChanged();
+// The switch and every field feed the same state, so Save enables exactly when
+// the form is complete and sync is on.
+enabledEl.addEventListener("change", syncStateChanged);
+for (const id of REQUIRED) {
+  document.getElementById(id).addEventListener("input", syncStateChanged);
+}
+syncStateChanged();
 
 // ---- backup ----------------------------------------------------------------
 

@@ -78,7 +78,7 @@
       button:disabled { opacity: 0.5; cursor: default; }
       #status { font-size: 13px; }
       #status.ok { color: var(--ok); }
-      #status.err { color: var(--danger); }
+      #status.err, .hint.err { color: var(--danger); }
       #banner {
         margin: 0 0 18px;
         padding: 12px 14px;
@@ -91,19 +91,25 @@
          platforms this runs on, so the input is hidden and the track/knob draw
          the state; the input stays focusable for keyboard and a11y. */
       .switch {
-        display: flex;
+        display: inline-flex;
         align-items: center;
         gap: 10px;
         margin-top: 0;
         cursor: pointer;
         user-select: none;
+        /* Anchors the visually-hidden input, which is absolutely positioned. */
+        position: relative;
       }
       .switch input {
+        /* Hidden from view but still focusable, so keyboard and screen readers
+           keep working; `display: none` would remove it from the tab order. */
         position: absolute;
-        width: 1px;
-        height: 1px;
+        inset: 0;
+        width: 100%;
+        height: 100%;
         opacity: 0;
         margin: 0;
+        cursor: pointer;
       }
       .switch .track {
         position: relative;
@@ -134,9 +140,25 @@
       }
       .switch-label { font-weight: 600; }
 
-      /* Collapsed credentials: no margin to leave a gap when hidden. */
-      #syncDetails[hidden] { display: none; }
-      #syncDetails { margin-top: 4px; }
+      /* Disabled state matches the native screen: the fields stay in place and
+         dim, rather than disappearing. */
+      .greyable { margin-top: 4px; transition: opacity 120ms ease; }
+      .greyable[data-off="true"] { opacity: .45; }
+      .greyable[data-off="true"] input,
+      .greyable[data-off="true"] details { pointer-events: none; }
+
+      /* Status line above the fields, like the reader's ● status row. */
+      .backend-status {
+        margin: 10px 0 0;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--muted);
+      }
+      .backend-status[data-active="true"] { color: var(--ok); }
+
+      #save:disabled { opacity: .45; cursor: default; }
+      #lastSync { margin: 10px 0 0; }
+      #lastSync:empty { display: none; }
 
       details { margin-top: 8px; }
       summary { cursor: pointer; font-size: 13px; color: var(--muted); }
@@ -153,21 +175,20 @@
 
       <fieldset>
         <legend>Sync</legend>
-        <!-- A switch, not a checkbox: this is an on/off mode that takes effect
-             immediately, not a form field to be submitted. -->
+        <!-- Mirrors the native cloud-sync screen: the switch sits on top, a
+             status line describes the active backend, and the fields below are
+             dimmed and disabled -- not hidden -- when sync is off. Hiding them
+             made the card look empty and left a Save button with nothing to
+             save. -->
         <label class="switch">
           <input type="checkbox" id="enabled" role="switch" />
           <span class="track" aria-hidden="true"><span class="knob"></span></span>
-          <span class="switch-label">Sync with my bucket</span>
+          <span class="switch-label">Enable cloud sync</span>
         </label>
-        <p class="hint">
-          S3 only. Browsers cannot talk to most WebDAV servers because they reject the CORS
-          preflight that <code>PROPFIND</code> requires.
-        </p>
 
-        <!-- Credentials are only relevant once sync is on; showing them while it
-             is off suggested they took effect by themselves. -->
-        <div id="syncDetails" hidden>
+        <p class="backend-status" id="backendStatus">● Not configured</p>
+
+        <div id="syncDetails" class="greyable">
           <label for="endpoint">Endpoint</label>
           <input type="url" id="endpoint" placeholder="https://s3.example.com" />
 
@@ -196,22 +217,21 @@
             <summary>Bucket CORS</summary>
             <p class="hint">
               The bucket must allow <code>GET</code>, <code>PUT</code> and <code>HEAD</code> from
-              this extension's origin, and expose the <code>ETag</code> header.
+              this extension's origin, and expose the <code>ETag</code> header. Browsers cannot
+              reach most WebDAV servers because they reject the <code>PROPFIND</code> preflight,
+              which is why only S3 is offered here.
             </p>
           </details>
         </div>
 
         <div class="actions">
-          <!-- One action: saving verifies the connection first, so a second
-               button that could only fail was removed. -->
+          <!-- Disabled while sync is off, and while required fields are blank:
+               the native screen does the same rather than failing on save. -->
           <button class="primary" id="save">Save</button>
           <span id="status"></span>
         </div>
-      </fieldset>
 
-      <fieldset>
-        <legend>Last sync</legend>
-        <div id="lastSync" class="hint">Never synced.</div>
+        <p class="hint" id="lastSync"></p>
       </fieldset>
 
       <fieldset>
