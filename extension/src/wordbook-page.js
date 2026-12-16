@@ -6,6 +6,7 @@
  * the service worker; this module only shapes and renders it.
  */
 
+import { icon } from "./icons.page.js";
 import {
   SORT,
   STATUS,
@@ -160,15 +161,18 @@ function section(title, children) {
   return wrapper;
 }
 
-function actionButton(label, { title, danger, bare, onClick }) {
+function actionButton(content, { title, danger, bare, mastered, onClick }) {
   const button = document.createElement("button");
-  button.textContent = label;
+  // Either a string or a prepared icon node.
+  if (typeof content === "string") button.textContent = content;
+  else button.append(content);
   if (title) {
     button.title = title;
     button.setAttribute("aria-label", title);
   }
   if (danger) button.classList.add("danger");
   if (bare) button.classList.add("bare");
+  if (mastered) button.dataset.on = "true";
   button.addEventListener("click", onClick);
   return button;
 }
@@ -202,17 +206,21 @@ function renderDetail() {
   const actions = document.createElement("div");
   actions.className = "detail-actions";
   actions.append(
-    actionButton("🔊", {
+    actionButton(icon("speaker"), {
       title: "Read the word aloud",
       onClick: () => speak(word.lemma),
+      bare: true,
     }),
-    actionButton(word.mastered ? "✓" : "○", {
+    actionButton(icon(word.mastered ? "checkCircleFilled" : "checkCircle"), {
       title: word.mastered ? "Mark as learning again" : "Mark as mastered",
       onClick: () => toggleMastered(word.lemma, !word.mastered),
+      bare: true,
+      mastered: word.mastered,
     }),
-    actionButton("🗑", {
+    actionButton(icon("trash"), {
       title: "Delete this word and all its sources",
       danger: true,
+      bare: true,
       onClick: () => removeWord(word),
     }),
   );
@@ -284,7 +292,7 @@ function renderDetail() {
 
     citation.append(
       // Icon-only, matching the card and the native source rows.
-      actionButton("\u{1f5d1}", {
+      actionButton(icon("trash"), {
         title: "Remove this source only",
         danger: true,
         bare: true,

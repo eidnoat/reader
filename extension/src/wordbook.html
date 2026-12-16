@@ -73,8 +73,14 @@
       /* `hidden` must beat the flex layout in the header. */
       [hidden] { display: none !important; }
       /* Source actions are icon-only and borderless, like the card's. */
-      button.bare { border: none; background: none; padding: 2px; line-height: 1; }
-      button.bare:hover { background: none; }
+      button.bare {
+        border: none; background: none; padding: 2px; line-height: 1;
+        color: var(--muted); display: inline-flex; align-items: center;
+      }
+      button.bare:hover { background: none; color: var(--fg); }
+      button.bare.danger { color: var(--danger); }
+      button.bare[data-on="true"] { color: var(--ok); }
+      .detail-actions button.bare { gap: 0; }
       button.danger { border-color: var(--danger); color: var(--danger); }
       button:disabled { opacity: .45; cursor: default; }
 

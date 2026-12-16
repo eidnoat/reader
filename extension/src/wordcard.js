@@ -177,6 +177,19 @@ function ensureRoot() {
   document.documentElement.append(hostElement);
 }
 
+/**
+ * Inline SVG icons matching the reader's SF Symbols.
+ *
+ * The card lives in a page's shadow root, where SF Symbols are unavailable and
+ * a text glyph like "\u266a" reads as a music note rather than a speaker. These
+ * are hand-drawn at 24x24 with `currentColor`, so they inherit the muted /
+ * accent / green / red states the same way the native symbols do.
+ */
+/* global ReaderVocabIcons */
+// Same trap as before: content scripts share one isolated world, so a top-level
+// `icon` here would collide with icons.js's own `function icon`.
+const Icons = ReaderVocabIcons;
+
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -204,7 +217,8 @@ function renderSources(sources, { onRemove, removable }) {
     if (removable) {
       // A red trash icon, as in the native source rows: the word here is long
       // enough that a "Remove" button crowded the citation.
-      const remove = el("button", "bare danger small", "\u{1f5d1}");
+      const remove = el("button", "bare danger small");
+      remove.append(Icons.icon("trash"));
       remove.title = "Remove this source";
       remove.setAttribute("aria-label", remove.title);
       remove.addEventListener("click", () => onRemove(source.entryId));
@@ -338,14 +352,16 @@ function showCard(
 
   const titleActions = el("div", "title-actions");
 
-  const speak = el("button", "bare", "\u266a");
+  const speak = el("button", "bare");
+  speak.append(Icons.icon("speaker"));
   speak.title = "Read the word aloud";
   speak.setAttribute("aria-label", "Read the word aloud");
   speak.addEventListener("click", () => speakWord(state.lemma));
   titleActions.append(speak);
 
   if (state.canCollect) {
-    const star = el("button", "bare", state.collectedHere ? "\u2605" : "\u2606");
+    const star = el("button", "bare");
+    star.append(Icons.icon(state.collectedHere ? "starFilled" : "star"));
     star.dataset.on = String(Boolean(state.collectedHere));
     star.title = state.collectedHere ? "Remove this source" : "Collect this word";
     star.setAttribute("aria-label", star.title);
@@ -357,7 +373,8 @@ function showCard(
 
   if (state.phonetic) {
     const phoneticRow = el("div", "phonetic-row");
-    const wave = el("span", "wave", "\u266a");
+    const wave = el("span", "wave");
+    wave.append(Icons.icon("speaker"));
     wave.setAttribute("aria-hidden", "true");
     phoneticRow.append(wave, el("span", "phonetic", `/${state.phonetic}/`));
     headMain.append(phoneticRow);
@@ -369,14 +386,16 @@ function showCard(
   if (state.sources && state.sources.length) {
     const wordActions = el("div", "word-actions");
 
-    const mastered = el("button", "bare mastered", "\u2713");
+    const mastered = el("button", "bare mastered");
+    mastered.append(Icons.icon(state.mastered ? "checkCircleFilled" : "checkCircle"));
     mastered.dataset.on = String(Boolean(state.mastered));
     mastered.title = state.mastered ? "Mark as learning again" : "Mark as mastered";
     mastered.setAttribute("aria-label", mastered.title);
     mastered.addEventListener("click", () => onToggleMastered(!state.mastered));
     wordActions.append(mastered);
 
-    const removeAll = el("button", "bare danger", "\u{1f5d1}");
+    const removeAll = el("button", "bare danger");
+    removeAll.append(Icons.icon("trash"));
     removeAll.title = "Delete this word and all its sources";
     removeAll.setAttribute("aria-label", removeAll.title);
     removeAll.addEventListener("click", () => onRemoveAll());

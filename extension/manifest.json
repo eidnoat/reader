@@ -25,6 +25,7 @@
         "*://*.chromewebstore.google.com/*"
       ],
       "js": [
+        "src/icons.js",
         "src/dict.js",
         "src/locator.js",
         "src/wordcard.js",

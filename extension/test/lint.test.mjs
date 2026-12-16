@@ -57,6 +57,7 @@ function domStub() {
     body: element(),
     documentElement: element(),
     createElement: element,
+    createElementNS: element,
     createRange: range,
     createTreeWalker: () => ({ nextNode: () => null }),
     querySelectorAll: () => [],
@@ -125,7 +126,7 @@ function bootContentScripts() {
   // one file is visible to (and collides with) the next. They are therefore run
   // unwrapped, in the same context -- wrapping them in an IIFE hides exactly the
   // redeclaration bug this test exists to catch.
-  const order = ["dict.js", "locator.js", "wordcard.js", "content.js"];
+  const order = ["icons.js", "dict.js", "locator.js", "wordcard.js", "content.js"];
   for (const file of order) {
     const full = path.join(SRC, file);
     if (!fs.existsSync(full)) {

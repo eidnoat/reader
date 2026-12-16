@@ -37,6 +37,11 @@ function makeSandbox() {
       append() {},
       classList: { add() {} },
     }),
+    createElementNS: () => ({
+      style: {},
+      setAttribute() {},
+      append() {},
+    }),
     addEventListener() {},
     documentElement: { append() {} },
     querySelectorAll: () => [],
@@ -105,8 +110,11 @@ function makeSandbox() {
   sandbox.self = sandbox;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  for (const file of ["dict.js", "locator.js", "wordcard.js", "content.js"]) {
-    vm.runInContext(fs.readFileSync(path.join(SRC, file), "utf8"), sandbox, { filename: file });
+  for (const file of ["icons.js", "dict.js", "locator.js", "wordcard.js", "content.js"]) {
+    // icons.js has an `export` for the module page; this context is not a module.
+    const code = fs.readFileSync(path.join(SRC, file), "utf8")
+      .replace(/^export\s*\{[^}]*\};?\s*$/gm, "");
+    vm.runInContext(code, sandbox, { filename: file });
   }
   return { sandbox, makeTextNode };
 }

@@ -105,17 +105,19 @@ test("the toolbar icon still opens the book", () => {
 test("header icons are borderless, like the native card", () => {
   // Four bordered pills competed with the word itself. The reader renders bare
   // glyphs: muted until active, accent when collected, green when mastered.
-  const bare = rule("button.bare");
-  assert.ok(bare, "button.bare rule needed");
-  assert.equal(bare.border, "none");
-  assert.equal(bare.background, "none");
+  const bareRule = rule("button.bare");
+  assert.ok(bareRule, "button.bare rule needed");
+  assert.equal(bareRule.border, "none");
+  assert.equal(bareRule.background, "none");
   assert.match(rule('button.bare[data-on="true"]').color, /#e0a53a/, "collected uses the accent");
   assert.match(rule("button.bare.mastered[data-on=\"true\"]").color, /#2f9e44/, "mastered is green");
   assert.match(rule("button.bare.danger").color, /#d9534f/, "delete is red");
 
-  for (const cls of ["bare", "bare", "bare mastered", "bare danger"]) {
-    assert.ok(source.includes(`el("button", "${cls}"`), `missing a ${cls} button`);
-  }
+  // Every header control is a bare icon button.
+  const bare = [...source.matchAll(/el\("button", "bare([^"]*)"/g)].map((m) => m[1].trim());
+  assert.ok(bare.length >= 4, `expected four bare buttons, found ${bare.length}`);
+  assert.ok(bare.includes("mastered"), "mastered keeps its own class");
+  assert.ok(bare.includes("danger"), "delete keeps its own class");
 });
 
 test("Removing a single source uses a red trash icon", () => {
@@ -124,14 +126,16 @@ test("Removing a single source uses a red trash icon", () => {
   assert.ok(!code.includes('"Remove"'), "the text button is gone");
   const block = source.slice(source.indexOf("const remove = el("));
   assert.match(block.slice(0, 200), /bare danger/, "same styling as the others");
-  assert.match(block.slice(0, 200), /\u\{1f5d1\}/, "trash glyph");
+  assert.match(block.slice(0, 200), /icon\("trash"\)/, "trash icon");
   assert.match(block.slice(0, 300), /aria-label/, "icon-only buttons need a label");
 });
 
 test("the book page matches the card's icon treatment", () => {
   const html = fs.readFileSync(path.join(SRC, "wordbook.html"), "utf8");
   const page = fs.readFileSync(path.join(SRC, "wordbook-page.js"), "utf8");
-  assert.match(html, /button\.bare \{ border: none; background: none;/);
-  assert.match(page, /actionButton\("\\u\{1f5d1\}",/);
-  assert.match(page, /bare: true/);
+  assert.match(html, /button\.bare \{/);
+  // Same icon set, imported rather than duplicated.
+  assert.match(page, /import \{ icon \} from "\.\/icons\.page\.js"/);
+  assert.match(page, /actionButton\(icon\("trash"\)/);
+  assert.match(page, /actionButton\(icon\("speaker"\)/);
 });
