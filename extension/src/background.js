@@ -359,6 +359,38 @@ function scheduleSync() {
 }
 
 /**
+ * Periodic sync, so changes made in the mobile apps arrive without waiting for
+ * the reader to collect or delete a word first.
+ *
+ * `chrome.alarms` rather than `setInterval`: MV3 evicts an idle worker after
+ * ~30s, which kills a timer, while an alarm wakes the worker back up. 15 minutes
+ * is the floor Chrome recommends for anything that is not user-visible; a
+ * vocabulary list does not need to be fresher than that, and each pass is a
+ * handful of small requests.
+ */
+const SYNC_ALARM = "vocab-periodic-sync";
+const SYNC_PERIOD_MINUTES = 15;
+
+/**
+ * (Re)creates the alarm.
+ *
+ * `create` with the same name replaces the previous alarm, so calling this on
+ * every startup and install is safe and keeps the period current after an
+ * update.
+ */
+function ensureSyncAlarm() {
+  chrome.alarms.create(SYNC_ALARM, { periodInMinutes: SYNC_PERIOD_MINUTES });
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === SYNC_ALARM) {
+    runSync().catch(() => {
+      /* surfaced through lastSyncResult */
+    });
+  }
+});
+
+/**
  * Resolves a selection against the resident dictionary.
  *
  * Mirrors what the content script used to do locally; the shape returned is the
@@ -559,10 +591,15 @@ function openWordbook(lemma) {
 }
 
 chrome.runtime.onStartup?.addListener(() => {
-  scheduleSync();
+  // No debounce here: nothing user-initiated is competing with this.
+  ensureSyncAlarm();
+  runSync().catch(() => {
+    /* surfaced through lastSyncResult */
+  });
 });
 
 chrome.runtime.onInstalled.addListener(() => {
+  ensureSyncAlarm();
   scheduleSync();
   chrome.contextMenus.create({
     id: "reader-add-word",

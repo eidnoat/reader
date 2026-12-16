@@ -491,11 +491,21 @@ async function boot() {
   }
   markActiveSort();
   await refreshSyncButton();
+
+  // Render local data first, then pull in the background. Opening the book is
+  // exactly when stale data is most noticeable, but blocking the page on a
+  // network round trip would make it feel broken when the bucket is slow.
   const wanted = new URL(location.href).searchParams.get("word");
   await reload({ keepSelection: false });
   if (wanted && state.words.some((w) => w.lemma === wanted)) {
     state.selected = wanted;
     renderAll();
+  }
+
+  if (!el("syncNow").hidden) {
+    send("vocab:syncNow")
+      .catch(() => {})
+      .then(() => reload({ keepSelection: true }));
   }
 }
 

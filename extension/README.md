@@ -207,6 +207,28 @@ Public Suffix List is ~90 KB and would need weekly updates.
 > sources are re-collected, because changing the key would break the uniqueness
 > constraint the native core enforces.
 
+## When sync runs
+
+| Trigger | Delay |
+|---|---|
+| Collect, remove or mark a word | 2 s debounce — three quick actions produce one pass |
+| Import a backup | 2 s debounce |
+| Browser start | immediately |
+| Extension install or update | 2 s debounce |
+| Alarm | every 15 minutes |
+| Opening the vocabulary book | immediately, after the local list renders |
+| The Sync button | immediately |
+
+The alarm is why a word marked as mastered on a phone shows up without the
+reader having to collect something first. `chrome.alarms` rather than
+`setInterval`, because MV3 evicts an idle worker after ~30 s and takes any
+pending timer with it, while an alarm wakes the worker back up. Fifteen minutes
+is deliberate: this list does not need to be fresher, and every pass is a small
+number of signed requests against the user's own bucket.
+
+Opening the book syncs *after* rendering the local list, so a slow or
+unreachable bucket never leaves the reader staring at an empty page.
+
 ## Sync
 
 S3 only. Each site book round-trips as `books/<web:host>/state.json` and mastery

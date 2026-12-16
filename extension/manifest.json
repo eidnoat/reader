@@ -7,7 +7,8 @@
   "permissions": [
     "storage",
     "scripting",
-    "contextMenus"
+    "contextMenus",
+    "alarms"
   ],
   "host_permissions": [
     "<all_urls>"

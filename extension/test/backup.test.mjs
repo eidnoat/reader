@@ -24,6 +24,7 @@ function loadValidator() {
       runtime: { onMessage: { addListener() {} }, onInstalled: { addListener() {} }, onStartup: { addListener() {} } },
       action: { onClicked: { addListener() {} } },
       contextMenus: { create() {}, onClicked: { addListener() {} } },
+    alarms: { create() {}, get(_n, cb) { if (cb) cb(undefined); }, onAlarm: { addListener() {} } },
       storage: { local: { get: async () => ({}), set: async () => {} } },
       tabs: { query: async () => [], sendMessage: async () => undefined },
     },

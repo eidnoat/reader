@@ -15,7 +15,14 @@ const SRC = path.join(import.meta.dirname, "..", "src");
 
 /** Minimal chrome.* surface the worker touches at load time. */
 function chromeStub() {
-  const listeners = { message: [], installed: [], startup: [], actionClicked: [], contextMenu: [] };
+  const listeners = {
+    message: [],
+    installed: [],
+    startup: [],
+    actionClicked: [],
+    contextMenu: [],
+    alarm: [],
+  };
   return {
     listeners,
     runtime: {
@@ -31,6 +38,13 @@ function chromeStub() {
       onClicked: { addListener: (fn) => listeners.contextMenu.push(fn) },
     },
     storage: { local: { get: async () => ({}), set: async () => {} } },
+    alarms: {
+      create() {},
+      get(_name, cb) {
+        if (cb) cb(undefined);
+      },
+      onAlarm: { addListener: (fn) => listeners.alarm.push(fn) },
+    },
     tabs: { query: async () => [], sendMessage: async () => undefined },
   };
 }
