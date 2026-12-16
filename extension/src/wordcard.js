@@ -11,7 +11,9 @@ const CARD_CSS = `
 .panel {
   position: absolute;
   z-index: 2147483647;
-  width: 340px;
+  /* Wide enough for a long lemma plus the four header icons, but never wider
+     than the viewport on a narrow window. */
+  width: min(380px, calc(100vw - 24px));
   max-height: 70vh;
   overflow: auto;
   box-sizing: border-box;
@@ -25,17 +27,43 @@ const CARD_CSS = `
 @media (prefers-color-scheme: dark) {
   .panel { background: #1f1f22; color: #ececf1; box-shadow: 0 8px 32px rgba(0,0,0,.6); }
 }
-.head { display: flex; align-items: baseline; gap: 8px; }
-.lemma { font-size: 20px; font-weight: 650; }
-.phonetic { color: #6b7280; font-size: 13px; }
-.actions { margin-left: auto; display: flex; gap: 6px; }
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  /* Wrap the icon row onto its own line rather than letting it overflow the
+     panel; a long lemma plus phonetic leaves no room beside them. */
+  flex-wrap: wrap;
+}
+.lemma {
+  font-size: 20px;
+  font-weight: 650;
+  /* Break an exceptionally long word instead of pushing the icons out. */
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.phonetic {
+  color: #6b7280;
+  font-size: 13px;
+  /* Lets a long phonetic wrap before the icons are pushed out. */
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+  /* Keeps the four icons together if they do wrap to their own row. */
+  justify-content: flex-end;
+}
 button {
   font: inherit; font-size: 13px; cursor: pointer; border-radius: 7px;
   border: 1px solid rgba(128, 128, 128, .35); background: transparent;
   color: inherit; padding: 3px 9px; line-height: 1.4;
 }
 button:hover { background: rgba(128, 128, 128, .14); }
-button.icon { padding: 2px 6px; font-size: 13px; line-height: 1.5; }
+button.icon { padding: 2px 5px; font-size: 13px; line-height: 1.5; }
 button.icon[data-on="true"] { border-color: #2f9e44; color: #2f9e44; }
 button.star[data-on="true"] { border-color: #e0a53a; color: #e0a53a; }
 button.danger { border-color: #d9534f; color: #d9534f; }
@@ -217,7 +245,9 @@ function activateMarquees(root) {
 function positionPanel(rect) {
   if (!hostElement) return;
   const margin = 8;
-  const width = 340;
+  // Match the responsive width above; a hardcoded value here would place the
+  // clamped panel off-screen.
+  const width = Math.min(380, window.innerWidth - 24);
   const viewportWidth = window.innerWidth;
   let left = rect.left;
   if (left + width > viewportWidth - margin) left = viewportWidth - width - margin;
