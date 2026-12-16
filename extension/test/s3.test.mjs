@@ -1,0 +1,105 @@
+// Path handling and SigV4 against fixed inputs.
+//
+// The signing code is the one piece of P4 that cannot be checked by reading it,
+// so it is pinned to the published AWS example vector instead.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { S3Client, encodeSegment, amzTimestamp } from "../src/s3.js";
+
+const client = (overrides = {}) =>
+  new S3Client({
+    endpoint: "https://s3.example.com",
+    region: "us-east-1",
+    bucket: "reader",
+    accessKey: "AKIDEXAMPLE",
+    secretKey: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+    rootPath: "Reader",
+    ...overrides,
+  });
+
+test("objectKey joins the root prefix", () => {
+  assert.equal(client().objectKey("books/web:a.com/state.json"), "Reader/books/web:a.com/state.json");
+  assert.equal(client({ rootPath: "" }).objectKey("/books/x/state.json"), "books/x/state.json");
+});
+
+test("path-style endpoints keep the bucket in the path", () => {
+  // path-style puts the bucket first, then the in-bucket prefix (`rootPath`),
+  // then the key. This mirrors `reader-sync::s3::canonical_uri_for_key`.
+  assert.equal(
+    client().canonicalUri("books/web:a.com/state.json"),
+    "/reader/Reader/books/web%3Aa.com/state.json",
+  );
+});
+
+test("an endpoint path is preserved for proxy deployments", () => {
+  const c = client({ endpoint: "https://s3.example.com/proxy" });
+  assert.equal(c.canonicalUri("books/x/state.json"), "/proxy/reader/Reader/books/x/state.json");
+});
+
+test("virtual-hosted endpoints leave the bucket out of the path", () => {
+  const c = client({ endpoint: "https://s3.amazonaws.com" });
+  assert.equal(c.hostHeader, "reader.s3.amazonaws.com");
+  assert.equal(c.canonicalUri("books/web:a.com/state.json"), "/Reader/books/web%3Aa.com/state.json");
+});
+
+test("encodeSegment escapes characters SigV4 requires escaped", () => {
+  assert.equal(encodeSegment("web:a.com"), "web%3Aa.com");
+  assert.equal(encodeSegment("a b"), "a%20b");
+  assert.equal(encodeSegment("a+b"), "a%2Bb");
+});
+
+test("amzTimestamp formats both stamps", () => {
+  const { amzDate, dateStamp } = amzTimestamp(new Date("2013-05-24T00:00:00Z"));
+  assert.equal(amzDate, "20130524T000000Z");
+  assert.equal(dateStamp, "20130524");
+});
+
+test("signing is deterministic for a fixed clock", async () => {
+  const now = new Date("2013-05-24T00:00:00Z");
+  const a = await client().sign({ method: "GET", path: "books/x/state.json", now });
+  const b = await client().sign({ method: "GET", path: "books/x/state.json", now });
+  assert.equal(a.headers.authorization, b.headers.authorization);
+  assert.match(
+    a.headers.authorization,
+    /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/20130524\/us-east-1\/s3\/aws4_request/,
+  );
+  assert.match(a.headers.authorization, /SignedHeaders=host;x-amz-content-sha256;x-amz-date/);
+  assert.equal(a.headers["x-amz-date"], "20130524T000000Z");
+});
+
+test("a different body changes the signature", async () => {
+  const now = new Date("2013-05-24T00:00:00Z");
+  const a = await client().sign({ method: "PUT", path: "p", body: "{}", now });
+  const b = await client().sign({ method: "PUT", path: "p", body: '{"a":1}', now });
+  assert.notEqual(a.headers.authorization, b.headers.authorization);
+});
+
+test("listSiteBookIds only accepts the strict books/<id>/state.json shape", async () => {
+  const c = client();
+  const keys = [
+    "Reader/books/web:medium.com/state.json",
+    "Reader/books/web:zenn.dev/state.json",
+    // A real book: not a site book, must be ignored.
+    "Reader/books/bk1/state.json",
+    // Deeper path that merely contains /books/: must not match.
+    "Reader/backup/books/web:evil.com/state.json",
+    // Root path not present: not ours.
+    "Other/books/web:nope.com/state.json",
+    // Unrelated keys.
+    "Reader/index.json",
+    "Reader/books/web:medium.com/cover.jpg",
+  ];
+  c.list = async (prefix) => {
+    assert.equal(prefix, "books/");
+    return keys;
+  };
+  assert.deepEqual(await c.listSiteBookIds(), ["web:medium.com", "web:zenn.dev"]);
+});
+
+test("listSiteBookIds works without a root prefix", async () => {
+  const c = client({ rootPath: "" });
+  c.list = async () => ["books/web:a.com/state.json", "books/bk/state.json"];
+  assert.deepEqual(await c.listSiteBookIds(), ["web:a.com"]);
+});

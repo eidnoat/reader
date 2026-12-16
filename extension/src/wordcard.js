@@ -302,4 +302,4 @@ document.addEventListener(
 );
 
 // Exposed as a global because content scripts are classic scripts.
-self.ReaderVocabCard = { CARD_CSS, appendHighlighted, cardElement, el, ensureRoot, escapeRegExp, hideCard, isCardVisible, positionPanel, refreshCard, renderSources, showCard };
+globalThis.ReaderVocabCard = { CARD_CSS, appendHighlighted, cardElement, el, ensureRoot, escapeRegExp, hideCard, isCardVisible, positionPanel, refreshCard, renderSources, showCard };

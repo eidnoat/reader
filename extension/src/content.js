@@ -43,6 +43,27 @@ function paragraphOf(node) {
   return element.closest(PARAGRAPH_SELECTOR) || element;
 }
 
+/** A degenerate Range covering an element's text, for marker clicks. */
+function rangeOfElement(element) {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  return range;
+}
+
+/**
+ * True when a selection crosses block boundaries.
+ *
+ * Words split by inline markup (`<b>run</b>ning`) stay inside one paragraph and
+ * are fine, but a selection running from one paragraph into the next would yield
+ * a bogus "word", so it must not offer the menu.
+ */
+function spansMultipleBlocks(range) {
+  const startBlock = paragraphOf(range.startContainer);
+  const endBlock = paragraphOf(range.endContainer);
+  if (!startBlock || !endBlock) return false;
+  return startBlock !== endBlock;
+}
+
 /** Character offset of `node`'s start relative to an ancestor element. */
 function offsetWithin(ancestor, node, offset) {
   const range = document.createRange();
@@ -71,11 +92,16 @@ function contextFor(range) {
   return sentenceWindow(text, start, end, CONTEXT_RADIUS);
 }
 
-function currentSelectionInfo() {
+/**
+ * Snapshot of the current selection, or `null` when it would not produce a card.
+ *
+ * Async because the dictionary lookup runs in the service worker.
+ */
+async function currentSelectionInfo() {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed) return null;
   const text = selection.toString().trim();
-  if (!isCollectibleWord(text)) return null;
+  if (!(await isCollectibleWord(text))) return null;
 
   const range = selection.getRangeAt(0);
   if (spansMultipleBlocks(range)) return null;
@@ -238,7 +264,8 @@ async function openCard(info) {
                 wordForm: resolved.wordForm,
                 bookId,
                 locator,
-                sentence: context.contextText || resolved.wordForm,
+                // Single sentence, matching what the native apps store.
+                sentence: context.sentence || resolved.wordForm,
               },
             });
           }
@@ -303,44 +330,27 @@ function* walkWords(root) {
 }
 
 /** Maps every surface form to its lemma using the same suffix rules as dict.js. */
+/**
+ * Surface form -> collected word, for the marker pass.
+ *
+ * The form list comes from the worker, which reads it from the dictionary's
+ * reverse index. A local rule table used to live here, but it could only derive
+ * regular suffixes, so `ran` (from `run`) and `went` (from `go`) stayed
+ * unmarked. `forms` falls back to the lemma for older stored rows.
+ */
 function buildFormIndex(counts) {
   const index = new Map();
   for (const item of counts) {
     if (item.mastered) continue;
-    const surfaces = formVariants(item.lemma);
-    for (const form of surfaces) index.set(form, item);
+    const forms = Array.isArray(item.forms) && item.forms.length ? item.forms : [item.lemma];
+    for (const form of forms) {
+      const key = form.toLowerCase();
+      // One entry per lemma, so a form can only appear once; `has` just guards
+      // against the unlikely case of two lemmas sharing a surface form.
+      if (!index.has(key)) index.set(key, item);
+    }
   }
   return index;
-}
-
-function formVariants(lemma) {
-  const forms = new Set([lemma]);
-  const last = lemma.slice(-1);
-  const stem = lemma.slice(0, -1);
-  forms.add(`${lemma}s`);
-  if (/(s|x|z|ch|sh)$/.test(lemma)) forms.add(`${lemma}es`);
-  if (/[^aeiou]y$/.test(lemma)) {
-    forms.add(`${stem}ies`);
-    forms.add(`${stem}ied`);
-  }
-  forms.add(`${lemma}ed`);
-  forms.add(`${lemma}ing`);
-  forms.add(`${lemma}er`);
-  forms.add(`${lemma}est`);
-  if (last === "e") {
-    forms.add(`${stem}ing`);
-    forms.add(`${stem}ed`);
-    forms.add(`${stem}er`);
-    forms.add(`${stem}est`);
-  }
-  if (/([b-df-hj-np-tv-z])\1$/.test(lemma) === false && /[^aeiou][aeiou][b-df-hj-np-tv-z]$/.test(lemma)) {
-    // run -> running, stop -> stopped
-    const consonant = lemma.slice(-1);
-    const base = lemma.slice(0, -1);
-    forms.add(`${base}${consonant}${consonant}ing`);
-    forms.add(`${base}${consonant}${consonant}ed`);
-  }
-  return [...forms];
 }
 
 function wrapWord(node, start, end, info) {
@@ -416,8 +426,10 @@ document.addEventListener("mouseup", (event) => {
   if (isCardVisible()) return;
   const target = event.target;
   if (target instanceof Element && target.closest(`[${MARK_ATTR}]`)) return;
-  setTimeout(() => {
-    const info = currentSelectionInfo();
+  // Deferred so the browser finishes updating the selection first; the lookup
+  // itself crosses to the service worker, hence the async callback.
+  setTimeout(async () => {
+    const info = await currentSelectionInfo();
     if (info) showMenu(info);
     else hideMenu();
   }, 0);
@@ -477,8 +489,9 @@ chrome.runtime.onMessage.addListener((message) => {
     }
   }
   if (message && message.type === "vocab:contextMenu") {
-    const info = currentSelectionInfo();
-    if (info) openCard(info);
+    currentSelectionInfo().then((info) => {
+      if (info) openCard(info);
+    });
   }
   return false;
 });

@@ -24,11 +24,28 @@ function loadDictionary() {
   const sandbox = { self: {}, console, URL, RegExp, Map, Set, Object, Array, String, Number, JSON };
   sandbox.self = sandbox;
   vm.createContext(sandbox);
-  for (const file of ["dict-data.js", "dictionary.js", "dict.js"]) {
+  // dict.js now delegates to the service worker, so the resolver under test is
+  // the dictionary layer plus a local shim matching background.js.
+  for (const file of ["dict-data.js", "dictionary.js"]) {
     const source = fs.readFileSync(path.join(__dirname, "..", "src", file), "utf8");
     vm.runInContext(source, sandbox, { filename: file });
   }
-  return { dictionary: sandbox.ReaderVocabDictionary, words: sandbox.ReaderVocabDict };
+  const dictionary = sandbox.ReaderVocabDictionary;
+  // Same shape background.js returns for "vocab:resolve".
+  const words = {
+    WORD_SHAPE: /^[A-Za-z]+(?:['\u2019-][A-Za-z]+)*$/,
+    resolveWord(text) {
+      const raw = (text || "").trim();
+      if (!raw) return null;
+      const lemma = dictionary.lemmatize(raw);
+      if (!lemma) return null;
+      return { lemma, wordForm: raw, entry: dictionary.lookup(lemma) };
+    },
+    isCollectibleWord(text) {
+      return this.resolveWord(text) !== null;
+    },
+  };
+  return { dictionary, words };
 }
 
 let DICT_LAYER = null;
@@ -279,4 +296,22 @@ test("sentenceWindow rejects impossible offsets", () => {
   const win = Locator.sentenceWindow("abc", 2, 1, 10);
   assert.equal(win.contextText, null);
   assert.equal(win.contextStart, null);
+  assert.equal(win.sentence, null);
+});
+
+test("sentenceWindow returns the single sentence, not the padded window", () => {
+  const text = "Alpha one. Beta two with gamma here. Delta three.";
+  const start = text.indexOf("gamma");
+  const win = Locator.sentenceWindow(text, start, start + 5, 160);
+  // The stored source must be exactly the sentence, even though the context
+  // window reaches into the neighbouring sentences.
+  assert.equal(win.sentence, "Beta two with gamma here.");
+  assert.ok(win.contextText.includes("Alpha"));
+  assert.ok(win.contextText.includes("Delta"));
+});
+
+test("sentenceWindow truncates a very long sentence to 500 chars", () => {
+  const long = `${"word ".repeat(200)}end.`;
+  const win = Locator.sentenceWindow(long, 0, 4, 0);
+  assert.equal(win.sentence.length, Locator.MAX_SENTENCE_CHARS);
 });

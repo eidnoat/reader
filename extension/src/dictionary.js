@@ -16,7 +16,7 @@
 
 const MAX_WORD_LEN = 45;
 
-const DATA = self.ReaderVocabDictData || { DICT: {}, FORMS: {} };
+const DATA = globalThis.ReaderVocabDictData || { DICT: {}, FORMS: {} };
 const DICT = DATA.DICT;
 const FORMS = DATA.FORMS;
 
@@ -192,7 +192,7 @@ function formsForLemma(lemma) {
   return forms ? [...forms] : [lemma];
 }
 
-self.ReaderVocabDictionary = {
+globalThis.ReaderVocabDictionary = {
   normalizeWord,
   candidateForms,
   suffixCandidates,

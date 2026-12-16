@@ -197,11 +197,20 @@ export class S3Client {
   }
 
   /** Site book ids present under the remote `books/` prefix. */
+  /**
+   * Site book ids present under the remote `books/` prefix.
+   *
+   * The prefix is stripped before matching so a deeper path that merely
+   * *contains* `/books/` is not mistaken for one, which matches the strict
+   * `books/<id>/state.json` shape `reader-sync::s3` expects.
+   */
   async listSiteBookIds() {
     const keys = await this.list("books/");
+    const prefix = this.rootPath ? `${this.rootPath}/` : "";
     const ids = new Set();
     for (const key of keys) {
-      const match = key.match(/\/books\/([^/]+)\/state\.json$/) || key.match(/^books\/([^/]+)\/state\.json$/);
+      const relative = prefix && key.startsWith(prefix) ? key.slice(prefix.length) : key;
+      const match = /^books\/([^/]+)\/state\.json$/.exec(relative);
       if (!match) continue;
       const bookId = match[1];
       if (bookId.startsWith("web:")) ids.add(bookId);

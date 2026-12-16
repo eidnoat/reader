@@ -57,20 +57,32 @@ that publish their exports on `self`, so the tests load them into a VM context
 instead of relying on a bundler.
 
 ```sh
-node --test extension/test/logic.test.cjs extension/test/sync.test.mjs
+node --test extension/test/logic.test.cjs \
+               extension/test/sync.test.mjs \
+               extension/test/s3.test.mjs \
+               extension/test/lint.test.mjs
 ```
 
 `logic.test.cjs` needs `src/dict-data.js`, so run `build.sh` first.
 
+`lint.test.mjs` boots the content scripts in a VM over a DOM stub and fails on a
+ReferenceError. That check exists because a refactor once dropped
+`spansMultipleBlocks`/`rangeOfElement` while leaving their call sites behind,
+which broke selection silently until someone loaded the extension.
+
 ## How it fits together
 
 ```
-content script (per page)          service worker
-├─ selection → "Word" menu   ───▶  ├─ IndexedDB (entries + words)
-├─ context capture (UTF-16)        ├─ add / remove / mastered
-├─ shadow-DOM word card     ◀───   └─ (P4: WebDAV / S3 sync)
-└─ underline markers
+content script (per page)              service worker (one per profile)
+├─ selection → "Word" menu   ───▶      ├─ dictionary index (5.5 MB, resident)
+├─ context capture (UTF-16)            ├─ IndexedDB (entries + words + titles)
+├─ shadow-DOM word card      ◀───      ├─ add / remove / mastered
+└─ underline markers                   └─ S3 sync (SigV4)
 ```
+
+The dictionary deliberately lives in the worker, not the content script. Putting
+`dict-data.js` in `content_scripts` would have every tab parse its own copy of a
+5.5 MB index and hold it resident; the worker keeps exactly one.
 
 Two constraints shape this split, and both come from Chrome rather than from
 the design:

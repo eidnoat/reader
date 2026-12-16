@@ -155,9 +155,12 @@ const SENTENCE_END = /[.!?\u3002\uff01\uff1f]/;
  * Pure so it can be unit-tested without a DOM; `content.js` feeds it the
  * paragraph's `textContent` and the offsets measured inside that paragraph.
  */
+/** Longest sentence stored as a source, matching the core's 500-char cap. */
+const MAX_SENTENCE_CHARS = 500;
+
 function sentenceWindow(text, start, end, radius) {
   if (start > end || end > text.length) {
-    return { contextText: null, contextStart: null, contextEnd: null };
+    return { contextText: null, contextStart: null, contextEnd: null, sentence: null };
   }
   let sentenceStart = start;
   while (sentenceStart > 0 && !SENTENCE_END.test(text[sentenceStart - 1])) sentenceStart -= 1;
@@ -174,8 +177,12 @@ function sentenceWindow(text, start, end, radius) {
     contextText: text.slice(windowStart, windowEnd),
     contextStart: start - windowStart,
     contextEnd: end - windowStart,
+    // The stored source sentence, not the padded window: the native apps run
+    // `sentence_at_utf16` over the context, and we bypass that path entirely by
+    // writing to IndexedDB, so the sentence has to be cut here instead.
+    sentence: text.slice(sentenceStart, sentenceEnd).trim().slice(0, MAX_SENTENCE_CHARS),
   };
 }
 
 // Exposed as a global because content scripts are classic scripts.
-self.ReaderVocabLocator = { sentenceWindow,  PARAGRAPH_SELECTOR, TRACKING_PARAMS, TRACKING_PREFIXES, WEB_LOCATOR_PREFIX, buildWebLocator, canonicalizeUrl, fnv1a32, normalizeWhitespace, paragraphAnchor, parseWebLocator, sanitizeTitle, siteBookId, siteHost, urlPathLabel };
+globalThis.ReaderVocabLocator = { MAX_SENTENCE_CHARS, sentenceWindow, PARAGRAPH_SELECTOR, TRACKING_PARAMS, TRACKING_PREFIXES, WEB_LOCATOR_PREFIX, buildWebLocator, canonicalizeUrl, fnv1a32, normalizeWhitespace, paragraphAnchor, parseWebLocator, sanitizeTitle, siteBookId, siteHost, urlPathLabel };

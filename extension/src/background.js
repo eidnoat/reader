@@ -10,6 +10,15 @@
 
 import { syncAll, loadSettings } from "./syncstore.js";
 
+/**
+ * The dictionary modules are classic scripts that publish onto `self`, which in
+ * a module service worker *is* the global scope. Importing them for their side
+ * effects keeps a single copy resident here instead of one per tab: injecting
+ * the 5.5 MB index into `content_scripts` cost every page its own parse.
+ */
+import "./dict-data.js";
+import "./dictionary.js";
+
 const DB_NAME = "reader-vocab";
 const DB_VERSION = 2;
 
@@ -76,7 +85,15 @@ async function wordCounts() {
   }
   const out = [];
   for (const [lemma, count] of counts) {
-    out.push({ lemma, count, mastered: mastered.has(lemma) });
+    out.push({
+      lemma,
+      count,
+      mastered: mastered.has(lemma),
+      // Every surface form, straight from the dictionary's reverse index, so
+      // irregulars (`ran`, `went`, `children`) are highlighted too. The old
+      // rule-based expansion only knew regular suffixes.
+      forms: globalThis.ReaderVocabDictionary.formsForLemma(lemma),
+    });
   }
   return out;
 }
@@ -265,6 +282,10 @@ async function runSync() {
   try {
     const result = await syncAll(syncStore);
     lastSyncResult = { ...result, at: Date.now() };
+    // Push the merged vocabulary to every open tab. Without this a source pulled
+    // from a phone only appeared after a manual page reload, which made sync
+    // look broken even when it had worked.
+    if (!result.skipped) await broadcastCounts();
     return result;
   } catch (error) {
     lastSyncResult = { error: String(error), at: Date.now() };
@@ -288,6 +309,24 @@ function scheduleSync() {
   }, 2000);
 }
 
+/**
+ * Resolves a selection against the resident dictionary.
+ *
+ * Mirrors what the content script used to do locally; the shape returned is the
+ * one `wordcard` renders (`lemma`, surface form, entry).
+ */
+function resolveSelection(text) {
+  const raw = (text || "").trim();
+  if (!raw) return null;
+  const lemma = globalThis.ReaderVocabDictionary.lemmatize(raw);
+  if (!lemma) return null;
+  return {
+    lemma,
+    wordForm: raw,
+    entry: globalThis.ReaderVocabDictionary.lookup(lemma),
+  };
+}
+
 const HANDLERS = {
   "vocab:card": (msg) => cardData(msg.lemma),
   "vocab:add": async (msg) => {
@@ -309,6 +348,7 @@ const HANDLERS = {
     return result;
   },
   "vocab:counts": () => wordCounts(),
+  "vocab:resolve": (msg) => resolveSelection(msg.text),
   "vocab:title": (msg) => stableTitle(msg.identity, msg.title),
   "vocab:syncNow": () => runSync(),
   "vocab:syncStatus": async () => ({ last: lastSyncResult, settings: await loadSettings() }),
