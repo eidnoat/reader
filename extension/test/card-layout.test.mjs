@@ -80,3 +80,24 @@ test("the marquee pass survives the card being dismissed first", () => {
   assert.match(source, /if \(!root \|\| !root\.isConnected\) return;/);
   assert.match(source, /const card = panel;[\s\S]{0,80}requestAnimationFrame\(\(\) => activateMarquees\(card\)\)/);
 });
+
+test("the card has no footer link", () => {
+  // The toolbar icon is the way into the book; a second link inside the card
+  // only added a row of chrome under every lookup.
+  assert.ok(!source.includes("Open vocabulary book"), "footer link removed");
+  assert.ok(!source.includes("onOpenWordbook"), "callback removed");
+  assert.ok(!/\n\.footer\s*\{/.test(css), "footer styles removed");
+});
+
+test("sources are separated by spacing, not rules", () => {
+  const src = rule(".source");
+  assert.ok(src, ".source rule needed");
+  assert.equal(src["border-top"], undefined, "no separator line");
+  assert.match(src.padding, /^\d+px 0$/);
+});
+
+test("the toolbar icon still opens the book", () => {
+  const bg = fs.readFileSync(path.join(SRC, "background.js"), "utf8");
+  assert.match(bg, /chrome\.action\.onClicked\.addListener/);
+  assert.match(bg, /getURL\("src\/wordbook\.html"\)/);
+});

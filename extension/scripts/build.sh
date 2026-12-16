@@ -23,6 +23,7 @@ if [[ ! -f "$DICT_SQLITE" ]]; then
   (cd "$REPO_ROOT" && ./scripts/fetch-dict.sh)
 fi
 
+python3 "$SCRIPT_DIR/build-icons.py"
 python3 "$SCRIPT_DIR/build-dict-index.py"
 
 echo

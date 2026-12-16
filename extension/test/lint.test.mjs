@@ -217,3 +217,33 @@ test("the manifest does not declare a relaxed CSP for absent wasm", () => {
     assert.ok(!/WebAssembly\s*\./.test(text), `${file} still uses WebAssembly`);
   }
 });
+
+test("the manifest declares the toolbar icons and they exist", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(SRC, "..", "manifest.json"), "utf8"));
+  assert.ok(manifest.icons, "top-level icons are required for the extensions page");
+  for (const size of ["16", "32", "48", "128"]) {
+    assert.ok(manifest.icons[size], `missing ${size}px icon`);
+  }
+  // The toolbar renders its own set; without default_icon it falls back to a
+  // generated letter tile.
+  assert.ok(manifest.action.default_icon, "action.default_icon is required");
+  for (const rel of [
+    ...Object.values(manifest.icons),
+    ...Object.values(manifest.action.default_icon),
+  ]) {
+    const full = path.join(SRC, "..", rel);
+    assert.ok(fs.existsSync(full), `missing icon file: ${rel}`);
+    const bytes = fs.readFileSync(full);
+    assert.deepEqual(
+      [...bytes.subarray(0, 8)],
+      [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+      `${rel} is not a PNG`,
+    );
+    // A correctly named file with the wrong dimensions still renders wrong.
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    const expected = Number(Object.entries(manifest.icons).find(([, v]) => v === rel)[0]);
+    assert.equal(width, expected, `${rel} is ${width}px wide, expected ${expected}`);
+    assert.equal(height, expected, `${rel} is ${height}px tall, expected ${expected}`);
+  }
+});

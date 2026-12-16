@@ -40,7 +40,6 @@ test("openCard declares each card callback exactly once", () => {
     "onRemove:",
     "onRemoveAll:",
     "onToggleMastered:",
-    "onOpenWordbook:",
     "onDismiss:",
   ]) {
     const count = body.split(key).length - 1;

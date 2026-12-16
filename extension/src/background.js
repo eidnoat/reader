@@ -522,10 +522,6 @@ const HANDLERS = {
     scheduleSync();
     return result;
   },
-  "vocab:openWordbook": (msg) => {
-    openWordbook(msg.lemma);
-    return { opened: true };
-  },
   "vocab:resolve": (msg) => resolveSelection(msg.text),
   "vocab:title": (msg) => stableTitle(msg.identity, msg.title),
   "vocab:status": () => ({ dictionaryReady: dictionaryReady() }),
@@ -583,12 +579,6 @@ chrome.action.onClicked.addListener(() => {
   chrome.tabs.create({ url: chrome.runtime.getURL("src/wordbook.html") });
 });
 
-/** Opens the book, optionally focused on one lemma (used by the word card). */
-function openWordbook(lemma) {
-  const base = chrome.runtime.getURL("src/wordbook.html");
-  const url = lemma ? `${base}?word=${encodeURIComponent(lemma)}` : base;
-  chrome.tabs.create({ url });
-}
 
 chrome.runtime.onStartup?.addListener(() => {
   // No debounce here: nothing user-initiated is competing with this.

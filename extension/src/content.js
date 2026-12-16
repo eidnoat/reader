@@ -280,9 +280,6 @@ async function openCard(info) {
           await refreshMarkers().catch((error) => reportLookupError(error));
           await render();
         },
-        onOpenWordbook: (lemma) => {
-          send("vocab:openWordbook", { lemma }).catch(reportLookupError);
-        },
         onDismiss: () => {},
       },
     );

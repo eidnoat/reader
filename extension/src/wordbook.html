@@ -218,8 +218,9 @@
       .example .en { display: block; }
       .example .zh { display: block; font-size: 13px; color: var(--muted); }
 
-      .source { padding: 10px 0; border-top: 1px solid var(--border); }
-      .source:first-of-type { border-top: none; }
+      /* Spacing only: a rule between entries made a two-source word look like a
+         table, and the card does not use one either. */
+      .source { padding: 8px 0; }
       .citation { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); min-width: 0; }
       .citation .domain { font-weight: 600; color: var(--fg); flex: 0 0 auto; }
       .citation button { margin-left: auto; flex: 0 0 auto; font-size: 11px; padding: 1px 7px; }
