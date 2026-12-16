@@ -418,15 +418,11 @@ function wrapWord(node, start, end, info, expected) {
   const mark = document.createElement("span");
   mark.setAttribute(MARK_ATTR, "");
   mark.setAttribute("data-lemma", info.lemma);
-  // The bars themselves are drawn by content.css from `data-depth`. They used to
-  // be inline `text-shadow` values, which never rendered: text-shadow takes at
-  // most three lengths (x, y, blur) and a fourth "spread" length makes the whole
-  // declaration invalid, so the browser dropped it silently. Even with valid
-  // syntax text-shadow only offsets a copy of the glyphs -- it cannot draw a bar.
-  //
-  // `box-decoration-break: clone` keeps a per-line underline when the word wraps
-  // across lines, which a single positioned pseudo-element would not.
-  mark.style.cssText = "cursor: pointer; box-decoration-break: clone;";
+  // The bars are drawn entirely by content.css: a red `::after` bar sized by
+  // `data-depth`, matching `bridge.css` in the reader. Nothing inline here --
+  // an earlier version set `text-shadow`, which is both invalid with four
+  // lengths and the wrong tool, and a `currentColor` background, which ignored
+  // the red accent the native renderer uses.
   mark.setAttribute("data-depth", String(Math.min(3, Math.max(1, info.count))));
   mark.title = info.lemma;
   try {

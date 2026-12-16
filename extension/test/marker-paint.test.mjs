@@ -1,14 +1,13 @@
-// How the marker bars are painted.
+// The marker must look like the reader's marker.
 //
-// The bars never appeared. The DOM was correct -- the span was wrapped and had
-// the right data-depth -- but the style was set with
+// Two earlier attempts were wrong in ways that only showed on screen:
+//   - `text-shadow: 0 1px 0 -0.6px` is invalid (four lengths) and was dropped
+//     silently, so nothing painted at all;
+//   - a full-width `currentColor` gradient painted a black underline that
+//     ignored the reader's red accent and did not match its short-bar shape.
 //
-//     text-shadow: 0 1px 0 -0.6px currentColor
-//
-// Four lengths is box-shadow syntax. text-shadow allows three (x, y, blur), so
-// the declaration was invalid and the browser dropped it without complaint. And
-// even valid text-shadow repeats glyphs; it cannot draw a bar. Both halves of
-// that are asserted here so the approach cannot silently regress.
+// The native rule lives in android/.../bridge.css. These assertions read both
+// files so the two cannot drift apart again.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -16,15 +15,14 @@ import fs from "node:fs";
 import path from "node:path";
 
 const SRC = path.join(import.meta.dirname, "..", "src");
+const REPO = path.join(import.meta.dirname, "..", "..");
 const rawCss = fs.readFileSync(path.join(SRC, "content.css"), "utf8");
 const content = fs.readFileSync(path.join(SRC, "content.js"), "utf8");
+const bridgeCss = fs.readFileSync(
+  path.join(REPO, "android/app/src/main/assets/reader_bridge/bridge.css"),
+  "utf8",
+);
 
-/**
- * Parsed CSS rules: selector-list (normalised) -> declarations.
- *
- * Comments are stripped first, otherwise the documentation above the rules is
- * scanned as if it were CSS.
- */
 function parseCss(text) {
   const clean = text.replace(/\/\*[\s\S]*?\*\//g, "");
   const rules = new Map();
@@ -42,68 +40,77 @@ function parseCss(text) {
 }
 
 const RULES = parseCss(rawCss);
+const BRIDGE = parseCss(bridgeCss);
+const rule = (selector) => RULES.get(selector) || null;
 
-/** Declarations for an exact selector list. */
-function declarations(selector) {
-  return RULES.get(selector) || null;
-}
+test("the bar is drawn by a pseudo-element, not by text-shadow or a background", () => {
+  assert.doesNotMatch(content, /textShadow/);
+  assert.ok(rule('[data-reader-vocab-mark]::after'), "needs ::after");
+  const after = rule('[data-reader-vocab-mark]::after');
+  assert.equal(after["content"], '""');
+  assert.equal(after["position"], "absolute");
+  assert.equal(after["left"], "50%");
+  assert.equal(after["transform"], "translateX(-50%)", "centred under the word");
+  assert.equal(after.height, "2.5px");
+  assert.equal(after["border-radius"], "1.5px");
+});
 
-test("bars are drawn with background gradients, not text-shadow", () => {
-  assert.doesNotMatch(content, /textShadow/, "text-shadow cannot draw a bar and had invalid syntax");
-  for (const depth of ["1", "2", "3"]) {
-    const rule = declarations(`[data-reader-vocab-mark][data-depth="${depth}"]`);
-    assert.ok(rule, `depth ${depth} needs a rule`);
-    assert.match(rule["background-image"], /linear-gradient/, `depth ${depth} uses a gradient`);
+test("the bar uses the reader's red accent, not currentColor", () => {
+  const base = rule("[data-reader-vocab-mark]");
+  assert.match(base["--vocab-dot"], /rgba\(220, 38, 38, 0\.88\)/);
+  // currentColor would inherit the page's text colour and look wrong.
+  assert.doesNotMatch(rawCss, /--vocab-dot:\s*currentColor/);
+});
+
+test("dark pages lighten the accent like the reader does", () => {
+  // bridge.css overrides --vocab-dot to rgba(248, 113, 113, .95) in dark mode.
+  assert.match(bridgeCss, /rgba\(248, 113, 113, 0\.95\)/);
+  assert.match(rawCss, /rgba\(248, 113, 113, 0\.95\)/);
+  assert.match(rawCss, /prefers-color-scheme:\s*dark/);
+});
+
+test("bar widths match the native renderer exactly", () => {
+  // Short centred bars, not a full-width underline.
+  const expected = { 1: "min(100%, 8px)", 2: "min(100%, 17px)", 3: "min(100%, 26px)" };
+  for (const [depth, width] of Object.entries(expected)) {
+    const ours = rule(`[data-reader-vocab-mark][data-depth="${depth}"]::after`);
+    assert.ok(ours, `depth ${depth} needs a rule`);
+    assert.equal(ours.width, width, `depth ${depth} width`);
+    const native = BRIDGE.get(`mark.reader-vocab.vocab-d${depth}::after`);
+    assert.ok(native, "native rule should exist");
+    assert.equal(native.width, width, `native depth ${depth} width changed`);
   }
 });
 
-test("the number of gradients matches the number of bars", () => {
-  for (const depth of [1, 2, 3]) {
-    const rule = declarations(`[data-reader-vocab-mark][data-depth="${depth}"]`);
-    const gradients = rule["background-image"].split("linear-gradient").length - 1;
-    const sizes = rule["background-size"].split(",").length;
-    const positions = rule["background-position"].split(",").length;
-    assert.equal(gradients, depth, `depth ${depth} draws ${depth} bars`);
-    assert.equal(sizes, depth);
-    assert.equal(positions, depth);
-  }
+test("multiple bars sit side by side, like the reader", () => {
+  const two = rule('[data-reader-vocab-mark][data-depth="2"]::after');
+  const gradients = two["background-image"].split("linear-gradient").length - 1;
+  assert.equal(gradients, 2);
+  assert.equal(two["background-size"], "42% 2.5px");
+  assert.equal(two["background-position"], "0 center, 100% center");
+
+  const three = rule('[data-reader-vocab-mark][data-depth="3"]::after');
+  const g3 = three["background-image"].split("linear-gradient").length - 1;
+  assert.equal(g3, 3);
+  assert.equal(three["background-size"], "28% 2.5px");
+  assert.equal(three["background-position"], "0 center, 50% center, 100% center");
 });
 
-test("the last bar sits on the baseline and the rest stack upwards", () => {
-  const rule = declarations('[data-reader-vocab-mark][data-depth="3"]');
-  const positions = rule["background-position"].split(",").map((p) => p.trim());
-  assert.equal(positions[0], "0 100%", "first bar at the bottom edge");
-  assert.match(positions[1], /calc\(100% - \d+px\)/);
-  assert.match(positions[2], /calc\(100% - \d+px\)/);
-});
-
-test("bars survive a word that wraps across lines", () => {
-  const base = declarations("[data-reader-vocab-mark]");
-  assert.equal(base["box-decoration-break"], "clone");
-  assert.equal(base["-webkit-box-decoration-break"], "clone");
-  assert.equal(base["background-repeat"], "no-repeat");
-});
-
-test("the marker keeps the page's own text styling", () => {
-  const base = declarations("[data-reader-vocab-mark]");
-  assert.equal(base["text-decoration"], "none");
-});
-
-test("every data-depth written by content.js has a rule", () => {
-  // content.js clamps with Math.min(3, Math.max(1, count)).
+test("every depth written by content.js has a rule", () => {
   assert.match(content, /Math\.min\(3, Math\.max\(1, info\.count\)\)/);
   for (const depth of [1, 2, 3]) {
-    assert.ok(
-      declarations(`[data-reader-vocab-mark][data-depth="${depth}"]`),
-      `depth ${depth} is reachable from content.js but has no rule`,
-    );
+    assert.ok(rule(`[data-reader-vocab-mark][data-depth="${depth}"]::after`));
   }
+});
+
+test("no inline marker styling remains in content.js", () => {
+  const wrapWord = content.slice(content.indexOf("function wrapWord("));
+  const body = wrapWord.slice(0, wrapWord.indexOf("\n}"));
+  assert.doesNotMatch(body, /\.style\./, "the stylesheet owns the appearance");
 });
 
 test("no invalid multi-length text-shadow remains anywhere", () => {
-  // A 4-length shadow (x y blur spread) is box-shadow syntax and invalid here.
-  // Comments explain the old bug and are stripped first so they are not scanned.
-  const strip = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const strip = (t) => t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   const offenders = [...strip(`${rawCss}\n${content}`).matchAll(/text-?shadow\s*:\s*([^;"'`]+)/gi)].filter(
     (m) => m[1].trim().split(/\s+/).filter((t) => /^-?[\d.]+(px|em|rem)?$/.test(t)).length > 3,
   );

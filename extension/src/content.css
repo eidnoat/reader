@@ -1,73 +1,76 @@
 /*
- * Marker bars for collected words.
+ * Marker bars for collected words, mirroring `bridge.css` in the reader.
  *
- * Drawn as background gradients rather than `text-shadow`. The earlier version
- * used `text-shadow: 0 1px 0 -0.6px currentColor`, which had two problems:
+ * The native renderer draws a short red bar centred under the word rather than a
+ * full-width underline: `min(100%, 8px)` for one source, widening to 26px for
+ * three, with the bars side by side rather than stacked. Using `currentColor`
+ * here made the browser look like a different product -- the bars inherited the
+ * page's text colour instead of being the red accent the reader uses.
  *
- *   1. text-shadow accepts at most three lengths (x, y, blur). A fourth "spread"
- *      length is box-shadow syntax, so the whole declaration was invalid and the
- *      browser dropped it silently -- the span was in the DOM but painted
- *      nothing.
- *   2. Even with valid syntax, text-shadow repeats the glyphs; it cannot draw a
- *      horizontal bar under the word.
- *
- * `box-decoration-break: clone` makes the per-line copy behave correctly when a
- * word wraps, so each fragment gets its own bars.
- *
- * Depth is 1..=3, matching `VocabWord::depth()` in the core: one bar per
- * collected source, capped at three.
+ * `::after` rather than a background on the span: a background would be clipped
+ * to the text box and would not stay centred on short words, and the reader's
+ * rule is the reference this has to match.
  */
+
+[data-reader-vocab-mark] {
+  position: relative;
+  cursor: pointer;
+  text-decoration: none;
+  /* Light pages: the reader's default red. */
+  --vocab-dot: rgba(220, 38, 38, 0.88);
+}
+
+/* Dark pages: lighten the accent so it stays legible on a dark background. */
+@media (prefers-color-scheme: dark) {
+  [data-reader-vocab-mark] {
+    --vocab-dot: rgba(248, 113, 113, 0.95);
+  }
+}
+
+[data-reader-vocab-mark]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  transform: translateX(-50%);
+  height: 2.5px;
+  border-radius: 1.5px;
+  pointer-events: none;
+  background-repeat: no-repeat;
+}
+
+/* One source: a single short bar. */
+[data-reader-vocab-mark][data-depth="1"]::after {
+  width: min(100%, 8px);
+  background: var(--vocab-dot);
+}
+
+/* Two sources: two bars, side by side. */
+[data-reader-vocab-mark][data-depth="2"]::after {
+  width: min(100%, 17px);
+  background-image:
+    linear-gradient(var(--vocab-dot), var(--vocab-dot)),
+    linear-gradient(var(--vocab-dot), var(--vocab-dot));
+  background-size: 42% 2.5px;
+  background-position: 0 center, 100% center;
+}
+
+/* Three or more: the core caps depth at three. */
+[data-reader-vocab-mark][data-depth="3"]::after {
+  width: min(100%, 26px);
+  background-image:
+    linear-gradient(var(--vocab-dot), var(--vocab-dot)),
+    linear-gradient(var(--vocab-dot), var(--vocab-dot)),
+    linear-gradient(var(--vocab-dot), var(--vocab-dot));
+  background-size: 28% 2.5px;
+  background-position: 0 center, 50% center, 100% center;
+}
 
 [data-reader-vocab-menu],
 [data-reader-vocab-mark] {
   transition: none !important;
 }
 
-[data-reader-vocab-mark] {
-  cursor: pointer;
-  /* Keep the page's own look; the bars are additive. */
-  text-decoration: none;
-  background-repeat: no-repeat;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-  /* Sit slightly below the baseline so descenders are not crossed. */
-  padding-bottom: 1px;
-}
-
 [data-reader-vocab-mark]:hover {
   color: inherit;
-}
-
-/* One bar. */
-[data-reader-vocab-mark][data-depth="1"] {
-  background-image: linear-gradient(currentColor, currentColor);
-  background-size: 100% 1.5px;
-  background-position: 0 100%;
-}
-
-/* Two bars: the newest under the word, the next one above it. */
-[data-reader-vocab-mark][data-depth="2"] {
-  background-image:
-    linear-gradient(currentColor, currentColor),
-    linear-gradient(currentColor, currentColor);
-  background-size: 100% 1.5px, 100% 1.5px;
-  background-position: 0 100%, 0 calc(100% - 3px);
-}
-
-/* Three bars, the maximum the core reports. */
-[data-reader-vocab-mark][data-depth="3"] {
-  background-image:
-    linear-gradient(currentColor, currentColor),
-    linear-gradient(currentColor, currentColor),
-    linear-gradient(currentColor, currentColor);
-  background-size: 100% 1.5px, 100% 1.5px, 100% 1.5px;
-  background-position: 0 100%, 0 calc(100% - 3px), 0 calc(100% - 6px);
-}
-
-/* Respect the reader's motion preference for the marker transition only; the
-   bars themselves are static and always shown. */
-@media (prefers-reduced-motion: reduce) {
-  [data-reader-vocab-mark] {
-    transition: none !important;
-  }
 }
