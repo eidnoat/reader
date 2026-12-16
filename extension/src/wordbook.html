@@ -72,6 +72,9 @@
       button.icon { padding: 3px 8px; }
       /* `hidden` must beat the flex layout in the header. */
       [hidden] { display: none !important; }
+      /* Source actions are icon-only and borderless, like the card's. */
+      button.bare { border: none; background: none; padding: 2px; line-height: 1; }
+      button.bare:hover { background: none; }
       button.danger { border-color: var(--danger); color: var(--danger); }
       button:disabled { opacity: .45; cursor: default; }
 
@@ -223,7 +226,7 @@
       .source { padding: 8px 0; }
       .citation { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); min-width: 0; }
       .citation .domain { font-weight: 600; color: var(--fg); flex: 0 0 auto; }
-      .citation button { margin-left: auto; flex: 0 0 auto; font-size: 11px; padding: 1px 7px; }
+      .citation button { margin-left: auto; flex: 0 0 auto; font-size: 12px; padding: 1px 4px; }
 
       /* A long article title stays on one line and scrolls instead of wrapping,
          so the citation keeps a predictable single-row height. */

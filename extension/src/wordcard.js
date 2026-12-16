@@ -58,7 +58,7 @@ const CARD_CSS = `
 .title-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   flex: 0 0 auto;
 }
 .phonetic-row {
@@ -81,7 +81,7 @@ const CARD_CSS = `
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 12px;
   flex: 0 0 auto;
 }
 button {
@@ -89,11 +89,28 @@ button {
   border: 1px solid rgba(128, 128, 128, .35); background: transparent;
   color: inherit; padding: 3px 9px; line-height: 1.4;
 }
+
+/* Header icons follow the native card: no chrome at all, just the glyph, with
+   a muted weight until the control is active. A bordered pill around each one
+   made four boxes compete with the word itself. */
+button.bare {
+  border: none;
+  background: none;
+  padding: 2px;
+  line-height: 1;
+  color: var(--icon-muted, rgba(128, 128, 128, .85));
+}
+button.bare:hover { background: none; color: inherit; }
+button.bare[data-on="true"] { color: #e0a53a; }
+button.bare.mastered[data-on="true"] { color: #2f9e44; }
+button.bare.danger { color: #d9534f; }
+button.bare.danger:hover { color: #e05b57; }
 button:hover { background: rgba(128, 128, 128, .14); }
 button.icon { padding: 2px 5px; font-size: 13px; line-height: 1.5; }
 button.icon[data-on="true"] { border-color: #2f9e44; color: #2f9e44; }
 button.star[data-on="true"] { border-color: #e0a53a; color: #e0a53a; }
 button.danger { border-color: #d9534f; color: #d9534f; }
+button.small { font-size: 12px; }
 button:disabled { opacity: .45; cursor: default; }
 section { margin-top: 12px; }
 h4 {
@@ -185,7 +202,11 @@ function renderSources(sources, { onRemove, removable }) {
       citation.append(box);
     }
     if (removable) {
-      const remove = el("button", "danger", "Remove");
+      // A red trash icon, as in the native source rows: the word here is long
+      // enough that a "Remove" button crowded the citation.
+      const remove = el("button", "bare danger small", "\u{1f5d1}");
+      remove.title = "Remove this source";
+      remove.setAttribute("aria-label", remove.title);
       remove.addEventListener("click", () => onRemove(source.entryId));
       citation.append(remove);
     }
@@ -317,14 +338,14 @@ function showCard(
 
   const titleActions = el("div", "title-actions");
 
-  const speak = el("button", "icon", "\u{1f50a}");
+  const speak = el("button", "bare", "\u266a");
   speak.title = "Read the word aloud";
   speak.setAttribute("aria-label", "Read the word aloud");
   speak.addEventListener("click", () => speakWord(state.lemma));
   titleActions.append(speak);
 
   if (state.canCollect) {
-    const star = el("button", "star icon", state.collectedHere ? "★" : "☆");
+    const star = el("button", "bare", state.collectedHere ? "\u2605" : "\u2606");
     star.dataset.on = String(Boolean(state.collectedHere));
     star.title = state.collectedHere ? "Remove this source" : "Collect this word";
     star.setAttribute("aria-label", star.title);
@@ -336,7 +357,7 @@ function showCard(
 
   if (state.phonetic) {
     const phoneticRow = el("div", "phonetic-row");
-    const wave = el("span", "wave", "\u{1f50a}");
+    const wave = el("span", "wave", "\u266a");
     wave.setAttribute("aria-hidden", "true");
     phoneticRow.append(wave, el("span", "phonetic", `/${state.phonetic}/`));
     headMain.append(phoneticRow);
@@ -348,14 +369,14 @@ function showCard(
   if (state.sources && state.sources.length) {
     const wordActions = el("div", "word-actions");
 
-    const mastered = el("button", "icon", "\u2713");
+    const mastered = el("button", "bare mastered", "\u2713");
     mastered.dataset.on = String(Boolean(state.mastered));
     mastered.title = state.mastered ? "Mark as learning again" : "Mark as mastered";
     mastered.setAttribute("aria-label", mastered.title);
     mastered.addEventListener("click", () => onToggleMastered(!state.mastered));
     wordActions.append(mastered);
 
-    const removeAll = el("button", "danger icon", "\u{1f5d1}");
+    const removeAll = el("button", "bare danger", "\u{1f5d1}");
     removeAll.title = "Delete this word and all its sources";
     removeAll.setAttribute("aria-label", removeAll.title);
     removeAll.addEventListener("click", () => onRemoveAll());

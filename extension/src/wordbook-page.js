@@ -160,11 +160,15 @@ function section(title, children) {
   return wrapper;
 }
 
-function actionButton(label, { title, danger, onClick }) {
+function actionButton(label, { title, danger, bare, onClick }) {
   const button = document.createElement("button");
   button.textContent = label;
-  if (title) button.title = title;
+  if (title) {
+    button.title = title;
+    button.setAttribute("aria-label", title);
+  }
   if (danger) button.classList.add("danger");
+  if (bare) button.classList.add("bare");
   button.addEventListener("click", onClick);
   return button;
 }
@@ -279,9 +283,11 @@ function renderDetail() {
     if (title) citation.append(marqueeTitle(`· ${title}`));
 
     citation.append(
-      actionButton("Remove", {
+      // Icon-only, matching the card and the native source rows.
+      actionButton("\u{1f5d1}", {
         title: "Remove this source only",
         danger: true,
+        bare: true,
         onClick: () => removeSource(source.entryId),
       }),
     );
