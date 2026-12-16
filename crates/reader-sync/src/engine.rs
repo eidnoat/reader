@@ -1710,28 +1710,35 @@ fn sync_with_options(
     // only be found by listing the remote `books/` directory. Rows are
     // materialized here — before any `vocab_entries` is written — because
     // `vocab_entries.book_id` is a foreign key.
-    if include_states && cfg.sync_vocabulary {
-        let listing = client.list_book_state_etags(&format!("{base}/books"))?;
-        if let Some(listing) = listing.as_ref() {
-            let now = now_epoch_ms();
-            let mut added = false;
-            for book_id in listing.keys() {
-                if !book_id.starts_with(WEB_BOOK_PREFIX) || local_map.contains_key(book_id) {
-                    continue;
-                }
-                let book = web_site_book(book_id, now);
-                storage.upsert_book(&book)?;
-                local_map.insert(book_id.clone(), book);
-                added = true;
-                out.result.books_added += 1;
+    //
+    // The listing is fetched at most once per sync and shared with the state
+    // pass below, which previously issued a second, identical enumeration.
+    let web_listing = if include_states && cfg.sync_vocabulary {
+        client.list_book_state_etags(&format!("{base}/books"))?
+    } else {
+        None
+    };
+    if let Some(listing) = web_listing.as_ref() {
+        let now = now_epoch_ms();
+        let mut added = false;
+        for book_id in listing.keys() {
+            if !book_id.starts_with(WEB_BOOK_PREFIX) || local_map.contains_key(book_id) {
+                continue;
             }
-            if added {
-                active_books = local_map
-                    .values()
-                    .filter(|b| b.deleted_at.is_none())
-                    .cloned()
-                    .collect();
-            }
+            let book = web_site_book(book_id, now);
+            storage.upsert_book(&book)?;
+            local_map.insert(book_id.clone(), book);
+            added = true;
+            // Deliberately not counted in `books_added`: site books are
+            // invisible on every library surface, so reporting them would make
+            // the sync log claim "N books added" while the shelf stays empty.
+        }
+        if added {
+            active_books = local_map
+                .values()
+                .filter(|b| b.deleted_at.is_none())
+                .cloned()
+                .collect();
         }
     }
 
@@ -1743,10 +1750,18 @@ fn sync_with_options(
             || cfg.sync_vocabulary
             || !pending_state_resets.is_empty())
     {
+        // Reuse the listing the discovery pass already fetched instead of
+        // enumerating twice. This is only valid when the original per-book
+        // shortcut would have asked for a listing at all; on smaller shelves
+        // the state pass keeps using `RemoteStateHint::Unknown` exactly as
+        // before, so existing conditional-GET behaviour is untouched.
         let state_listing = if active_books.len() >= 2
             && (cfg.sync_progress || cfg.sync_notes || cfg.sync_bookmarks || cfg.sync_vocabulary)
         {
-            client.list_book_state_etags(&format!("{base}/books"))?
+            match web_listing.clone() {
+                Some(listing) => Some(listing),
+                None => client.list_book_state_etags(&format!("{base}/books"))?,
+            }
         } else {
             None
         };

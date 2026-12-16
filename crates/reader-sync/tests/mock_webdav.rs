@@ -1990,7 +1990,23 @@ fn zero_shelf_device_discovers_web_site_books() {
     let b = Storage::open_in_memory().unwrap();
     let cb = cfg(&url, "devB", ConflictPolicy::Silent);
     log.lock().unwrap().clear();
-    reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+    let pulled = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+
+    // Site books must not be reported as "books added": they never appear on
+    // any shelf, so the sync log would contradict the library count.
+    assert_eq!(
+        pulled.result.books_added, 1,
+        "only the seeded real book may be counted"
+    );
+
+    // The remote `books/` directory is enumerated exactly once per sync.
+    let propfinds = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, p, _)| m == "PROPFIND" && p == "/sync/Reader/books")
+        .count();
+    assert_eq!(propfinds, 1, "listing must not be requested twice");
 
     // The site book row was materialized and the source came through.
     let site_row = b
@@ -2042,6 +2058,19 @@ fn web_site_books_are_excluded_from_the_remote_index() {
         .unwrap();
     a.upsert_book(&reader_model::web_site_book("web:example.org", 100))
         .unwrap();
+    // A site book only reaches the remote through a source; without one there is
+    // no `books/<id>/state.json` to list.
+    a.vocab_add_entry(
+        "e_web_idx",
+        "run",
+        "run",
+        "web:example.org",
+        0,
+        "web|https://example.org/a|p9|Example Page",
+        "A run.",
+        100,
+    )
+    .unwrap();
     reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
 
     // A second device must not resurrect it as an ordinary book either: any
@@ -2057,15 +2086,16 @@ fn web_site_books_are_excluded_from_the_remote_index() {
             ..Default::default()
         })
         .unwrap();
-    let site_row = all.iter().find(|r| r.book_id == "web:example.org");
-    if let Some(row) = site_row {
-        assert_eq!(
-            row.group_name.as_deref(),
-            Some(reader_model::WEB_SITE_GROUP),
-            "site book lost its group and would show up on the shelf"
-        );
-        assert!(row.local_path.is_none());
-    }
+    let row = all
+        .iter()
+        .find(|r| r.book_id == "web:example.org")
+        .expect("site book row must still exist after the index merge");
+    assert_eq!(
+        row.group_name.as_deref(),
+        Some(reader_model::WEB_SITE_GROUP),
+        "site book lost its group and would show up on the shelf"
+    );
+    assert!(row.local_path.is_none());
 
     // Re-syncing from the device that owns the site book must not push it into
     // the index either; the row stays a site book everywhere.
@@ -2075,4 +2105,64 @@ fn web_site_books_are_excluded_from_the_remote_index() {
         again.group_name.as_deref(),
         Some(reader_model::WEB_SITE_GROUP)
     );
+}
+
+/// The S3 backend discovers site books through `ListObjectsV2 prefix=books/`.
+///
+/// Mirrors `zero_shelf_device_discovers_web_site_books` for the other remote
+/// backend, including pagination (the mock is configured with `max_keys = 2`).
+#[test]
+fn s3_zero_shelf_device_discovers_web_site_books_across_pages() {
+    let bucket = "reader-bucket";
+    let (endpoint, _log) = start_s3_server_with_max_keys(bucket, 2);
+    let dir_a = tmp("s3_web_a");
+    let dir_b = tmp("s3_web_b");
+    std::fs::create_dir_all(dir_a.join("books")).unwrap();
+
+    let a = Storage::open(&dir_a.join("reader.db")).unwrap();
+    let dirbook = dir_a.join("books/seed.txt");
+    std::fs::write(&dirbook, b"seed").unwrap();
+    let ca = s3_cfg(&endpoint, bucket, "devA", ConflictPolicy::Silent);
+    a.upsert_book(&book("bk_seed", dirbook.to_str().unwrap()))
+        .unwrap();
+
+    // Three different sites so the object list spans several pages.
+    for (i, host) in ["medium.com", "zenn.dev", "example.org"].iter().enumerate() {
+        let site = format!("web:{host}");
+        a.upsert_book(&reader_model::web_site_book(&site, 100))
+            .unwrap();
+        a.vocab_add_entry(
+            &format!("e_web_{i}"),
+            "ubiquitous",
+            "ubiquitous",
+            &site,
+            0,
+            &format!("web|https://{host}/a|p{i}|Page {i}"),
+            "It was ubiquitous.",
+            100,
+        )
+        .unwrap();
+    }
+    reader_sync::sync_all(&a, &ca, &dir_a).unwrap();
+
+    // Brand-new device, no local books.
+    let b = Storage::open_in_memory().unwrap();
+    let cb = s3_cfg(&endpoint, bucket, "devB", ConflictPolicy::Silent);
+    let pulled = reader_sync::sync_all(&b, &cb, &dir_b).unwrap();
+
+    assert_eq!(pulled.result.books_added, 1, "only bk_seed counts");
+    for host in ["medium.com", "zenn.dev", "example.org"] {
+        let id = format!("web:{host}");
+        let row = b
+            .get_book(&id)
+            .unwrap()
+            .unwrap_or_else(|| panic!("site book {id} not discovered"));
+        assert_eq!(row.title, *host);
+        assert_eq!(
+            row.group_name.as_deref(),
+            Some(reader_model::WEB_SITE_GROUP)
+        );
+        assert!(row.local_path.is_none());
+    }
+    assert_eq!(b.vocab_entries_for_lemma("ubiquitous").unwrap().len(), 3);
 }
