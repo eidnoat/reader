@@ -139,3 +139,11 @@ test("the book page matches the card's icon treatment", () => {
   assert.match(page, /actionButton\(icon\("trash"\)/);
   assert.match(page, /actionButton\(icon\("speaker"\)/);
 });
+
+test("the card stylesheet contains no stray backtick", () => {
+  // CARD_CSS is a template literal; a backtick inside a CSS comment ends it
+  // early and the rest of the file is parsed as JavaScript.
+  const literal = source.match(/const CARD_CSS = `([\s\S]*?)`;/);
+  assert.ok(literal, "CARD_CSS must be a complete template literal");
+  assert.ok(!literal[1].includes("`"), "a backtick inside CARD_CSS breaks the template");
+});

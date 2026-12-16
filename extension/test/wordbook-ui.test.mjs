@@ -104,3 +104,35 @@ test("the phonetic uses the waveform glyph, like the reader", () => {
     assert.match(text, /icon\("waveform"\)/, `${file} should use waveform, not a speaker`);
   }
 });
+
+test("the citation baseline-aligns the domain and the title", () => {
+  // Both are 12px, but the domain is bold; `align-items: center` left the two at
+  // different heights, which is visible at this size.
+  for (const file of ["wordbook.html", "wordcard.js"]) {
+    const text = fs.readFileSync(path.join(SRC, file), "utf8");
+    const rule = text.match(/\.citation\s*\{([^}]*)\}/);
+    assert.ok(rule, `${file} needs a .citation rule`);
+    const body = rule[1].replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+    assert.match(body, /align-items: baseline/, `${file} must baseline-align`);
+    assert.doesNotMatch(body, /align-items: center/, `${file} still centres the row`);
+  }
+});
+
+test("the scrolling title stays transformable and baseline-aligned", () => {
+  for (const file of ["wordbook.html", "wordcard.js"]) {
+    const text = fs.readFileSync(path.join(SRC, file), "utf8");
+    const rule = text.match(/\.marquee > span\s*\{([^}]*)\}/);
+    assert.ok(rule, `${file} needs a .marquee > span rule`);
+    const body = rule[1].replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+    // A `transform` needs inline-block; baseline keeps it level with the domain.
+    assert.match(body, /display: inline-block/, `${file}: transform needs inline-block`);
+    assert.match(body, /vertical-align: baseline/, `${file}: needs baseline`);
+  }
+});
+
+test("the trailing icon opts out of baseline alignment", () => {
+  const html = fs.readFileSync(path.join(SRC, "wordbook.html"), "utf8");
+  const rule = html.match(/\.citation button\s*\{([^}]*)\}/);
+  assert.ok(rule);
+  assert.match(rule[1].replace(/\s+/g, " "), /align-self: center/);
+});

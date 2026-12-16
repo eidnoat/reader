@@ -242,9 +242,19 @@
       /* Spacing only: a rule between entries made a two-source word look like a
          table, and the card does not use one either. */
       .source { padding: 8px 0; }
-      .citation { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); min-width: 0; }
+      /* Baseline, not centre: the domain is bold and the title is not, so centring
+         let the two sit at different heights. Trailing icons opt out with
+         align-self so they stay centred against the line. */
+      .citation {
+        display: flex; align-items: baseline; gap: 8px;
+        font-size: 12px; line-height: 1.5; color: var(--muted); min-width: 0;
+      }
       .citation .domain { font-weight: 600; color: var(--fg); flex: 0 0 auto; }
-      .citation button { margin-left: auto; flex: 0 0 auto; font-size: 12px; padding: 1px 4px; }
+      .citation .marquee { align-self: baseline; }
+      .citation button {
+        margin-left: auto; flex: 0 0 auto; font-size: 12px; padding: 1px 4px;
+        align-self: center;
+      }
 
       /* A long article title stays on one line and scrolls instead of wrapping,
          so the citation keeps a predictable single-row height. */
@@ -255,8 +265,12 @@
         white-space: nowrap;
         text-overflow: ellipsis;
       }
+      /* Kept inline-block because the scroll is a `transform`, which inline
+         elements ignore; `vertical-align: baseline` on the child makes it
+         report the first line's baseline rather than its bottom edge. */
       .marquee > span {
         display: inline-block;
+        vertical-align: baseline;
         white-space: nowrap;
         will-change: transform;
       }

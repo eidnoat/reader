@@ -125,16 +125,31 @@ h4 {
 /* Sources are separated by spacing alone: a rule between every entry made a
    short list look like a table. */
 .source { padding: 6px 0; }
-.citation { font-size: 12px; color: #6b7280; display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* Baseline alignment so the bold domain and the plain title share a line; the
+   trailing icon stays vertically centred against the row. */
+.citation {
+  font-size: 12px; color: #6b7280; display: flex; align-items: baseline;
+  gap: 6px; line-height: 1.5; min-width: 0;
+}
 .citation .domain { font-weight: 600; color: inherit; flex: 0 0 auto; }
-.citation button { margin-left: auto; flex: 0 0 auto; font-size: 11px; padding: 1px 6px; }
+.citation button {
+  margin-left: auto; flex: 0 0 auto; font-size: 11px; padding: 1px 6px;
+  align-self: center;
+}
 
 /* Long article titles scroll on one line rather than wrapping the citation. */
 .marquee {
   flex: 1 1 auto; min-width: 0; overflow: hidden;
   white-space: nowrap; text-overflow: ellipsis;
 }
-.marquee > span { display: inline-block; white-space: nowrap; will-change: transform; }
+/* inline-block so the scroll transform applies; vertical-align: baseline
+   keeps it level with the bold domain next to it. */
+.marquee > span {
+  display: inline-block;
+  vertical-align: baseline;
+  white-space: nowrap;
+  will-change: transform;
+}
 .marquee[data-scrolling="true"] {
   -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
   mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
