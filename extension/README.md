@@ -20,24 +20,31 @@ yet. See "Status" below.
 | 1–3 underline bars on collected words | ✅ |
 | Local storage (IndexedDB) | ✅ |
 | URL canonicalisation, paragraph anchors, `web\|…` locator | ✅ |
-| Offline dictionary (ECDICT / Tatoeba) | ❌ P2 |
+| Offline dictionary (ECDICT / Tatoeba) | ✅ |
+| Phonetic, grouped senses, examples in the card | ✅ |
 | WebDAV / S3 sync | ❌ P4 |
-| Sense & example rendering in the card | ❌ P2 |
 | Example-translation button | ❌ out of scope (needs the user's LLM key) |
 | Stable-title cache (`webSourceTitles`) | ❌ P3 |
 
-Until P2 lands, `resolveWord()` returns `null` for every word, so the "Word"
-menu never appears. That is deliberate: without the dictionary we cannot tell a
-real English word from a typo, and the native apps make the same call.
+Whether a selection is collectible is decided by the dictionary, exactly as in
+the native apps: if the word cannot be resolved to a headword, no menu appears.
+That rejects typos and accepts real words that a regex would miss.
 
 ## Load it locally
 
 ```sh
-# From the repository root
+# From the repository root: generates src/dict-data.js from dict.sqlite,
+# building dict.sqlite first if needed (~90 MB download, done once).
+./extension/scripts/build.sh
+
+# Then:
 # 1. Open chrome://extensions
 # 2. Enable "Developer mode"
 # 3. "Load unpacked" → select this `extension/` directory
 ```
+
+`src/dict-data.js` is a build artifact and is git-ignored; re-run
+`build.sh` after rebuilding the dictionary.
 
 Reload the extension after editing any file under `src/`.
 
@@ -102,3 +109,25 @@ create a second source.
   containing paragraph, then widened to the full sentence, so a word that also
   appears earlier on the page can no longer capture the wrong context.
 - **Selections spanning two blocks offer no menu**, matching the native readers.
+
+## Dictionary index
+
+The design originally called for shipping `dict.sqlite` and querying it with
+sqlite-wasm. Two tables that only ever see primary-key lookups did not justify a
+~1.5 MB wasm runtime plus a database handle inside a service worker Chrome
+evicts after ~30 s idle, so `build-dict-index.py` emits a plain JSON index
+instead (≈5.5 MB for 29k headwords and 30k forms).
+
+`dictionary.js` is a faithful port of `reader-dict`:
+
+1. an independent headword wins outright (`found`, `rose`, `left`, `saw`);
+2. otherwise the reverse index picks the most frequent lemma, so `lives` →
+   `life` rather than `live` because `life` ranks higher;
+3. otherwise suffix heuristics, each candidate validated against the headword
+   table.
+
+Two consequences worth knowing:
+
+- **`running` stays `running`**, not `run`, because ECDICT carries it as its own
+  headword. This is the native behaviour and the tests pin it.
+- **Trailing punctuation is trimmed**, so `run.` resolves to `run`.

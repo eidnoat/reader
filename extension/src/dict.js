@@ -1,107 +1,52 @@
+/* global ReaderVocabDictionary */
 /**
- * Word eligibility and lemmatisation.
+ * Word eligibility.
  *
- * P1 ships the pure-JS layer only: the rules that decide whether a selection is
- * a collectible English word, and the suffix-based lemma fallback. The offline
- * ECDICT/Tatoeba lookup lands in P2 behind `lookupDictionary`, which is why the
- * async entry points are already shaped for an out-of-process call.
+ * Deciding whether a selection is a collectible English word is now entirely the
+ * dictionary's job, which is what the native apps do: if `lemmatize` cannot
+ * resolve the text to a headword, the word is not offered. That is stricter and
+ * more correct than the regex prefilter this module used to carry, because it
+ * rejects typos (`ubiquitouss`) and accepts real words the regex would miss.
  */
-
-/** Letters plus the apostrophes and hyphen that English words use. */
-const WORD_RE = /^[A-Za-z]+(?:['\u2019\-][A-Za-z]+)*$/;
 
 const MIN_LEN = 2;
 const MAX_LEN = 45;
 
-/** True when `text` is a single English word we are willing to offer. */
-function isCollectibleWord(text) {
-  const trimmed = (text || "").trim();
-  if (trimmed.length < MIN_LEN || trimmed.length > MAX_LEN) return false;
-  if (!WORD_RE.test(trimmed)) return false;
-  // Reject all-caps noise such as "OK" or "API" only when very short; the
-  // dictionary ultimately decides, this is just a cheap prefilter.
-  if (trimmed.length <= 3 && trimmed === trimmed.toUpperCase() && !/^[A-Z][a-z]/.test(trimmed)) {
-    return false;
-  }
-  return true;
-}
-
-const SUFFIX_RULES = [
-  [/ies$/, "y"],
-  // `lives` -> `life`, `knives` -> `knife`
-  [/ves$/, "f"],
-  [/ves$/, "fe"],
-  [/es$/, ""],
-  [/es$/, "e"],
-  [/s$/, ""],
-  [/ied$/, "y"],
-  [/ed$/, ""],
-  [/ed$/, "e"],
-  [/ing$/, ""],
-  [/ing$/, "e"],
-  [/er$/, ""],
-  [/er$/, "e"],
-  [/est$/, ""],
-  [/est$/, "e"],
-];
+/** Cheap structural check, kept as a guard before touching the index. */
+const WORD_SHAPE = /^[A-Za-z]+(?:['\u2019-][A-Za-z]+)*$/;
 
 /**
- * Candidate base forms for a surface form, most likely first.
+ * Resolves a raw selection to `{ lemma, wordForm, entry }`, or `null` when the
+ * word must not be offered.
  *
- * Mirrors `reader-dict::suffix_candidates`: the exact word wins, then the
- * suffix rules (including the `es` -> `+e` and `ves` -> `fe` rewrites), then
- * doubled-consonant undoubling (`running` -> `run`). The blocked plurals
- * (`ss`/`us`/`is`) match the Rust side so `glass` and `status` stay intact.
+ * `entry` is the headword's dictionary record (phonetic, senses, examples) and
+ * may be `null` for inflected forms whose lemma is known but whose own row is
+ * absent; the card then shows just the lemma.
  */
-function lemmaCandidates(surface) {
-  const word = (surface || "").trim().toLowerCase();
-  if (!word) return [];
-  const out = [word];
-  const push = (candidate) => {
-    if (candidate.length >= 2 && !out.includes(candidate)) out.push(candidate);
+function resolveWord(text) {
+  const raw = (text || "").trim();
+  if (raw.length < MIN_LEN || raw.length > MAX_LEN) return null;
+  if (!WORD_SHAPE.test(raw)) return null;
+
+  const lemma = ReaderVocabDictionary.lemmatize(raw);
+  if (!lemma) return null;
+
+  return {
+    lemma,
+    wordForm: raw,
+    entry: ReaderVocabDictionary.lookup(lemma),
   };
-
-  // Plurals.
-  if (word.endsWith("ies")) push(`${word.slice(0, -3)}y`);
-  if (word.endsWith("ves")) {
-    push(`${word.slice(0, -3)}f`);
-    push(`${word.slice(0, -3)}fe`);
-  }
-  if (word.endsWith("es")) {
-    push(word.slice(0, -2));
-    push(`${word.slice(0, -2)}e`);
-  }
-  if (word.endsWith("s") && !/(ss|us|is)$/.test(word)) push(word.slice(0, -1));
-
-  // Past tense, participles and comparatives.
-  if (word.endsWith("ied")) push(`${word.slice(0, -3)}y`);
-  for (const suffix of ["ed", "ing", "est", "er"]) {
-    if (!word.endsWith(suffix)) continue;
-    const stem = word.slice(0, -suffix.length);
-    push(stem);
-    push(`${stem}e`);
-    if (/([b-df-hj-np-tv-z])\1$/.test(stem)) push(stem.slice(0, -1));
-  }
-
-  return out;
 }
 
-/** Placeholder until P2 wires the real offline dictionary. */
-async function lookupDictionary(_word) {
-  return null;
+/** True when the selection would produce a card. */
+function isCollectibleWord(text) {
+  return resolveWord(text) !== null;
 }
 
-/**
- * Resolves a selection to `{ lemma, wordForm }`, or `null` when the word must
- * not be offered. P2 replaces the heuristic with the dictionary's answer.
- */
-async function resolveWord(text) {
-  if (!isCollectibleWord(text)) return null;
-  const wordForm = text.trim();
-  const entry = await lookupDictionary(wordForm.toLowerCase());
-  if (!entry) return null;
-  return { lemma: entry.lemma || wordForm.toLowerCase(), wordForm };
-}
-
-// Exposed as a global because content scripts are classic scripts.
-self.ReaderVocabDict = { MAX_LEN, MIN_LEN, SUFFIX_RULES, WORD_RE, isCollectibleWord, lemmaCandidates, lookupDictionary, resolveWord };
+self.ReaderVocabDict = {
+  MIN_LEN,
+  MAX_LEN,
+  WORD_SHAPE,
+  resolveWord,
+  isCollectibleWord,
+};

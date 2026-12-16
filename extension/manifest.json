@@ -14,7 +14,14 @@
     {
       "matches": ["<all_urls>"],
       "exclude_matches": ["*://*.chromewebstore.google.com/*"],
-      "js": ["src/dict.js", "src/locator.js", "src/wordcard.js", "src/content.js"],
+      "js": [
+        "src/dict-data.js",
+        "src/dictionary.js",
+        "src/dict.js",
+        "src/locator.js",
+        "src/wordcard.js",
+        "src/content.js"
+      ],
       "css": ["src/content.css"],
       "run_at": "document_idle",
       "all_frames": false

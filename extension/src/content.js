@@ -148,7 +148,34 @@ function locatorFor(info, title) {
   });
 }
 
+/**
+ * Flattens the dictionary record into what the card renders.
+ *
+ * The Rust side groups senses by part of speech and localises the `other`
+ * bucket; the same fallback labels are used here.
+ */
+function senseRows(entry) {
+  if (!entry || !entry.senses) return [];
+  const rows = [];
+  for (const sense of entry.senses) {
+    const pos = sense.pos && sense.pos !== "other" ? sense.pos : "";
+    for (const meaning of sense.meanings || []) {
+      if (meaning) rows.push({ pos, text: meaning });
+    }
+  }
+  return rows;
+}
+
+function exampleRows(entry) {
+  if (!entry || !entry.examples) return [];
+  return entry.examples
+    .filter((item) => item && item.en)
+    .map((item) => ({ en: item.en, zh: item.zh || "" }));
+}
+
 async function openCard(info) {
+  // The dictionary is local, so resolution is synchronous; keeping the await
+  // shape lets P4 swap in a worker-backed lookup without touching callers.
   const resolved = await resolveWord(info.text);
   if (!resolved) return;
 
@@ -172,8 +199,9 @@ async function openCard(info) {
     showCard(
       {
         lemma: resolved.lemma,
-        senses: [],
-        examples: [],
+        phonetic: resolved.entry ? resolved.entry.phonetic : null,
+        senses: senseRows(resolved.entry),
+        examples: exampleRows(resolved.entry),
         sources,
         mastered: data.mastered,
         canCollect: true,

@@ -18,7 +18,24 @@ function loadScript(file, globalName) {
 }
 
 const Locator = loadScript("locator.js", "ReaderVocabLocator");
-const Dict = loadScript("dict.js", "ReaderVocabDict");
+// The dictionary layer replaced the standalone suffix rules; it needs the
+// generated data loaded first, exactly like the content-script manifest order.
+function loadDictionary() {
+  const sandbox = { self: {}, console, URL, RegExp, Map, Set, Object, Array, String, Number, JSON };
+  sandbox.self = sandbox;
+  vm.createContext(sandbox);
+  for (const file of ["dict-data.js", "dictionary.js", "dict.js"]) {
+    const source = fs.readFileSync(path.join(__dirname, "..", "src", file), "utf8");
+    vm.runInContext(source, sandbox, { filename: file });
+  }
+  return { dictionary: sandbox.ReaderVocabDictionary, words: sandbox.ReaderVocabDict };
+}
+
+let DICT_LAYER = null;
+function dictionaryLayer() {
+  if (!DICT_LAYER) DICT_LAYER = loadDictionary();
+  return DICT_LAYER;
+}
 
 test("canonicalizeUrl strips tracking params and normalises the host", () => {
   const canonical = Locator.canonicalizeUrl(
@@ -110,67 +127,120 @@ test("urlPathLabel drops the leading and trailing slashes", () => {
   assert.equal(Locator.urlPathLabel("https://example.com/"), "");
 });
 
-test("isCollectibleWord accepts single English words", () => {
-  for (const word of ["run", "ubiquitous", "don't", "mother-in-law".slice(0, 0) + "don\u2019t"]) {
-    assert.equal(Dict.isCollectibleWord(word), true, word);
+test("lemmatize matches the Rust core for independent headwords", () => {
+  const { dictionary } = dictionaryLayer();
+  // `reader-dict` checks dict.word first, so these stay themselves. Note that
+  // `running` is also an independent ECDICT headword, which is why collecting
+  // it yields the lemma `running` rather than `run` -- a deliberate quirk of
+  // the native app that the browser must reproduce exactly.
+  for (const word of ["found", "rose", "left", "saw", "glass", "status", "basis", "running"]) {
+    assert.equal(dictionary.lemmatize(word), word, word);
   }
 });
 
-test("isCollectibleWord rejects sentences, numbers and punctuation", () => {
-  for (const bad of ["two words", "run.", "123", "run!", "", "a"]) {
-    assert.equal(Dict.isCollectibleWord(bad), false, bad);
+test("lemmatize matches the Rust core for inflected forms", () => {
+  const { dictionary } = dictionaryLayer();
+  // Expected values come from the same SQL `reader-dict` runs against
+  // dict.sqlite, so a drift here means the browser and native apps disagree.
+  const expected = {
+    ran: "run",
+    runs: "run",
+    studies: "study",
+    cities: "city",
+    stopped: "stop",
+    boxes: "box",
+    places: "place",
+    being: "be",
+    was: "be",
+    went: "go",
+    bigger: "big",
+    happiest: "happy",
+  };
+  for (const [word, lemma] of Object.entries(expected)) {
+    assert.equal(dictionary.lemmatize(word), lemma, word);
   }
 });
 
-test("lemmaCandidates covers the common suffixes", () => {
-  const cases = [
-    ["running", "run"],
-    ["runs", "run"],
-    ["stopped", "stop"],
-    ["studies", "study"],
-    ["cities", "city"],
-    ["running", "run"],
-  ];
-  for (const [surface, expected] of cases) {
-    const candidates = Dict.lemmaCandidates(surface);
-    assert.ok(candidates.includes(expected), `${surface} -> ${expected} (${candidates})`);
+test("lemmatize prefers the more frequent lemma for -ves", () => {
+  const { dictionary } = dictionaryLayer();
+  // `lives` maps to life (rank 114) and live (rank 210); rank wins.
+  assert.equal(dictionary.lemmatize("lives"), "life");
+  assert.equal(dictionary.lemmatize("knives"), "knife");
+});
+
+test("lemmatize rejects text that is not an English word", () => {
+  const { dictionary } = dictionaryLayer();
+  // `run.` is deliberately absent: trailing punctuation is trimmed by
+  // normalizeWord, matching `reader-dict`, so it resolves to `run`.
+  for (const bad of ["", "123", "ubiquitouss", "中文"]) {
+    assert.equal(dictionary.lemmatize(bad), null, JSON.stringify(bad));
   }
+  // Trailing punctuation is trimmed, matching `reader-dict`.
+  assert.equal(dictionary.lemmatize("run."), "run");
+  // Multi-word input falls back to its last token, again matching
+  // `candidate_forms`. The UI never offers such a selection, but the helper
+  // must not diverge from the core if it is ever called directly.
+  assert.equal(dictionary.lemmatize("two words here"), "here");
 });
 
-test("lemmaCandidates puts the surface form first", () => {
-  assert.equal(Dict.lemmaCandidates("ran")[0], "ran");
+test("normalizeWord trims punctuation and lowercases", () => {
+  const { dictionary } = dictionaryLayer();
+  assert.equal(dictionary.normalizeWord("  Running.  "), "running");
+  assert.equal(dictionary.normalizeWord('"Ubiquitous"'), "ubiquitous");
 });
 
-test("lemmaCandidates handles -ves as both -f and -fe", () => {
-  // `lives` may be `life` or `live`; the dictionary decides, we offer both.
-  assert.ok(Dict.lemmaCandidates("lives").includes("life"));
-  assert.ok(Dict.lemmaCandidates("lives").includes("lif"));
-  assert.ok(Dict.lemmaCandidates("knives").includes("knife"));
-  assert.ok(Dict.lemmaCandidates("wolves").includes("wolf"));
+test("lookup returns phonetic, grouped senses and examples", () => {
+  const { dictionary } = dictionaryLayer();
+  const entry = dictionary.lookup("run");
+  assert.ok(entry, "run must exist in the dictionary");
+  assert.ok(entry.phonetic && entry.phonetic.length > 0);
+  assert.ok(entry.senses.length >= 1);
+  assert.ok(entry.senses.every((s) => Array.isArray(s.meanings)));
+  assert.ok(entry.examples.length >= 1, "the build kept Tatoeba examples");
+  assert.ok(entry.examples[0].en.length > 0);
 });
 
-test("lemmaCandidates offers the +e form for -es", () => {
-  assert.ok(Dict.lemmaCandidates("boxes").includes("box"));
-  assert.ok(Dict.lemmaCandidates("places").includes("place"));
+test("lookup returns null for unknown words", () => {
+  const { dictionary } = dictionaryLayer();
+  assert.equal(dictionary.lookup("zzzznotaword"), null);
 });
 
-test("lemmaCandidates leaves non-plural -s endings alone", () => {
-  for (const word of ["glass", "status", "basis"]) {
-    const candidates = Dict.lemmaCandidates(word);
-    assert.equal(candidates.length, 1, `${word} -> ${candidates}`);
-  }
+test("formsForLemma lists the inflections used by the marker pass", () => {
+  const { dictionary } = dictionaryLayer();
+  const forms = dictionary.formsForLemma("run");
+  assert.ok(forms.includes("run"));
+  assert.ok(forms.includes("running"));
+  assert.ok(forms.includes("ran"));
 });
 
-test("isCollectibleWord accepts hyphenated compounds", () => {
-  for (const word of ["well-known", "mother-in-law", "self-esteem"]) {
-    assert.equal(Dict.isCollectibleWord(word), true, word);
-  }
+test("resolveWord returns lemma, surface form and entry", () => {
+  const { words } = dictionaryLayer();
+  // `stopped` is a pure inflection: no independent headword, so the reverse
+  // index resolves it to `stop`.
+  const resolved = words.resolveWord("Stopped");
+  assert.equal(resolved.lemma, "stop");
+  assert.equal(resolved.wordForm, "Stopped");
+  assert.ok(resolved.entry, "the card needs the entry for senses");
+
+  // `Running` is its own headword in this dictionary, so it stays as-is.
+  assert.equal(words.resolveWord("Running").lemma, "running");
 });
 
-test("isCollectibleWord still rejects non-words", () => {
-  for (const bad of ["a-", "-run", "run--on", "1-2", "-"]) {
-    assert.equal(Dict.isCollectibleWord(bad), false, bad);
-  }
+test("resolveWord refuses words the dictionary cannot resolve", () => {
+  const { words } = dictionaryLayer();
+  assert.equal(words.resolveWord("ubiquitouss"), null);
+  assert.equal(words.resolveWord("123"), null);
+});
+
+test("hyphenated text is structurally allowed but must still be a headword", () => {
+  const { words, dictionary } = dictionaryLayer();
+  // The shape check permits hyphens (bridge.js tokenises them), but this
+  // ECDICT build has no hyphenated headwords at all, so the dictionary is what
+  // actually rejects them. Both layers are exercised here so a future dictionary
+  // that does carry compounds starts working with no code change.
+  const hasHyphenHeadwords = Object.keys(dictionary.lookup("well-known") || {}).length > 0;
+  assert.equal(words.WORD_SHAPE.test("well-known"), true);
+  assert.equal(words.isCollectibleWord("well-known"), hasHyphenHeadwords);
 });
 
 // ---- sentence window (drives the stored context) ----------------------------
