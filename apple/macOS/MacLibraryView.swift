@@ -30,6 +30,7 @@ struct MacLibraryView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @ObservedObject var vm: LibraryViewModel
     var onOpenBook: (BookSummaryDto) -> Void
     @Binding var showFileImporter: Bool
@@ -43,7 +44,7 @@ struct MacLibraryView: View {
         vm.allBooksSnapshot.isEmpty ? vm.books : vm.allBooksSnapshot
     }
 
-    private func countFor(_ item: MacLibrarySidebarItem) -> Int {
+    private func countFor(_ item: MacLibrarySidebarItem) -> Int? {
         switch item {
         case .all:
             return allSnapshot.count
@@ -178,6 +179,14 @@ struct MacLibraryView: View {
                         .foregroundStyle(controlActiveState == .inactive ? Color.secondary : Color.primary)
                 }
                 .help(L10n.string("library_add_books"))
+
+                Button {
+                    openWindow(id: MacSceneID.vocabularyBook)
+                } label: {
+                    Image(systemName: "character.book.closed")
+                        .foregroundStyle(controlActiveState == .inactive ? Color.secondary : Color.primary)
+                }
+                .help(L10n.string("nav_vocabulary_book"))
 
                 Button {
                     openSettings()
@@ -565,7 +574,7 @@ struct MacLibraryView: View {
 private struct MacSidebarRowButton: View {
     let title: String
     let icon: String
-    let count: Int
+    let count: Int?
     let isSelected: Bool
     var action: () -> Void
 
@@ -588,10 +597,12 @@ private struct MacSidebarRowButton: View {
 
                 // Always render the count, including 0, so every platform agrees on
                 // the rule that an empty shelf shows "0" instead of nothing.
-                Text("\(count)")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
-                    .monospacedDigit()
+                if let count {
+                    Text("\(count)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
+                        .monospacedDigit()
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)

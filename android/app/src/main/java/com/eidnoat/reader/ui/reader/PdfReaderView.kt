@@ -100,6 +100,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.BookNoteDto
 import uniffi.reader_ffi.PdfCharRangeDto
+import uniffi.reader_ffi.PdfVocabMarkDto
 import uniffi.reader_ffi.PdfTextSelectionDto
 import uniffi.reader_ffi.PdfTextSegmentDto
 import java.nio.ByteBuffer
@@ -435,11 +436,15 @@ fun PdfReaderView(
     highlightQuery: String?,
     cropInsets: PdfCropInsets = PdfCropInsets.Zero,
     notes: List<BookNoteDto> = emptyList(),
+    /// Current vocabulary lexicon JSON; changing it invalidates cached page marks.
+    vocabLexiconJson: String = "",
     activeSelection: PdfActiveSelection? = null,
     onSelectionChanged: (PdfActiveSelection?) -> Unit = {},
     onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> },
     onSelectionMenuDismissed: () -> Unit = {},
     onHighlightTap: (String) -> Unit = {},
+    /// Fired when a vocabulary underline is tapped.
+    onVocabTap: (String) -> Unit = {},
     onPageSelected: (Int) -> Unit,
     onPrevPage: () -> Unit = {},
     onNextPage: () -> Unit = {},
@@ -467,12 +472,20 @@ fun PdfReaderView(
     var viewportBounds by remember { mutableStateOf(Rect.Zero) }
     val pageBoundsMap = remember(bookId) { mutableStateMapOf<Int, Rect>() }
     val pageHighlightsMap = remember(bookId) { mutableStateMapOf<Int, List<PdfRenderedHighlight>>() }
+    // Per-page vocabulary marks keyed by pageIndex -> (lexiconJson, marks).
+    // Keeping the lexicon tag with each entry lets adjacent offscreen pages in
+    // HorizontalPager load their own marks before sliding into view, and keeps
+    // existing marks visible until refreshed ones arrive.
+    val vocabMarksCache = remember(bookId) {
+        mutableStateMapOf<Int, Pair<String, List<PdfVocabMarkDto>>>()
+    }
     val latestCurrentPage by rememberUpdatedState(currentPage)
     val latestActiveSelection by rememberUpdatedState(activeSelection)
     val latestIsSelecting by rememberUpdatedState(isSelecting)
     val latestOnSelectionChanged by rememberUpdatedState(onSelectionChanged)
     val latestOnSelectionMenuRequested by rememberUpdatedState(onSelectionMenuRequested)
     val latestOnHighlightTap by rememberUpdatedState(onHighlightTap)
+    val latestOnVocabTap by rememberUpdatedState(onVocabTap)
     val latestCrop by rememberUpdatedState(cropInsets)
 
     val colorFilter = remember(isDarkInvert, darkBgColor, darkFgColor) {
@@ -558,7 +571,7 @@ fun PdfReaderView(
                     }
             }
 
-            LaunchedEffect(spreadIndex, baseRenderBucketPx, spreads) {
+            LaunchedEffect(spreadIndex, baseRenderBucketPx, spreads, vocabLexiconJson) {
                 val active = spreads.getOrNull(spreadIndex) ?: return@LaunchedEffect
                 val nextPage = (active.rightPage ?: active.leftPage) + 1
                 val prevPage = active.leftPage - 1
@@ -566,6 +579,31 @@ fun PdfReaderView(
                     launch(Dispatchers.IO) {
                         loadOrRenderPdfBitmap(bookId, prefetchIdx, baseRenderBucketPx, bitmapCache)
                     }
+                }
+                val markPages = listOfNotNull(
+                    active.leftPage,
+                    active.rightPage,
+                    nextPage,
+                    nextPage + 1,
+                    prevPage,
+                    prevPage - 1,
+                ).distinct().filter { it in 0 until pageCount }
+                for (pIdx in markPages) {
+                    if (vocabMarksCache[pIdx]?.first == vocabLexiconJson) continue
+                    launch {
+                        val marks = withContext(Dispatchers.IO) {
+                            runCatching {
+                                ReaderCoreHolder.engine().vocabPdfMarks(bookId, pIdx.toUInt())
+                            }.getOrDefault(emptyList())
+                        }
+                        vocabMarksCache[pIdx] = vocabLexiconJson to marks
+                    }
+                }
+                if (vocabMarksCache.size > 96) {
+                    val anchor = active.leftPage
+                    vocabMarksCache.keys
+                        .filter { abs(it - anchor) > 48 }
+                        .forEach(vocabMarksCache::remove)
                 }
             }
 
@@ -576,6 +614,19 @@ fun PdfReaderView(
                 modifier = Modifier.fillMaxSize(),
             ) { pageIdx ->
                 val pageSpread = spreads.getOrNull(pageIdx)
+                LaunchedEffect(bookId, pageSpread, vocabLexiconJson) {
+                    if (pageSpread == null) return@LaunchedEffect
+                    val pages = listOfNotNull(pageSpread.leftPage, pageSpread.rightPage)
+                    for (pIdx in pages) {
+                        if (vocabMarksCache[pIdx]?.first == vocabLexiconJson) continue
+                        val marks = withContext(Dispatchers.IO) {
+                            runCatching {
+                                ReaderCoreHolder.engine().vocabPdfMarks(bookId, pIdx.toUInt())
+                            }.getOrDefault(emptyList())
+                        }
+                        vocabMarksCache[pIdx] = vocabLexiconJson to marks
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -687,6 +738,48 @@ fun PdfReaderView(
                                             }
                                         }
                                     }
+                                    // Vocabulary words take priority over large
+                                    // highlight blocks; they are smaller and more
+                                    // specific. Tested on the page under the tap.
+                                    run {
+                                        val rootPt = Offset(viewportBounds.left + pos.x, viewportBounds.top + pos.y)
+                                        val visiblePages = buildList {
+                                            pageSpread?.let { add(it.leftPage); add(it.rightPage) }
+                                            add(currentPage)
+                                        }
+                                        for (pIdx in visiblePages) {
+                                            val pRect = pageBoundsMap[pIdx] ?: continue
+                                            if (!pRect.contains(rootPt)) continue
+                                            val localX = rootPt.x - pRect.left
+                                            val localY = rootPt.y - pRect.top
+                                            val pageMarks = vocabMarksCache[pIdx]?.second.orEmpty()
+                                            val hit = pageMarks.firstOrNull { mark ->
+                                                mark.rects.any { rawRect ->
+                                                    val mapped = mapPdfRectToCroppedView(
+                                                        PdfNormRect(rawRect.left, rawRect.top, rawRect.right, rawRect.bottom),
+                                                        latestCrop,
+                                                    ) ?: return@any false
+                                                    val left = mapped.left * pRect.width
+                                                    val top = mapped.top * pRect.height
+                                                    // A few px of slack makes thin underlines tappable.
+                                                    val bottom = mapped.bottom * pRect.height + 10.dp.toPx()
+                                                    val right = mapped.right * pRect.width
+                                                    localX in left..right && localY in top..bottom
+                                                }
+                                            }
+                                            if (hit != null) {
+                                                val payload = org.json.JSONObject().apply {
+                                                    put("lemma", hit.lemma)
+                                                    put("sectionIndex", pIdx)
+                                                    put("startChar", hit.startChar.toInt())
+                                                    put("endChar", hit.endChar.toInt())
+                                                }.toString()
+                                                latestOnVocabTap(payload)
+                                                return@detectTapGestures
+                                            }
+                                        }
+                                    }
+
                                     if (activeSel == null && pageSpread != null) {
                                         val rootPt = Offset(viewportBounds.left + pos.x, viewportBounds.top + pos.y)
                                         val visiblePages = listOfNotNull(pageSpread.leftPage, pageSpread.rightPage)
@@ -750,6 +843,7 @@ fun PdfReaderView(
                                 highlightQuery = highlightQuery,
                                 cropInsets = cropInsets,
                                 notes = notes,
+                                vocabMarks = vocabMarksCache[pageSpread.leftPage]?.second.orEmpty(),
                                 activeSelection = activeSelection,
                                 viewportBounds = viewportBounds,
                                 isInteractive = isActiveSpread,
@@ -776,6 +870,7 @@ fun PdfReaderView(
                                 highlightQuery = highlightQuery,
                                 cropInsets = cropInsets,
                                 notes = notes,
+                                vocabMarks = vocabMarksCache[pageSpread.rightPage]?.second.orEmpty(),
                                 activeSelection = activeSelection,
                                 viewportBounds = viewportBounds,
                                 isInteractive = isActiveSpread,
@@ -806,6 +901,7 @@ fun PdfReaderView(
                             highlightQuery = highlightQuery,
                             cropInsets = cropInsets,
                             notes = notes,
+                            vocabMarks = vocabMarksCache[pageSpread.leftPage]?.second.orEmpty(),
                             activeSelection = activeSelection,
                             viewportBounds = viewportBounds,
                             isInteractive = isActiveSpread,
@@ -900,6 +996,8 @@ private fun PdfSinglePageCanvas(
     highlightQuery: String?,
     cropInsets: PdfCropInsets = PdfCropInsets.Zero,
     notes: List<BookNoteDto> = emptyList(),
+    /// Vocabulary underlines for this page (already resolved by the core).
+    vocabMarks: List<PdfVocabMarkDto> = emptyList(),
     activeSelection: PdfActiveSelection? = null,
     viewportBounds: Rect = Rect.Zero,
     isInteractive: Boolean = true,
@@ -1228,7 +1326,11 @@ private fun PdfSinglePageCanvas(
                 val mappedActiveRects = remember(pageSel, cropInsets) {
                     pageSel?.rects?.mapNotNull { mapPdfRectToCroppedView(it, cropInsets) }.orEmpty()
                 }
-                if (renderedHighlights.isNotEmpty() || searchSegments.isNotEmpty() || mappedActiveRects.isNotEmpty()) {
+                if (renderedHighlights.isNotEmpty() ||
+                    searchSegments.isNotEmpty() ||
+                    mappedActiveRects.isNotEmpty() ||
+                    vocabMarks.isNotEmpty()
+                ) {
                     val cornerRadiusPx = with(density) { 2.dp.toPx() }
                     val underlineStrokePx = with(density) { 2.5.dp.toPx() }
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1260,6 +1362,52 @@ private fun PdfSinglePageCanvas(
                                             topLeft = Offset(left, top),
                                             size = Size(w, h),
                                             cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Same three tints the reflow renderer uses, brightened
+                        // for dark pages so the line stays legible.
+                        // A colour filter inverts the page image, so the marks
+                        // need the brighter tint in that mode.
+                        val onDarkPage = colorFilter != null
+                        val vocabBase = if (onDarkPage) Color(0xFFF87171) else Color(0xFFDC2626)
+                        val barHeight = 2.4.dp.toPx()
+                        val barGap = 2.6.dp.toPx()
+                        val maxBarWidth = 8.dp.toPx()
+                        val minBarWidth = 2.dp.toPx()
+                        val barCorner = CornerRadius(barHeight / 2f, barHeight / 2f)
+                        vocabMarks.forEach { mark ->
+                            val barCount = mark.depth.toInt().coerceIn(1, 3)
+                            val color = if (barCount >= 3) {
+                                vocabBase
+                            } else {
+                                vocabBase.copy(alpha = if (onDarkPage) 0.92f else 0.88f)
+                            }
+                            mark.rects.forEach { rect ->
+                                val mapped = mapPdfRectToCroppedView(
+                                    PdfNormRect(rect.left, rect.top, rect.right, rect.bottom),
+                                    cropInsets,
+                                ) ?: return@forEach
+                                val left = mapped.left * size.width
+                                val top = mapped.top * size.height
+                                val w = (mapped.right - mapped.left) * size.width
+                                val h = (mapped.bottom - mapped.top) * size.height
+                                if (w > 0f && h > 0f) {
+                                    val available = (w - (barCount - 1) * barGap).coerceAtLeast(barCount * minBarWidth)
+                                    val barW = minOf(maxBarWidth, available / barCount)
+                                    val totalSpan = barCount * barW + (barCount - 1) * barGap
+                                    val startX = left + (w - totalSpan) / 2f
+                                    val barY = (top + h + 0.5.dp.toPx()).coerceAtMost(size.height - barHeight)
+                                    for (i in 0 until barCount) {
+                                        val bx = startX + i * (barW + barGap)
+                                        drawRoundRect(
+                                            color = color,
+                                            topLeft = Offset(bx, barY),
+                                            size = Size(barW, barHeight),
+                                            cornerRadius = barCorner,
                                         )
                                     }
                                 }

@@ -138,6 +138,9 @@ struct PdfReaderView: View {
     var onPrevPage: () -> Void
     var onTap: (_ normX: Float, _ normY: Float) -> Void
     var onHighlightTap: ((String) -> Void)? = nil
+    /// Vocabulary markers keyed by page index, resolved by the core.
+    var vocabMarksByPage: [Int: [PdfVocabMarkDto]] = [:]
+    var onVocabTap: ((String) -> Void)? = nil
     var onSelectionMenuRequested: ((_ normX: Float, _ topY: Float, _ bottomY: Float) -> Void)? = nil
     var onSelectionMenuDismissed: (() -> Void)? = nil
     var onSelectionContextMenu: ((_ normX: Float, _ normY: Float) -> Void)? = nil
@@ -554,23 +557,59 @@ struct PdfReaderView: View {
                             }
                     )
                     .simultaneousGesture(
-                        SpatialTapGesture(count: 2).onEnded { _ in
+                        SpatialTapGesture(count: 3).onEnded { value in
                             guard !isPdfSelecting else { return }
-                            activeSelection?.wrappedValue = nil
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                if zoomScale > 1.2 {
-                                    zoomScale = 1.0
-                                    macPanOffset = .zero
-                                } else {
-                                    zoomScale = 2.0
+                            Task {
+                                _ = await selectPdfTextAtTap(
+                                    viewportPoint: value.location,
+                                    spread: activeSpread,
+                                    pageSize: geo.size,
+                                    paragraph: true
+                                )
+                            }
+                        }
+                    )
+                    .simultaneousGesture(
+                        SpatialTapGesture(count: 2).onEnded { value in
+                            guard !isPdfSelecting else { return }
+                            Task {
+                                let selectedText = await selectPdfTextAtTap(
+                                    viewportPoint: value.location,
+                                    spread: activeSpread,
+                                    pageSize: geo.size,
+                                    paragraph: false
+                                )
+                                if !selectedText {
+                                    activeSelection?.wrappedValue = nil
+                                    withAnimation(.easeInOut(duration: 0.18)) {
+                                        if zoomScale > 1.2 {
+                                            zoomScale = 1.0
+                                            macPanOffset = .zero
+                                        } else {
+                                            zoomScale = 2.0
+                                        }
+                                    }
                                 }
                             }
                         }
                     )
                     .simultaneousGesture(
                         SpatialTapGesture(count: 1).onEnded { value in
+                            if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
+                                return
+                            }
                             let now = ProcessInfo.processInfo.systemUptime
                             if isPdfSelecting || (now - lastSelectionEndUptime < 0.18) {
+                                return
+                            }
+                            // Vocabulary underlines are smaller than highlight
+                            // blocks, so they win the hit test.
+                            if let vocabLemma = hitTestVocabMark(
+                                viewportPoint: value.location,
+                                spread: activeSpread,
+                                pageSize: geo.size
+                            ) {
+                                onVocabTap?(vocabLemma)
                                 return
                             }
                             if activeSelection?.wrappedValue == nil,
@@ -682,7 +721,7 @@ struct PdfReaderView: View {
                                 )
                             }
                     )
-                    .onChange(of: curIdx) { _ in
+                    .onChange(of: curIdx) { _, _ in
                         zoomScale = 1.0
                         macPanOffset = .zero
                         macPanDragStart = nil
@@ -752,6 +791,113 @@ struct PdfReaderView: View {
         #endif
     }
 
+    /// Returns the lemma whose underline contains `viewportPoint`, if any.
+    ///
+    /// `vocabMarks` holds only the visible page, so no page bookkeeping is
+    /// needed; a few points of vertical slack keep the thin line tappable.
+    private func hitTestVocabMark(viewportPoint: CGPoint, spread: PdfSpread, pageSize: CGSize) -> String? {
+        guard !vocabMarksByPage.isEmpty, pageSize.width > 1, pageSize.height > 1 else { return nil }
+        let candidatePages = Array(Set([spread.leftPage, spread.rightPage, currentPage].compactMap { $0 }))
+        for pIdx in candidatePages {
+            let marks = vocabMarksByPage[pIdx] ?? []
+            guard !marks.isEmpty else { continue }
+            let frame = pageFrames[pIdx]
+            let box = (frame != nil && frame!.width > 1 && frame!.height > 1)
+                ? frame!
+                : CGRect(origin: .zero, size: pageSize)
+            guard box.contains(viewportPoint) else { continue }
+            let nx = Float((viewportPoint.x - box.minX) / box.width)
+            let ny = Float((viewportPoint.y - box.minY) / box.height)
+            let slackY: Float = 10 / Float(max(1, box.height))
+            for mark in marks {
+                for rawRect in mark.rects {
+                    let norm = PdfNormRect(
+                        left: rawRect.left,
+                        top: rawRect.top,
+                        right: rawRect.right,
+                        bottom: rawRect.bottom
+                    )
+                    guard let mapped = mapPdfRectToCroppedView(norm, crop: cropInsets) else { continue }
+                    if nx >= mapped.left, nx <= mapped.right,
+                       ny >= mapped.top, ny <= mapped.bottom + slackY
+                    {
+                        return encodePdfVocabTapPayload(mark: mark, pageIndex: pIdx)
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    @MainActor
+    private func selectPdfTextAtTap(
+        viewportPoint: CGPoint,
+        spread: PdfSpread,
+        pageSize: CGSize,
+        paragraph: Bool
+    ) async -> Bool {
+        guard pageSize.width > 1, pageSize.height > 1,
+              let engine = try? ReaderEngineHolder.shared.engine()
+        else { return false }
+
+        let candidatePages = Array(Set([spread.leftPage, spread.rightPage, currentPage].compactMap { $0 }))
+        for pIdx in candidatePages {
+            let frame = pageFrames[pIdx]
+            let box = (frame != nil && frame!.width > 1 && frame!.height > 1)
+                ? frame!
+                : CGRect(origin: .zero, size: pageSize)
+            guard box.contains(viewportPoint) else { continue }
+            let mapped = mapCroppedViewPointToPdfNorm(
+                viewX: viewportPoint.x - box.minX,
+                viewY: viewportPoint.y - box.minY,
+                viewW: box.width,
+                viewH: box.height,
+                crop: cropInsets
+            )
+            let dto: PdfTextSelectionDto?
+            if paragraph {
+                dto = try? await engine.pdfParagraphRangeAt(
+                    bookId: bookId,
+                    pageIndex: UInt32(pIdx),
+                    normX: mapped.normX,
+                    normY: mapped.normY
+                )
+            } else {
+                dto = try? await engine.pdfWordRangeAt(
+                    bookId: bookId,
+                    pageIndex: UInt32(pIdx),
+                    normX: mapped.normX,
+                    normY: mapped.normY
+                )
+            }
+            guard let dto, !dto.rects.isEmpty else { continue }
+            let rects = dto.rects.map {
+                PdfNormRect(left: $0.left, top: $0.top, right: $0.right, bottom: $0.bottom)
+            }
+            let anchor = computePdfSelectionViewportAnchor(
+                rects: rects,
+                crop: cropInsets,
+                pageFrame: box,
+                viewportSize: pageSize
+            )
+            let sel = PdfActiveSelection(
+                pageIndex: pIdx,
+                startChar: Int(dto.startChar),
+                endChar: Int(dto.endChar),
+                text: dto.text,
+                rects: rects,
+                anchorNormX: anchor.anchorX,
+                topNormY: anchor.topY,
+                bottomNormY: anchor.bottomY
+            )
+            activeSelection?.wrappedValue = sel
+            lastSelectionEndUptime = ProcessInfo.processInfo.systemUptime
+            onSelectionMenuRequested?(sel.anchorNormX, sel.topNormY, sel.bottomNormY)
+            return true
+        }
+        return false
+    }
+
     @ViewBuilder
     private func pdfSpreadContent(
         spread: PdfSpread,
@@ -772,6 +918,7 @@ struct PdfReaderView: View {
                 highlightQuery: highlightQuery,
                 cropInsets: cropInsets,
                 notes: notes,
+                vocabMarks: vocabMarksByPage[spread.leftPage] ?? [],
                 viewportSize: viewportSize,
                 isInteractive: isInteractive,
                 isZoomed: isZoomed,
@@ -799,6 +946,7 @@ struct PdfReaderView: View {
                     highlightQuery: highlightQuery,
                     cropInsets: cropInsets,
                     notes: notes,
+                    vocabMarks: vocabMarksByPage[right] ?? [],
                     viewportSize: viewportSize,
                     isInteractive: isInteractive,
                     isZoomed: isZoomed,
@@ -1047,6 +1195,8 @@ private struct PdfSinglePageView: View {
     let highlightQuery: String?
     var cropInsets: PdfCropInsets = .zero
     var notes: [BookNoteDto] = []
+    /// Vocabulary underlines for this page only.
+    var vocabMarks: [PdfVocabMarkDto] = []
     var viewportSize: CGSize = .zero
     var isInteractive: Bool = true
     var isZoomed: Bool = false
@@ -1095,6 +1245,7 @@ private struct PdfSinglePageView: View {
         highlightQuery: String?,
         cropInsets: PdfCropInsets = .zero,
         notes: [BookNoteDto] = [],
+        vocabMarks: [PdfVocabMarkDto] = [],
         viewportSize: CGSize = .zero,
         isInteractive: Bool = true,
         isZoomed: Bool = false,
@@ -1116,6 +1267,7 @@ private struct PdfSinglePageView: View {
         self.highlightQuery = highlightQuery
         self.cropInsets = cropInsets
         self.notes = notes
+        self.vocabMarks = vocabMarks
         self.viewportSize = viewportSize
         self.isInteractive = isInteractive
         self.isZoomed = isZoomed
@@ -1156,6 +1308,34 @@ private struct PdfSinglePageView: View {
         .allowsHitTesting(false)
     }
 
+    /// Returns the lemma whose underline contains `viewportPoint`, if any.
+    ///
+    /// `vocabMarks` holds only the visible page, so no page bookkeeping is
+    /// needed; a few points of vertical slack keep the thin line tappable.
+    private func hitTestVocabMark(viewportPoint: CGPoint, pageSize: CGSize) -> String? {
+        guard !vocabMarks.isEmpty, pageSize.width > 1, pageSize.height > 1 else { return nil }
+        let nx = Float(viewportPoint.x / pageSize.width)
+        let ny = Float(viewportPoint.y / pageSize.height)
+        let slackY: Float = 10 / Float(max(1, pageSize.height))
+        for mark in vocabMarks {
+            for rawRect in mark.rects {
+                let norm = PdfNormRect(
+                    left: rawRect.left,
+                    top: rawRect.top,
+                    right: rawRect.right,
+                    bottom: rawRect.bottom
+                )
+                guard let mapped = mapPdfRectToCroppedView(norm, crop: cropInsets) else { continue }
+                if nx >= mapped.left, nx <= mapped.right,
+                   ny >= mapped.top, ny <= mapped.bottom + slackY
+                {
+                    return encodePdfVocabTapPayload(mark: mark, pageIndex: pageIndex)
+                }
+            }
+        }
+        return nil
+    }
+
     @ViewBuilder
     private func savedHighlightsOverlay() -> some View {
         GeometryReader { geo in
@@ -1188,6 +1368,62 @@ private struct PdfSinglePageView: View {
             }
         }
         .allowsHitTesting(false)
+    }
+
+    /// 1..3 rounded horizontal pill bars underneath the word so high-frequency
+    /// words stand out without colliding with body text or superscript footnotes.
+    @ViewBuilder
+    private func vocabMarksOverlay() -> some View {
+        if !vocabMarks.isEmpty {
+            GeometryReader { geo in
+                let barHeight: CGFloat = 2.4
+                let barGap: CGFloat = 2.6
+                let maxBarWidth: CGFloat = 8.0
+                let minBarWidth: CGFloat = 2.0
+                ForEach(Array(vocabMarks.enumerated()), id: \.offset) { _, mark in
+                    let barCount = min(3, max(1, Int(mark.depth)))
+                    let color = vocabColor(depth: mark.depth)
+                    ForEach(Array(mark.rects.enumerated()), id: \.offset) { _, rawRect in
+                        let norm = PdfNormRect(
+                            left: rawRect.left,
+                            top: rawRect.top,
+                            right: rawRect.right,
+                            bottom: rawRect.bottom
+                        )
+                        if let mapped = mapPdfRectToCroppedView(norm, crop: cropInsets) {
+                            let x = CGFloat(mapped.left) * geo.size.width
+                            let y = CGFloat(mapped.top) * geo.size.height
+                            let w = max(0, CGFloat(mapped.right - mapped.left) * geo.size.width)
+                            let h = max(0, CGFloat(mapped.bottom - mapped.top) * geo.size.height)
+                            if w > 0, h > 0 {
+                                let available = max(CGFloat(barCount) * minBarWidth, w - CGFloat(barCount - 1) * barGap)
+                                let barW = min(maxBarWidth, available / CGFloat(barCount))
+                                let totalSpan = CGFloat(barCount) * barW + CGFloat(barCount - 1) * barGap
+                                let startX = x + (w - totalSpan) / 2
+                                let barY = min(geo.size.height - barHeight / 2, y + h + barHeight * 0.4)
+                                ForEach(0..<barCount, id: \.self) { idx in
+                                    Capsule()
+                                        .fill(color)
+                                        .frame(width: barW, height: barHeight)
+                                        .position(
+                                            x: startX + barW / 2 + CGFloat(idx) * (barW + barGap),
+                                            y: barY
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func vocabColor(depth: UInt8) -> Color {
+        let base = isDarkTheme
+            ? Color(red: 0.97, green: 0.44, blue: 0.44)
+            : Color(red: 0.86, green: 0.15, blue: 0.15)
+        return depth >= 3 ? base : base.opacity(isDarkTheme ? 0.92 : 0.88)
     }
 
     @ViewBuilder
@@ -1598,6 +1834,10 @@ private struct PdfSinglePageView: View {
 
                 if !renderedHighlights.isEmpty {
                     savedHighlightsOverlay()
+                }
+
+                if !vocabMarks.isEmpty {
+                    vocabMarksOverlay()
                 }
 
                 if !searchSegments.isEmpty {
@@ -2970,4 +3210,19 @@ struct PdfCropEditorSheet: View {
                 dragStartCrop = nil
             }
     }
+}
+
+private func encodePdfVocabTapPayload(mark: PdfVocabMarkDto, pageIndex: Int) -> String {
+    let payload: [String: Any] = [
+        "lemma": mark.lemma,
+        "sectionIndex": pageIndex,
+        "startChar": Int(mark.startChar),
+        "endChar": Int(mark.endChar),
+    ]
+    guard let data = try? JSONSerialization.data(withJSONObject: payload),
+          let json = String(data: data, encoding: .utf8)
+    else {
+        return mark.lemma
+    }
+    return json
 }

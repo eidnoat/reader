@@ -114,6 +114,13 @@ enum PdfCommand {
         norm_y: f32,
         reply: mpsc::SyncSender<ReaderResult<Option<PdfTextSelection>>>,
     },
+    ParagraphRangeAt {
+        path: PathBuf,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+        reply: mpsc::SyncSender<ReaderResult<Option<PdfTextSelection>>>,
+    },
     SelectionInfo {
         path: PathBuf,
         page_index: u32,
@@ -136,6 +143,31 @@ enum PdfCommand {
         ranges: Vec<(u32, u32)>,
         reply: mpsc::SyncSender<ReaderResult<Vec<PdfHighlightRangeRects>>>,
     },
+    /// Matches a form->lemma index against this page's reconstructed character
+    /// stream (the same one `selection_rects` indexes) and returns rects.
+    MatchWords {
+        path: PathBuf,
+        page_index: u32,
+        forms: Vec<(String, String)>,
+        reply: mpsc::SyncSender<ReaderResult<Vec<PdfWordMatch>>>,
+    },
+    /// Returns the page's plain character stream so sentences can be sliced
+    /// with the same offsets the selection uses.
+    PageChars {
+        path: PathBuf,
+        page_index: u32,
+        reply: mpsc::SyncSender<ReaderResult<String>>,
+    },
+}
+
+/// One vocabulary hit found on a PDF page.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfWordMatch {
+    pub start_char: u32,
+    pub end_char: u32,
+    pub lemma: String,
+    pub rects: Vec<PdfNormalizedRect>,
 }
 
 #[derive(Default)]
@@ -1618,6 +1650,61 @@ impl CachedPageText {
         best_same_line.or(best_near).map(|(idx, _)| idx)
     }
 
+    /// Finds every occurrence of the given forms in this page's character
+    /// stream and returns drawable rects.
+    ///
+    /// Matching runs on `self.chars` — the exact sequence `selection_rects`
+    /// indexes — so the returned char offsets are directly drawable.
+    fn match_words(&self, forms: &[(String, String)]) -> Vec<PdfWordMatch> {
+        use std::collections::HashMap;
+
+        if forms.is_empty() {
+            return Vec::new();
+        }
+        let index: HashMap<&str, &str> = forms
+            .iter()
+            .map(|(form, lemma)| (form.as_str(), lemma.as_str()))
+            .collect();
+
+        // Flatten to text while remembering which char index each byte belongs
+        // to, so token offsets can be mapped back to char offsets.
+        let mut text = String::with_capacity(self.chars.len());
+        let mut index_of: Vec<usize> = Vec::with_capacity(self.chars.len());
+        for (idx, c) in self.chars.iter().enumerate() {
+            if let Some(ch) = c.ch {
+                text.push(ch);
+                for _ in 0..ch.len_utf8() {
+                    index_of.push(idx);
+                }
+            }
+        }
+
+        let mut out = Vec::new();
+        for token in reader_vocab::sentence::tokenize(&text) {
+            let Some(lemma) = index.get(token.text.as_str()) else {
+                continue;
+            };
+            let Some(&first) = index_of.get(token.start) else {
+                continue;
+            };
+            let last = token
+                .end
+                .checked_sub(1)
+                .and_then(|pos| index_of.get(pos))
+                .copied()
+                .unwrap_or(first);
+            let start = first;
+            let end = last + 1;
+            out.push(PdfWordMatch {
+                start_char: start as u32,
+                end_char: end as u32,
+                lemma: (*lemma).to_string(),
+                rects: self.selection_rects(start, end),
+            });
+        }
+        out
+    }
+
     fn selection_rects(&self, start: usize, end: usize) -> Vec<PdfNormalizedRect> {
         let s = start.min(self.chars.len());
         let e = end.min(self.chars.len());
@@ -1675,6 +1762,195 @@ impl CachedPageText {
         let s = (win_start + rel_s as usize) as u32;
         let e = (win_start + rel_e as usize) as u32;
         let sel = self.selection_info(s, e);
+        if sel.rects.is_empty() {
+            None
+        } else {
+            Some(sel)
+        }
+    }
+
+    fn paragraph_range_at(&self, norm_x: f32, norm_y: f32) -> Option<PdfTextSelection> {
+        let hit_idx = self.hit_test_norm(norm_x, norm_y, HitTestMode::Word)?;
+        let total = self.chars.len();
+        if hit_idx >= total {
+            return None;
+        }
+        // Build visual lines around `hit_idx` from chars with valid rects,
+        // then expand up/down while consecutive lines share normal spacing
+        // and horizontal overlap (preserving column boundaries).
+        let line_bounds = |idx: usize| -> Option<(usize, usize, PdfNormalizedRect)> {
+            let anchor_rect = self.chars[idx].rect.as_ref()?;
+            let anchor_cy = (anchor_rect.top + anchor_rect.bottom) * 0.5;
+            let anchor_h = (anchor_rect.bottom - anchor_rect.top).abs().max(0.004);
+            let tol = anchor_h * 0.65;
+
+            let mut s = idx;
+            let mut box_r = anchor_rect.clone();
+            while s > 0 {
+                let prev = &self.chars[s - 1];
+                if let Some(ref r) = prev.rect {
+                    let cy = (r.top + r.bottom) * 0.5;
+                    if (cy - anchor_cy).abs() > tol {
+                        break;
+                    }
+                    box_r.left = box_r.left.min(r.left);
+                    box_r.top = box_r.top.min(r.top);
+                    box_r.right = box_r.right.max(r.right);
+                    box_r.bottom = box_r.bottom.max(r.bottom);
+                } else if matches!(prev.ch, Some('\n' | '\r')) {
+                    break;
+                }
+                s -= 1;
+            }
+            let mut e = idx + 1;
+            while e < total {
+                let next = &self.chars[e];
+                if let Some(ref r) = next.rect {
+                    let cy = (r.top + r.bottom) * 0.5;
+                    if (cy - anchor_cy).abs() > tol {
+                        break;
+                    }
+                    box_r.left = box_r.left.min(r.left);
+                    box_r.top = box_r.top.min(r.top);
+                    box_r.right = box_r.right.max(r.right);
+                    box_r.bottom = box_r.bottom.max(r.bottom);
+                } else if matches!(next.ch, Some('\n' | '\r')) {
+                    break;
+                }
+                e += 1;
+            }
+            Some((s, e, box_r))
+        };
+
+        let (anchor_s, anchor_e, anchor_box) = line_bounds(hit_idx)?;
+        // Collect consecutive visual lines in the same column around the hit line
+        // so we know the column's left/right margins and can detect indents,
+        // short paragraph-ending lines, font-size changes, and vertical gaps.
+        let mut lines: Vec<(usize, usize, PdfNormalizedRect)> =
+            vec![(anchor_s, anchor_e, anchor_box.clone())];
+        let mut anchor_line_idx = 0usize;
+
+        // Scan upward (up to 40 lines)
+        let mut cur_s = anchor_s;
+        let mut cur_box = anchor_box.clone();
+        for _ in 0..40 {
+            if cur_s == 0 {
+                break;
+            }
+            let mut probe = cur_s - 1;
+            while probe > 0 && self.chars[probe].rect.is_none() {
+                probe -= 1;
+            }
+            let Some((ls, le, lbox)) = line_bounds(probe) else {
+                break;
+            };
+            let h = (cur_box.bottom - cur_box.top)
+                .abs()
+                .max((lbox.bottom - lbox.top).abs())
+                .max(0.004);
+            let v_gap = cur_box.top - lbox.bottom;
+            let h_overlap = cur_box.right.min(lbox.right) > cur_box.left.max(lbox.left);
+            if v_gap > h * 2.5 || v_gap < -h * 0.5 || !h_overlap {
+                break;
+            }
+            lines.insert(0, (ls, le, lbox.clone()));
+            anchor_line_idx += 1;
+            cur_s = ls;
+            cur_box = lbox;
+        }
+
+        // Scan downward (up to 40 lines)
+        let mut cur_e = anchor_e;
+        let mut cur_box = anchor_box;
+        for _ in 0..40 {
+            if cur_e >= total {
+                break;
+            }
+            let mut probe = cur_e;
+            while probe + 1 < total && self.chars[probe].rect.is_none() {
+                probe += 1;
+            }
+            let Some((ls, le, lbox)) = line_bounds(probe) else {
+                break;
+            };
+            let h = (cur_box.bottom - cur_box.top)
+                .abs()
+                .max((lbox.bottom - lbox.top).abs())
+                .max(0.004);
+            let v_gap = lbox.top - cur_box.bottom;
+            let h_overlap = cur_box.right.min(lbox.right) > cur_box.left.max(lbox.left);
+            if v_gap > h * 2.5 || v_gap < -h * 0.5 || !h_overlap {
+                break;
+            }
+            lines.push((ls, le, lbox.clone()));
+            cur_e = le;
+            cur_box = lbox;
+        }
+
+        let col_right = lines
+            .iter()
+            .map(|(_, _, r)| r.right)
+            .fold(f32::NEG_INFINITY, f32::max);
+
+        let is_break_between = |upper: &PdfNormalizedRect, lower: &PdfNormalizedRect| -> bool {
+            let uh = (upper.bottom - upper.top).abs().max(0.004);
+            let lh = (lower.bottom - lower.top).abs().max(0.004);
+            let h = uh.max(lh);
+            let min_h = uh.min(lh);
+            // Font-size jump (e.g. heading vs body text).
+            if (uh - lh).abs() > min_h * 0.25 {
+                return true;
+            }
+            // Paragraph spacing noticeably larger than single-line leading.
+            let v_gap = lower.top - upper.bottom;
+            if v_gap > h * 0.55 {
+                return true;
+            }
+            // First-line indent on the lower line relative to the previous line.
+            if lower.left > upper.left + h * 0.8 {
+                return true;
+            }
+            // Upper line ended noticeably before the column's right margin.
+            if upper.right < col_right - h * 2.5 {
+                return true;
+            }
+            false
+        };
+
+        let mut start_line = anchor_line_idx;
+        while start_line > 0 && !is_break_between(&lines[start_line - 1].2, &lines[start_line].2) {
+            start_line -= 1;
+        }
+        let mut end_line = anchor_line_idx;
+        while end_line + 1 < lines.len()
+            && !is_break_between(&lines[end_line].2, &lines[end_line + 1].2)
+        {
+            end_line += 1;
+        }
+
+        let mut para_s = lines[start_line].0;
+        let mut para_e = lines[end_line].1;
+
+        while para_s < para_e
+            && self.chars[para_s]
+                .ch
+                .map(|c| c.is_whitespace())
+                .unwrap_or(true)
+        {
+            para_s += 1;
+        }
+        while para_e > para_s
+            && self.chars[para_e - 1]
+                .ch
+                .map(|c| c.is_whitespace())
+                .unwrap_or(true)
+        {
+            para_e -= 1;
+        }
+        if para_s >= para_e {
+            return None;
+        }
+        let sel = self.selection_info(para_s as u32, para_e as u32);
         if sel.rects.is_empty() {
             None
         } else {
@@ -2013,6 +2289,25 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
                 })();
                 let _ = reply.send(res);
             }
+            PdfCommand::ParagraphRangeAt {
+                path,
+                page_index,
+                norm_x,
+                norm_y,
+                reply,
+            } => {
+                let res = (|| {
+                    let cached = get_or_load_cached_page_text(
+                        pdfium,
+                        &mut cache,
+                        &mut text_cache,
+                        &path,
+                        page_index,
+                    )?;
+                    Ok(cached.paragraph_range_at(norm_x, norm_y))
+                })();
+                let _ = reply.send(res);
+            }
             PdfCommand::SelectionInfo {
                 path,
                 page_index,
@@ -2090,6 +2385,54 @@ fn run_worker_loop(pdfium: &'static Pdfium, queue: std::sync::Arc<(Mutex<PdfQueu
                         })
                         .collect();
                     Ok(out)
+                })();
+                let _ = reply.send(res);
+            }
+            PdfCommand::PageChars {
+                path,
+                page_index,
+                reply,
+            } => {
+                let res = (|| {
+                    let cached = get_or_load_cached_page_text(
+                        pdfium,
+                        &mut cache,
+                        &mut text_cache,
+                        &path,
+                        page_index,
+                    )?;
+                    // Keep 1:1 index alignment with `cached.chars` so selection
+                    // char offsets from `word_range_at` / `selection_info`
+                    // map to the exact same positions here.
+                    Ok(cached
+                        .chars
+                        .iter()
+                        .map(|c| match c.ch {
+                            Some(ch) if !matches!(ch, '\0' | '\u{FFFE}' | '\u{FFFF}') => ch,
+                            _ => ' ',
+                        })
+                        .collect::<String>())
+                })();
+                let _ = reply.send(res);
+            }
+            PdfCommand::MatchWords {
+                path,
+                page_index,
+                forms,
+                reply,
+            } => {
+                let res = (|| {
+                    if forms.is_empty() {
+                        return Ok(Vec::new());
+                    }
+                    let cached = get_or_load_cached_page_text(
+                        pdfium,
+                        &mut cache,
+                        &mut text_cache,
+                        &path,
+                        page_index,
+                    )?;
+                    Ok(cached.match_words(&forms))
                 })();
                 let _ = reply.send(res);
             }
@@ -2214,6 +2557,22 @@ pub fn pdf_word_range_at(
     })
 }
 
+pub fn pdf_paragraph_range_at(
+    path: &Path,
+    page_index: u32,
+    norm_x: f32,
+    norm_y: f32,
+) -> ReaderResult<Option<PdfTextSelection>> {
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::ParagraphRangeAt {
+        path: p,
+        page_index,
+        norm_x,
+        norm_y,
+        reply,
+    })
+}
+
 pub fn pdf_selection_info(
     path: &Path,
     page_index: u32,
@@ -2263,6 +2622,35 @@ pub fn pdf_highlight_rects(
         path: p,
         page_index,
         ranges,
+        reply,
+    })
+}
+
+/// Returns one page's character stream, indexed identically to
+/// [`pdf_selection_info`] offsets.
+pub fn pdf_page_chars(path: &Path, page_index: u32) -> ReaderResult<String> {
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::PageChars {
+        path: p,
+        page_index,
+        reply,
+    })
+}
+
+/// Matches vocabulary forms against one PDF page and returns drawable rects.
+pub fn pdf_match_words(
+    path: &Path,
+    page_index: u32,
+    forms: Vec<(String, String)>,
+) -> ReaderResult<Vec<PdfWordMatch>> {
+    if forms.is_empty() {
+        return Ok(Vec::new());
+    }
+    let p = path.to_path_buf();
+    call_worker(|reply| PdfCommand::MatchWords {
+        path: p,
+        page_index,
+        forms,
         reply,
     })
 }
@@ -2717,5 +3105,45 @@ mod tests {
         let cjk: Vec<Option<char>> = "自私的基因".chars().map(Some).collect();
         assert_eq!(expand_initial_char_range(&cjk, 0), (0, 2));
         assert_eq!(expand_initial_char_range(&cjk, 4), (4, 5));
+    }
+
+    #[test]
+    fn paragraph_range_at_respects_indents_and_ignores_left_protruding_headers() {
+        let mut raw = Vec::new();
+        // Left-protruding header/table label at x = 0.05
+        push_test_line(&mut raw, "Table 1", 0.05, 0.015, 0.08, 0.105);
+        raw.push(CachedPdfChar {
+            ch: Some('\n'),
+            rect: None,
+        });
+        // Body paragraph 1 (two wrapped lines at x = 0.15)
+        push_test_line(&mut raw, "First line of para one", 0.15, 0.012, 0.14, 0.160);
+        raw.push(CachedPdfChar {
+            ch: Some('\n'),
+            rect: None,
+        });
+        push_test_line(
+            &mut raw,
+            "Second line of para one",
+            0.15,
+            0.012,
+            0.165,
+            0.185,
+        );
+        raw.push(CachedPdfChar {
+            ch: Some('\n'),
+            rect: None,
+        });
+        // Indented paragraph 2 starting at x = 0.19
+        push_test_line(&mut raw, "Indented para two", 0.19, 0.012, 0.190, 0.210);
+
+        let cached = CachedPageText::from_raw_chars((PathBuf::from("para.pdf"), 1, 0), raw);
+        let sel = cached
+            .paragraph_range_at(0.20, 0.15)
+            .expect("should select paragraph 1");
+        assert!(sel.text.contains("First line of para one"));
+        assert!(sel.text.contains("Second line of para one"));
+        assert!(!sel.text.contains("Table 1"));
+        assert!(!sel.text.contains("Indented para two"));
     }
 }

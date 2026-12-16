@@ -13,6 +13,7 @@ struct TtsPanelView: View {
     var onStartFromCurrentPage: (TtsUserSettings) -> Void
     var onLocateReadingPosition: () -> Void = {}
     var onDismiss: () -> Void
+    var showInlineHeader: Bool = true
 
     @State private var settings = TtsUserSettings.load()
     @State private var voices: [TtsVoiceDto] = []
@@ -50,9 +51,11 @@ struct TtsPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelTitle(L10n.string("tts_panel_title"), background: PanelSurface.grouped)
+            if showInlineHeader {
+                PanelTitle(L10n.string("tts_panel_title"), background: PanelSurface.grouped)
+            }
             panelFormContent
-                .noTopScrollBleed()
+                .noTopScrollBleed(enabled: showInlineHeader)
         }
         .task { await loadVoicesAndRate() }
     }

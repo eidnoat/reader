@@ -5,6 +5,7 @@ pub mod settings;
 pub mod sync;
 pub mod translation;
 pub mod tts;
+pub mod vocab;
 
 pub use book::*;
 pub use error::{ReaderError, ReaderResult};
@@ -13,3 +14,4 @@ pub use settings::*;
 pub use sync::*;
 pub use translation::*;
 pub use tts::*;
+pub use vocab::*;

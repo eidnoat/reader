@@ -37,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.Check
@@ -144,26 +145,13 @@ fun ReaderTocSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.92f)
+                .fillMaxHeight(0.88f)
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp),
         ) {
-            // Same heading as the appearance and read-aloud panels: centred, with a rule
-            // beneath. The count moved out of the title to match the other platforms.
-            Text(
-                text = stringResource(R.string.panel_title_toc),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-            )
-            Spacer(Modifier.height(10.dp))
+            // Shared heading so every sheet lines up the same way.
+            ReaderPanelHeader(stringResource(R.string.panel_title_toc))
             if (toc.isEmpty()) {
                 Text(stringResource(R.string.toc_empty), style = MaterialTheme.typography.bodySmall)
             } else {
@@ -266,18 +254,20 @@ fun ReaderSearchSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.92f)
+                .fillMaxHeight(0.88f)
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = stringResource(R.string.search_in_book_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
+            // Same heading treatment as the other sheets; the search field and
+            // results keep their own horizontal inset.
+            ReaderPanelHeader(stringResource(R.string.search_in_book_title))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
@@ -363,6 +353,7 @@ fun ReaderSearchSheet(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -405,26 +396,20 @@ fun ReaderNotesSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.92f)
+                .fillMaxHeight(0.88f)
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = stringResource(R.string.panel_title_notes),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-            )
-            Spacer(Modifier.height(10.dp))
+            // Shared heading so every sheet lines up the same way.
+            ReaderPanelHeader(stringResource(R.string.panel_title_notes))
+            // Body keeps its own inset; the heading spans the full width.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -564,6 +549,7 @@ fun ReaderNotesSheet(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -575,21 +561,54 @@ private data class SelectionPillAction(
     val onClick: () -> Unit,
 )
 
+/// Heading used by every reader sheet: centred title, then a hairline rule.
+///
+/// The spacing is defined here rather than per panel so the word card, contents,
+/// notes, appearance, search and read-aloud sheets all line up: 2dp above the
+/// title (Material3's drag handle already adds bottom spacing), 8dp between
+/// the title and the rule, 12dp from the rule to the content.
+@Composable
+fun ReaderPanelHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 16.dp,
+) {
+    Column(modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 8.dp),
+        )
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = horizontalPadding),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+        )
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
 @Composable
 fun SelectionActionPill(
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    hasOverlappingHighlight: Boolean = false,
     translationAvailable: Boolean = false,
     onQuickHighlight: () -> Unit,
     onAddNote: () -> Unit,
     onReadFromHere: (() -> Unit)? = null,
     onCopy: () -> Unit,
     onTranslate: () -> Unit = {},
-    onDeleteHighlight: () -> Unit = {},
+    /// Non-null only when the selection is a dictionary word; opens its card.
+    onOpenWordCard: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onShowAllActions: () -> Unit = {},
 ) {
+    // Order is shared by the compact pill and the expanded card:
+    // Highlight, Note, Translate, Copy, Word, Read Aloud.
     val actions = buildList {
         add(
             SelectionPillAction(
@@ -600,9 +619,9 @@ fun SelectionActionPill(
         )
         add(
             SelectionPillAction(
-                icon = Icons.Outlined.ContentCopy,
-                label = stringResource(R.string.selection_copy),
-                onClick = onCopy,
+                icon = Icons.Outlined.EditNote,
+                label = stringResource(R.string.selection_add_note),
+                onClick = onAddNote,
             ),
         )
         if (translationAvailable) {
@@ -616,27 +635,26 @@ fun SelectionActionPill(
         }
         add(
             SelectionPillAction(
-                icon = Icons.Outlined.EditNote,
-                label = stringResource(R.string.selection_add_note),
-                onClick = onAddNote,
+                icon = Icons.Outlined.ContentCopy,
+                label = stringResource(R.string.selection_copy),
+                onClick = onCopy,
             ),
         )
+        onOpenWordCard?.let { openCard ->
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.MenuBook,
+                    label = stringResource(R.string.selection_word_card),
+                    onClick = openCard,
+                ),
+            )
+        }
         if (onReadFromHere != null) {
             add(
                 SelectionPillAction(
                     icon = Icons.Outlined.RecordVoiceOver,
                     label = stringResource(R.string.selection_read_from_here),
                     onClick = onReadFromHere,
-                ),
-            )
-        }
-        if (hasOverlappingHighlight) {
-            add(
-                SelectionPillAction(
-                    icon = Icons.Outlined.Delete,
-                    label = stringResource(R.string.selection_delete_highlight),
-                    isDestructive = true,
-                    onClick = onDeleteHighlight,
                 ),
             )
         }
@@ -690,16 +708,18 @@ fun SelectionActionPill(
 fun SelectionFullActionsCard(
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    hasOverlappingHighlight: Boolean = false,
     translationAvailable: Boolean = false,
     onQuickHighlight: () -> Unit,
     onAddNote: () -> Unit,
     onReadFromHere: (() -> Unit)? = null,
     onCopy: () -> Unit,
     onTranslate: () -> Unit = {},
-    onDeleteHighlight: () -> Unit = {},
+    /// Non-null only when the selection is a dictionary word.
+    onOpenWordCard: (() -> Unit)? = null,
     maxHeightDp: Dp = 380.dp,
 ) {
+    // Same order as the compact pill: Highlight, Note, Translate, Copy, Word,
+    // Read Aloud.
     val actions = buildList {
         add(
             SelectionPillAction(
@@ -731,22 +751,21 @@ fun SelectionFullActionsCard(
                 onClick = onCopy,
             ),
         )
+        onOpenWordCard?.let { openCard ->
+            add(
+                SelectionPillAction(
+                    icon = Icons.Outlined.MenuBook,
+                    label = stringResource(R.string.selection_word_card),
+                    onClick = openCard,
+                ),
+            )
+        }
         if (onReadFromHere != null) {
             add(
                 SelectionPillAction(
                     icon = Icons.Outlined.RecordVoiceOver,
                     label = stringResource(R.string.selection_read_from_here),
                     onClick = onReadFromHere,
-                ),
-            )
-        }
-        if (hasOverlappingHighlight) {
-            add(
-                SelectionPillAction(
-                    icon = Icons.Outlined.Delete,
-                    label = stringResource(R.string.selection_delete_highlight),
-                    isDestructive = true,
-                    onClick = onDeleteHighlight,
                 ),
             )
         }

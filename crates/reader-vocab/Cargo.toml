@@ -1,0 +1,12 @@
+[package]
+name = "reader-vocab"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+reader-dict = { path = "../reader-dict" }
+reader-model = { path = "../reader-model" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

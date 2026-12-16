@@ -208,6 +208,11 @@ data class SelectionPayload(
     val endChar: Int,
     val readSnippet: String = quote,
     val sectionIndex: Int? = null,
+    /** Renderer text around the selection, for sentence extraction in Rust. */
+    val contextText: String? = null,
+    /** Selection offset inside [contextText]. */
+    val contextStart: Int? = null,
+    val contextEnd: Int? = null,
 )
 
 class ReflowWebController {
@@ -316,6 +321,30 @@ class ReflowWebController {
         evalOn(webView, "window.ReaderBridge && window.ReaderBridge.renderHighlights($quoted)")
     }
 
+    /** Applies vocabulary underlines. [lexiconJson] is the JSON array of
+     *  `{lemma, depth, forms}` built by the core lexicon call. */
+    fun applyVocabMarks(lexiconJson: String) {
+        // Remembered so every slot (each its own WebView) receives it as it
+        // becomes ready, not just the currently active one.
+        pagerRef?.get()?.setVocabLexicon(lexiconJson)
+        val wv = webViewRef?.get() ?: return
+        applyVocabMarksOn(wv, lexiconJson)
+    }
+
+    internal fun applyVocabMarksOn(webView: WebView, lexiconJson: String) {
+        val quoted = JSONObject.quote(lexiconJson)
+        evalOn(webView, "window.ReaderBridge && window.ReaderBridge.applyVocabMarks($quoted)")
+    }
+
+    fun clearVocabMarks() {
+        pagerRef?.get()?.setVocabLexicon("")
+        eval("window.ReaderBridge && window.ReaderBridge.clearVocabMarks()")
+    }
+
+    internal fun clearVocabMarksOn(webView: WebView) {
+        evalOn(webView, "window.ReaderBridge && window.ReaderBridge.clearVocabMarks()")
+    }
+
     internal fun encodeNotesJson(notes: List<BookNoteDto>): String {
         val arr = JSONArray()
         notes.forEach { n ->
@@ -352,6 +381,9 @@ class ReflowWebController {
                     startChar = obj.optInt("startChar", 0),
                     endChar = obj.optInt("endChar", 0),
                     readSnippet = obj.optString("readSnippet").trim().ifEmpty { quote },
+                    contextText = obj.optString("contextText").takeIf { it.isNotEmpty() },
+                    contextStart = if (obj.has("contextStart")) obj.optInt("contextStart") else null,
+                    contextEnd = if (obj.has("contextEnd")) obj.optInt("contextEnd") else null,
                 )
             }.getOrNull()
             onResult(payload)
@@ -428,6 +460,7 @@ class NativeJsCallbacks(
     private val onSelectionMenuDismissedCallback: () -> Unit = {},
     private val onBootReadyCallback: (Int) -> Unit = {},
     private val onFirstPaintReadyCallback: () -> Unit = {},
+    private val onVocabTapCallback: (String) -> Unit = {},
 ) {
     constructor(
         mainHandler: Handler,
@@ -447,6 +480,7 @@ class NativeJsCallbacks(
         onSelectionMenuDismissedCallback: () -> Unit = {},
         onBootReadyCallback: (Int) -> Unit = {},
         onFirstPaintReadyCallback: () -> Unit = {},
+        onVocabTapCallback: (String) -> Unit = {},
     ) : this(
         dispatch = { block -> mainHandler.post(block) },
         onReadyCallback = onReadyCallback,
@@ -465,6 +499,7 @@ class NativeJsCallbacks(
         onSelectionMenuDismissedCallback = onSelectionMenuDismissedCallback,
         onBootReadyCallback = onBootReadyCallback,
         onFirstPaintReadyCallback = onFirstPaintReadyCallback,
+        onVocabTapCallback = onVocabTapCallback,
     )
 
     @JavascriptInterface
@@ -543,6 +578,12 @@ class NativeJsCallbacks(
     @JavascriptInterface
     fun onHighlightTap(noteId: String) {
         dispatch { onHighlightTapCallback(noteId) }
+    }
+
+    @JavascriptInterface
+    fun onVocabTap(lemma: String) {
+        if (lemma.isBlank()) return
+        dispatch { onVocabTapCallback(lemma) }
     }
 
     @JavascriptInterface
@@ -1243,6 +1284,9 @@ private class WebViewSlot(val webView: ReaderWebView) {
     var initialAnchor: String = "char:0"
     var appliedConfig: String = ""
     var appliedNotesJson: String = ""
+    /// Last vocabulary lexicon pushed to this slot, so each WebView is marked
+    /// exactly once per change.
+    var appliedVocabLexicon: String = ""
     var lastBaseConfigJson: String = ""
     var lastTotalSections: Int = -1
     var lastNotesRef: List<BookNoteDto>? = null
@@ -1276,6 +1320,26 @@ internal class ReflowPagerContainer(
     private var fgHex: String = "#3A2E21"
     private var configJson: String = "{}"
     private var notes: List<BookNoteDto> = emptyList()
+    /// Latest vocabulary lexicon; pushed to every slot as it becomes ready.
+    private var currentVocabLexiconJson: String = ""
+
+    /// Records the lexicon and applies it to every ready slot.
+    ///
+    /// An empty lexicon clears the marks instead, so a later re-apply is not
+    /// skipped because a slot still records the old value.
+    fun setVocabLexicon(lexiconJson: String) {
+        currentVocabLexiconJson = lexiconJson
+        for (slot in allSlots()) {
+            if (!slot.isReady || slot.sectionIndex < 0) continue
+            if (slot.appliedVocabLexicon == lexiconJson) continue
+            slot.appliedVocabLexicon = lexiconJson
+            if (lexiconJson.isEmpty()) {
+                controller.clearVocabMarksOn(slot.webView)
+            } else {
+                controller.applyVocabMarksOn(slot.webView, lexiconJson)
+            }
+        }
+    }
     private var pendingAnchor: String? = null
     private var pendingSearchQuery: String? = null
     private var activeTtsText: String? = null
@@ -1295,6 +1359,8 @@ internal class ReflowPagerContainer(
     private var onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> }
     private var onSelectionMenuDismissed: () -> Unit = {}
     private var onHighlightTap: (String) -> Unit = {}
+    /// Vocabulary underline tap, forwarded to the WebView bridge.
+    private var onVocabTap: (String) -> Unit = {}
     private var onImageTap: (String) -> Unit = {}
     private var onFootnoteTap: (String, String, Float, Float, Float) -> Unit = { _, _, _, _, _ -> }
     private var onInternalLink: (String) -> Unit = {}
@@ -1533,6 +1599,9 @@ internal class ReflowPagerContainer(
                 onHighlightTapCallback = { id ->
                     if (!destroyed && slot === activeSlot) onHighlightTap(id)
                 },
+                onVocabTapCallback = { lemma ->
+                    if (!destroyed && slot === activeSlot) onVocabTap(lemma)
+                },
                 onImageTapCallback = { src ->
                     if (!destroyed && slot === activeSlot) onImageTap(src)
                 },
@@ -1630,6 +1699,13 @@ internal class ReflowPagerContainer(
         if (currentNotesJson != slot.appliedNotesJson) {
             slot.appliedNotesJson = currentNotesJson
             controller.renderHighlightsOn(slot.webView, currentNotes)
+        }
+        // Vocabulary underlines are per WebView, so every ready slot needs the
+        // lexicon. Highlight renderers split text nodes, so this runs after them.
+        val currentLexicon = currentVocabLexiconJson
+        if (currentLexicon.isNotEmpty() && currentLexicon != slot.appliedVocabLexicon) {
+            slot.appliedVocabLexicon = currentLexicon
+            controller.applyVocabMarksOn(slot.webView, currentLexicon)
         }
 
         if (slot === activeSlot) {
@@ -1836,6 +1912,9 @@ internal class ReflowPagerContainer(
         onExactPaginationReady: (String, List<Int>) -> Unit,
         onUserNavigate: () -> Unit = {},
         onTtsMarkVisible: () -> Unit = {},
+        /// Vocabulary underline tap; kept last so the default never precedes
+        /// a required parameter.
+        onVocabTap: (String) -> Unit = {},
         onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> },
         onSelectionMenuDismissed: () -> Unit = {},
     ) {
@@ -1866,6 +1945,7 @@ internal class ReflowPagerContainer(
         this.onPositionChanged = onPositionChanged
         this.onSelectionChanged = onSelectionChanged
         this.onHighlightTap = onHighlightTap
+        this.onVocabTap = onVocabTap
         this.onImageTap = onImageTap
         this.onFootnoteTap = onFootnoteTap
         this.onInternalLink = onInternalLink
@@ -1961,6 +2041,15 @@ internal class ReflowPagerContainer(
                     if (slot.appliedNotesJson != notesJson) {
                         slot.appliedNotesJson = notesJson
                         controller.renderHighlightsOn(slot.webView, slotNotes)
+                    }
+                    // Every slot is its own WebView, so underlines must be
+                    // pushed to each one; doing it once left prerendered pages
+                    // unmarked until reloaded.
+                    if (currentVocabLexiconJson.isNotEmpty() &&
+                        slot.appliedVocabLexicon != currentVocabLexiconJson
+                    ) {
+                        slot.appliedVocabLexicon = currentVocabLexiconJson
+                        controller.applyVocabMarksOn(slot.webView, currentVocabLexiconJson)
                     }
                 }
             }
@@ -2801,8 +2890,11 @@ fun ReflowReaderView(
     onTtsMarkVisible: () -> Unit = {},
     onSelectionMenuRequested: (Float, Float, Float) -> Unit = { _, _, _ -> },
     onSelectionMenuDismissed: () -> Unit = {},
+    /// Fired when a vocabulary underline is tapped.
+    onVocabTap: (String) -> Unit = {},
 ) {
     val latestOnTap by rememberUpdatedState(onTap)
+    val latestOnVocabTap by rememberUpdatedState(onVocabTap)
     val latestOnBoundary by rememberUpdatedState(onChapterBoundary)
     val latestOnSeamlessTransition by rememberUpdatedState(onSeamlessChapterTransition)
     val latestOnPosition by rememberUpdatedState(onPositionChanged)
@@ -2912,6 +3004,7 @@ fun ReflowReaderView(
                 onPositionChanged = latestOnPosition,
                 onSelectionChanged = latestOnSelection,
                 onHighlightTap = latestOnHighlightTap,
+                onVocabTap = latestOnVocabTap,
                 onImageTap = latestOnImageTap,
                 onFootnoteTap = latestOnFootnoteTap,
                 onInternalLink = latestOnInternalLink,

@@ -40,6 +40,8 @@ import uniffi.reader_ffi.SearchHitDto
 import uniffi.reader_ffi.TocItemDto
 import uniffi.reader_ffi.TranslationHeaderDto
 import uniffi.reader_ffi.TranslationSecretsDto
+import uniffi.reader_ffi.VocabCollectibleDto
+import uniffi.reader_ffi.VocabLexiconDto
 import java.io.File
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -209,6 +211,14 @@ data class ReaderUiState(
     val translationAvailable: Boolean = false,
     val isOffline: Boolean = false,
     val translationCard: TranslationCardState? = null,
+    /** Marker lexicon as JSON, forwarded to the WebView/PDF renderer. */
+    val vocabLexiconJson: String = "[]",
+    /** Selection resolved to a collectible word, shown in the selection menu. */
+    val vocabCollectible: VocabCollectibleDto? = null,
+    /** Lemma whose detail sheet is open, if any. */
+    val vocabDetailLemma: String? = null,
+    /** Context payload when opened by tapping a marked word in the reader. */
+    val vocabTapSource: SelectionPayload? = null,
     val fullscreenImageUrl: String? = null,
     val searchQuery: String = "",
     val searchResults: List<SearchHitDto> = emptyList(),
@@ -331,6 +341,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         isTablet: Boolean,
         activeTtsSection: Int? = null,
         initialSettings: ViewSettingsState? = null,
+        /// Jump here once the book finishes opening (used by vocabulary sources).
+        jumpToSectionIndex: Int? = null,
+        jumpLocator: String? = null,
     ) {
         // Always start reading cleanly without lingering HUD bars or popups from the previous session.
         _uiState.update {
@@ -600,16 +613,22 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                             txtCustomRegex = null,
                             hasBookOverride = false,
                             settings = p.settings,
-                            sectionIndex = clampedSec,
-                            pdfPageIndex = pdfPage,
                             pdfPageCount = pdfTotal,
                             pdfCropPaginated = p.pdfCropPaginated,
                             pdfCropScrolled = p.pdfCropScrolled,
                             pageCurrent = initialPageCur,
                             pageTotal = initialPageTot,
                             overallFraction = initialFraction,
-                            currentLocator = initialLocator,
-                            pendingWebAnchor = if (isPdf || liveTtsSec != null) null else initialLocator,
+                            // A requested jump overrides the saved progress so
+                            // opening a vocabulary source lands on the right page.
+                            sectionIndex = jumpToSectionIndex ?: clampedSec,
+                            pdfPageIndex = jumpToSectionIndex ?: pdfPage,
+                            currentLocator = jumpLocator ?: initialLocator,
+                            pendingWebAnchor = when {
+                                jumpLocator != null && !isPdf -> jumpLocator
+                                isPdf || liveTtsSec != null -> null
+                                else -> initialLocator
+                            },
                             openReadySeq = it.openReadySeq + 1,
                             isLoading = false,
                         )
@@ -1110,6 +1129,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.update {
             it.copy(
                 pdfPageIndex = clamped,
+                // PDF pages double as sections: sentence extraction fetches the
+                // page's character stream by this index.
+                sectionIndex = clamped,
                 pageCurrent = clamped + 1,
                 pageTotal = state.pdfPageCount,
                 overallFraction = frac.coerceIn(0.0, 1.0),
@@ -1262,7 +1284,20 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
         val secTotal = sectionCountFor(book, state.epubSpine, state.toc)
         val clamped = targetSection.coerceIn(0, (secTotal - 1).coerceAtLeast(0))
-        if (clamped == state.sectionIndex) return
+        if (clamped == state.sectionIndex) {
+            // Already in this section: still honour the locator, otherwise a
+            // source pointing elsewhere on the same chapter does nothing.
+            if (pendingAnchor != null) {
+                _uiState.update {
+                    it.copy(
+                        pendingWebAnchor = pendingAnchor,
+                        hasTextSelection = false,
+                        showSelectionMenu = false,
+                    )
+                }
+            }
+            return
+        }
         recordUserNavigation()
         val chapPages = state.exactSectionPages?.getOrNull(clamped) ?: state.observedSectionPages[clamped] ?: 1
         val est = estimateWholeBookPagination(
@@ -2036,6 +2071,213 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissSelectionMenu() {
         _uiState.update { it.copy(showSelectionMenu = false) }
+    }
+
+    // ----- Vocabulary book -------------------------------------------------
+
+    /** Reloads the marker lexicon and pushes it to the current renderer. */
+    suspend fun refreshVocabLexicon(): String {
+        val lexicon: List<VocabLexiconDto> = runCatching {
+            ReaderCoreHolder.engine().vocabMarkLexicon()
+        }.getOrDefault(emptyList())
+        val json = encodeLexiconJson(lexicon)
+        _uiState.update { it.copy(vocabLexiconJson = json) }
+        return json
+    }
+
+    private fun encodeLexiconJson(lexicon: List<VocabLexiconDto>): String {
+        val arr = org.json.JSONArray()
+        lexicon.forEach { item ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("lemma", item.lemma)
+                    put("depth", item.depth.toInt())
+                    put("forms", org.json.JSONArray(item.forms))
+                },
+            )
+        }
+        return arr.toString()
+    }
+
+    /**
+     * Resolves the current selection and decides whether the "collect" action
+     * may appear. `None` from the core hides it entirely.
+     */
+    fun resolveVocabSelection(selectedText: String, locator: String) {
+        val bookId = _uiState.value.book?.bookId
+        if (bookId == null || selectedText.isBlank()) {
+            _uiState.update { it.copy(vocabCollectible = null) }
+            return
+        }
+        val info = runCatching {
+            ReaderCoreHolder.engine().vocabInspect(bookId, _uiState.value.sectionIndex.toUInt(), locator, selectedText)
+        }.getOrNull()
+        _uiState.update { it.copy(vocabCollectible = info) }
+    }
+
+    /** Clears the transient collectible state when the selection goes away. */
+    /// Synchronous collectibility check.
+    ///
+    /// The selection menu uses this while composing so a PDF selection shows
+    /// the action immediately, without waiting for the state update that
+    /// `resolveVocabSelection` performs.
+    fun vocabCollectibleNow(selectedText: String, locator: String): VocabCollectibleDto? {
+        val state = _uiState.value
+        val bookId = state.book?.bookId
+        if (bookId == null || selectedText.isBlank()) {
+            android.util.Log.d("VocabInspect", "skip bookId=$bookId blank=${selectedText.isBlank()}")
+            return null
+        }
+        val engine = runCatching { ReaderCoreHolder.engine() }.getOrElse { err ->
+            android.util.Log.w("VocabInspect", "engine unavailable", err)
+            return null
+        }
+        if (!engine.vocabIsAvailable()) {
+            android.util.Log.w("VocabInspect", "dictionary unavailable; collection is disabled")
+            return null
+        }
+        val result = runCatching {
+            engine.vocabInspect(
+                bookId,
+                state.sectionIndex.toUInt(),
+                locator,
+                selectedText,
+            )
+        }.getOrElse { err ->
+            android.util.Log.w("VocabInspect", "vocabInspect threw", err)
+            return null
+        }
+
+        android.util.Log.d(
+            "VocabInspect",
+            "text='${selectedText.take(30)}' section=${state.sectionIndex} -> $result",
+        )
+        return result
+    }
+
+    fun clearVocabSelection() {
+        if (_uiState.value.vocabCollectible != null) {
+            _uiState.update { it.copy(vocabCollectible = null) }
+        }
+    }
+
+    /** Collects the current selection, capturing the sentence around it. */
+    suspend fun collectVocab(
+        selectedText: String,
+        locator: String,
+        contextText: String?,
+        contextStart: UInt?,
+        contextEnd: UInt?,
+        sectionIndex: Int? = null,
+    ): Boolean {
+        val bookId = _uiState.value.book?.bookId ?: return false
+        val targetSection = (sectionIndex ?: _uiState.value.sectionIndex).coerceAtLeast(0).toUInt()
+        val ok = runCatching {
+            ReaderCoreHolder.engine().vocabAddEntry(
+                bookId,
+                targetSection,
+                locator,
+                selectedText,
+                contextText,
+                contextStart,
+                contextEnd,
+            )
+        }.isSuccess
+        if (ok) {
+            // Await the refreshed lexicon so the caller can repaint with the
+            // new marks in the same frame.
+            refreshVocabLexicon()
+            _uiState.update { it.copy(vocabCollectible = null) }
+            syncVocabForBook(bookId)
+        }
+        return ok
+    }
+
+    /** Recomputes the collectible state and lexicon, e.g. after a delete. */
+    /// Called after any vocabulary mutation that removed or added sources.
+    ///
+    /// Refreshes the markers and pushes the current book to the remote, so a
+    /// change made mid-book is visible on other devices without waiting for
+    /// the reader to close.
+    suspend fun onVocabChanged() {
+        refreshVocabLexicon()
+        _uiState.value.book?.bookId?.let { syncVocabForBook(it) }
+    }
+
+    /// Current lexicon JSON, for callers that must repaint immediately.
+    fun currentVocabLexiconJson(): String = _uiState.value.vocabLexiconJson
+
+    /// Pushes one book's vocabulary to the remote right away.
+    ///
+    /// Without this a word collected mid-book only reached the server when the
+    /// reader closed or the app resumed, so it was missing on other devices
+    /// until then. Failures are ignored: the regular sync retries later.
+    fun syncVocabForBook(bookId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { WebDavActions.syncBookStateIfEnabled(getApplication(), bookId) }
+        }
+    }
+
+    /** Opens the detail for a tapped vocabulary word inside the reader. */
+    /// Opens the word card from a selection (lookup only, no write).
+    fun openVocabCard(lemma: String) {
+        _uiState.update { it.copy(vocabDetailLemma = lemma, vocabTapSource = null) }
+    }
+
+    fun onVocabTap(raw: String) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return
+        if (trimmed.startsWith("{")) {
+            val parsed = runCatching {
+                val obj = org.json.JSONObject(trimmed)
+                val lemma = obj.optString("lemma").trim()
+                if (lemma.isEmpty()) return@runCatching null
+                val startChar = obj.optInt("startChar", -1)
+                val endChar = obj.optInt("endChar", -1)
+                val section = if (obj.has("sectionIndex")) obj.optInt("sectionIndex") else null
+                val quote = obj.optString("quote").ifBlank { lemma }
+                val contextText = obj.optString("contextText").takeIf { it.isNotEmpty() }
+                val contextStart = if (obj.has("contextStart") && !obj.isNull("contextStart")) {
+                    obj.optInt("contextStart")
+                } else {
+                    null
+                }
+                val contextEnd = if (obj.has("contextEnd") && !obj.isNull("contextEnd")) {
+                    obj.optInt("contextEnd")
+                } else {
+                    null
+                }
+                val tapPayload = if (startChar >= 0 && endChar > startChar) {
+                    SelectionPayload(
+                        quote = quote,
+                        startChar = startChar,
+                        endChar = endChar,
+                        readSnippet = quote,
+                        sectionIndex = section,
+                        contextText = contextText,
+                        contextStart = contextStart,
+                        contextEnd = contextEnd,
+                    )
+                } else {
+                    null
+                }
+                lemma to tapPayload
+            }.getOrNull()
+            if (parsed != null) {
+                _uiState.update {
+                    it.copy(
+                        vocabDetailLemma = parsed.first,
+                        vocabTapSource = parsed.second,
+                    )
+                }
+                return
+            }
+        }
+        _uiState.update { it.copy(vocabDetailLemma = trimmed, vocabTapSource = null) }
+    }
+
+    fun dismissVocabDetail() {
+        _uiState.update { it.copy(vocabDetailLemma = null, vocabTapSource = null) }
     }
 
     fun onHighlightTap(noteId: String) {

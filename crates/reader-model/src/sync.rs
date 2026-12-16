@@ -75,6 +75,9 @@ pub struct WebDavConfig {
     pub sync_notes: bool,
     #[serde(default = "default_true")]
     pub sync_shelf: bool,
+    /// Synchronize the vocabulary book (collected words and their sentences).
+    #[serde(default = "default_true")]
+    pub sync_vocabulary: bool,
     pub sync_books: bool,
     pub conflict_policy: ConflictPolicy,
     pub device_id: String,
@@ -99,6 +102,7 @@ impl Default for WebDavConfig {
             sync_bookmarks: true,
             sync_notes: true,
             sync_shelf: true,
+            sync_vocabulary: true,
             sync_books: true,
             conflict_policy: Default::default(),
             device_id: String::new(),

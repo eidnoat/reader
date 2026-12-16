@@ -4,6 +4,10 @@ import Foundation
 import UIKit
 #endif
 
+extension Notification.Name {
+    static let readerVocabDidChange = Notification.Name("com.eidnoat.reader.vocabDidChange")
+}
+
 /// Singleton wrapper around the Rust `ReaderEngine`.
 final class ReaderEngineHolder {
     static let shared = ReaderEngineHolder()
@@ -42,10 +46,23 @@ final class ReaderEngineHolder {
         try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
 
         let nativeLibDir = Bundle.main.privateFrameworksPath ?? Bundle.main.bundlePath
-        let opened = try ReaderEngine.open(
+        // The dictionary ships as a read-only bundle resource. When it is absent
+        // (e.g. a build without the generated asset) the vocabulary book simply
+        // stays disabled rather than failing startup.
+        // XcodeGen packages `crates/reader-dict/assets` as a folder reference,
+        // so the database sits in an `assets` subdirectory of the bundle. Try
+        // the flat location first for builds that copy it to the root.
+        let dictPath = Bundle.main.url(forResource: "dict", withExtension: "sqlite")?.path
+            ?? Bundle.main.url(
+                forResource: "dict",
+                withExtension: "sqlite",
+                subdirectory: "assets"
+            )?.path
+        let opened = try ReaderEngine.openWithDict(
             dataDir: dataDir.path,
             cacheDir: cacheDir.path,
-            nativeLibDir: nativeLibDir
+            nativeLibDir: nativeLibDir,
+            dictPath: dictPath
         )
         cachedEngine = opened
         return opened

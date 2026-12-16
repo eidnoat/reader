@@ -119,6 +119,12 @@ struct ReaderMacApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1040, height: 760)
 
+        Window(L10n.string("nav_vocabulary_book"), id: MacSceneID.vocabularyBook) {
+            VocabularyBookView()
+                .frame(minWidth: 720, minHeight: 500)
+        }
+        .defaultSize(width: 880, height: 600)
+
         Settings {
             MacSettingsView(onLibraryChanged: {
                 NotificationCenter.default.post(name: .readerLibraryDidChange, object: nil)

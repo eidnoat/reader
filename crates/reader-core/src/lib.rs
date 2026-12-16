@@ -5,12 +5,40 @@ use reader_formats::epub::{
 use reader_formats::pdf::{
     extract_pdf_page_plain_text, extract_pdf_page_text, inspect_pdf, inspect_pdf_without_cover,
     is_valid_pdf_header, pdf_drag_selection, pdf_highlight_rects, pdf_hit_test_char,
-    pdf_selection_info, pdf_word_range_at, render_pdf_page, set_pdfium_search_dir,
-    PdfHighlightRangeRects, PdfPageTextData, PdfRenderedPage, PdfTextSelection,
+    pdf_match_words, pdf_page_chars, pdf_paragraph_range_at, pdf_selection_info, pdf_word_range_at,
+    render_pdf_page, set_pdfium_search_dir, PdfHighlightRangeRects, PdfPageTextData,
+    PdfRenderedPage, PdfTextSelection,
 };
+/// A collected source together with the book it came from.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VocabEntryWithBook {
+    pub entry: VocabEntry,
+    /// Title of the source book; empty when the row is gone entirely.
+    pub book_title: String,
+    /// Chapter (or page, for PDF) the source sits in, so the card can show
+    /// where the sentence came from.
+    pub section_title: String,
+    /// False when the book was deleted, in which case jumping is disabled.
+    pub book_available: bool,
+}
+
+/// A vocabulary hit on a PDF page, ready to draw.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VocabPdfMark {
+    pub start_char: u32,
+    pub end_char: u32,
+    pub lemma: String,
+    /// 1..=3, drives underline darkness.
+    pub depth: u8,
+    pub rects: Vec<CorePdfNormalizedRect>,
+}
+
 pub use reader_formats::pdf::{
     PdfHighlightRangeRects as CorePdfHighlightRangeRects,
     PdfNormalizedRect as CorePdfNormalizedRect, PdfTextSelection as CorePdfTextSelection,
+    PdfWordMatch as CorePdfWordMatch,
 };
 use reader_formats::txt::{
     decode_txt_slice, index_txt_file, index_txt_file_with_encoding, is_valid_encoding_label,
@@ -22,10 +50,11 @@ use reader_formats::{
 use reader_model::{
     compute_file_book_id, compute_file_sha256, AssetKind, Book, BookFormat, BookNote, BookProgress,
     ChineseConversionMode, CustomAsset, DeviceFormFactor, PdfCropInsets, ReaderError, ReaderResult,
-    ReadingStatus, SearchHit, ShelfState, TocItem, TxtChapterSpan, ViewSettings, WebDavConfig,
-    WebDavEntry,
+    ReadingStatus, SearchHit, ShelfState, TocItem, TxtChapterSpan, ViewSettings, VocabEntry,
+    VocabLexiconItem, VocabWord, WebDavConfig, WebDavEntry,
 };
 use reader_storage::Storage;
+use reader_storage::VocabAddOutcome;
 pub use reader_storage::{LibraryQuery, LibrarySort};
 pub use reader_sync::SyncOutcome;
 pub use reader_translate::TranslateError;
@@ -123,6 +152,50 @@ pub struct AppCore {
     translator: reader_translate::OpenAiCompatibleTranslator,
     translation_cancellations:
         std::sync::Mutex<std::collections::HashMap<String, tokio::sync::watch::Sender<bool>>>,
+    /// Offline dictionary; `None` when the resource is missing, which disables
+    /// collection rather than failing the app.
+    dict: Option<reader_dict::Dictionary>,
+    /// Bumped whenever the vocabulary changes so renderers can invalidate
+    /// cached markers cheaply.
+    vocab_lexicon_version: std::sync::atomic::AtomicU64,
+}
+
+/// Maps a character index in a page stream to its UTF-8 byte offset.
+///
+/// PDF selection offsets count characters of the reconstructed page text, not
+/// bytes, so they cannot be used as slice indices directly.
+fn pdf_char_index_to_byte(text: &str, char_index: usize) -> Option<usize> {
+    if char_index == 0 {
+        return Some(0);
+    }
+    let mut seen = 0usize;
+    for (byte_idx, _) in text.char_indices() {
+        if seen == char_index {
+            return Some(byte_idx);
+        }
+        seen += 1;
+    }
+    if seen == char_index {
+        Some(text.len())
+    } else {
+        None
+    }
+}
+
+/// Parses `range:{start}:{end}` (also `pdf:{page}:{start}:{end}`) into char
+/// offsets. Returns `None` when the locator is not a char range.
+fn parse_pdf_char_range(locator: &str) -> Option<(usize, usize)> {
+    let mut parts = if let Some(rest) = locator.strip_prefix("pdf:") {
+        // `pdf:{page}:{start}:{end}` — drop the page, the caller supplies it.
+        let mut it = rest.split(':');
+        it.next()?;
+        it
+    } else {
+        locator.strip_prefix("range:")?.split(':')
+    };
+    let start = parts.next()?.parse().ok()?;
+    let end = parts.next()?.parse().ok()?;
+    Some((start, end))
 }
 
 fn now_epoch_ms() -> i64 {
@@ -233,9 +306,9 @@ fn atomic_copy_if_missing(src: &Path, dst: &Path, expected_size: u64) -> ReaderR
     Ok(())
 }
 
-/// Only the note-title tests exercise these two helpers now that note export is gone,
-/// so they are compiled for tests only rather than left as dead code.
-#[cfg(test)]
+/// Matches a TOC href against a spine href, tolerating differing prefixes.
+///
+/// Shared by note titles and vocabulary sources.
 fn epub_href_matches_for_toc(toc_href: &str, spine_href: &str) -> bool {
     let clean_a = toc_href
         .split('#')
@@ -257,7 +330,10 @@ fn epub_href_matches_for_toc(toc_href: &str, spine_href: &str) -> bool {
         || clean_a.ends_with(&format!("/{clean_b}"))
 }
 
-#[cfg(test)]
+/// Human-readable chapter label for a section (page + chapter for PDF).
+///
+/// Shared by note titles and vocabulary sources so both describe a location
+/// the same way.
 fn resolve_note_section_title(
     format: BookFormat,
     section_index: u32,
@@ -282,9 +358,9 @@ fn resolve_note_section_title(
                 }
             }
             if let Some(title) = best_title {
-                format!("第 {} 页 · {title}", section_index + 1)
+                format!("Page {} · {title}", section_index + 1)
             } else {
-                format!("第 {} 页", section_index + 1)
+                format!("Page {}", section_index + 1)
             }
         }
         BookFormat::Epub => {
@@ -345,6 +421,22 @@ impl AppCore {
         cache_dir: impl AsRef<Path>,
         native_lib_dir: Option<PathBuf>,
     ) -> ReaderResult<Self> {
+        Self::open_with_dict(data_dir, cache_dir, native_lib_dir, None)
+    }
+
+    /// Like [`AppCore::open`] but also loads the offline dictionary from
+    /// `dict_path`.
+    ///
+    /// Platforms must pass a filesystem path the SQLite driver can open: on
+    /// Apple targets that is the bundle resource; on Android the asset has to
+    /// be extracted from the APK first. `None` (or an unreadable file) disables
+    /// the vocabulary collection feature without failing startup.
+    pub fn open_with_dict(
+        data_dir: impl AsRef<Path>,
+        cache_dir: impl AsRef<Path>,
+        native_lib_dir: Option<PathBuf>,
+        dict_path: Option<PathBuf>,
+    ) -> ReaderResult<Self> {
         CRYPTO_INIT.call_once(|| {
             let _ = rustls::crypto::ring::default_provider().install_default();
         });
@@ -377,6 +469,8 @@ impl AppCore {
             cached_sync_client: std::sync::Mutex::new(None),
             translator: reader_translate::OpenAiCompatibleTranslator::new()?,
             translation_cancellations: std::sync::Mutex::new(std::collections::HashMap::new()),
+            dict: dict_path.and_then(|path| reader_dict::Dictionary::open(path).ok().flatten()),
+            vocab_lexicon_version: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -1245,6 +1339,17 @@ impl AppCore {
         pdf_word_range_at(&path, page_index, norm_x, norm_y)
     }
 
+    pub fn pdf_paragraph_range_at(
+        &self,
+        book_id: &str,
+        page_index: u32,
+        norm_x: f32,
+        norm_y: f32,
+    ) -> ReaderResult<Option<PdfTextSelection>> {
+        let path = self.require_local_pdf(book_id)?;
+        pdf_paragraph_range_at(&path, page_index, norm_x, norm_y)
+    }
+
     pub fn pdf_selection_info(
         &self,
         book_id: &str,
@@ -1506,6 +1611,316 @@ impl AppCore {
         Ok(progress)
     }
 
+    // ---------------------------------------------------------------------
+    // Vocabulary book
+    // ---------------------------------------------------------------------
+
+    /// True when the offline dictionary loaded, i.e. collecting is possible.
+    pub fn vocab_is_available(&self) -> bool {
+        self.dict.is_some()
+    }
+
+    /// Monotonic counter incremented on every vocabulary mutation.
+    pub fn vocab_lexicon_version(&self) -> u64 {
+        self.vocab_lexicon_version
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn bump_vocab_version(&self) -> u64 {
+        self.vocab_lexicon_version
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
+    }
+
+    /// Tests whether a selection may be collected.
+    ///
+    /// Returns `None` when the dictionary is unavailable, the text is not a
+    /// valid English word, or the word is not in the dictionary — in all of
+    /// those cases the UI must not show a collect action.
+    pub fn vocab_inspect(
+        &self,
+        book_id: &str,
+        section_index: u32,
+        locator: &str,
+        selected_text: &str,
+    ) -> Option<reader_vocab::CollectibleInfo> {
+        let vocab = reader_vocab::Vocabulary::new(self.dict.as_ref());
+        // PDF selections arrive with surrounding whitespace, so resolve the
+        // single word rather than requiring an already-clean token.
+        let (lemma, _) = vocab.resolve_single_word(selected_text)?;
+        let count = self.storage.vocab_count_for_lemma(&lemma).ok()?;
+        let already = self
+            .storage
+            .vocab_entries_for_book(book_id, false)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .any(|e| e.lemma == lemma && e.locator == locator)
+            })
+            .unwrap_or(false);
+        let _ = section_index;
+        vocab.inspect(selected_text, count, already)
+    }
+
+    /// Collects one source.
+    ///
+    /// `context_text` is the renderer text around the selection and
+    /// `context_range` the selection's byte offsets inside it. When both are
+    /// absent (or the sentence cannot be derived) the selection text itself is
+    /// stored, so collecting never fails just because of context.
+    #[allow(clippy::too_many_arguments)]
+    pub fn vocab_add_entry(
+        &self,
+        book_id: &str,
+        section_index: u32,
+        locator: &str,
+        selected_text: &str,
+        context_text: Option<&str>,
+        context_start: Option<u32>,
+        context_end: Option<u32>,
+    ) -> ReaderResult<VocabEntry> {
+        let vocab = reader_vocab::Vocabulary::new(self.dict.as_ref());
+        let (lemma, word_form) = vocab
+            .resolve_single_word(selected_text)
+            .ok_or_else(|| ReaderError::NotFound("word not collectible".to_string()))?;
+
+        // Sentence capture, in preference order:
+        //   1. the renderer's own text window (EPUB/TXT), whose offsets match
+        //      the selection exactly;
+        //   2. for PDF, the page character stream, which uses the same offsets
+        //      as the selection reported by `pdf_selection_info`;
+        //   3. the bare selection, so collecting never fails for lack of context.
+        let mut sentence = match (context_text, context_start, context_end) {
+            // The renderer reports UTF-16 code-unit offsets from a JS string,
+            // so they must be converted rather than used as byte offsets.
+            (Some(text), Some(start), Some(end)) => {
+                reader_vocab::sentence::sentence_at_utf16(text, start as usize, end as usize)
+            }
+            _ => None,
+        };
+        if sentence.is_none() {
+            sentence = self.pdf_sentence_for_selection(book_id, section_index, locator);
+        }
+        let sentence = sentence.unwrap_or_else(|| selected_text.trim().to_string());
+
+        let entry_id = uuid::Uuid::new_v4().to_string();
+        let now = now_epoch_ms();
+        match self.storage.vocab_add_entry(
+            &entry_id,
+            &lemma,
+            &word_form,
+            book_id,
+            section_index,
+            locator,
+            &sentence,
+            now,
+        )? {
+            VocabAddOutcome::Inserted(entry) => {
+                self.bump_vocab_version();
+                Ok(entry)
+            }
+            VocabAddOutcome::Duplicate => Err(ReaderError::Storage("vocabDuplicate".to_string())),
+            VocabAddOutcome::BookNotFound => {
+                Err(ReaderError::NotFound(format!("book {book_id} not found")))
+            }
+        }
+    }
+
+    /// Slices the sentence around a PDF selection from the page's own character
+    /// stream. Returns `None` for non-PDF books or unparsable locators.
+    fn pdf_sentence_for_selection(
+        &self,
+        book_id: &str,
+        section_index: u32,
+        locator: &str,
+    ) -> Option<String> {
+        // The page number is the PDF section index; the locator only carries
+        // character offsets in that page's stream.
+        let (start, end) = parse_pdf_char_range(locator)?;
+        let path = self.require_local_pdf(book_id).ok()?;
+        let chars = pdf_page_chars(&path, section_index).ok()?;
+        // `start`/`end` index the page's character array, which drops gaps and
+        // may hold multi-byte characters. Map them onto byte offsets first.
+        let byte_start = pdf_char_index_to_byte(&chars, start)?;
+        let byte_end = pdf_char_index_to_byte(&chars, end)?;
+        reader_vocab::sentence::sentence_at(&chars, byte_start, byte_end)
+    }
+
+    /// Soft-deletes one source and refreshes the marker version.
+    pub fn vocab_remove_entry(&self, entry_id: &str) -> ReaderResult<bool> {
+        let removed = self.storage.vocab_remove_entry(entry_id, now_epoch_ms())?;
+        if removed {
+            self.bump_vocab_version();
+        }
+        Ok(removed)
+    }
+
+    /// Marks or unmarks a lemma as mastered and refreshes the marker version.
+    pub fn vocab_set_mastered(&self, lemma: &str, mastered: bool) -> ReaderResult<bool> {
+        let changed = self
+            .storage
+            .vocab_set_mastered(lemma, mastered, now_epoch_ms())?;
+        if changed {
+            self.bump_vocab_version();
+        }
+        Ok(changed)
+    }
+
+    /// Returns whether `lemma` is currently marked mastered.
+    pub fn vocab_is_mastered(&self, lemma: &str) -> ReaderResult<bool> {
+        self.storage.vocab_is_mastered(lemma)
+    }
+
+    /// Lemmas with at least one live source, newest first.
+    pub fn vocab_list(&self) -> ReaderResult<Vec<VocabWord>> {
+        self.storage.vocab_list_words()
+    }
+
+    /// Live sources for a lemma.
+    pub fn vocab_entries(&self, lemma: &str) -> ReaderResult<Vec<VocabEntry>> {
+        self.storage.vocab_entries_for_lemma(lemma)
+    }
+
+    /// Human-readable chapter for a section, used to label a source.
+    fn section_title_for(&self, book: &Book, section_index: u32) -> Option<String> {
+        let toc = self.get_book_toc(&book.book_id).ok()?;
+        let spine: Vec<String> = if book.format == BookFormat::Epub {
+            book.local_path
+                .as_deref()
+                .and_then(|p| reader_formats::epub::read_epub_spine(Path::new(p)).ok())
+                .map(|items| items.into_iter().map(|s| s.href).collect())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Some(resolve_note_section_title(
+            book.format,
+            section_index,
+            &spine,
+            &toc,
+        ))
+    }
+
+    /// Live sources for a lemma, each paired with its book's title.
+    ///
+    /// A source whose book was deleted still reports its title (so history
+    /// survives) but `book_available` is false and the UI must not offer to
+    /// jump to it.
+    pub fn vocab_entries_with_books(&self, lemma: &str) -> ReaderResult<Vec<VocabEntryWithBook>> {
+        let entries = self.storage.vocab_entries_for_lemma(lemma)?;
+        let mut out = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let (book_title, book_available, section_title) =
+                match self.storage.get_book(&entry.book_id)? {
+                    Some(book) => {
+                        let title = self
+                            .section_title_for(&book, entry.section_index)
+                            .unwrap_or_default();
+                        (book.title, book.deleted_at.is_none(), title)
+                    }
+                    None => (String::new(), false, String::new()),
+                };
+            out.push(VocabEntryWithBook {
+                entry,
+                book_title,
+                section_title,
+                book_available,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Dictionary entry for a lemma, or `None` when absent/unavailable.
+    pub fn vocab_lookup(&self, lemma: &str) -> Option<reader_dict::DictEntry> {
+        let dict = self.dict.as_ref()?;
+        match dict.lookup(lemma) {
+            Ok(entry) => entry,
+            Err(err) => {
+                tracing::warn!("dictionary lookup failed for {lemma}: {err}");
+                None
+            }
+        }
+    }
+
+    /// Marker lexicon: every collected lemma with its depth and surface forms.
+    ///
+    /// This is intentionally global rather than per-book — a collected word is
+    /// highlighted in every book.
+    pub fn vocab_mark_lexicon(&self) -> ReaderResult<Vec<VocabLexiconItem>> {
+        let words: Vec<VocabWord> = self
+            .storage
+            .vocab_list_words()?
+            .into_iter()
+            .filter(|w| w.mastered_at.is_none())
+            .collect();
+        let vocab = reader_vocab::Vocabulary::new(self.dict.as_ref());
+        let lemmas: Vec<String> = words.iter().map(|w| w.lemma.clone()).collect();
+        let mut lexicon = vocab.build_lexicon(&lemmas);
+        for item in &mut lexicon {
+            if let Some(word) = words.iter().find(|w| w.lemma == item.lemma) {
+                item.depth = word.depth();
+            }
+        }
+        Ok(lexicon)
+    }
+
+    /// Vocabulary markers for one PDF page.
+    ///
+    /// PDF text has its own coordinate system, so matching happens here on the
+    /// page's reconstructed character stream and the drawable rects come back
+    /// directly — the UI needs a single call.
+    pub fn vocab_pdf_marks(
+        &self,
+        book_id: &str,
+        page_index: u32,
+    ) -> ReaderResult<Vec<VocabPdfMark>> {
+        let path = self.require_local_pdf(book_id)?;
+        let lexicon = self.vocab_mark_lexicon()?;
+        if lexicon.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut depth_by_lemma: std::collections::HashMap<String, u8> =
+            std::collections::HashMap::new();
+        let mut forms: Vec<(String, String)> = Vec::new();
+        for item in lexicon {
+            depth_by_lemma.insert(item.lemma.clone(), item.depth);
+            for form in item.forms {
+                forms.push((form, item.lemma.clone()));
+            }
+        }
+        let matches = pdf_match_words(&path, page_index, forms)?;
+        Ok(matches
+            .into_iter()
+            .map(|m| VocabPdfMark {
+                depth: depth_by_lemma.get(&m.lemma).copied().unwrap_or(1),
+                start_char: m.start_char,
+                end_char: m.end_char,
+                lemma: m.lemma,
+                rects: m.rects,
+            })
+            .collect())
+    }
+
+    /// Trims every lemma back to the three-source cap and returns the ids that
+    /// were removed, so the caller can re-upload the owning books.
+    pub fn vocab_enforce_limits(&self) -> ReaderResult<Vec<String>> {
+        let lemmas = self.storage.vocab_lemmas()?;
+        let now = now_epoch_ms();
+        let mut trimmed = Vec::new();
+        for lemma in lemmas {
+            trimmed.extend(
+                self.storage
+                    .vocab_enforce_lemma_limit(&lemma, now)?
+                    .into_iter()
+                    .map(|(entry_id, _)| entry_id),
+            );
+        }
+        if !trimmed.is_empty() {
+            self.bump_vocab_version();
+        }
+        Ok(trimmed)
+    }
+
     pub fn list_notes(&self, book_id: &str) -> ReaderResult<Vec<BookNote>> {
         self.storage.list_notes(book_id, false)
     }
@@ -1712,6 +2127,15 @@ impl AppCore {
                 Err(e)
             }
         }
+        .inspect(|_| {
+            // A merge may have added, removed, or trimmed vocabulary sources on
+            // this device. Bump the version after a successful sync so open
+            // readers re-fetch the marker lexicon; the extra bump costs nothing
+            // because renderers only redraw on a value change.
+            if cfg.sync_vocabulary {
+                self.bump_vocab_version();
+            }
+        })
     }
 
     pub fn webdav_sync_book_state(
@@ -1721,13 +2145,27 @@ impl AppCore {
     ) -> ReaderResult<reader_sync::SyncOutcome> {
         let cfg = self.webdav_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
-        reader_sync::sync_book_state_with_locks(
+        let outcome = reader_sync::sync_book_state_with_locks(
             &self.storage,
             &cfg,
             &client,
             book_id,
             Some(&self.book_state_locks),
-        )
+        )?;
+        if cfg.sync_vocabulary {
+            self.bump_vocab_version();
+        }
+        Ok(outcome)
+    }
+
+    pub fn webdav_sync_vocab_status(&self, cfg: WebDavConfig) -> ReaderResult<()> {
+        let cfg = self.webdav_with_device(cfg)?;
+        let client = self.get_or_create_sync_client(&cfg)?;
+        reader_sync::sync_vocab_status_with_client(&self.storage, &cfg, &client)?;
+        if cfg.sync_vocabulary {
+            self.bump_vocab_version();
+        }
+        Ok(())
     }
 
     pub fn webdav_delete_remote_book(&self, cfg: WebDavConfig, book_id: &str) -> ReaderResult<()> {
@@ -2253,7 +2691,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
         let health = core.health_check().unwrap();
-        assert_eq!(health.schema_version, 4);
+        assert_eq!(health.schema_version, 6);
         assert_eq!(health.active_books, 0);
         assert!(root.join("data/reader.db").exists());
         assert!(root.join("data/books").exists());
@@ -2756,15 +3194,15 @@ mod tests {
 
         assert_eq!(
             resolve_note_section_title(BookFormat::Pdf, 39, &[], &toc),
-            "第 40 页 · Inputs to Intrinsic Valuation"
+            "Page 40 · Inputs to Intrinsic Valuation"
         );
         assert_eq!(
             resolve_note_section_title(BookFormat::Pdf, 0, &[], &toc[..2]),
-            "第 1 页"
+            "Page 1"
         );
         assert_eq!(
             resolve_note_section_title(BookFormat::Pdf, 39, &[], &[]),
-            "第 40 页"
+            "Page 40"
         );
     }
 
@@ -3247,6 +3685,384 @@ mod tests {
         core.set_book_pdf_crop("missing-id", true, migrated)
             .unwrap();
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod vocab_tests {
+    use super::*;
+    use reader_model::{Book, BookFormat, ReadingStatus};
+    use std::path::PathBuf;
+
+    fn test_root(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("reader-core-vocab-{}-{tag}", std::process::id()))
+    }
+
+    fn sample_book(id: &str) -> Book {
+        Book {
+            book_id: id.to_string(),
+            format: BookFormat::Epub,
+            title: format!("Title {id}"),
+            author: "Author".to_string(),
+            language: None,
+            description: None,
+            page_count: None,
+            file_size: 1,
+            original_filename: "b.epub".to_string(),
+            local_path: None,
+            cover_path: None,
+            cover_sha256: None,
+            reading_status: ReadingStatus::Unread,
+            group_name: None,
+            progress_fraction: 0.0,
+            has_file_on_remote: false,
+            created_at: 1,
+            updated_at: 1,
+            meta_updated_at: 1,
+            status_updated_at: 1,
+            deleted_at: None,
+        }
+    }
+
+    /// Writes a temporary dictionary and returns its path.
+    fn write_dict(root: &Path) -> PathBuf {
+        let path = root.join("dict.sqlite");
+        if path.exists() {
+            return path;
+        }
+        let dict = reader_dict::Dictionary::open_in_memory().unwrap();
+        for (word, translation, rank) in [
+            ("run", "v. 跑", 10),
+            ("rose", "n. 玫瑰", 20),
+            ("rise", "v. 上升", 30),
+        ] {
+            dict.insert_raw(word, None, translation, None, rank)
+                .unwrap();
+        }
+        for (form, lemma) in [("running", "run"), ("ran", "run"), ("rose", "rise")] {
+            dict.insert_form(form, lemma).unwrap();
+        }
+        // Persist the in-memory database to disk for the real open path.
+        let snapshot = root.join("dict-src.sqlite");
+        dict.backup_to(&snapshot).unwrap();
+        std::fs::rename(&snapshot, &path).unwrap();
+        path
+    }
+
+    fn core_with_dict(root: &Path) -> AppCore {
+        let _ = std::fs::remove_dir_all(root);
+        std::fs::create_dir_all(root).unwrap();
+        let dict_path = write_dict(root);
+        AppCore::open_with_dict(root.join("data"), root.join("cache"), None, Some(dict_path))
+            .unwrap()
+    }
+
+    #[test]
+    fn without_a_dictionary_nothing_is_collectible() {
+        let root = test_root("nodict");
+        let _ = std::fs::remove_dir_all(&root);
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+        assert!(!core.vocab_is_available());
+        assert!(core.vocab_inspect("b1", 0, "range:1:4", "run").is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn collect_mark_and_store_the_sentence_end_to_end() {
+        let root = test_root("e2e");
+        let core = core_with_dict(&root);
+        core.storage.upsert_book(&sample_book("b1")).unwrap();
+        assert!(core.vocab_is_available());
+
+        let info = core
+            .vocab_inspect("b1", 0, "range:10:17", "running")
+            .unwrap();
+        assert_eq!(info.lemma, "run");
+        assert!(info.can_collect());
+
+        let context = "He was running fast. Next sentence.";
+        let start = context.find("running").unwrap() as u32;
+        let entry = core
+            .vocab_add_entry(
+                "b1",
+                0,
+                "range:10:17",
+                "running",
+                Some(context),
+                Some(start),
+                Some(start + 7),
+            )
+            .unwrap();
+        assert_eq!(entry.lemma, "run");
+        assert_eq!(entry.sentence, "He was running fast.");
+
+        // Markers cover every inflection of the lemma.
+        let lexicon = core.vocab_mark_lexicon().unwrap();
+        assert_eq!(lexicon.len(), 1);
+        assert_eq!(lexicon[0].lemma, "run");
+        assert_eq!(lexicon[0].depth, 1);
+        assert!(lexicon[0].forms.contains(&"ran".to_string()));
+    }
+
+    #[test]
+    fn duplicate_is_rejected_while_multiple_contexts_succeed() {
+        let root = test_root("limits");
+        let core = core_with_dict(&root);
+        for id in ["b1", "b2", "b3", "b4"] {
+            core.storage.upsert_book(&sample_book(id)).unwrap();
+        }
+
+        core.vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+        let dup = core
+            .vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
+            .unwrap_err();
+        assert!(dup.to_string().contains("vocabDuplicate"));
+
+        core.vocab_add_entry("b2", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+        core.vocab_add_entry("b3", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+        core.vocab_add_entry("b4", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+
+        let info = core.vocab_inspect("b4", 0, "range:9:12", "run").unwrap();
+        assert!(!info.limit_reached);
+        assert!(info.can_collect());
+    }
+
+    #[test]
+    fn removing_a_source_lowers_the_marker_depth_and_bumps_the_version() {
+        let root = test_root("depth");
+        let core = core_with_dict(&root);
+        for id in ["b1", "b2"] {
+            core.storage.upsert_book(&sample_book(id)).unwrap();
+        }
+
+        let v0 = core.vocab_lexicon_version();
+        let e1 = core
+            .vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+        core.vocab_add_entry("b2", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+        assert!(core.vocab_lexicon_version() > v0);
+
+        assert_eq!(core.vocab_mark_lexicon().unwrap()[0].depth, 2);
+
+        core.vocab_remove_entry(&e1.entry_id).unwrap();
+        assert_eq!(core.vocab_mark_lexicon().unwrap()[0].depth, 1);
+
+        // Removing the last source drops the lemma from the lexicon entirely.
+        let remaining = core.vocab_entries("run").unwrap();
+        core.vocab_remove_entry(&remaining[0].entry_id).unwrap();
+        assert!(core.vocab_mark_lexicon().unwrap().is_empty());
+    }
+
+    #[test]
+    fn mastered_words_hide_from_lexicon_but_stay_in_vocab_list() {
+        let root = test_root("mastered");
+        let core = core_with_dict(&root);
+        for id in ["b1", "b2"] {
+            core.storage.upsert_book(&sample_book(id)).unwrap();
+        }
+        core.vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+        assert!(core.vocab_set_mastered("run", true).unwrap());
+        assert!(core.vocab_is_mastered("run").unwrap());
+        assert!(core.vocab_mark_lexicon().unwrap().is_empty());
+
+        let listed = core.vocab_list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].mastered_at.is_some());
+
+        // Re-collecting a mastered word brings it back into active study.
+        core.vocab_add_entry("b2", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+        assert!(!core.vocab_is_mastered("run").unwrap());
+        assert_eq!(core.vocab_mark_lexicon().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn senses_are_looked_up_offline_as_whole_pages() {
+        let root = test_root("lookup");
+        let core = core_with_dict(&root);
+        let entry = core.vocab_lookup("run").unwrap();
+        assert_eq!(entry.senses[0].pos, "v.");
+        assert!(core.vocab_lookup("nonexistent").is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod vocab_locator_tests {
+    use super::parse_pdf_char_range;
+
+    #[test]
+    fn parses_plain_char_ranges() {
+        assert_eq!(parse_pdf_char_range("range:10:17"), Some((10, 17)));
+        assert_eq!(parse_pdf_char_range("char:5"), None);
+        assert_eq!(parse_pdf_char_range(""), None);
+    }
+
+    #[test]
+    fn parses_pdf_page_prefixed_ranges_ignoring_the_page() {
+        // The page is supplied separately (it is the PDF section index).
+        assert_eq!(parse_pdf_char_range("pdf:3:10:17"), Some((10, 17)));
+    }
+
+    #[test]
+    fn maps_pdf_char_indices_to_byte_offsets() {
+        use super::pdf_char_index_to_byte;
+
+        // ASCII: indices and byte offsets coincide.
+        let ascii = "abc def";
+        assert_eq!(pdf_char_index_to_byte(ascii, 0), Some(0));
+        assert_eq!(pdf_char_index_to_byte(ascii, 4), Some(4));
+        assert_eq!(pdf_char_index_to_byte(ascii, 7), Some(7));
+
+        // Multi-byte characters shift the byte offsets.
+        let cjk = "页 run";
+        let run_index = cjk.chars().position(|c| c == 'r').unwrap();
+        assert_eq!(
+            pdf_char_index_to_byte(cjk, run_index),
+            Some(cjk.find('r').unwrap())
+        );
+        assert_eq!(
+            pdf_char_index_to_byte(cjk, cjk.chars().count()),
+            Some(cjk.len())
+        );
+
+        // Out of range reports None instead of a wrong slice.
+        assert_eq!(pdf_char_index_to_byte(ascii, 99), None);
+    }
+}
+
+#[cfg(test)]
+mod vocab_book_tests {
+    use super::*;
+    use reader_model::{Book, BookFormat, ReadingStatus};
+
+    fn sample_book(id: &str, title: &str) -> Book {
+        Book {
+            book_id: id.to_string(),
+            format: BookFormat::Epub,
+            title: title.to_string(),
+            author: "A".to_string(),
+            language: None,
+            description: None,
+            page_count: None,
+            file_size: 1,
+            original_filename: "b.epub".to_string(),
+            local_path: None,
+            cover_path: None,
+            cover_sha256: None,
+            reading_status: ReadingStatus::Unread,
+            group_name: None,
+            progress_fraction: 0.0,
+            has_file_on_remote: false,
+            created_at: 1,
+            updated_at: 1,
+            meta_updated_at: 1,
+            status_updated_at: 1,
+            deleted_at: None,
+        }
+    }
+
+    fn core_with_dict(tag: &str) -> (AppCore, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "reader-core-vocabbook-{}-{tag}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let dict_path = root.join("dict.sqlite");
+        let dict = reader_dict::Dictionary::open_in_memory().unwrap();
+        dict.insert_raw("run", None, "v. 跑", None, 10).unwrap();
+        dict.insert_raw("be", None, "v. 是", None, 5).unwrap();
+        dict.insert_form("running", "run").unwrap();
+        dict.insert_form("was", "be").unwrap();
+        dict.insert_form("been", "be").unwrap();
+        dict.insert_form("is", "be").unwrap();
+        dict.backup_to(&dict_path).unwrap();
+
+        let core =
+            AppCore::open_with_dict(root.join("data"), root.join("cache"), None, Some(dict_path))
+                .unwrap();
+        (core, root)
+    }
+
+    #[test]
+    fn entries_report_their_book_title_and_availability() {
+        let (core, root) = core_with_dict("title");
+        core.storage
+            .upsert_book(&sample_book("b1", "Trade Wars"))
+            .unwrap();
+        core.vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+
+        let entries = core.vocab_entries_with_books("run").unwrap();
+        assert_eq!(entries.len(), 1);
+        // The title must be filled in, or the card shows "book removed" for a
+        // book that clearly still exists.
+        assert_eq!(entries[0].book_title, "Trade Wars");
+        assert!(entries[0].book_available);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_deleted_book_reports_unavailable_but_keeps_its_title() {
+        let (core, root) = core_with_dict("deleted");
+        core.storage
+            .upsert_book(&sample_book("b1", "Old Title"))
+            .unwrap();
+        core.vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+
+        let mut deleted = sample_book("b1", "Old Title");
+        deleted.deleted_at = Some(9);
+        core.storage.upsert_book(&deleted).unwrap();
+
+        let entries = core.vocab_entries_with_books("run").unwrap();
+        assert_eq!(entries[0].book_title, "Old Title");
+        assert!(!entries[0].book_available, "jumping must be disabled");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn removing_an_entry_drops_it_from_the_list() {
+        let (core, root) = core_with_dict("remove");
+        core.storage.upsert_book(&sample_book("b1", "B")).unwrap();
+        let entry = core
+            .vocab_add_entry("b1", 0, "range:1:4", "run", None, None, None)
+            .unwrap();
+
+        assert_eq!(core.vocab_entries_with_books("run").unwrap().len(), 1);
+        assert!(core.vocab_remove_entry(&entry.entry_id).unwrap());
+        assert!(core.vocab_entries_with_books("run").unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn every_inflection_of_a_lemma_is_marked() {
+        // `was` / `been` / `is` all fold to `be`; the lexicon must carry all of
+        // them or some occurrences stay unmarked.
+        let (core, root) = core_with_dict("forms");
+        core.storage.upsert_book(&sample_book("b1", "B")).unwrap();
+        core.vocab_add_entry("b1", 0, "range:1:4", "was", None, None, None)
+            .unwrap();
+
+        let lexicon = core.vocab_mark_lexicon().unwrap();
+        assert_eq!(lexicon.len(), 1);
+        assert_eq!(lexicon[0].lemma, "be");
+        for form in ["be", "was", "been", "is"] {
+            assert!(
+                lexicon[0].forms.contains(&form.to_string()),
+                "missing form {form} in {:?}",
+                lexicon[0].forms
+            );
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }

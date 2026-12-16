@@ -139,6 +139,23 @@ final class ReaderViewModel: ObservableObject {
     var exactPaginationLayoutKey: String? = nil
     @Published var isExactPaginationReady: Bool = false
     @Published var notes: [BookNoteDto] = []
+    /// Marker lexicon JSON forwarded to the WebView / PDF renderer.
+    @Published var vocabLexiconJson: String = "[]"
+    /// Non-nil only when the current selection may be collected.
+    @Published var vocabCollectible: VocabCollectibleDto?
+    /// Lemma whose detail sheet is open.
+    @Published var vocabDetailLemma: String?
+    /// Vocabulary markers for PDF pages, keyed by page index.
+    @Published var pdfVocabMarksByPage: [Int: [PdfVocabMarkDto]] = [:]
+    /// Page-scoped cache so turning back to a page paints at once.
+    private var pdfMarkCache: [String: [PdfVocabMarkDto]] = [:]
+
+    /// Crop insets participate in the cache key because rects are normalized
+    /// against the cropped page.
+    private func pdfCropKey() -> String {
+        let c = pdfCropPaginated
+        return "\(c.top),\(c.bottom),\(c.left),\(c.right)"
+    }
     @Published var txtEncoding: String = "UTF-8"
     @Published var txtCustomRegex: String? = nil
     @Published var isTablet: Bool = ReaderEngineHolder.isTabletLike
@@ -497,6 +514,7 @@ final class ReaderViewModel: ObservableObject {
                 self.currentLocator = locator
                 self.pendingWebAnchor = (isPdf || liveTtsSec != nil) ? nil : locator
                 self.isLoading = false
+                self.refreshVocabLexicon()
                 self.scheduleDeferredOpenBookStateSync(
                     bookId: initialBook.bookId,
                     isPdf: isPdf,
@@ -925,6 +943,11 @@ final class ReaderViewModel: ObservableObject {
         }
         let frac = pdfPageCount <= 1 ? 1.0 : Double(clamped) / Double(pdfPageCount - 1)
         pdfPageIndex = clamped
+        // PDF pages double as sections: sentence extraction fetches the page's
+        // character stream by this index.
+        sectionIndex = clamped
+        // Underlines are per page, so refresh whenever the page changes.
+        refreshPdfVocabMarks()
         pageCurrent = clamped + 1
         pageTotal = pdfPageCount
         overallFraction = min(1.0, max(0.0, frac))
@@ -957,7 +980,16 @@ final class ReaderViewModel: ObservableObject {
         }
         let secTotal = sectionCountFor(book, spine: epubSpine, toc: toc)
         let clamped = min(max(0, targetSection), max(0, secTotal - 1))
-        if clamped == sectionIndex { return }
+        if clamped == sectionIndex {
+            // Already here: still honour the locator, otherwise a source on the
+            // current chapter moves nothing.
+            if let pendingAnchor {
+                self.pendingWebAnchor = pendingAnchor
+                hasTextSelection = false
+                showSelectionMenu = false
+            }
+            return
+        }
         recordUserNavigation()
         quickHighlightMenu = nil
         let chapPages = (exactSectionPages != nil && clamped < exactSectionPages!.count)
@@ -1560,6 +1592,158 @@ final class ReaderViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Vocabulary book
+
+    /// Reloads the marker lexicon and publishes it for the renderer.
+    func refreshVocabLexicon(syncAfterChange: Bool = false) {
+        if syncAfterChange, let bookId = book?.bookId {
+            // Push immediately so a change made mid-book reaches other devices
+            // without waiting for the reader to close.
+            Task {
+                _ = await WebDavActions.syncBookStateIfEnabled(bookId: bookId)
+            }
+        }
+        Task {
+            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+            let lexicon = (try? await engine.vocabMarkLexicon()) ?? []
+            let items: [[String: Any]] = lexicon.map { item in
+                [
+                    "lemma": item.lemma,
+                    "depth": Int(item.depth),
+                    "forms": item.forms,
+                ]
+            }
+            let data = try? JSONSerialization.data(withJSONObject: items, options: [])
+            let json = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+            await MainActor.run {
+                self.vocabLexiconJson = json
+                self.refreshPdfVocabMarks()
+            }
+        }
+    }
+
+    /// Resolves a selection; `nil` means the collect action must stay hidden.
+    func resolveVocabSelection(selectedText: String, locator: String) {
+        guard let bookId = book?.bookId, !selectedText.isEmpty else {
+            vocabCollectible = nil
+            return
+        }
+        guard let engine = try? ReaderEngineHolder.shared.engine() else {
+            vocabCollectible = nil
+            return
+        }
+        vocabCollectible = engine.vocabInspect(
+            bookId: bookId,
+            sectionIndex: UInt32(sectionIndex),
+            locator: locator,
+            selectedText: selectedText
+        )
+    }
+
+    func clearVocabSelection() {
+        if vocabCollectible != nil {
+            vocabCollectible = nil
+        }
+    }
+
+    /// Collects a selection, storing the sentence the renderer supplied.
+    @discardableResult
+    func collectVocab(
+        selectedText: String,
+        locator: String,
+        contextText: String?,
+        contextStart: UInt32?,
+        contextEnd: UInt32?
+    ) async -> Bool {
+        guard let bookId = book?.bookId,
+              let engine = try? ReaderEngineHolder.shared.engine()
+        else { return false }
+        let added = (try? await engine.vocabAddEntry(
+            bookId: bookId,
+            sectionIndex: UInt32(sectionIndex),
+            locator: locator,
+            selectedText: selectedText,
+            contextText: contextText,
+            contextStart: contextStart,
+            contextEnd: contextEnd
+        )) != nil
+        if added {
+            vocabCollectible = nil
+            refreshVocabLexicon(syncAfterChange: true)
+        }
+        return added
+    }
+
+    /// Reloads PDF markers for the current page (and adjacent pages for spreads/turns).
+    func refreshPdfVocabMarks() {
+        guard let bookId = book?.bookId,
+              book?.format.caseInsensitiveCompare("PDF") == .orderedSame
+        else {
+            pdfVocabMarksByPage = [:]
+            return
+        }
+        let page = UInt32(max(0, pdfPageIndex))
+        let cacheKey = "\(bookId)|\(page)|\(vocabLexiconJson)|\(pdfCropKey())"
+
+        if let cached = pdfMarkCache[cacheKey] {
+            pdfVocabMarksByPage[Int(page)] = cached
+            prefetchPdfVocabMarks(around: page)
+            return
+        }
+        Task {
+            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+            let marks = (try? await engine.vocabPdfMarks(
+                bookId: bookId,
+                pageIndex: page
+            )) ?? []
+            await MainActor.run {
+                self.pdfMarkCache[cacheKey] = marks
+                self.pdfVocabMarksByPage[Int(page)] = marks
+            }
+            self.prefetchPdfVocabMarks(around: page)
+        }
+    }
+
+    /// Fetches neighbouring pages' marks so turns and two-page spreads paint immediately.
+    private func prefetchPdfVocabMarks(around page: UInt32) {
+        guard let bookId = book?.bookId else { return }
+        let lexicon = vocabLexiconJson
+        let crop = pdfCropKey()
+        let total = max(0, pdfPageCount)
+        for delta in [1, -1, 2, -2] {
+            let neighbour = Int(page) + delta
+            guard neighbour >= 0, neighbour < total else { continue }
+            let key = "\(bookId)|\(neighbour)|\(lexicon)|\(crop)"
+            if let cached = pdfMarkCache[key] {
+                if pdfVocabMarksByPage[neighbour] == nil {
+                    pdfVocabMarksByPage[neighbour] = cached
+                }
+                continue
+            }
+            Task {
+                guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+                let marks = (try? await engine.vocabPdfMarks(
+                    bookId: bookId,
+                    pageIndex: UInt32(neighbour)
+                )) ?? []
+                await MainActor.run {
+                    self.pdfMarkCache[key] = marks
+                    if self.vocabLexiconJson == lexicon, self.pdfCropKey() == crop {
+                        self.pdfVocabMarksByPage[neighbour] = marks
+                    }
+                }
+            }
+        }
+    }
+
+    func openVocabDetail(lemma: String) {
+        vocabDetailLemma = lemma
+    }
+
+    func dismissVocabDetail() {
+        vocabDetailLemma = nil
+    }
+
     func onHighlightTap(_ noteId: String) {
         quickHighlightMenu = nil
         guard let note = notes.first(where: { $0.noteId == noteId }) else { return }
@@ -1869,6 +2053,7 @@ final class ReaderViewModel: ObservableObject {
 
             if outcome.statesDownloaded > 0 {
                 await self.refreshNotes(bookId: bookId)
+                self.refreshVocabLexicon()
                 if !isPdf && self.chineseConversionEditSeq == capturedConvSeq,
                    let engine = try? ReaderEngineHolder.shared.engine(),
                    let syncedConv = try? engine.getBookChineseConversion(bookId: bookId)

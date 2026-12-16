@@ -29,6 +29,15 @@ struct ReaderView: View {
     @State private var pdfSelection: PdfActiveSelection? = nil
     @State private var didNotifyContentReady = false
     @State private var contentViewportSize: CGSize = .zero
+    /// Lemma whose in-reader detail sheet is open. Declared outside the iOS
+    /// block because the macOS PDF path reports taps too.
+    @State private var vocabDetailLemmaPresented: String?
+    /// Selection the presented word card was opened from.
+    @State private var vocabCardSource: SelectionPayload?
+    /// Word waiting for a confirmation before every source is removed.
+    @State private var confirmUnsaveWord: String?
+    /// Bumped to make the open card refetch its sources.
+    @State private var vocabCardReloadToken = 0
     #if os(iOS)
     @State private var showExpandedSelectionCard = false
     @State private var selectionPillSize: CGSize = .zero
@@ -259,6 +268,10 @@ struct ReaderView: View {
                                     onHighlightTap: { noteId in
                                         vm.onHighlightTap(noteId)
                                     },
+                                    vocabMarksByPage: vm.pdfVocabMarksByPage,
+                                    onVocabTap: { raw in
+                                        openVocabFromTap(raw)
+                                    },
                                     onSelectionMenuRequested: { nx, top, bot in
                                         #if os(iOS)
                                         vm.requestSelectionMenu(normX: nx, normTop: top, normBottom: bot)
@@ -300,6 +313,7 @@ struct ReaderView: View {
                                         isSystemDark: usesDarkSystemAppearance
                                     ),
                                     notes: vm.notes,
+                                    vocabLexiconJson: vm.vocabLexiconJson,
                                     pendingAnchor: vm.pendingWebAnchor,
                                     pendingSearchQuery: vm.pendingSearchQuery,
                                     activeTtsText: activeTtsText,
@@ -329,6 +343,22 @@ struct ReaderView: View {
                                     },
                                     onSelectionChanged: { hasSel, nx, top, bot in
                                         vm.onSelectionChanged(hasSelection: hasSel, normX: nx, normTop: top, normBottom: bot)
+                                        // Resolve the selection so the pill knows
+                                        // whether "collect word" applies.
+                                        if hasSel {
+                                            extractActiveSelection { payload in
+                                                guard let payload else {
+                                                    vm.clearVocabSelection()
+                                                    return
+                                                }
+                                                vm.resolveVocabSelection(
+                                                    selectedText: payload.quote,
+                                                    locator: "range:\(payload.startChar):\(payload.endChar)"
+                                                )
+                                            }
+                                        } else {
+                                            vm.clearVocabSelection()
+                                        }
                                     },
                                     onSelectionMenuRequested: { nx, top, bot in
                                         #if os(iOS)
@@ -348,6 +378,9 @@ struct ReaderView: View {
                                     },
                                     onHighlightTap: { noteId in
                                         vm.onHighlightTap(noteId)
+                                    },
+                                    onVocabTap: { raw in
+                                        openVocabFromTap(raw)
                                     },
                                     onImageTap: { url in
                                         vm.fullscreenImageUrl = url
@@ -443,13 +476,27 @@ struct ReaderView: View {
                                         )
                                     }
                                 }
-                                let handleDeleteHighlight: () -> Void = {
-                                    if !overlappingSelectionNotes.isEmpty {
-                                        vm.deleteNotes(overlappingSelectionNotes)
-                                        overlappingSelectionNotes = []
-                                        clearActiveSelection()
+                                // The menu only opens the card; saving happens
+                                // on the card itself so a lookup never writes.
+                                let handleOpenWordCard: (() -> Void)? =
+                                    vm.vocabCollectible?.lemma != nil
+                                    ? {
+                                        extractActiveSelection { payload in
+                                            vocabCardSource = payload.map { source in
+                                                var copy = source
+                                                copy.bookId = vm.book?.bookId ?? initialBook.bookId
+                                                if copy.sectionIndex == nil {
+                                                    copy.sectionIndex = isPdf ? vm.pdfPageIndex : vm.sectionIndex
+                                                }
+                                                return copy
+                                            }
+                                            clearActiveSelection()
+                                            if let lemma = vm.vocabCollectible?.lemma {
+                                                vocabDetailLemmaPresented = lemma
+                                            }
+                                        }
                                     }
-                                }
+                                    : nil
 
                                 #if os(macOS)
                                 GeometryReader { contentGeo in
@@ -459,6 +506,7 @@ struct ReaderView: View {
                                     let menuH: CGFloat = (!overlappingSelectionNotes.isEmpty ? 277 : 247)
                                         + (isPdf ? 0 : 28)
                                         + (vm.translationAvailable ? 28 : 0)
+                                        + (handleOpenWordCard != nil ? 28 : 0)
                                     let clickX = CGFloat(min(1, max(0, vm.selectionMenuAnchorX))) * w
                                     let clickY = CGFloat(min(1, max(0, vm.selectionMenuAnchorY))) * h
                                     let originX = min(max(10, clickX + 4), max(10, w - menuW - 10))
@@ -480,7 +528,7 @@ struct ReaderView: View {
                                             onReadFromHere: handleReadFromHere,
                                             onCopy: handleCopy,
                                             onTranslate: vm.translationAvailable ? handleTranslate : nil,
-                                            onDeleteHighlight: handleDeleteHighlight
+                                            onOpenWordCard: handleOpenWordCard
                                         )
                                         .offset(x: originX, y: originY)
                                     }
@@ -564,9 +612,11 @@ struct ReaderView: View {
                                                     showExpandedSelectionCard = false
                                                     handleTranslate()
                                                 },
-                                                onDeleteHighlight: {
-                                                    showExpandedSelectionCard = false
-                                                    handleDeleteHighlight()
+                                                onOpenWordCard: handleOpenWordCard.map { openCard in
+                                                    {
+                                                        showExpandedSelectionCard = false
+                                                        openCard()
+                                                    }
                                                 },
                                                 cardWidth: cardLayout.cardWidth,
                                                 maxHeight: cardLayout.maxCardHeight
@@ -599,7 +649,7 @@ struct ReaderView: View {
                                             onReadFromHere: handleReadFromHere,
                                             onCopy: handleCopy,
                                             onTranslate: handleTranslate,
-                                            onDeleteHighlight: handleDeleteHighlight,
+                                            onOpenWordCard: handleOpenWordCard,
                                             onDismiss: { clearActiveSelection() },
                                             onShowAllActions: {
                                                 withAnimation(.easeOut(duration: 0.16)) {
@@ -1005,7 +1055,8 @@ struct ReaderView: View {
 
     @ViewBuilder
     private func attachLifecycleHandlers<Content: View>(_ content: Content) -> some View {
-        content
+        attachSelectionLifecycleHandlers(
+            content
         // The window's own scheme is fixed by the palette, so an OS appearance change
         // never reaches us through the environment. Watch the system directly, and only
         // while following it.
@@ -1014,6 +1065,10 @@ struct ReaderView: View {
             observedSystemIsDark = SystemAppearance.isDark
             #endif
             systemAppearanceTick &+= 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .readerVocabDidChange)) { notification in
+            if (notification.object as? String) == "reader" { return }
+            vm.refreshVocabLexicon(syncAfterChange: false)
         }
         #if os(iOS)
         .onChange(of: vm.settings.colorMode) { mode in
@@ -1121,6 +1176,12 @@ struct ReaderView: View {
         .onChange(of: vm.errorMessage) { _ in
             checkContentReady()
         }
+        )
+    }
+
+    @ViewBuilder
+    private func attachSelectionLifecycleHandlers<Content: View>(_ content: Content) -> some View {
+        content
         .onChange(of: vm.hasTextSelection) { hasSel in
             #if os(iOS)
             if !hasSel {
@@ -1159,8 +1220,14 @@ struct ReaderView: View {
                     normBottom: nextSel.bottomNormY
                 )
                 refreshOverlappingSelectionNotes()
+                // PDF selections skip the WebView path, so resolve the word here.
+                vm.resolveVocabSelection(
+                    selectedText: nextSel.text,
+                    locator: "range:\(nextSel.startChar):\(nextSel.endChar)"
+                )
             } else if isPdf {
                 vm.onSelectionChanged(hasSelection: false, normX: 0.5, normTop: 0, normBottom: 0)
+                vm.clearVocabSelection()
                 overlappingSelectionNotes = []
             }
         }
@@ -1182,19 +1249,24 @@ struct ReaderView: View {
         #if os(iOS)
         .sheet(isPresented: $showTts) {
             let activeBook = vm.book ?? initialBook
-            TtsPanelView(
-                bookId: activeBook.bookId,
-                bookTitle: activeBook.title,
-                section: isPdf ? vm.pdfPageIndex : vm.sectionIndex,
-                onStartFromCurrentPage: { ttsSettings in
-                    startTtsFromCurrentPage(activeBook: activeBook, ttsSettings: ttsSettings)
-                },
-                onLocateReadingPosition: {
-                    showTts = false
-                    locateTtsReadingPosition()
-                },
-                onDismiss: { showTts = false }
-            )
+            NavigationStack {
+                TtsPanelView(
+                    bookId: activeBook.bookId,
+                    bookTitle: activeBook.title,
+                    section: isPdf ? vm.pdfPageIndex : vm.sectionIndex,
+                    onStartFromCurrentPage: { ttsSettings in
+                        startTtsFromCurrentPage(activeBook: activeBook, ttsSettings: ttsSettings)
+                    },
+                    onLocateReadingPosition: {
+                        showTts = false
+                        locateTtsReadingPosition()
+                    },
+                    onDismiss: { showTts = false },
+                    showInlineHeader: false
+                )
+                .navigationTitle(L10n.string("tts_panel_title"))
+                .navigationBarTitleDisplayMode(.inline)
+            }
             .presentationDetents([.medium])
             .presentationDragIndicator(.visible)
             .readerSheetAppearance(isDark: palette.isDark, grouped: true, interactiveThroughHalf: true)
@@ -1204,39 +1276,48 @@ struct ReaderView: View {
             set: { if !$0 { vm.showSettings = false } }
         )) {
             let activeBook = vm.book ?? initialBook
-            ViewSettingsEditor(
-                settings: vm.settings,
-                isGlobalDefaultMode: false,
-                isTablet: vm.isTablet,
-                isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
-                isPdf: isPdf,
-                txtEncoding: vm.txtEncoding,
-                txtCustomRegex: vm.txtCustomRegex,
-                pdfFitWidth: vm.pdfFitWidth,
-                pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
-                showInlineHeader: true,
-                onUpdateSettings: { vm.updateSettings($0) },
-                onTxtEncodingChange: { vm.setTxtEncoding($0) },
-                onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
-                onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
-                onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
-                onDismiss: { vm.showSettings = false }
-            )
+            NavigationStack {
+                ViewSettingsEditor(
+                    settings: vm.settings,
+                    isGlobalDefaultMode: false,
+                    isTablet: vm.isTablet,
+                    isTxt: activeBook.format.caseInsensitiveCompare("TXT") == .orderedSame,
+                    isPdf: isPdf,
+                    txtEncoding: vm.txtEncoding,
+                    txtCustomRegex: vm.txtCustomRegex,
+                    pdfFitWidth: vm.pdfFitWidth,
+                    pdfKeepCoverSpread: vm.pdfKeepCoverSpread,
+                    showInlineHeader: false,
+                    onUpdateSettings: { vm.updateSettings($0) },
+                    onTxtEncodingChange: { vm.setTxtEncoding($0) },
+                    onTxtReindexRegex: { vm.reindexTxtWithRegex($0) },
+                    onTogglePdfFitWidth: { vm.pdfFitWidth.toggle() },
+                    onTogglePdfKeepCover: { vm.pdfKeepCoverSpread.toggle() },
+                    onDismiss: { vm.showSettings = false }
+                )
+                .navigationTitle(L10n.string("settings_sheet_title"))
+                .navigationBarTitleDisplayMode(.inline)
+            }
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
             .readerSheetAppearance(isDark: palette.isDark, grouped: true, interactiveThroughHalf: true)
         }
         .sheet(isPresented: $vm.showToc) {
-            ReaderTocSheet(
-                toc: vm.toc,
-                currentTocIndex: currentTocIdx,
-                isPdf: isPdf,
-                onSelect: {
-                    pauseAutoFollowIfTtsActive()
-                    vm.jumpToTocItem($0)
-                },
-                onDismiss: { vm.showToc = false }
-            )
+            NavigationStack {
+                ReaderTocSheet(
+                    toc: vm.toc,
+                    currentTocIndex: currentTocIdx,
+                    isPdf: isPdf,
+                    onSelect: {
+                        pauseAutoFollowIfTtsActive()
+                        vm.jumpToTocItem($0)
+                    },
+                    onDismiss: { vm.showToc = false },
+                    showInlineHeader: false
+                )
+                .navigationTitle(L10n.string("panel_title_toc"))
+                .navigationBarTitleDisplayMode(.inline)
+            }
             .presentationDragIndicator(.visible)
             .readerSheetAppearance(isDark: palette.isDark, grouped: false)
         }
@@ -1260,28 +1341,159 @@ struct ReaderView: View {
             .readerSheetAppearance(isDark: palette.isDark, grouped: false)
         }
         .sheet(isPresented: $vm.showNotes) {
-            ReaderNotesSheet(
-                notes: vm.notes,
-                toc: vm.toc,
-                isPdf: isPdf,
-                format: vm.book?.format ?? initialBook.format,
-                epubSpine: vm.epubSpine,
-                onJump: {
-                    pauseAutoFollowIfTtsActive()
-                    vm.jumpToNote($0)
-                },
-                onEdit: { note in
-                    vm.showNotes = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        vm.onHighlightTap(note.noteId)
-                    }
-                },
-                onDelete: { vm.deleteNote($0) },
-                onAddPageNote: nil,
-                onDismiss: { vm.showNotes = false }
-            )
+            NavigationStack {
+                ReaderNotesSheet(
+                    notes: vm.notes,
+                    toc: vm.toc,
+                    isPdf: isPdf,
+                    format: vm.book?.format ?? initialBook.format,
+                    epubSpine: vm.epubSpine,
+                    onJump: {
+                        pauseAutoFollowIfTtsActive()
+                        vm.jumpToNote($0)
+                    },
+                    onEdit: { note in
+                        vm.showNotes = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            vm.onHighlightTap(note.noteId)
+                        }
+                    },
+                    onDelete: { vm.deleteNote($0) },
+                    onAddPageNote: nil,
+                    onDismiss: { vm.showNotes = false },
+                    showInlineHeader: false
+                )
+                .navigationTitle(L10n.string("panel_title_notes"))
+                .navigationBarTitleDisplayMode(.inline)
+            }
             .presentationDragIndicator(.visible)
             .readerSheetAppearance(isDark: palette.isDark, grouped: false)
+        }
+        #endif
+        #if os(macOS)
+        .overlay {
+            if let lemma = vocabDetailLemmaPresented {
+                ZStack {
+                    Color.black.opacity(0.08)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            vocabDetailLemmaPresented = nil
+                            vocabCardSource = nil
+                        }
+                    WordDetailSheet(
+                        lemma: lemma,
+                        pendingSource: vocabCardSource,
+                        currentBookId: vm.book?.bookId ?? initialBook.bookId,
+                        reloadToken: vocabCardReloadToken,
+                        onDeleteEntry: { _ in
+                            vm.refreshVocabLexicon(syncAfterChange: true)
+                        },
+                        onCollected: {
+                            vm.refreshVocabLexicon(syncAfterChange: true)
+                        },
+                        onUnsaveWord: { confirmUnsaveWord = lemma },
+                        embedded: true
+                    )
+                    .frame(width: 440)
+                    .frame(maxHeight: 560)
+                    .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
+                    )
+                    .shadow(color: .black.opacity(0.22), radius: 20, y: 8)
+                }
+                .zIndex(40)
+            }
+        }
+        .confirmationDialog(
+            L10n.string("vocab_unsave_confirm_title"),
+            isPresented: Binding(
+                get: { confirmUnsaveWord != nil },
+                set: { if !$0 { confirmUnsaveWord = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(L10n.string("vocab_unsave_confirm_ok"), role: .destructive) {
+                let target = confirmUnsaveWord
+                confirmUnsaveWord = nil
+                guard let target else { return }
+                Task {
+                    guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+                    let entries = (try? await engine.vocabEntries(lemma: target)) ?? []
+                    for entry in entries {
+                        _ = try? await engine.vocabRemoveEntry(entryId: entry.entryId)
+                    }
+                    vm.refreshVocabLexicon(syncAfterChange: true)
+                    vocabCardReloadToken += 1
+                    NotificationCenter.default.post(name: .readerVocabDidChange, object: "reader")
+                }
+            }
+            Button(L10n.string("action_cancel"), role: .cancel) { confirmUnsaveWord = nil }
+        } message: {
+            Text(L10n.string("vocab_unsave_confirm_body"))
+        }
+        #else
+        .sheet(
+            isPresented: Binding(
+                get: { vocabDetailLemmaPresented != nil },
+                set: { presented in
+                    if !presented {
+                        vocabDetailLemmaPresented = nil
+                        vocabCardSource = nil
+                    }
+                }
+            )
+        ) {
+            if let lemma = vocabDetailLemmaPresented {
+                WordDetailSheet(
+                    lemma: lemma,
+                    pendingSource: vocabCardSource,
+                    currentBookId: vm.book?.bookId ?? initialBook.bookId,
+                    reloadToken: vocabCardReloadToken,
+                    onDeleteEntry: { _ in
+                        vm.refreshVocabLexicon(syncAfterChange: true)
+                    },
+                    onCollected: {
+                        // The lexicon changed, so the reader repaints marks.
+                        // Keep `vocabCardSource` intact while the sheet is open
+                        // so the right-side context bookmark can toggle off/on.
+                        vm.refreshVocabLexicon(syncAfterChange: true)
+                    },
+                    onUnsaveWord: { confirmUnsaveWord = lemma }
+                )
+                .presentationDragIndicator(.visible)
+                .readerSheetAppearance(isDark: palette.isDark, grouped: true)
+                .confirmationDialog(
+                    L10n.string("vocab_unsave_confirm_title"),
+                    isPresented: Binding(
+                        get: { confirmUnsaveWord != nil },
+                        set: { if !$0 { confirmUnsaveWord = nil } }
+                    ),
+                    titleVisibility: .visible
+                ) {
+                    Button(L10n.string("vocab_unsave_confirm_ok"), role: .destructive) {
+                        let target = confirmUnsaveWord
+                        confirmUnsaveWord = nil
+                        guard let target else { return }
+                        Task {
+                            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+                            let entries = (try? await engine.vocabEntries(lemma: target)) ?? []
+                            for entry in entries {
+                                _ = try? await engine.vocabRemoveEntry(entryId: entry.entryId)
+                            }
+                            // Keep the card open and let it reload so the
+                            // bookmark flips back to hollow.
+                            vm.refreshVocabLexicon(syncAfterChange: true)
+                            vocabCardReloadToken += 1
+                            NotificationCenter.default.post(name: .readerVocabDidChange, object: "reader")
+                        }
+                    }
+                    Button(L10n.string("action_cancel"), role: .cancel) { confirmUnsaveWord = nil }
+                } message: {
+                    Text(L10n.string("vocab_unsave_confirm_body"))
+                }
+            }
         }
         #endif
         .sheet(item: $vm.pendingNoteEdit) { ctx in
@@ -1370,6 +1582,43 @@ struct ReaderView: View {
         } message: {
             Text(L10n.string("tts_exit_confirm_body"))
         }
+    }
+
+    private func openVocabFromTap(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if trimmed.hasPrefix("{"),
+           let data = trimmed.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let lemma = (obj["lemma"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !lemma.isEmpty
+        {
+            let startChar = (obj["startChar"] as? NSNumber)?.intValue ?? -1
+            let endChar = (obj["endChar"] as? NSNumber)?.intValue ?? -1
+            let sectionIndex = (obj["sectionIndex"] as? NSNumber)?.intValue
+                ?? (isPdf ? vm.pdfPageIndex : vm.sectionIndex)
+            let rawQuote = (obj["quote"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let quote = (rawQuote?.isEmpty == false ? rawQuote! : lemma)
+            if startChar >= 0, endChar > startChar {
+                vocabCardSource = SelectionPayload(
+                    quote: quote,
+                    startChar: startChar,
+                    endChar: endChar,
+                    readSnippet: quote,
+                    sectionIndex: sectionIndex,
+                    contextText: obj["contextText"] as? String,
+                    contextStart: (obj["contextStart"] as? NSNumber)?.intValue,
+                    contextEnd: (obj["contextEnd"] as? NSNumber)?.intValue,
+                    bookId: vm.book?.bookId ?? initialBook.bookId
+                )
+            } else {
+                vocabCardSource = nil
+            }
+            vocabDetailLemmaPresented = lemma
+            return
+        }
+        vocabCardSource = nil
+        vocabDetailLemmaPresented = trimmed
     }
 
     private func extractActiveSelection(completion: @escaping (SelectionPayload?) -> Void) {

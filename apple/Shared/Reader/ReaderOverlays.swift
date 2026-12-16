@@ -19,10 +19,13 @@ struct ReaderTocSheet: View {
     let isPdf: Bool
     var onSelect: (TocItemDto) -> Void
     var onDismiss: () -> Void
+    var showInlineHeader: Bool = true
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelTitle(L10n.string("panel_title_toc"), background: PanelSurface.plain)
+            if showInlineHeader {
+                PanelTitle(L10n.string("panel_title_toc"), background: PanelSurface.plain)
+            }
             if toc.isEmpty {
                 Text(L10n.string("toc_empty"))
                     .font(.subheadline)
@@ -222,6 +225,7 @@ struct ReaderNotesSheet: View {
     var onDelete: (BookNoteDto) -> Void
     var onAddPageNote: (() -> Void)? = nil
     var onDismiss: () -> Void
+    var showInlineHeader: Bool = true
 
     // No "All" tab: the three real filters cover every kind of entry, and All only
     // repeated what the list already showed.
@@ -253,7 +257,9 @@ struct ReaderNotesSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelTitle(L10n.string("panel_title_notes"), background: PanelSurface.plain)
+            if showInlineHeader {
+                PanelTitle(L10n.string("panel_title_notes"), background: PanelSurface.plain)
+            }
             VStack(spacing: 0) {
                 Picker("", selection: $filterTab) {
                     Text(L10n.format("notes_filter_highlights_fmt", highlightCount)).tag("highlights")
@@ -411,6 +417,7 @@ struct MacSelectionContextMenuView: View {
     var onReadFromHere: (() -> Void)? = nil
     var onCopy: () -> Void
     var onTranslate: (() -> Void)? = nil
+    var onOpenWordCard: (() -> Void)? = nil
     var onDeleteHighlight: () -> Void = {}
 
     @State private var hoveredId: String? = nil
@@ -443,17 +450,6 @@ struct MacSelectionContextMenuView: View {
                 Spacer(minLength: 0)
             }
 
-            if hasOverlappingHighlight {
-                menuRow(id: "delete", isDestructive: true, action: onDeleteHighlight) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 12))
-                        .frame(width: 16, alignment: .center)
-                    Text(L10n.string("selection_delete_highlight"))
-                        .font(.system(size: 13))
-                    Spacer(minLength: 0)
-                }
-            }
-
             menuRow(id: "copy", action: onCopy) {
                 Image(systemName: "doc.on.doc")
                     .font(.system(size: 12))
@@ -469,6 +465,17 @@ struct MacSelectionContextMenuView: View {
                         .font(.system(size: 12))
                         .frame(width: 16, alignment: .center)
                     Text(L10n.string("selection_translate"))
+                        .font(.system(size: 13))
+                    Spacer(minLength: 0)
+                }
+            }
+
+            if let onOpenWordCard {
+                menuRow(id: "vocab", action: onOpenWordCard) {
+                    Image(systemName: "book")
+                        .font(.system(size: 12))
+                        .frame(width: 16, alignment: .center)
+                    Text(L10n.string("selection_word_card"))
                         .font(.system(size: 13))
                     Spacer(minLength: 0)
                 }
@@ -600,23 +607,32 @@ struct SelectionActionPillView: View {
     var onCopy: () -> Void
     var onTranslate: () -> Void = {}
     var onDeleteHighlight: () -> Void = {}
+    /// Non-nil only when the selection is a dictionary word; opens its card.
+    var onOpenWordCard: (() -> Void)? = nil
     var onDismiss: () -> Void
     var onShowAllActions: () -> Void = {}
 
+    /// Order: Highlight, Note, Translate, Copy, Word, Read Aloud.
     private var orderedActions: [SelectionPillAction] {
-        var list: [SelectionPillAction] = [
-            SelectionPillAction(id: "highlight", icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight),
-            SelectionPillAction(id: "copy", icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy),
-        ]
+        var list: [SelectionPillAction] = []
+        list.append(SelectionPillAction(id: "highlight", icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight))
+        list.append(SelectionPillAction(id: "note", icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote))
         if translationAvailable {
             list.append(SelectionPillAction(id: "translate", icon: "character.bubble", title: L10n.string("selection_translate"), action: onTranslate))
         }
-        list.append(SelectionPillAction(id: "note", icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote))
+        list.append(SelectionPillAction(id: "copy", icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy))
+        if let onOpenWordCard {
+            list.append(
+                SelectionPillAction(
+                    id: "vocab",
+                    icon: "book",
+                    title: L10n.string("selection_word_card"),
+                    action: onOpenWordCard
+                )
+            )
+        }
         if let onReadFromHere {
             list.append(SelectionPillAction(id: "tts", icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere))
-        }
-        if hasOverlappingHighlight {
-            list.append(SelectionPillAction(id: "delete", icon: "trash", title: L10n.string("selection_delete_highlight"), isDestructive: true, action: onDeleteHighlight))
         }
         return list
     }
@@ -700,6 +716,7 @@ struct SelectionFullActionsCardView: View {
     var onReadFromHere: (() -> Void)? = nil
     var onCopy: () -> Void
     var onTranslate: () -> Void = {}
+    var onOpenWordCard: (() -> Void)? = nil
     var onDeleteHighlight: () -> Void = {}
     var cardWidth: CGFloat = 224
     var maxHeight: CGFloat = 380
@@ -708,20 +725,28 @@ struct SelectionFullActionsCardView: View {
         CGFloat(max(1, actionCount)) * 42 + 12
     }
 
+    /// Order: Highlight, Note, Translate, Copy, Word, Read Aloud.
     private var actions: [SelectionPillAction] {
         var list: [SelectionPillAction] = [
             SelectionPillAction(id: "highlight", icon: "highlighter", title: L10n.string("selection_highlight"), action: onQuickHighlight),
-            SelectionPillAction(id: "note", icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote),
         ]
+        list.append(SelectionPillAction(id: "note", icon: "square.and.pencil", title: L10n.string("selection_add_note"), action: onAddNote))
         if translationAvailable {
             list.append(SelectionPillAction(id: "translate", icon: "character.bubble", title: L10n.string("selection_translate"), action: onTranslate))
         }
         list.append(SelectionPillAction(id: "copy", icon: "doc.on.doc", title: L10n.string("selection_copy"), action: onCopy))
+        if let onOpenWordCard {
+            list.append(
+                SelectionPillAction(
+                    id: "vocab",
+                    icon: "book",
+                    title: L10n.string("selection_word_card"),
+                    action: onOpenWordCard
+                )
+            )
+        }
         if let onReadFromHere {
             list.append(SelectionPillAction(id: "tts", icon: "speaker.wave.2", title: L10n.string("selection_read_from_here"), action: onReadFromHere))
-        }
-        if hasOverlappingHighlight {
-            list.append(SelectionPillAction(id: "delete", icon: "trash", title: L10n.string("selection_delete_highlight"), isDestructive: true, action: onDeleteHighlight))
         }
         return list
     }

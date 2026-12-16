@@ -80,6 +80,7 @@ import kotlinx.coroutines.withContext
 import uniffi.reader_ffi.TtsVoiceDto
 import kotlin.math.roundToInt
 import com.eidnoat.reader.ui.reader.MenuValueLabel
+import com.eidnoat.reader.ui.reader.ReaderPanelHeader
 import com.eidnoat.reader.ui.reader.SettingsRow
 import java.util.Locale
 
@@ -225,22 +226,9 @@ fun TtsPanel(
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // No close button: the sheet is dismissed by swiping down, and the only
-            // explicit exit is starting playback, which closes it for you.
-            // Centred with a rule beneath, matching the appearance panel.
-            Text(
-                stringResource(R.string.tts_panel_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-            )
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-            )
+            // Shared heading so every sheet lines up the same way. No close
+            // button: the sheet is dismissed by swiping down.
+            ReaderPanelHeader(stringResource(R.string.tts_panel_title))
 
             LazyColumn(
                 modifier = Modifier

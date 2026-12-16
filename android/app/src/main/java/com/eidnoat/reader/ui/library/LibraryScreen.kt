@@ -61,6 +61,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
@@ -187,6 +188,7 @@ fun LibraryScreen(
     onIncomingUriConsumed: () -> Unit = {},
     onOpenBook: (BookSummaryDto, Rect?) -> Unit = { _, _ -> },
     onOpenSettings: () -> Unit = {},
+    onOpenVocabularyBook: () -> Unit = {},
     refreshSignal: Int = 0,
     viewModel: LibraryViewModel = viewModel(),
 ) {
@@ -271,6 +273,10 @@ fun LibraryScreen(
                 onOpenSettings = {
                     coroutineScope.launch { drawerState.close() }
                     onOpenSettings()
+                },
+                onOpenVocabularyBook = {
+                    coroutineScope.launch { drawerState.close() }
+                    onOpenVocabularyBook()
                 },
             )
         },
@@ -667,6 +673,7 @@ private fun LibraryNavigationDrawerSheet(
     onSortSelected: (String) -> Unit,
     onAddBooks: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenVocabularyBook: () -> Unit,
 ) {
     var groupExpanded by remember { mutableStateOf(false) }
     var sortExpanded by remember { mutableStateOf(false) }
@@ -872,6 +879,19 @@ private fun LibraryNavigationDrawerSheet(
                 label = { Text(stringResource(R.string.library_add_books)) },
                 selected = false,
                 onClick = onAddBooks,
+                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+            )
+
+            NavigationDrawerItem(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Book,
+                        contentDescription = null,
+                    )
+                },
+                label = { Text(stringResource(R.string.nav_vocabulary_book)) },
+                selected = false,
+                onClick = onOpenVocabularyBook,
                 modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
             )
 
