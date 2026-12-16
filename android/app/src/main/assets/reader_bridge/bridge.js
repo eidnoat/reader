@@ -4464,11 +4464,13 @@
         if (!customSelActive || customSelEnd <= customSelStart) return "";
         const quote = extractCustomSelectionQuote(customSelStart, customSelEnd);
         if (!quote) return "";
+        const vocabContext = vocabContextFor(customSelStart, customSelEnd);
         return JSON.stringify({
           quote,
           startChar: customSelStart,
           endChar: customSelEnd,
           readSnippet: extractReadSnippetAtChar(customSelStart) || quote,
+          ...(vocabContext || {}),
         });
       }
       const sel = window.getSelection();
