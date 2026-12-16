@@ -103,3 +103,21 @@ test("the wordbook hides Sync unless the configuration is complete", () => {
     assert.ok(body.includes(`settings.${field}`), `${field} must be required`);
   }
 });
+
+test("the page loads the stored configuration on open", () => {
+  // Without this the form opened blank while the word book -- which does load
+  // its settings -- still showed a Sync button. Data was syncing fine; the two
+  // halves of the same configuration just disagreed.
+  assert.match(page, /^refresh\(\)\.catch\(/m, "refresh() must run at load");
+  const fn = page.slice(page.indexOf("async function refresh()"));
+  const body = fn.slice(0, fn.indexOf("\n}"));
+  assert.match(body, /vocab:syncStatus/);
+  assert.match(body, /fillForm\(settings\)/);
+});
+
+test("both pages read the configuration through the same message", () => {
+  const book = fs.readFileSync(path.join(SRC, "wordbook-page.js"), "utf8");
+  // Same source of truth, so they cannot disagree about what is configured.
+  assert.match(page, /send\("vocab:syncStatus"\)/);
+  assert.match(book, /send\("vocab:syncStatus"\)/);
+});

@@ -199,6 +199,11 @@ for (const id of REQUIRED) {
 }
 syncStateChanged();
 
+// Populate the form from storage. Without this the page opened with every
+// field blank while the word book, which does load its settings, still showed a
+// Sync button -- the two halves of the same configuration disagreed.
+refresh().catch((error) => setStatus(describeError(error), "err"));
+
 // ---- backup ----------------------------------------------------------------
 
 const backupStatus = document.getElementById("backupStatus");
