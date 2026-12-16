@@ -1,0 +1,262 @@
+/**
+ * Word card overlay.
+ *
+ * Everything lives inside a closed-ish shadow root so the host page's CSS can
+ * neither reach in nor be disturbed. The card is created lazily on first use and
+ * reused afterwards.
+ */
+
+const CARD_CSS = `
+:host { all: initial; }
+.panel {
+  position: absolute;
+  z-index: 2147483647;
+  width: 340px;
+  max-height: 70vh;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #fff;
+  color: #1a1a1a;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, .18), 0 1px 4px rgba(0, 0, 0, .12);
+}
+@media (prefers-color-scheme: dark) {
+  .panel { background: #1f1f22; color: #ececf1; box-shadow: 0 8px 32px rgba(0,0,0,.6); }
+}
+.head { display: flex; align-items: baseline; gap: 8px; }
+.lemma { font-size: 20px; font-weight: 650; }
+.phonetic { color: #6b7280; font-size: 13px; }
+.actions { margin-left: auto; display: flex; gap: 6px; }
+button {
+  font: inherit; font-size: 13px; cursor: pointer; border-radius: 7px;
+  border: 1px solid rgba(128, 128, 128, .35); background: transparent;
+  color: inherit; padding: 3px 9px; line-height: 1.4;
+}
+button:hover { background: rgba(128, 128, 128, .14); }
+button.star[data-on="true"] { border-color: #e0a53a; color: #e0a53a; }
+button.danger { border-color: #d9534f; color: #d9534f; }
+button:disabled { opacity: .45; cursor: default; }
+section { margin-top: 12px; }
+h4 {
+  margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em;
+  text-transform: uppercase; color: #6b7280;
+}
+.sense { margin: 0 0 4px; }
+.pos { font-style: italic; color: #6b7280; margin-right: 5px; }
+.example { margin: 4px 0; color: #4b5563; }
+.example .en { display: block; }
+.example .zh { display: block; font-size: 13px; color: #6b7280; }
+.source { padding: 8px 0; border-top: 1px solid rgba(128, 128, 128, .18); }
+.source:first-of-type { border-top: none; }
+.citation { font-size: 12px; color: #6b7280; display: flex; align-items: center; gap: 6px; }
+.citation .domain { font-weight: 600; color: inherit; }
+.citation button { margin-left: auto; font-size: 11px; padding: 1px 6px; }
+.sentence { margin-top: 4px; padding-left: 9px; border-left: 2px solid rgba(128,128,128,.3); }
+.sentence b { font-weight: 700; }
+.empty { color: #6b7280; font-size: 13px; }
+.notice { margin-top: 8px; font-size: 12px; color: #b45309; }
+`;
+
+let hostElement = null;
+let shadowRoot = null;
+let panel = null;
+let currentState = null;
+let onDismiss = null;
+
+function ensureRoot() {
+  if (hostElement && hostElement.isConnected) return;
+  hostElement = document.createElement("div");
+  hostElement.setAttribute("data-reader-vocab-card", "");
+  hostElement.style.cssText = "all: initial; position: absolute; top: 0; left: 0; z-index: 2147483647;";
+  shadowRoot = hostElement.attachShadow({ mode: "open" });
+  const style = document.createElement("style");
+  style.textContent = CARD_CSS;
+  shadowRoot.append(style);
+  panel = document.createElement("div");
+  panel.className = "panel";
+  shadowRoot.append(panel);
+  document.documentElement.append(hostElement);
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function renderSources(sources, { onRemove, removable }) {
+  const section = el("section");
+  section.append(el("h4", null, "Sources"));
+  if (!sources.length) {
+    section.append(el("div", "empty", "No sources yet."));
+    return section;
+  }
+  for (const source of sources) {
+    const block = el("div", "source");
+    const citation = el("div", "citation");
+    citation.append(el("span", "domain", `《${source.domain}》`));
+    if (source.sectionTitle) citation.append(el("span", null, `· ${source.sectionTitle}`));
+    if (removable) {
+      const remove = el("button", "danger", "Remove");
+      remove.addEventListener("click", () => onRemove(source.entryId));
+      citation.append(remove);
+    }
+    block.append(citation);
+    if (source.sentence) {
+      const sentence = el("div", "sentence");
+      appendHighlighted(sentence, source.sentence, source.lemma, source.wordForm);
+      block.append(sentence);
+    }
+    section.append(block);
+  }
+  return section;
+}
+
+/** Bolds the collected word form inside the stored sentence. */
+function appendHighlighted(parent, sentence, lemma, wordForm) {
+  const forms = [wordForm, lemma].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
+  if (!forms.length) {
+    parent.textContent = sentence;
+    return;
+  }
+  const pattern = new RegExp(`\\b(${forms.map(escapeRegExp).join("|")})\\b`, "gi");
+  let lastIndex = 0;
+  let match;
+  while ((match = pattern.exec(sentence)) !== null) {
+    if (match.index > lastIndex) {
+      parent.append(document.createTextNode(sentence.slice(lastIndex, match.index)));
+    }
+    parent.append(el("b", null, match[0]));
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < sentence.length) {
+    parent.append(document.createTextNode(sentence.slice(lastIndex)));
+  }
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function positionPanel(rect) {
+  if (!hostElement) return;
+  const margin = 8;
+  const width = 340;
+  const viewportWidth = window.innerWidth;
+  let left = rect.left;
+  if (left + width > viewportWidth - margin) left = viewportWidth - width - margin;
+  if (left < margin) left = margin;
+  const top = window.scrollY + rect.bottom + margin;
+  hostElement.style.left = `${window.scrollX + left}px`;
+  hostElement.style.top = `${top}px`;
+}
+
+/**
+ * Renders the card.
+ *
+ * `state` is `{ lemma, phonetic?, senses?, examples?, sources, mastered,
+ * canCollect, collectedHere }`.
+ */
+function showCard(state, { rect, onCollect, onRemove, onToggleMastered, onDismiss: dismiss }) {
+  ensureRoot();
+  currentState = state;
+  onDismiss = dismiss;
+  panel.replaceChildren();
+
+  const head = el("div", "head");
+  head.append(el("span", "lemma", state.lemma));
+  if (state.phonetic) head.append(el("span", "phonetic", `/${state.phonetic}/`));
+
+  const actions = el("div", "actions");
+  if (state.canCollect) {
+    const star = el("button", "star", state.collectedHere ? "★" : "☆");
+    star.dataset.on = String(Boolean(state.collectedHere));
+    star.title = state.collectedHere ? "Remove this source" : "Collect this word";
+    star.addEventListener("click", () => onCollect());
+    actions.append(star);
+  }
+  if (state.sources && state.sources.length) {
+    const mastered = el("button", null, state.mastered ? "✓ Mastered" : "✓ Mark mastered");
+    mastered.addEventListener("click", () => onToggleMastered(!state.mastered));
+    actions.append(mastered);
+  }
+  head.append(actions);
+  panel.append(head);
+
+  if (state.senses && state.senses.length) {
+    const section = el("section");
+    section.append(el("h4", null, "Senses"));
+    for (const sense of state.senses) {
+      const line = el("p", "sense");
+      if (sense.pos) line.append(el("span", "pos", sense.pos));
+      line.append(document.createTextNode(sense.text));
+      section.append(line);
+    }
+    panel.append(section);
+  }
+
+  if (state.examples && state.examples.length) {
+    const section = el("section");
+    section.append(el("h4", null, "Examples"));
+    for (const example of state.examples) {
+      const block = el("div", "example");
+      if (example.en) block.append(el("span", "en", example.en));
+      if (example.zh) block.append(el("span", "zh", example.zh));
+      section.append(block);
+    }
+    panel.append(section);
+  }
+
+  panel.append(
+    renderSources(state.sources || [], {
+      onRemove,
+      removable: Boolean(state.sources && state.sources.length),
+    }),
+  );
+
+  if (state.notice) panel.append(el("div", "notice", state.notice));
+
+  if (rect) positionPanel(rect);
+}
+
+function hideCard() {
+  currentState = null;
+  if (hostElement) {
+    hostElement.remove();
+    hostElement = null;
+    shadowRoot = null;
+    panel = null;
+  }
+}
+
+function cardElement() {
+  return hostElement;
+}
+
+function isCardVisible() {
+  return Boolean(hostElement && hostElement.isConnected);
+}
+
+/** Re-renders with the latest state without losing the dialog's position. */
+function refreshCard(next, handlers) {
+  if (!currentState) return;
+  showCard(next, { ...handlers, rect: null });
+}
+
+document.addEventListener(
+  "mousedown",
+  (event) => {
+    if (!isCardVisible()) return;
+    const path = event.composedPath ? event.composedPath() : [];
+    if (path.includes(hostElement)) return;
+    hideCard();
+    if (onDismiss) onDismiss();
+  },
+  true,
+);
+
+// Exposed as a global because content scripts are classic scripts.
+self.ReaderVocabCard = { CARD_CSS, appendHighlighted, cardElement, el, ensureRoot, escapeRegExp, hideCard, isCardVisible, positionPanel, refreshCard, renderSources, showCard };

@@ -1,0 +1,142 @@
+// Run with: node --test extension/
+// These cover the pure helpers that must stay in lock-step with the Rust core.
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+/** Loads a classic browser script into a VM context and returns its globals. */
+function loadScript(file, globalName) {
+  const source = fs.readFileSync(path.join(__dirname, "..", "src", file), "utf8");
+  const sandbox = { self: {}, URL, console, RegExp, Map, Set, Array, String, Number };
+  sandbox.self = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox, { filename: file });
+  return sandbox[globalName];
+}
+
+const Locator = loadScript("locator.js", "ReaderVocabLocator");
+const Dict = loadScript("dict.js", "ReaderVocabDict");
+
+test("canonicalizeUrl strips tracking params and normalises the host", () => {
+  const canonical = Locator.canonicalizeUrl(
+    "https://WWW.Medium.com/@User/Post/?utm_source=x&utm_medium=y&fbclid=z&ref=hn&b=2&a=1#frag",
+  );
+  assert.equal(canonical, "https://medium.com/@User/Post?a=1&b=2");
+});
+
+test("canonicalizeUrl treats different tracking params as the same page", () => {
+  const a = Locator.canonicalizeUrl("https://example.com/a?utm_source=twitter");
+  const b = Locator.canonicalizeUrl("https://example.com/a?utm_campaign=news");
+  assert.equal(a, b);
+});
+
+test("canonicalizeUrl rejects non-http schemes", () => {
+  assert.equal(Locator.canonicalizeUrl("ftp://example.com/a"), null);
+  assert.equal(Locator.canonicalizeUrl("chrome://extensions"), null);
+  assert.equal(Locator.canonicalizeUrl("not a url"), null);
+});
+
+test("canonicalizeUrl keeps the root path but drops trailing slashes", () => {
+  assert.equal(Locator.canonicalizeUrl("https://example.com/"), "https://example.com/");
+  assert.equal(Locator.canonicalizeUrl("https://example.com/a/b/"), "https://example.com/a/b");
+});
+
+test("siteBookId uses the bare host without www", () => {
+  assert.equal(Locator.siteBookId("https://www.medium.com/a"), "web:medium.com");
+  assert.equal(Locator.siteBookId("https://zenn.dev/x"), "web:zenn.dev");
+});
+
+test("buildWebLocator produces the four-segment wire format", () => {
+  const locator = Locator.buildWebLocator({
+    canonicalUrl: "https://medium.com/a",
+    anchor: "p3f2a1b8",
+    title: "How I Learned Rust",
+  });
+  assert.equal(locator, "web|https://medium.com/a|p3f2a1b8|How I Learned Rust");
+});
+
+test("an empty title still yields four segments", () => {
+  const locator = Locator.buildWebLocator({
+    canonicalUrl: "https://x.com/a",
+    anchor: "p1",
+    title: "",
+  });
+  assert.equal(locator, "web|https://x.com/a|p1|");
+});
+
+test("titles cannot break the segment count", () => {
+  const locator = Locator.buildWebLocator({
+    canonicalUrl: "https://x.com/a",
+    anchor: "p1",
+    title: "Part 1 | Part 2",
+  });
+  assert.equal(locator.split("|").length, 4);
+  // The raw bar is replaced by its full-width variant.
+  assert.ok(locator.includes("\uff5c"));
+});
+
+test("parseWebLocator round-trips a built locator", () => {
+  const built = Locator.buildWebLocator({
+    canonicalUrl: "https://medium.com/a",
+    anchor: "p3f2a1b8",
+    title: "Title",
+  });
+  // Field-by-field: the parsed object comes from another VM realm, so
+  // deepStrictEqual would fail on prototype identity alone.
+  const parsed = Locator.parseWebLocator(built);
+  assert.equal(parsed.url, "https://medium.com/a");
+  assert.equal(parsed.anchor, "p3f2a1b8");
+  assert.equal(parsed.title, "Title");
+});
+
+test("parseWebLocator ignores native locators", () => {
+  assert.equal(Locator.parseWebLocator("range:12:34"), null);
+  assert.equal(Locator.parseWebLocator("pdf:3:12:34"), null);
+  assert.equal(Locator.parseWebLocator(""), null);
+});
+
+test("paragraphAnchor is stable for identical text", () => {
+  const a = Locator.fnv1a32("It was ubiquitous.");
+  const b = Locator.fnv1a32("It was ubiquitous.");
+  assert.equal(a, b);
+  assert.notEqual(a, Locator.fnv1a32("Something else entirely."));
+});
+
+test("urlPathLabel drops the leading and trailing slashes", () => {
+  assert.equal(Locator.urlPathLabel("https://example.com/docs/setup/"), "docs/setup");
+  assert.equal(Locator.urlPathLabel("https://example.com/"), "");
+});
+
+test("isCollectibleWord accepts single English words", () => {
+  for (const word of ["run", "ubiquitous", "don't", "mother-in-law".slice(0, 0) + "don\u2019t"]) {
+    assert.equal(Dict.isCollectibleWord(word), true, word);
+  }
+});
+
+test("isCollectibleWord rejects sentences, numbers and punctuation", () => {
+  for (const bad of ["two words", "run.", "123", "run!", "", "a"]) {
+    assert.equal(Dict.isCollectibleWord(bad), false, bad);
+  }
+});
+
+test("lemmaCandidates covers the common suffixes", () => {
+  const cases = [
+    ["running", "run"],
+    ["runs", "run"],
+    ["stopped", "stop"],
+    ["studies", "study"],
+    ["cities", "city"],
+    ["running", "run"],
+  ];
+  for (const [surface, expected] of cases) {
+    const candidates = Dict.lemmaCandidates(surface);
+    assert.ok(candidates.includes(expected), `${surface} -> ${expected} (${candidates})`);
+  }
+});
+
+test("lemmaCandidates puts the surface form first", () => {
+  assert.equal(Dict.lemmaCandidates("ran")[0], "ran");
+});

@@ -1,0 +1,16 @@
+/*
+ * The content script keeps almost all of its styling inline or inside the
+ * card's shadow root, precisely so the host page cannot interfere. This file is
+ * intentionally near-empty and only carries the few global hints that cannot be
+ * scoped (for example, preventing the selection menu from inheriting page
+ * transitions).
+ */
+
+[data-reader-vocab-menu],
+[data-reader-vocab-mark] {
+  transition: none !important;
+}
+
+[data-reader-vocab-mark]:hover {
+  color: inherit;
+}
