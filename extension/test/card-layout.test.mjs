@@ -50,3 +50,12 @@ test("positioning uses the same width as the stylesheet", () => {
   assert.match(source2, /const width = Math\.min\(380, window\.innerWidth - 24\)/);
   assert.doesNotMatch(source2, /const width = 340/);
 });
+
+test("the marquee pass survives the card being dismissed first", () => {
+  // `hideCard()` nulls `panel`; the animation frame used to read it afterwards
+  // and threw "Cannot read properties of null (reading 'querySelectorAll')" on
+  // every close.
+  const source2 = source;
+  assert.match(source2, /if \(!root \|\| !root\.isConnected\) return;/);
+  assert.match(source2, /const card = panel;[\s\S]{0,80}requestAnimationFrame\(\(\) => activateMarquees\(card\)\)/);
+});

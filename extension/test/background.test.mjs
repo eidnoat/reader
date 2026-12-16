@@ -94,7 +94,18 @@ async function bootWorker() {
 
   // The worker itself uses bare `import` for the local modules, which the VM
   // cannot resolve; strip those and inline the one it depends on at load time.
-  const source = fs.readFileSync(path.join(SRC, "background.js"), "utf8")
+  // The worker uses ES imports the VM cannot resolve. Everything it imports is
+  // already inlined above except `describeError`, so strip the statements and
+  // provide that one by evaluating errors.js first (rewritten as a global).
+  const errorsSource = fs
+    .readFileSync(path.join(SRC, "errors.js"), "utf8")
+    .replace(/^export /gm, "");
+  vm.runInContext(`${errorsSource}\nglobalThis.describeError = describeError;`, sandbox, {
+    filename: "errors.js",
+  });
+
+  const source = fs
+    .readFileSync(path.join(SRC, "background.js"), "utf8")
     .replace(/^import .*$/gm, "")
     .replace(/^export .*$/gm, "");
   vm.runInContext(source, sandbox, { filename: "background.js" });

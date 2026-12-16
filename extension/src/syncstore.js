@@ -12,6 +12,7 @@
  * only backend that actually works from an extension.
  */
 
+import { describeError } from "./errors.js";
 import { S3Client } from "./s3.js";
 import {
   buildRemoteState,
@@ -106,7 +107,7 @@ export async function syncAll(store, settings = null) {
     try {
       books.push(await syncSiteBook(client, store, bookId));
     } catch (error) {
-      failures.push({ bookId, error: String(error) });
+      failures.push({ bookId, error: describeError(error) });
     }
   }
 
@@ -114,7 +115,7 @@ export async function syncAll(store, settings = null) {
   try {
     statuses = await syncWordStatuses(client, store);
   } catch (error) {
-    failures.push({ bookId: "vocab_status.json", error: String(error) });
+    failures.push({ bookId: "vocab_status.json", error: describeError(error) });
   }
 
   return { skipped: false, books, statuses, failures };

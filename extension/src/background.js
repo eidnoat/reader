@@ -18,6 +18,7 @@ import { syncAll, loadSettings } from "./syncstore.js";
  */
 import "./dict-data.js";
 import "./dictionary.js";
+import { describeError } from "./errors.js";
 
 const DB_NAME = "reader-vocab";
 const DB_VERSION = 2;
@@ -336,7 +337,7 @@ async function runSync() {
     if (!result.skipped) await broadcastCounts();
     return result;
   } catch (error) {
-    lastSyncResult = { error: String(error), at: Date.now() };
+    lastSyncResult = { error: describeError(error), at: Date.now() };
     throw error;
   } finally {
     syncInFlight = false;
@@ -442,7 +443,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   Promise.resolve()
     .then(() => handler(message))
     .then((result) => sendResponse({ ok: true, result }))
-    .catch((error) => sendResponse({ ok: false, error: String(error) }));
+    .catch((error) => sendResponse({ ok: false, error: describeError(error) }));
   return true; // keep the channel open for the async reply
 });
 

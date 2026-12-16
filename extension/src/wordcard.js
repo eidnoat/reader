@@ -230,6 +230,9 @@ function speakWord(text) {
  * these nodes; widths have to be read here after the card is in the document.
  */
 function activateMarquees(root) {
+  // The card can be dismissed between the render and the animation frame, which
+  // nulls `panel`; reading it here threw on every close.
+  if (!root || !root.isConnected) return;
   for (const box of root.querySelectorAll(".marquee")) {
     const inner = box.firstElementChild;
     if (!inner) continue;
@@ -363,8 +366,11 @@ function showCard(
   if (state.notice) panel.append(el("div", "notice", state.notice));
 
   if (rect) positionPanel(rect);
-  // Runs after layout so clientWidth reflects the final card width.
-  requestAnimationFrame(() => activateMarquees(panel));
+  // Runs after layout so clientWidth reflects the final card width. Capture the
+  // node instead of reading `panel` later: `hideCard()` sets it to null, and a
+  // card dismissed within a frame would otherwise throw here.
+  const card = panel;
+  requestAnimationFrame(() => activateMarquees(card));
 }
 
 function hideCard() {

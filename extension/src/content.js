@@ -109,10 +109,19 @@ let lookupErrorReported = false;
 function reportLookupError(error) {
   if (lookupErrorReported) return;
   lookupErrorReported = true;
+  const detail = String((error && error.message) || error);
+  // "Extension context invalidated" means the extension was reloaded while this
+  // page was open: no message can ever succeed until the page is refreshed, so
+  // say that instead of sending the reader to the service worker logs.
+  if (/context invalidated/i.test(detail)) {
+    console.warn(
+      "[Reader Vocabulary] The extension was reloaded; refresh this page to collect words again.",
+    );
+    return;
+  }
   console.error(
     "[Reader Vocabulary] Could not reach the dictionary worker; selections will not offer a word. " +
-      "Check chrome://extensions for service worker errors.",
-    error,
+      `Check chrome://extensions for service worker errors. (${detail})`,
   );
 }
 

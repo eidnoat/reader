@@ -6,6 +6,13 @@ const statusEl = document.getElementById("status");
 const lastSyncEl = document.getElementById("lastSync");
 const enabledEl = document.getElementById("enabled");
 
+/** Chrome rejects with DOMException too; String() hides its message. */
+function describeError(error) {
+  if (!error) return "unknown error";
+  const name = error.name && error.name !== "Error" ? `${error.name}: ` : "";
+  return error.message ? `${name}${error.message}` : String(error);
+}
+
 function setStatus(text, kind) {
   statusEl.textContent = text;
   statusEl.className = kind || "";
@@ -78,7 +85,7 @@ async function refreshBanner() {
     banner.innerHTML =
       "Could not reach the background worker, so the dictionary state is unknown. " +
       "Open <code>chrome://extensions</code> and check the service worker errors. " +
-      `<br /><small>${String(error)}</small>`;
+      `<br /><small>${describeError(error)}</small>`;
   }
   banner.hidden = false;
 }
@@ -101,7 +108,7 @@ document.getElementById("save").addEventListener("click", async () => {
     setStatus("Saved.", "ok");
     await refresh();
   } catch (error) {
-    setStatus(String(error), "err");
+    setStatus(describeError(error), "err");
   }
 });
 
@@ -120,7 +127,7 @@ document.getElementById("syncNow").addEventListener("click", async () => {
     }
     await refresh();
   } catch (error) {
-    setStatus(String(error), "err");
+    setStatus(describeError(error), "err");
   } finally {
     button.disabled = false;
   }
