@@ -5,6 +5,7 @@ struct VocabularyBookView: View {
     @State private var words: [VocabWordDto] = []
     @State private var selected: String?
     @State private var detailLemma: String?
+    @State private var detailReloadToken = 0
     /// Word waiting for a confirmation before every source is removed.
     @State private var confirmUnsaveLemma: String?
     @State private var isAvailable = true
@@ -16,6 +17,44 @@ struct VocabularyBookView: View {
             } else if words.isEmpty {
                 placeholder(L10n.string("vocab_empty"), systemImage: "bookmark")
             } else {
+                #if os(macOS)
+                HSplitView {
+                    List(words, id: \.lemma, selection: $selected) { word in
+                        HStack {
+                            Text(word.lemma)
+                                .fontWeight(selected == word.lemma ? .semibold : .regular)
+                            Spacer()
+                            CountBadge(count: word.count)
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                        .tag(word.lemma)
+                    }
+                    .listStyle(.sidebar)
+                    .frame(minWidth: 220, idealWidth: 260, maxWidth: 340)
+
+                    Group {
+                        if let lemma = selected ?? words.first?.lemma {
+                            WordDetailSheet(
+                                lemma: lemma,
+                                reloadToken: detailReloadToken,
+                                onDeleteEntry: { _ in
+                                    Task {
+                                        await reload()
+                                        detailReloadToken += 1
+                                    }
+                                },
+                                onUnsaveWord: { confirmUnsaveLemma = lemma },
+                                embedded: true
+                            )
+                            .id(lemma)
+                        } else {
+                            placeholder(L10n.string("vocab_empty"), systemImage: "bookmark")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                #else
                 List(words, id: \.lemma, selection: $selected) { word in
                     HStack {
                         Text(word.lemma)
@@ -30,11 +69,19 @@ struct VocabularyBookView: View {
                     }
                 }
                 .listStyle(.inset)
+                #endif
             }
         }
-        .navigationTitle(L10n.string("nav_vocabulary_book"))
         #if os(iOS)
+        .navigationTitle(L10n.string("nav_vocabulary_book"))
         .navigationBarTitleDisplayMode(.inline)
+        #else
+        .onReceive(NotificationCenter.default.publisher(for: .readerLibraryDidChange)) { _ in
+            Task {
+                await reload()
+                detailReloadToken += 1
+            }
+        }
         #endif
         .sheet(
             isPresented: Binding(
@@ -80,6 +127,7 @@ struct VocabularyBookView: View {
                     }
                     detailLemma = nil
                     await reload()
+                    detailReloadToken += 1
                 }
             }
             Button(L10n.string("action_cancel"), role: .cancel) { confirmUnsaveLemma = nil }
@@ -111,6 +159,11 @@ struct VocabularyBookView: View {
         if let selected, !words.contains(where: { $0.lemma == selected }) {
             self.selected = words.first?.lemma
         }
+        #if os(macOS)
+        if self.selected == nil {
+            self.selected = words.first?.lemma
+        }
+        #endif
     }
 }
 

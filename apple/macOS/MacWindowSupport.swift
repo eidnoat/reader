@@ -6,6 +6,7 @@ import SwiftUI
 enum MacSceneID {
     static let library = "library"
     static let reader = "reader"
+    static let vocabularyBook = "vocabularyBook"
 }
 
 enum MacWindowFrameKey {

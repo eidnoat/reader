@@ -378,6 +378,9 @@ fn has_local_syncable_state(
             }
         }
     }
+    if cfg.sync_vocabulary && !storage.vocab_entries_for_book(book_id, true)?.is_empty() {
+        return Ok(true);
+    }
     Ok(false)
 }
 
@@ -420,6 +423,7 @@ fn compute_local_state_sig(
             u8::from(cfg.sync_progress),
             u8::from(cfg.sync_notes),
             u8::from(cfg.sync_bookmarks),
+            u8::from(cfg.sync_vocabulary),
             match cfg.conflict_policy {
                 ConflictPolicy::Prompt => 0,
                 ConflictPolicy::Silent => 1,
@@ -456,6 +460,22 @@ fn compute_local_state_sig(
             fnv1a_step(&mut h, n.locator.as_bytes());
             fnv1a_step(&mut h, n.quote_text.as_deref().unwrap_or("").as_bytes());
             fnv1a_step(&mut h, n.note_text.as_deref().unwrap_or("").as_bytes());
+        }
+    }
+    if cfg.sync_vocabulary {
+        let mut vocab = storage.vocab_entries_for_book(book_id, true)?;
+        vocab.sort_by(|a, b| a.entry_id.cmp(&b.entry_id));
+        for v in vocab {
+            fnv1a_step(&mut h, b"vocab");
+            fnv1a_step(&mut h, v.entry_id.as_bytes());
+            fnv1a_step(&mut h, v.lemma.as_bytes());
+            fnv1a_step(&mut h, v.word_form.as_bytes());
+            fnv1a_step(&mut h, &v.section_index.to_le_bytes());
+            fnv1a_step(&mut h, v.locator.as_bytes());
+            fnv1a_step(&mut h, v.sentence.as_bytes());
+            fnv1a_step(&mut h, &v.created_at.to_le_bytes());
+            fnv1a_step(&mut h, &v.updated_at.to_le_bytes());
+            fnv1a_step(&mut h, &v.deleted_at.unwrap_or(-1).to_le_bytes());
         }
     }
     if let Some((rate, updated_at)) = storage.get_book_tts_rate(book_id)? {
@@ -3340,5 +3360,59 @@ mod vocab_sync_tests {
         assert_eq!(merged.len(), 1);
         assert!(!local_changed);
         assert!(!remote_changed);
+    }
+
+    #[test]
+    fn local_state_sig_and_syncable_check_track_vocab_entries() {
+        let storage = Storage::open_in_memory().unwrap();
+        let book_id = "book-vocab-sig";
+        let now = 1_700_000_000_000_i64;
+        let book = Book {
+            book_id: book_id.to_string(),
+            format: BookFormat::Epub,
+            title: "Test Book".to_string(),
+            author: String::new(),
+            language: Some("en".to_string()),
+            description: None,
+            page_count: None,
+            file_size: 128,
+            original_filename: "test.epub".to_string(),
+            local_path: Some("/tmp/test.epub".to_string()),
+            cover_path: None,
+            cover_sha256: None,
+            reading_status: ReadingStatus::Unread,
+            group_name: None,
+            progress_fraction: 0.0,
+            has_file_on_remote: false,
+            created_at: now,
+            updated_at: now,
+            meta_updated_at: now,
+            status_updated_at: now,
+            deleted_at: None,
+        };
+        storage.upsert_book(&book).unwrap();
+
+        let cfg = WebDavConfig {
+            sync_vocabulary: true,
+            ..WebDavConfig::default()
+        };
+
+        assert!(!has_local_syncable_state(&storage, &cfg, book_id).unwrap());
+        let sig_before = compute_local_state_sig(&storage, &cfg, book_id).unwrap();
+
+        let e = entry("e1", "multiple", book_id, now, None);
+        storage.vocab_upsert_entry(&e).unwrap();
+
+        assert!(has_local_syncable_state(&storage, &cfg, book_id).unwrap());
+        let sig_after_add = compute_local_state_sig(&storage, &cfg, book_id).unwrap();
+        assert_ne!(sig_before, sig_after_add);
+
+        let mut deleted = e.clone();
+        deleted.updated_at = now + 10;
+        deleted.deleted_at = Some(now + 10);
+        storage.vocab_upsert_entry(&deleted).unwrap();
+
+        let sig_after_delete = compute_local_state_sig(&storage, &cfg, book_id).unwrap();
+        assert_ne!(sig_after_add, sig_after_delete);
     }
 }

@@ -42,6 +42,9 @@ struct WordDetailSheet: View {
     var onCollected: () -> Void = {}
     /// Removes the word entirely; the host confirms before calling.
     var onUnsaveWord: (() -> Void)? = nil
+    /// When `true`, renders the list content directly for embedding in a split pane
+    /// without an outer `NavigationStack` or sheet `Done` button.
+    var embedded: Bool = false
 
     @Environment(\.dismiss) private var dismiss
     @State private var dict: VocabDictDto?
@@ -212,8 +215,44 @@ struct WordDetailSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
+        Group {
+            if embedded {
+                detailList
+            } else {
+                NavigationStack {
+                    detailList
+                        // Title matches the read-aloud and settings sheets.
+                        .navigationTitle(L10n.string("vocab_card_title"))
+                        #if os(iOS)
+                        .navigationBarTitleDisplayMode(.inline)
+                        #endif
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button(L10n.string("action_done")) { dismiss() }
+                            }
+                        }
+                }
+            }
+        }
+        .task(id: reloadToken) {
+            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
+            dict = try? await engine.vocabLookup(lemma: lemma)
+            entries = (try? await engine.vocabEntries(lemma: lemma)) ?? []
+            if let cfg = try? await engine.translationLoadConfig(), cfg.enabled, cfg.lastTestOk {
+                let sec = KeychainCredentialStore.shared.loadTranslationSecrets()
+                translationEnabled = TranslationHelpers.isTranslationAvailable(cfg, apiKey: sec.apiKey)
+            } else {
+                translationEnabled = false
+            }
+            isLoaded = true
+        }
+        .onDisappear {
+            speaker.stop()
+        }
+    }
+
+    private var detailList: some View {
+        List {
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .center, spacing: 8) {
@@ -469,31 +508,5 @@ struct WordDetailSheet: View {
                     }
                 }
             }
-            // Title matches the read-aloud and settings sheets.
-            .navigationTitle(L10n.string("vocab_card_title"))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L10n.string("action_done")) { dismiss() }
-                }
-            }
-        }
-        .task(id: reloadToken) {
-            guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
-            dict = try? await engine.vocabLookup(lemma: lemma)
-            entries = (try? await engine.vocabEntries(lemma: lemma)) ?? []
-            if let cfg = try? await engine.translationLoadConfig(), cfg.enabled, cfg.lastTestOk {
-                let sec = KeychainCredentialStore.shared.loadTranslationSecrets()
-                translationEnabled = TranslationHelpers.isTranslationAvailable(cfg, apiKey: sec.apiKey)
-            } else {
-                translationEnabled = false
-            }
-            isLoaded = true
-        }
-        .onDisappear {
-            speaker.stop()
-        }
     }
 }

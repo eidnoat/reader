@@ -22,7 +22,6 @@ enum MacLibrarySidebarItem: Hashable {
     case shelf(String)
     /// Books that are not assigned to any shelf.
     case ungrouped
-    case vocabularyBook
 }
 
 private let macSidebarWidth: CGFloat = 216
@@ -31,6 +30,7 @@ struct MacLibraryView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @ObservedObject var vm: LibraryViewModel
     var onOpenBook: (BookSummaryDto) -> Void
     @Binding var showFileImporter: Bool
@@ -54,8 +54,6 @@ struct MacLibraryView: View {
             }.count
         case .ungrouped:
             return vm.ungroupedBookCount
-        case .vocabularyBook:
-            return nil
         }
     }
 
@@ -183,6 +181,14 @@ struct MacLibraryView: View {
                 .help(L10n.string("library_add_books"))
 
                 Button {
+                    openWindow(id: MacSceneID.vocabularyBook)
+                } label: {
+                    Image(systemName: "character.book.closed")
+                        .foregroundStyle(controlActiveState == .inactive ? Color.secondary : Color.primary)
+                }
+                .help(L10n.string("nav_vocabulary_book"))
+
+                Button {
                     openSettings()
                 } label: {
                     Image(systemName: "gearshape")
@@ -214,8 +220,6 @@ struct MacLibraryView: View {
                 if !vm.ungroupedFilter {
                     vm.onUngroupedFilterSelected()
                 }
-            case .vocabularyBook:
-                break
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .readerTriggerSync)) { _ in
@@ -331,19 +335,6 @@ struct MacLibraryView: View {
                     ) {
                         selectedSidebar = .ungrouped
                     }
-
-                    Divider()
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, 8)
-
-                    MacSidebarRowButton(
-                        title: L10n.string("nav_vocabulary_book"),
-                        icon: "book",
-                        count: nil,
-                        isSelected: selectedSidebar == .vocabularyBook
-                    ) {
-                        selectedSidebar = .vocabularyBook
-                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.bottom, 16)
@@ -404,9 +395,7 @@ struct MacLibraryView: View {
             Color(nsColor: .windowBackgroundColor)
                 .ignoresSafeArea()
 
-            if selectedSidebar == .vocabularyBook {
-                VocabularyBookView()
-            } else if vm.books.isEmpty && !vm.isLoading {
+            if vm.books.isEmpty && !vm.isLoading {
                 emptyStateView
             } else {
                 gridBooksView(availableWidth: availableWidth)
