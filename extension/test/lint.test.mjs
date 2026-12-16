@@ -83,6 +83,7 @@ function bootContentScripts() {
     Math,
     Date,
     Error,
+    Promise,
     parseInt,
     parseFloat,
     setTimeout,
@@ -106,7 +107,10 @@ function bootContentScripts() {
     speechSynthesis: { cancel() {}, speak() {} },
     SpeechSynthesisUtterance: class {},
     chrome: {
-      runtime: { onMessage: { addListener() {} }, sendMessage: async () => null },
+      runtime: {
+        onMessage: { addListener() {} },
+        sendMessage: async () => ({ ok: true, result: null }),
+      },
     },
     indexedDB: { open: () => ({}) },
     fetch: async () => ({ ok: false, status: 404 }),
@@ -116,8 +120,11 @@ function bootContentScripts() {
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
 
-  // Mirrors manifest.json content_scripts[0].js. The dictionary now lives in
-  // the service worker, so the content context only sees the thin dict.js.
+  // Mirrors manifest.json content_scripts[0].js. Chrome evaluates these as
+  // separate scripts in ONE shared isolated world, so a top-level declaration in
+  // one file is visible to (and collides with) the next. They are therefore run
+  // unwrapped, in the same context -- wrapping them in an IIFE hides exactly the
+  // redeclaration bug this test exists to catch.
   const order = ["dict.js", "locator.js", "wordcard.js", "content.js"];
   for (const file of order) {
     const full = path.join(SRC, file);
@@ -126,24 +133,8 @@ function bootContentScripts() {
         `${file} is missing - run extension/scripts/build.sh to generate dict-data.js`,
       );
     }
-    // Each file runs as its own script, like Chrome does. Wrapping in an IIFE
-    // keeps their top-level `const`s from colliding, which the real browser does
-    // not have to worry about because each script has its own scope for
-    // function declarations only.
-    const source = fs.readFileSync(full, "utf8");
-    const isPlainDeclarations = file === "dict-data.js";
-    if (isPlainDeclarations) {
-      vm.runInContext(source, sandbox, { filename: file });
-      continue;
-    }
-    // Top-level declarations still need to be visible to later files via `self`,
-    // which every module already does. Running inside a function scope keeps the
-    // duplicate `const` names apart.
-    vm.runInContext(`(function(){\n${source}\n})();`, sandbox, { filename: file });
+    vm.runInContext(fs.readFileSync(full, "utf8"), sandbox, { filename: file });
   }
-  // The helper functions content.js declares must be reachable for the probe
-  // below; re-evaluate just that file without the wrapper is not possible, so
-  // the probe reads them from a dedicated second load instead.
   return sandbox;
 }
 
@@ -151,24 +142,44 @@ test("content scripts load and initialise without a ReferenceError", () => {
   assert.doesNotThrow(() => bootContentScripts());
 });
 
-test("helpers used by the selection path are actually defined", () => {
-  const source = fs.readFileSync(path.join(SRC, "content.js"), "utf8");
-  // Extract the declarations textually: the file is wrapped when booted, so the
-  // names are not reachable from the context object.
-  for (const name of [
-    "spansMultipleBlocks",
-    "rangeOfElement",
-    "paragraphOf",
-    "offsetWithin",
-    "contextFor",
-    "wrapWord",
-    "walkWords",
-    "stableTitleFor",
-  ]) {
-    // Generators (`function* walkWords`) count too.
-    const pattern = new RegExp(`function\\s*\\*?\\s*${name}\\s*\\(`);
-    assert.ok(pattern.test(source), `${name} is called but never declared`);
+test("content scripts do not redeclare each other's top-level names", () => {
+  // A duplicate `const`/`function` across content scripts is a SyntaxError that
+  // aborts the offending file silently: no menu, no markers, no listeners. This
+  // caught 12 collisions after the modules were split up.
+  const scope = new Map();
+  const collisions = [];
+  for (const file of ["dict.js", "locator.js", "wordcard.js", "content.js"]) {
+    const source = fs.readFileSync(path.join(SRC, file), "utf8");
+    const declared = new Set();
+    for (const m of source.matchAll(/^(?:async )?function\s+\*?\s*([A-Za-z_$][\w$]*)/gm)) {
+      declared.add(m[1]);
+    }
+    for (const m of source.matchAll(/^(?:const|let|var)\s+([A-Za-z_$][\w$]*)/gm)) {
+      declared.add(m[1]);
+    }
+    for (const m of source.matchAll(/^(?:const|let|var)\s*\{([^}]+)\}\s*=/gm)) {
+      for (const part of m[1].split(",")) {
+        const name = part.split(":").pop().trim();
+        if (name) declared.add(name);
+      }
+    }
+    for (const name of declared) {
+      if (scope.has(name)) collisions.push(`${name} (${scope.get(name)} + ${file})`);
+      else scope.set(name, file);
+    }
   }
+  assert.deepEqual(collisions, [], `duplicate top-level names: ${collisions.join(", ")}`);
+});
+
+test("selection helpers resolve through their namespaces", () => {
+  const sandbox = bootContentScripts();
+  for (const name of ["spansMultipleBlocks", "rangeOfElement", "paragraphOf", "contextFor"]) {
+    assert.equal(vm.runInContext(`typeof ${name}`, sandbox), "function", `${name} missing`);
+  }
+  // The foreign helpers must be reachable via the namespace, not re-declared.
+  assert.equal(typeof vm.runInContext("Locator.canonicalizeUrl", sandbox), "function");
+  assert.equal(typeof vm.runInContext("Dict.resolveWord", sandbox), "function");
+  assert.equal(typeof vm.runInContext("WordCard.showCard", sandbox), "function");
 });
 
 test("every file referenced by the manifest exists", () => {

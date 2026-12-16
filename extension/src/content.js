@@ -7,16 +7,18 @@
  */
 
 /* global ReaderVocabDict, ReaderVocabLocator, ReaderVocabCard */
-const { askWorker, isCollectibleWord, resolveWord } = ReaderVocabDict;
-const {
-  buildWebLocator,
-  canonicalizeUrl,
-  paragraphAnchor,
-  siteBookId,
-  urlPathLabel,
-} = ReaderVocabLocator;
-const { hideCard, isCardVisible, showCard } = ReaderVocabCard;
-const { sentenceWindow } = ReaderVocabLocator;
+//
+// IMPORTANT: every content script on this page shares ONE isolated world, so a
+// top-level `const`/`function` here is a redeclaration of the same name in
+// dict.js / locator.js / wordcard.js. That is a SyntaxError that aborts this
+// whole file, and it fails silently: no menu, no markers, no listeners.
+//
+// So this file declares no aliases for those modules. Everything is reached
+// through its namespace object instead. Names below are only the ones this file
+// genuinely owns.
+const Dict = globalThis.ReaderVocabDict;
+const Locator = globalThis.ReaderVocabLocator;
+const WordCard = globalThis.ReaderVocabCard;
 
 const MENU_ATTR = "data-reader-vocab-menu";
 const MARK_ATTR = "data-reader-vocab-mark";
@@ -28,23 +30,23 @@ let menuSelection = null;
 /**
  * Sends a message to the service worker and unwraps the reply.
  *
- * Goes through `askWorker` so a worker that is still booting gets a retry
+ * Goes through the retrying helper so a worker that is still booting gets a
  * instead of surfacing as a failed lookup.
  */
 async function send(type, payload = {}) {
-  const response = await askWorker({ type, ...payload });
+  const response = await Dict.askWorkerViaNamespace({ type, ...payload });
   if (!response) throw new Error("no response from background");
   if (!response.ok) throw new Error(response.error || "background error");
   return response.result;
 }
 
-const PARAGRAPH_SELECTOR = "p, li, blockquote, h1, h2, h3, h4, h5, h6, td, dd";
+const PARAGRAPH_QUERY = "p, li, blockquote, h1, h2, h3, h4, h5, h6, td, dd";
 
 /** Nearest block-level ancestor that holds a whole sentence or paragraph. */
 function paragraphOf(node) {
   const element = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
   if (!element || !element.closest) return null;
-  return element.closest(PARAGRAPH_SELECTOR) || element;
+  return element.closest(PARAGRAPH_QUERY) || element;
 }
 
 /** A degenerate Range covering an element's text, for marker clicks. */
@@ -82,7 +84,7 @@ function offsetWithin(ancestor, node, offset) {
  * Searching the whole document for the selected text would pick the first
  * occurrence, which is often a heading or a previous paragraph. The offsets are
  * therefore measured inside the paragraph that actually contains the selection,
- * then widened to the enclosing sentence by `sentenceWindow`.
+ * then widened to the enclosing sentence by `Locator.sentenceWindow`.
  *
  * Offsets are UTF-16 code units, matching `sentence_at_utf16` on the Rust side.
  */
@@ -93,7 +95,7 @@ function contextFor(range) {
   const text = paragraph.textContent || "";
   const start = offsetWithin(paragraph, range.startContainer, range.startOffset);
   const end = offsetWithin(paragraph, range.endContainer, range.endOffset);
-  return sentenceWindow(text, start, end, CONTEXT_RADIUS);
+  return Locator.sentenceWindow(text, start, end, CONTEXT_RADIUS);
 }
 
 /**
@@ -124,7 +126,7 @@ async function currentSelectionInfo() {
   if (!selection || selection.isCollapsed) return null;
   const text = selection.toString().trim();
   try {
-    if (!(await isCollectibleWord(text))) return null;
+    if (!(await Dict.isCollectibleWord(text))) return null;
   } catch (error) {
     reportLookupError(error);
     return null;
@@ -135,7 +137,7 @@ async function currentSelectionInfo() {
   const rect = range.getBoundingClientRect();
   if (!rect || (rect.width === 0 && rect.height === 0)) return null;
 
-  const canonicalUrl = canonicalizeUrl(location.href);
+  const canonicalUrl = Locator.canonicalizeUrl(location.href);
   if (!canonicalUrl) return null;
 
   return {
@@ -143,7 +145,7 @@ async function currentSelectionInfo() {
     rect,
     range,
     canonicalUrl,
-    anchor: paragraphAnchor(range.startContainer),
+    anchor: Locator.paragraphAnchor(range.startContainer),
   };
 }
 
@@ -194,7 +196,7 @@ function showMenu(info) {
 
 /** Builds the locator for a selection, reusing a stable title. */
 function locatorFor(info, title) {
-  return buildWebLocator({
+  return Locator.buildWebLocator({
     canonicalUrl: info.canonicalUrl,
     anchor: info.anchor,
     title,
@@ -247,10 +249,10 @@ function exampleRows(entry) {
 async function openCard(info) {
   // The dictionary is local, so resolution is synchronous; keeping the await
   // shape lets P4 swap in a worker-backed lookup without touching callers.
-  const resolved = await resolveWord(info.text);
+  const resolved = await Dict.resolveWord(info.text);
   if (!resolved) return;
 
-  const bookId = siteBookId(info.canonicalUrl);
+  const bookId = Locator.siteBookId(info.canonicalUrl);
   const title = await stableTitleFor(info);
   const locator = locatorFor(info, title);
 
@@ -263,11 +265,11 @@ async function openCard(info) {
       lemma: entry.lemma,
       wordForm: entry.wordForm,
       domain: entry.bookId.replace(/^web:/, ""),
-      sectionTitle: entry.locator.split("|")[3] || urlPathLabel(entry.locator.split("|")[1] || ""),
+      sectionTitle: entry.locator.split("|")[3] || Locator.urlPathLabel(entry.locator.split("|")[1] || ""),
       sentence: entry.sentence,
     }));
 
-    showCard(
+    WordCard.showCard(
       {
         lemma: resolved.lemma,
         phonetic: resolved.entry ? resolved.entry.phonetic : null,
@@ -296,12 +298,12 @@ async function openCard(info) {
               },
             });
           }
-          await refreshMarkers();
+          await refreshMarkers().catch((error) => reportLookupError(error));
           await render();
         },
         onRemove: async (entryId) => {
           await send("vocab:remove", { entryId });
-          await refreshMarkers();
+          await refreshMarkers().catch((error) => reportLookupError(error));
           await render();
         },
         onRemoveAll: async () => {
@@ -310,12 +312,12 @@ async function openCard(info) {
           for (const entry of latest.entries) {
             await send("vocab:remove", { entryId: entry.entryId });
           }
-          await refreshMarkers();
-          hideCard();
+          await refreshMarkers().catch((error) => reportLookupError(error));
+          WordCard.hideCard();
         },
         onToggleMastered: async (next) => {
           await send("vocab:mastered", { lemma: resolved.lemma, mastered: next });
-          await refreshMarkers();
+          await refreshMarkers().catch((error) => reportLookupError(error));
           await render();
         },
         onDismiss: () => {},
@@ -420,7 +422,9 @@ async function refreshMarkers() {
   } catch {
     return;
   }
-  if (!counts.length) return;
+  // `send` resolves to whatever the worker returned; a handler without a value
+  // yields null, and `null.length` used to throw as an unhandled rejection.
+  if (!Array.isArray(counts) || !counts.length) return;
   const index = buildFormIndex(counts);
   if (!index.size) return;
 
@@ -450,7 +454,7 @@ function clearMarkers() {
 
 document.addEventListener("mouseup", (event) => {
   if (event.button !== 0) return;
-  if (isCardVisible()) return;
+  if (WordCard.isCardVisible()) return;
   const target = event.target;
   if (target instanceof Element && target.closest(`[${MARK_ATTR}]`)) return;
   // Deferred so the browser finishes updating the selection first; the lookup
@@ -465,13 +469,13 @@ document.addEventListener("mouseup", (event) => {
 document.addEventListener("mousedown", (event) => {
   const target = event.target;
   if (target instanceof Element && target.closest(`[${MENU_ATTR}]`)) return;
-  if (!isCardVisible()) hideMenu();
+  if (!WordCard.isCardVisible()) hideMenu();
 });
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     hideMenu();
-    hideCard();
+    WordCard.hideCard();
   }
 });
 
@@ -491,8 +495,8 @@ document.addEventListener(
       text: mark.textContent || "",
       rect,
       range: rangeOfElement(mark),
-      canonicalUrl: canonicalizeUrl(location.href),
-      anchor: paragraphAnchor(mark),
+      canonicalUrl: Locator.canonicalizeUrl(location.href),
+      anchor: Locator.paragraphAnchor(mark),
     });
   },
   true,
@@ -502,7 +506,8 @@ chrome.runtime.onMessage.addListener((message) => {
   if (message && message.type === "vocab:countsChanged") {
     // Another tab changed the vocabulary; redraw without a round trip.
     clearMarkers();
-    const index = buildFormIndex(message.counts || []);
+    const incoming = Array.isArray(message.counts) ? message.counts : [];
+    const index = buildFormIndex(incoming);
     if (index.size) {
       const hits = [];
       for (const item of walkWords(document.body)) {
@@ -523,4 +528,4 @@ chrome.runtime.onMessage.addListener((message) => {
   return false;
 });
 
-refreshMarkers();
+refreshMarkers().catch((error) => reportLookupError(error));

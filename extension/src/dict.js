@@ -62,11 +62,15 @@ async function isCollectibleWord(text) {
   return (await resolveWord(text)) !== null;
 }
 
+// Deliberately not exported: `askWorker` and `resolveWord` are plain top-level
+// function declarations, so re-exporting them would collide with any content
+// script that destructures the same name. Everything a caller needs goes
+// through the namespace below.
 globalThis.ReaderVocabDict = {
   MIN_LEN,
   MAX_LEN,
   WORD_SHAPE,
-  askWorker,
   resolveWord,
   isCollectibleWord,
+  askWorkerViaNamespace: (message) => askWorker(message),
 };
