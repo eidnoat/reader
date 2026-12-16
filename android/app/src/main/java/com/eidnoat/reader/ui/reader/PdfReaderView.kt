@@ -1374,11 +1374,14 @@ private fun PdfSinglePageCanvas(
                         // need the brighter tint in that mode.
                         val onDarkPage = colorFilter != null
                         val vocabBase = if (onDarkPage) Color(0xFFF87171) else Color(0xFFDC2626)
-                        val dotRadius = 1.6.dp.toPx()
-                        val dotGap = 4.2.dp.toPx()
+                        val barHeight = 2.4.dp.toPx()
+                        val barGap = 2.6.dp.toPx()
+                        val maxBarWidth = 8.dp.toPx()
+                        val minBarWidth = 2.dp.toPx()
+                        val barCorner = CornerRadius(barHeight / 2f, barHeight / 2f)
                         vocabMarks.forEach { mark ->
-                            val dotCount = mark.depth.toInt().coerceIn(1, 3)
-                            val color = if (dotCount >= 3) {
+                            val barCount = mark.depth.toInt().coerceIn(1, 3)
+                            val color = if (barCount >= 3) {
                                 vocabBase
                             } else {
                                 vocabBase.copy(alpha = if (onDarkPage) 0.92f else 0.88f)
@@ -1393,15 +1396,18 @@ private fun PdfSinglePageCanvas(
                                 val w = (mapped.right - mapped.left) * size.width
                                 val h = (mapped.bottom - mapped.top) * size.height
                                 if (w > 0f && h > 0f) {
-                                    val centerX = left + w / 2f
-                                    val dotY = (top + h + dotRadius * 0.6f).coerceAtMost(size.height - dotRadius)
-                                    val totalSpan = (dotCount - 1) * dotGap
-                                    for (i in 0 until dotCount) {
-                                        val cx = centerX - totalSpan / 2f + i * dotGap
-                                        drawCircle(
+                                    val available = (w - (barCount - 1) * barGap).coerceAtLeast(barCount * minBarWidth)
+                                    val barW = minOf(maxBarWidth, available / barCount)
+                                    val totalSpan = barCount * barW + (barCount - 1) * barGap
+                                    val startX = left + (w - totalSpan) / 2f
+                                    val barY = (top + h + 0.5.dp.toPx()).coerceAtMost(size.height - barHeight)
+                                    for (i in 0 until barCount) {
+                                        val bx = startX + i * (barW + barGap)
+                                        drawRoundRect(
                                             color = color,
-                                            radius = dotRadius,
-                                            center = Offset(cx, dotY),
+                                            topLeft = Offset(bx, barY),
+                                            size = Size(barW, barHeight),
+                                            cornerRadius = barCorner,
                                         )
                                     }
                                 }

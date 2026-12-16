@@ -1275,16 +1275,18 @@ private struct PdfSinglePageView: View {
         .allowsHitTesting(false)
     }
 
-    /// 1..3 small centered dots underneath the word so high-frequency words
-    /// stand out without colliding with body text or superscript footnotes.
+    /// 1..3 rounded horizontal pill bars underneath the word so high-frequency
+    /// words stand out without colliding with body text or superscript footnotes.
     @ViewBuilder
     private func vocabMarksOverlay() -> some View {
         if !vocabMarks.isEmpty {
             GeometryReader { geo in
-                let dotDiameter: CGFloat = 3.2
-                let dotGap: CGFloat = 4.4
+                let barHeight: CGFloat = 2.4
+                let barGap: CGFloat = 2.6
+                let maxBarWidth: CGFloat = 8.0
+                let minBarWidth: CGFloat = 2.0
                 ForEach(Array(vocabMarks.enumerated()), id: \.offset) { _, mark in
-                    let dotCount = min(3, max(1, Int(mark.depth)))
+                    let barCount = min(3, max(1, Int(mark.depth)))
                     let color = vocabColor(depth: mark.depth)
                     ForEach(Array(mark.rects.enumerated()), id: \.offset) { _, rawRect in
                         let norm = PdfNormRect(
@@ -1299,16 +1301,18 @@ private struct PdfSinglePageView: View {
                             let w = max(0, CGFloat(mapped.right - mapped.left) * geo.size.width)
                             let h = max(0, CGFloat(mapped.bottom - mapped.top) * geo.size.height)
                             if w > 0, h > 0 {
-                                let centerX = x + w / 2
-                                let dotY = min(geo.size.height - dotDiameter / 2, y + h + dotDiameter * 0.3)
-                                let totalSpan = CGFloat(dotCount - 1) * dotGap
-                                ForEach(0..<dotCount, id: \.self) { idx in
-                                    Circle()
+                                let available = max(CGFloat(barCount) * minBarWidth, w - CGFloat(barCount - 1) * barGap)
+                                let barW = min(maxBarWidth, available / CGFloat(barCount))
+                                let totalSpan = CGFloat(barCount) * barW + CGFloat(barCount - 1) * barGap
+                                let startX = x + (w - totalSpan) / 2
+                                let barY = min(geo.size.height - barHeight / 2, y + h + barHeight * 0.4)
+                                ForEach(0..<barCount, id: \.self) { idx in
+                                    Capsule()
                                         .fill(color)
-                                        .frame(width: dotDiameter, height: dotDiameter)
+                                        .frame(width: barW, height: barHeight)
                                         .position(
-                                            x: centerX - totalSpan / 2 + CGFloat(idx) * dotGap,
-                                            y: dotY
+                                            x: startX + barW / 2 + CGFloat(idx) * (barW + barGap),
+                                            y: barY
                                         )
                                 }
                             }

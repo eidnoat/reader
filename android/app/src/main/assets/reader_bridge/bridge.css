@@ -571,9 +571,9 @@ mark.reader-hl.style-underline.hl-blue { border-bottom-color: #1e88e5; }
 mark.reader-hl.style-underline.hl-pink { border-bottom-color: #e91e63; }
 mark.reader-hl.style-underline.hl-purple { border-bottom-color: #8e24aa; }
 
-/* Vocabulary book markers: 1..3 small centered dots underneath the word so
-   high-frequency words stand out without colliding with body text or
-   superscript footnotes. `<mark>` must not show its default yellow. */
+/* Vocabulary book markers: 1..3 rounded horizontal bars underneath the word
+   so collected words and high-frequency words stand out cleanly without
+   colliding with body text or superscript footnotes. */
 mark.reader-vocab {
   position: relative;
   background: transparent;
@@ -590,33 +590,34 @@ mark.reader-vocab::after {
   left: 50%;
   bottom: -2px;
   transform: translateX(-50%);
-  height: 3px;
+  height: 2.5px;
+  border-radius: 1.5px;
   pointer-events: none;
   background-repeat: no-repeat;
-  background-size: 3px 3px;
 }
 
 mark.reader-vocab.vocab-d1::after {
-  width: 3px;
-  background-image: radial-gradient(circle, var(--vocab-dot, rgba(220, 38, 38, 0.88)) 1.35px, transparent 1.5px);
-  background-position: 0 center;
+  width: min(100%, 8px);
+  background: var(--vocab-dot, rgba(220, 38, 38, 0.88));
 }
 
 mark.reader-vocab.vocab-d2::after {
-  width: 9px;
+  width: min(100%, 17px);
   background-image:
-    radial-gradient(circle, var(--vocab-dot, rgba(220, 38, 38, 0.88)) 1.35px, transparent 1.5px),
-    radial-gradient(circle, var(--vocab-dot, rgba(220, 38, 38, 0.88)) 1.35px, transparent 1.5px);
-  background-position: 0 center, 6px center;
+    linear-gradient(var(--vocab-dot, rgba(220, 38, 38, 0.88)), var(--vocab-dot, rgba(220, 38, 38, 0.88))),
+    linear-gradient(var(--vocab-dot, rgba(220, 38, 38, 0.88)), var(--vocab-dot, rgba(220, 38, 38, 0.88)));
+  background-size: 42% 2.5px;
+  background-position: 0 center, 100% center;
 }
 
 mark.reader-vocab.vocab-d3::after {
-  width: 15px;
+  width: min(100%, 26px);
   background-image:
-    radial-gradient(circle, var(--vocab-dot, rgba(220, 38, 38, 0.96)) 1.35px, transparent 1.5px),
-    radial-gradient(circle, var(--vocab-dot, rgba(220, 38, 38, 0.96)) 1.35px, transparent 1.5px),
-    radial-gradient(circle, var(--vocab-dot, rgba(220, 38, 38, 0.96)) 1.35px, transparent 1.5px);
-  background-position: 0 center, 6px center, 12px center;
+    linear-gradient(var(--vocab-dot, rgba(220, 38, 38, 0.96)), var(--vocab-dot, rgba(220, 38, 38, 0.96))),
+    linear-gradient(var(--vocab-dot, rgba(220, 38, 38, 0.96)), var(--vocab-dot, rgba(220, 38, 38, 0.96))),
+    linear-gradient(var(--vocab-dot, rgba(220, 38, 38, 0.96)), var(--vocab-dot, rgba(220, 38, 38, 0.96)));
+  background-size: 28% 2.5px;
+  background-position: 0 center, 50% center, 100% center;
 }
 
 /* Lighten the dot tint when the reader is in a dark appearance. */
