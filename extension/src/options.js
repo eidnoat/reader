@@ -84,7 +84,7 @@ function readForm() {
     endpoint: document.getElementById("endpoint").value.trim(),
     region: document.getElementById("region").value.trim() || "auto",
     bucket: document.getElementById("bucket").value.trim(),
-    rootPath: document.getElementById("rootPath").value.trim() || "Reader",
+    rootPath: document.getElementById("rootPath").value.trim(),
     accessKey: document.getElementById("accessKey").value.trim(),
     secretKey: document.getElementById("secretKey").value,
   };
@@ -103,7 +103,7 @@ function fillForm(settings) {
   document.getElementById("endpoint").value = settings.endpoint || "";
   document.getElementById("region").value = settings.region || "auto";
   document.getElementById("bucket").value = settings.bucket || "";
-  document.getElementById("rootPath").value = settings.rootPath || "Reader";
+  document.getElementById("rootPath").value = settings.rootPath || "";
   document.getElementById("accessKey").value = settings.accessKey || "";
   document.getElementById("secretKey").value = settings.secretKey || "";
   syncStateChanged();
@@ -177,8 +177,15 @@ document.getElementById("save").addEventListener("click", async () => {
       setStatus(`Not saved. ${result.error}`, "err");
       return;
     }
+    // Name the bucket that is now in effect, so a change is verifiable rather
+    // than something the reader has to infer from where the objects appear.
+    const bucket = (result.active && result.active.bucket) || settings.bucket;
     setStatus(
-      settings.enabled ? "Connected and saved." : "Saved. Turn sync on to start.",
+      settings.enabled
+        ? result.switched
+          ? `Connected. Now syncing to “${bucket}”.`
+          : `Connected and saved (bucket “${bucket}”).`
+        : "Saved. Turn sync on to start.",
       "ok",
     );
     await refresh();

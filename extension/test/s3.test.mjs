@@ -5,6 +5,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 import { S3Client, encodeSegment, amzTimestamp } from "../src/s3.js";
 
@@ -20,8 +22,20 @@ const client = (overrides = {}) =>
   });
 
 test("objectKey joins the root prefix", () => {
-  assert.equal(client().objectKey("books/web:a.com/state.json"), "Reader/books/web:a.com/state.json");
-  assert.equal(client({ rootPath: "" }).objectKey("/books/x/state.json"), "books/x/state.json");
+  // The reader nests everything under a fixed `Reader` folder inside the prefix.
+  assert.equal(
+    client().objectKey("books/web:a.com/state.json"),
+    "Reader/Reader/books/web:a.com/state.json",
+  );
+  // Default prefix (empty) matches the apps: rootPath "/" + their own folder.
+  assert.equal(
+    client({ rootPath: "" }).objectKey("books/web:a.com/state.json"),
+    "Reader/books/web:a.com/state.json",
+  );
+  assert.equal(
+    client({ rootPath: "" }).objectKey("/books/x/state.json"),
+    "Reader/books/x/state.json",
+  );
 });
 
 test("path-style endpoints keep the bucket in the path", () => {
@@ -29,19 +43,19 @@ test("path-style endpoints keep the bucket in the path", () => {
   // then the key. This mirrors `reader-sync::s3::canonical_uri_for_key`.
   assert.equal(
     client().canonicalUri("books/web:a.com/state.json"),
-    "/reader/Reader/books/web%3Aa.com/state.json",
+    "/reader/Reader/Reader/books/web%3Aa.com/state.json",
   );
 });
 
 test("an endpoint path is preserved for proxy deployments", () => {
   const c = client({ endpoint: "https://s3.example.com/proxy" });
-  assert.equal(c.canonicalUri("books/x/state.json"), "/proxy/reader/Reader/books/x/state.json");
+  assert.equal(c.canonicalUri("books/x/state.json"), "/proxy/reader/Reader/Reader/books/x/state.json");
 });
 
 test("virtual-hosted endpoints leave the bucket out of the path", () => {
   const c = client({ endpoint: "https://s3.amazonaws.com" });
   assert.equal(c.hostHeader, "reader.s3.amazonaws.com");
-  assert.equal(c.canonicalUri("books/web:a.com/state.json"), "/Reader/books/web%3Aa.com/state.json");
+  assert.equal(c.canonicalUri("books/web:a.com/state.json"), "/Reader/Reader/books/web%3Aa.com/state.json");
 });
 
 test("encodeSegment escapes characters SigV4 requires escaped", () => {
@@ -79,17 +93,17 @@ test("a different body changes the signature", async () => {
 test("listSiteBookIds only accepts the strict books/<id>/state.json shape", async () => {
   const c = client();
   const keys = [
-    "Reader/books/web:medium.com/state.json",
-    "Reader/books/web:zenn.dev/state.json",
+    "Reader/Reader/books/web:medium.com/state.json",
+    "Reader/Reader/books/web:zenn.dev/state.json",
     // A real book: not a site book, must be ignored.
-    "Reader/books/bk1/state.json",
+    "Reader/Reader/books/bk1/state.json",
     // Deeper path that merely contains /books/: must not match.
-    "Reader/backup/books/web:evil.com/state.json",
+    "Reader/Reader/backup/books/web:evil.com/state.json",
     // Root path not present: not ours.
-    "Other/books/web:nope.com/state.json",
+    "Other/Reader/books/web:nope.com/state.json",
     // Unrelated keys.
-    "Reader/index.json",
-    "Reader/books/web:medium.com/cover.jpg",
+    "Reader/Reader/index.json",
+    "Reader/Reader/books/web:medium.com/cover.jpg",
   ];
   c.list = async (prefix) => {
     assert.equal(prefix, "books/");
@@ -100,7 +114,7 @@ test("listSiteBookIds only accepts the strict books/<id>/state.json shape", asyn
 
 test("listSiteBookIds works without a root prefix", async () => {
   const c = client({ rootPath: "" });
-  c.list = async () => ["books/web:a.com/state.json", "books/bk/state.json"];
+  c.list = async () => ["Reader/books/web:a.com/state.json", "Reader/books/bk/state.json"];
   assert.deepEqual(await c.listSiteBookIds(), ["web:a.com"]);
 });
 
@@ -127,15 +141,17 @@ test("the probe lists the bucket with the prefix as a query parameter", async ()
   const query = new Map(seen.query);
   assert.equal(query.get("list-type"), "2");
   assert.equal(query.get("max-keys"), "1");
-  assert.equal(query.get("prefix"), "Reader/");
+  // rootPath "Reader" + the sync folder, matching what a write uses.
+  assert.equal(query.get("prefix"), "Reader/Reader/");
 });
 
 test("object keys still include the root prefix", () => {
   const c = client();
-  assert.equal(c.canonicalUri("books/web:a.com/state.json"), "/reader/Reader/books/web%3Aa.com/state.json");
+  assert.equal(c.canonicalUri("books/web:a.com/state.json"), "/reader/Reader/Reader/books/web%3Aa.com/state.json");
 });
 
-test("with no prefix the probe omits the parameter", async () => {
+test("with no prefix the probe still scopes to the sync folder", async () => {
+  // The folder is never omitted: it is where the apps keep everything.
   const c = client({ rootPath: "" });
   let seen = null;
   c.request = async (m, p, o) => {
@@ -143,6 +159,40 @@ test("with no prefix the probe omits the parameter", async () => {
     return { ok: true };
   };
   await c.testConnection();
-  assert.equal(new Map(seen).has("prefix"), false);
+  assert.equal(new Map(seen).get("prefix"), "Reader/");
   assert.equal(c.canonicalUri(""), "/reader");
+});
+
+test("object keys match the reader's build_sync_base_path", () => {
+  // reader-sync builds `<root>/Reader` (WEBDAV_ROOT_FOLDER) and the apps default
+  // root_path to "/". Writing to `<root>/books/...` put objects where the apps
+  // never look, so neither side could see the other's words.
+  const rust = fs.readFileSync(
+    path.join(import.meta.dirname, "..", "..", "crates/reader-sync/src/lib.rs"),
+    "utf8",
+  );
+  const folder = rust.match(/WEBDAV_ROOT_FOLDER: &str = "([^"]+)"/)[1];
+  assert.equal(folder, "Reader");
+
+  // Default prefix: keys start with the folder itself.
+  assert.equal(
+    client({ rootPath: "" }).objectKey("books/web:x.com/state.json"),
+    `${folder}/books/web:x.com/state.json`,
+  );
+  // A prefix nests the folder inside it.
+  assert.equal(
+    client({ rootPath: "team" }).objectKey("books/web:x.com/state.json"),
+    `team/${folder}/books/web:x.com/state.json`,
+  );
+});
+
+test("the probe lists the folder the reader uses", async () => {
+  const c = client({ rootPath: "" });
+  let seen = null;
+  c.request = async (m, p, o) => {
+    seen = new Map(o.query);
+    return { ok: true };
+  };
+  await c.testConnection();
+  assert.equal(seen.get("prefix"), "Reader/");
 });

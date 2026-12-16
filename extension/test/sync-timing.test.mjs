@@ -93,3 +93,38 @@ test("no context-menu entry is registered", () => {
     "the permission is no longer needed",
   );
 });
+
+test("a sync requested mid-pass is repeated, not dropped", () => {
+  // The old `if (syncInFlight) return skipped` silently discarded the request
+  // that carried a new bucket, so writing continued to the previous one.
+  const fn = worker.slice(worker.indexOf("async function runSync()"));
+  const body = fn.slice(0, fn.indexOf("\n}"));
+  assert.match(body, /syncAgainRequested = true/, "mid-pass requests set a flag");
+  assert.doesNotMatch(body, /reason: "already running"/, "requests must not be discarded");
+  assert.match(body, /do \{/, "the pass repeats");
+  assert.match(body, /while \(syncAgainRequested\)/);
+});
+
+test("saving waits for a pass started under the old settings", () => {
+  const handler = worker.slice(worker.indexOf('"vocab:saveSyncSettings"'));
+  const body = handler.slice(0, handler.indexOf("\n  },"));
+  const saveAt = body.indexOf("await saveSettings");
+  const waitAt = body.indexOf("await syncInFlight");
+  const syncAt = body.indexOf("await runSync()");
+  assert.ok(saveAt > 0, "settings are written");
+  assert.ok(waitAt > saveAt, "waits for the in-flight pass");
+  assert.ok(syncAt > waitAt, "then syncs with the new configuration");
+});
+
+test("the configuration is read when the pass starts, not by the caller", () => {
+  const store = fs.readFileSync(path.join(SRC, "syncstore.js"), "utf8");
+  const fn = store.slice(store.indexOf("export async function syncAll"));
+  assert.match(fn.slice(0, 400), /await loadSettings\(\)/);
+});
+
+test("the save result names the bucket now in effect", () => {
+  assert.match(worker, /active: await describeActiveTarget\(\)/);
+  const page = fs.readFileSync(path.join(SRC, "options.js"), "utf8");
+  assert.match(page, /result\.active && result\.active\.bucket/);
+  assert.match(page, /Now syncing to/);
+});

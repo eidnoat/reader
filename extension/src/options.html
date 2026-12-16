@@ -204,8 +204,12 @@
           </div>
 
           <label for="rootPath">Prefix</label>
-          <input type="text" id="rootPath" placeholder="Reader" />
-          <p class="hint">Everything is written under this prefix, matching the apps.</p>
+          <input type="text" id="rootPath" placeholder="(bucket root)" />
+          <p class="hint">
+            Leave empty for the bucket root, which is what the apps use by default. A
+            <code>Reader</code> folder is added inside it automatically, so keys look like
+            <code>Reader/books/&lt;site&gt;/state.json</code>.
+          </p>
 
           <label for="accessKey">Access key</label>
           <input type="text" id="accessKey" autocomplete="off" />

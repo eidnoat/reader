@@ -59,7 +59,7 @@ function loadValidator() {
   });
   const source = fs
     .readFileSync(path.join(SRC, "background.js"), "utf8")
-    .replace(/^import .*$/gm, "")
+    .replace(/^import[\s\S]*?from ".*?";$/gm, "").replace(/^import ".*?";$/gm, "")
     .replace(/^export .*$/gm, "");
   vm.runInContext(source, sandbox, { filename: "background.js" });
   return (payload) => vm.runInContext(`normalizeImportPayload(${JSON.stringify(payload)})`, sandbox);

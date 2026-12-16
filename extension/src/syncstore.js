@@ -55,6 +55,22 @@ const statePath = (bookId) => `books/${bookId}/state.json`;
  * secret only surfaced later as failed syncs. The settings page now refuses to
  * save an unreachable configuration and leaves the switch off.
  */
+/**
+ * The configuration currently in effect, for display.
+ *
+ * The settings page shows this after a save so a refused change is obvious:
+ * the old bucket stays listed even though the form shows the new one.
+ */
+export async function describeActiveTarget(settings = null) {
+  const config = settings || (await loadSettings());
+  if (!config || !config.enabled) return null;
+  return {
+    endpoint: config.endpoint || "",
+    bucket: config.bucket || "",
+    prefix: config.rootPath || "",
+  };
+}
+
 export async function verifySettings(settings) {
   let client;
   try {
@@ -143,6 +159,9 @@ export async function syncWordStatuses(client, store) {
  * has never seen, which is the whole point of syncing.
  */
 export async function syncAll(store, settings = null) {
+  // Read the configuration at the moment the pass starts, never from a caller's
+  // captured copy: a pass that began before a settings change must not keep
+  // writing to the previous bucket.
   const config = settings || (await loadSettings());
   if (!config || !config.enabled) {
     return { skipped: true, reason: "sync disabled" };
@@ -170,5 +189,13 @@ export async function syncAll(store, settings = null) {
     failures.push({ bookId: "vocab_status.json", error: describeError(error) });
   }
 
-  return { skipped: false, books, statuses, failures };
+  // Which bucket this pass actually talked to. Saving a new configuration used
+  // to trigger a sync that could still report a previous run, leaving no way to
+  // tell "it wrote to the old bucket" from "it did not write yet".
+  const target = {
+    endpoint: config.endpoint,
+    bucket: config.bucket,
+    prefix: config.rootPath || "",
+  };
+  return { skipped: false, target, books, statuses, failures };
 }

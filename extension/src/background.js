@@ -8,7 +8,7 @@
  * `host_permissions`.
  */
 
-import { syncAll, loadSettings, saveSettings, verifySettings } from "./syncstore.js";
+import { syncAll, loadSettings, saveSettings, verifySettings, describeActiveTarget } from "./syncstore.js";
 
 /**
  * The dictionary modules are classic scripts that publish onto `self`, which in
@@ -317,30 +317,46 @@ const syncStore = {
   },
 };
 
-let syncInFlight = false;
+let syncInFlight = null;
+/** Set when a pass is requested while another is running. */
+let syncAgainRequested = false;
 
 /**
  * Runs a full sync, coalescing concurrent requests.
  *
  * Solves the "collect three words quickly" case: each mutation schedules a sync
- * but only one pass runs at a time.
+ * but only one pass runs at a time. A request that arrives mid-pass is not
+ * dropped -- it sets a flag and the pass repeats once it finishes, because a
+ * dropped request could be the one carrying a new configuration.
  */
 async function runSync() {
-  if (syncInFlight) return { skipped: true, reason: "already running" };
-  syncInFlight = true;
-  try {
-    const result = await syncAll(syncStore);
-    lastSyncResult = { ...result, at: Date.now() };
-    // Push the merged vocabulary to every open tab. Without this a source pulled
-    // from a phone only appeared after a manual page reload, which made sync
-    // look broken even when it had worked.
-    if (!result.skipped) await broadcastCounts();
+  if (syncInFlight) {
+    syncAgainRequested = true;
+    return syncInFlight;
+  }
+  syncInFlight = (async () => {
+    let result;
+    do {
+      syncAgainRequested = false;
+      try {
+        result = await syncAll(syncStore);
+        lastSyncResult = { ...result, at: Date.now() };
+        // Push the merged vocabulary to every open tab. Without this a source
+        // pulled from a phone only appeared after a manual page reload, which
+        // made sync look broken even when it had worked.
+        if (!result.skipped) await broadcastCounts();
+      } catch (error) {
+        lastSyncResult = { error: describeError(error), at: Date.now() };
+        throw error;
+      }
+    } while (syncAgainRequested);
     return result;
-  } catch (error) {
-    lastSyncResult = { error: describeError(error), at: Date.now() };
-    throw error;
+  })();
+  try {
+    return await syncInFlight;
   } finally {
-    syncInFlight = false;
+    syncInFlight = null;
+    syncAgainRequested = false;
   }
 }
 
@@ -526,7 +542,11 @@ const HANDLERS = {
   "vocab:title": (msg) => stableTitle(msg.identity, msg.title),
   "vocab:status": () => ({ dictionaryReady: dictionaryReady() }),
   "vocab:syncNow": () => runSync(),
-  "vocab:syncStatus": async () => ({ last: lastSyncResult, settings: await loadSettings() }),
+  "vocab:syncStatus": async () => ({
+    last: lastSyncResult,
+    settings: await loadSettings(),
+    active: await describeActiveTarget(),
+  }),
   // No dynamic `import()` here: it is disallowed in a service worker global
   // scope (w3c/ServiceWorker#1356), which is why saving sync settings threw
   // "import() is disallowed on ServiceWorkerGlobalScope".
@@ -541,8 +561,24 @@ const HANDLERS = {
     }
     const check = await verifySettings(settings);
     if (!check.ok) return { saved: false, verified: false, error: check.error };
+    const previousBucket = (lastSyncResult && lastSyncResult.target && lastSyncResult.target.bucket) || "";
     await saveSettings(settings);
-    return { saved: true, verified: true };
+    // Sync immediately with the new configuration. A pass already running was
+    // started under the old settings and can still be writing to the previous
+    // bucket, so wait for it to finish before starting the new one -- otherwise
+    // the change looks ignored and both buckets end up with data.
+    try {
+      if (syncInFlight) await syncInFlight.catch(() => {});
+      await runSync();
+    } catch {
+      /* surfaced through lastSyncResult */
+    }
+    return {
+      saved: true,
+      verified: true,
+      switched: Boolean(previousBucket) && previousBucket !== settings.bucket,
+      active: await describeActiveTarget(),
+    };
   },
 };
 

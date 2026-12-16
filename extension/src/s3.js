@@ -14,6 +14,9 @@ const ALGORITHM = "AWS4-HMAC-SHA256";
 const SERVICE = "s3";
 const UNSIGNED_PAYLOAD = "UNSIGNED-PAYLOAD";
 
+/** The folder the reader nests its sync data under, inside the user's prefix. */
+export const SYNC_ROOT_FOLDER = "Reader";
+
 const encoder = new TextEncoder();
 
 function hex(buffer) {
@@ -75,9 +78,19 @@ export class S3Client {
   }
 
   /** Object key for a sync-relative path (`books/web:x.com/state.json`). */
+  /**
+   * Full object key for a path relative to the sync root.
+   *
+   * The reader nests everything under a fixed folder inside the configured
+   * prefix (`reader_sync::build_sync_base_path`), so its key is
+   * `<rootPath>/Reader/books/...`. Writing to `<rootPath>/books/...` produced
+   * objects the apps never look at, and is why neither side could see the
+   * other's words.
+   */
   objectKey(path) {
     const clean = path.replace(/^\/+/, "");
-    return this.rootPath ? `${this.rootPath}/${clean}` : clean;
+    const segments = [this.rootPath, SYNC_ROOT_FOLDER, clean].filter(Boolean);
+    return segments.join("/");
   }
 
   /**
@@ -217,8 +230,9 @@ export class S3Client {
    */
   async testConnection() {
     const query = [["list-type", "2"], ["max-keys", "1"]];
-    const prefix = this.rootPath ? `${this.rootPath}/` : "";
-    if (prefix) query.push(["prefix", prefix]);
+    // Probe the same folder a real sync writes to, including the sync root.
+    const prefix = `${this.objectKey("")}/`;
+    query.push(["prefix", prefix]);
     const response = await this.request("GET", "", { query });
     if (response.ok) return { ok: true };
     const body = await response.text().catch(() => "");
@@ -234,11 +248,12 @@ export class S3Client {
    * `books/<id>/state.json` shape `reader-sync::s3` expects.
    */
   async listSiteBookIds() {
+    // `list` returns full keys; the prefix now includes the sync folder.
     const keys = await this.list("books/");
-    const prefix = this.rootPath ? `${this.rootPath}/` : "";
+    const prefix = this.objectKey("");
     const ids = new Set();
     for (const key of keys) {
-      const relative = prefix && key.startsWith(prefix) ? key.slice(prefix.length) : key;
+      const relative = key.startsWith(`${prefix}/`) ? key.slice(prefix.length + 1) : key;
       const match = /^books\/([^/]+)\/state\.json$/.exec(relative);
       if (!match) continue;
       const bookId = match[1];
