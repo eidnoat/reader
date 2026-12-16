@@ -37,9 +37,6 @@
       "all_frames": false
     }
   ],
-  "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
-  },
   "options_ui": {
     "page": "src/options.html",
     "open_in_tab": true

@@ -33,6 +33,10 @@ That rejects typos and accepts real words that a regex would miss.
 
 ## Load it locally
 
+> `src/dict-data.js` is generated and git-ignored. Without it Chrome loads the
+> extension with a broken dictionary and no word is ever collectible, so run the
+> build step once after cloning or after pulling dictionary changes.
+
 ```sh
 # From the repository root: generates src/dict-data.js from dict.sqlite,
 # building dict.sqlite first if needed (~90 MB download, done once).
@@ -44,17 +48,15 @@ That rejects typos and accepts real words that a regex would miss.
 # 3. "Load unpacked" → select this `extension/` directory
 ```
 
-`src/dict-data.js` is a build artifact and is git-ignored; re-run
-`build.sh` after rebuilding the dictionary.
-
-Reload the extension after editing any file under `src/`.
+Reload the extension after editing any file under `src`; re-run `build.sh` after
+changing the dictionary itself.
 
 ## Tests
 
 The pure helpers (URL canonicalisation, locator encoding, word eligibility) are
 covered by Node's built-in test runner. The scripts are plain classic scripts
-that publish their exports on `self`, so the tests load them into a VM context
-instead of relying on a bundler.
+that publish their exports on `globalThis`, so the tests load them into a VM
+context instead of relying on a bundler.
 
 ```sh
 node --test extension/test/logic.test.cjs \
@@ -132,6 +134,10 @@ sqlite-wasm. Two tables that only ever see primary-key lookups did not justify a
 ~1.5 MB wasm runtime plus a database handle inside a service worker Chrome
 evicts after ~30 s idle, so `build-dict-index.py` emits a plain JSON index
 instead (≈5.5 MB for 29k headwords and 30k forms).
+
+Because nothing is compiled to wasm any more, the manifest no longer declares a
+`content_security_policy` at all: Chrome's default (`script-src 'self'`) is
+stricter than the `'wasm-unsafe-eval'` variant the plan would have needed.
 
 `dictionary.js` is a faithful port of `reader-dict`:
 

@@ -57,10 +57,30 @@ function describeLastSync(last) {
   return failures ? `${base} ${failures} failure(s).` : base;
 }
 
+/** Shows a blocking banner when the generated dictionary index is missing. */
+async function refreshBanner() {
+  const banner = document.getElementById("banner");
+  try {
+    const status = await send("vocab:status");
+    if (status.dictionaryReady) {
+      banner.hidden = true;
+      return;
+    }
+  } catch {
+    /* fall through to the warning */
+  }
+  banner.hidden = false;
+  banner.innerHTML =
+    "The offline dictionary is missing, so no word can be collected. " +
+    "Run <code>./extension/scripts/build.sh</code> from the repository root, " +
+    "then reload the extension.";
+}
+
 async function refresh() {
   const { last, settings } = await send("vocab:syncStatus");
   fillForm(settings);
   lastSyncEl.textContent = describeLastSync(last);
+  await refreshBanner();
 }
 
 document.getElementById("save").addEventListener("click", async () => {

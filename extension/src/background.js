@@ -315,7 +315,27 @@ function scheduleSync() {
  * Mirrors what the content script used to do locally; the shape returned is the
  * one `wordcard` renders (`lemma`, surface form, entry).
  */
+/**
+ * True when the generated dictionary index actually carries words.
+ *
+ * `dict-data.js` is a build artifact, so a fresh clone has a stub with an empty
+ * `DICT`. Without this check the failure mode is silent: the selection menu
+ * simply never appears and nothing says why.
+ */
+function dictionaryReady() {
+  const data = globalThis.ReaderVocabDictData;
+  return Boolean(data && data.DICT && Object.keys(data.DICT).length > 0);
+}
+
+if (!dictionaryReady()) {
+  console.error(
+    "[Reader Vocabulary] The dictionary index is empty. " +
+      "Run ./extension/scripts/build.sh, then reload the extension.",
+  );
+}
+
 function resolveSelection(text) {
+  if (!dictionaryReady()) return null;
   const raw = (text || "").trim();
   if (!raw) return null;
   const lemma = globalThis.ReaderVocabDictionary.lemmatize(raw);
@@ -350,6 +370,7 @@ const HANDLERS = {
   "vocab:counts": () => wordCounts(),
   "vocab:resolve": (msg) => resolveSelection(msg.text),
   "vocab:title": (msg) => stableTitle(msg.identity, msg.title),
+  "vocab:status": () => ({ dictionaryReady: dictionaryReady() }),
   "vocab:syncNow": () => runSync(),
   "vocab:syncStatus": async () => ({ last: lastSyncResult, settings: await loadSettings() }),
   "vocab:saveSyncSettings": async (msg) => {

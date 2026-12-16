@@ -79,6 +79,14 @@
       #status { font-size: 13px; }
       #status.ok { color: var(--ok); }
       #status.err { color: var(--danger); }
+      #banner {
+        margin: 0 0 18px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        border: 1px solid var(--danger);
+        font-size: 13px;
+      }
+      #banner code { font-size: 12px; }
       .toggle { display: flex; align-items: center; gap: 8px; margin-top: 0; }
       .toggle input { margin: 0; }
       details { margin-top: 8px; }
@@ -88,6 +96,7 @@
   <body>
     <main>
       <h1>Reader Vocabulary</h1>
+      <div id="banner" hidden></div>
       <p class="lede">
         Words collected in the browser live in this profile. Enable sync to share them with the
         Reader apps through your own storage bucket.

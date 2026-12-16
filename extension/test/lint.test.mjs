@@ -185,3 +185,17 @@ test("every file referenced by the manifest exists", () => {
     assert.ok(fs.existsSync(full), `manifest references a missing file: ${rel}`);
   }
 });
+
+test("the manifest does not declare a relaxed CSP for absent wasm", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(SRC, "..", "manifest.json"), "utf8"));
+  const policy = JSON.stringify(manifest.content_security_policy || {});
+  // The dictionary is a JSON index now; nothing is compiled to wasm, so the
+  // extension should fall back to Chrome's stricter default policy.
+  assert.ok(!policy.includes("wasm-unsafe-eval"), `unexpected CSP: ${policy}`);
+
+  const sources = fs.readdirSync(SRC).filter((f) => f.endsWith(".js"));
+  for (const file of sources) {
+    const text = fs.readFileSync(path.join(SRC, file), "utf8");
+    assert.ok(!/WebAssembly\s*\./.test(text), `${file} still uses WebAssembly`);
+  }
+});
