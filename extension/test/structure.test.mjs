@@ -92,3 +92,24 @@ test("an invalid selection still does nothing", () => {
   assert.match(body, /return null/);
   assert.match(source, /if \(info\) openCard\(info\)/, "no card without a resolved word");
 });
+
+test("the service worker uses no dynamic import", () => {
+  // Saving sync settings threw "import() is disallowed on ServiceWorkerGlobalScope"
+  // because the handler loaded syncstore lazily. Everything must be a static
+  // import at the top of the module.
+  const worker = fs.readFileSync(path.join(SRC, "background.js"), "utf8");
+  const withoutComments = worker
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "");
+  assert.doesNotMatch(
+    withoutComments,
+    /(?:^|[^\w.])import\s*\(/m,
+    "dynamic import() is not allowed in a service worker",
+  );
+});
+
+test("every named import used by the worker is a static top-level import", () => {
+  const worker = fs.readFileSync(path.join(SRC, "background.js"), "utf8");
+  // saveSettings is used in a handler, so it has to arrive via the top import.
+  assert.match(worker, /^import \{[^}]*saveSettings[^}]*\} from "\.\/syncstore\.js";/m);
+});

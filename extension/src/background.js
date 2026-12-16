@@ -8,7 +8,7 @@
  * `host_permissions`.
  */
 
-import { syncAll, loadSettings } from "./syncstore.js";
+import { syncAll, loadSettings, saveSettings } from "./syncstore.js";
 
 /**
  * The dictionary modules are classic scripts that publish onto `self`, which in
@@ -499,8 +499,10 @@ const HANDLERS = {
   "vocab:status": () => ({ dictionaryReady: dictionaryReady() }),
   "vocab:syncNow": () => runSync(),
   "vocab:syncStatus": async () => ({ last: lastSyncResult, settings: await loadSettings() }),
+  // No dynamic `import()` here: it is disallowed in a service worker global
+  // scope (w3c/ServiceWorker#1356), which is why saving sync settings threw
+  // "import() is disallowed on ServiceWorkerGlobalScope".
   "vocab:saveSyncSettings": async (msg) => {
-    const { saveSettings } = await import("./syncstore.js");
     await saveSettings(msg.settings);
     return { saved: true };
   },
