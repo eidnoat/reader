@@ -196,6 +196,24 @@ export class S3Client {
     return keys;
   }
 
+  /**
+   * Verifies the endpoint, credentials and prefix actually work.
+   *
+   * Mirrors `reader-sync::s3::test_connection`: a single-object listing under the
+   * configured prefix. Listing is used rather than a HEAD on a made-up key
+   * because a missing key also returns 404, so a HEAD cannot tell "wrong
+   * credentials" from "nothing stored yet".
+   */
+  async testConnection() {
+    const query = [["list-type", "2"], ["max-keys", "1"]];
+    const prefix = this.rootPath ? `${this.rootPath}/` : "";
+    if (prefix) query.push(["prefix", prefix]);
+    const response = await this.request("GET", "", { query });
+    if (response.ok) return { ok: true };
+    const body = await response.text().catch(() => "");
+    return { ok: false, status: response.status, body };
+  }
+
   /** Site book ids present under the remote `books/` prefix. */
   /**
    * Site book ids present under the remote `books/` prefix.

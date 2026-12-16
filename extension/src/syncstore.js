@@ -49,6 +49,58 @@ function clientFor(settings) {
 const statePath = (bookId) => `books/${bookId}/state.json`;
 
 /**
+ * Checks a sync configuration without saving it.
+ *
+ * Saving used to store whatever was typed, so a typo in the endpoint or a wrong
+ * secret only surfaced later as failed syncs. The settings page now refuses to
+ * save an unreachable configuration and leaves the switch off.
+ */
+export async function verifySettings(settings) {
+  let client;
+  try {
+    client = clientFor(settings);
+  } catch (error) {
+    return { ok: false, error: String(error.message || error) };
+  }
+  try {
+    const result = await client.testConnection();
+    if (result.ok) return { ok: true };
+    return { ok: false, error: describeS3Failure(result) };
+  } catch (error) {
+    return { ok: false, error: explainNetworkError(error) };
+  }
+}
+
+/** Turns an S3 error response into something a reader can act on. */
+function describeS3Failure(result) {
+  const detail = (result.body || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  switch (result.status) {
+    case 401:
+    case 403:
+      return `Access denied (HTTP ${result.status}). Check the access key, secret key and bucket permissions.`;
+    case 404:
+      return "Bucket or prefix not found (HTTP 404). Check the bucket name and endpoint.";
+    case 301:
+    case 400:
+      return `Wrong region for this bucket (HTTP ${result.status}).${detail ? ` ${detail}` : ""}`;
+    default:
+      return `HTTP ${result.status}${detail ? `: ${detail.slice(0, 160)}` : ""}`;
+  }
+}
+
+/** CORS shows up as an opaque network failure, so name it explicitly. */
+function explainNetworkError(error) {
+  const message = String((error && error.message) || error);
+  if (/Failed to fetch|NetworkError|Load failed/i.test(message)) {
+    return (
+      "Could not reach the bucket. Most often this is the bucket's CORS policy: " +
+      "allow this extension's origin and expose the ETag header."
+    );
+  }
+  return message;
+}
+
+/**
  * Pushes and pulls one site book's sources.
  *
  * Returns counts so the caller can report something useful; failures surface as

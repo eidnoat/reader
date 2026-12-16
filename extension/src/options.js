@@ -5,12 +5,24 @@ const FIELDS = ["endpoint", "region", "bucket", "rootPath", "accessKey", "secret
 const statusEl = document.getElementById("status");
 const lastSyncEl = document.getElementById("lastSync");
 const enabledEl = document.getElementById("enabled");
+const syncDetailsEl = document.getElementById("syncDetails");
 
 /** Chrome rejects with DOMException too; String() hides its message. */
 function describeError(error) {
   if (!error) return "unknown error";
   const name = error.name && error.name !== "Error" ? `${error.name}: ` : "";
   return error.message ? `${name}${error.message}` : String(error);
+}
+
+/**
+ * Shows the credential fields only while sync is on.
+ *
+ * Leaving them visible when sync was off suggested they took effect on their
+ * own; "Sync now" also only produced "Skipped (sync disabled)".
+ */
+function syncEnabledChanged() {
+  const on = enabledEl.checked;
+  syncDetailsEl.hidden = !on;
 }
 
 function setStatus(text, kind) {
@@ -48,6 +60,7 @@ function fillForm(settings) {
   document.getElementById("rootPath").value = settings.rootPath || "Reader";
   document.getElementById("accessKey").value = settings.accessKey || "";
   document.getElementById("secretKey").value = settings.secretKey || "";
+  syncEnabledChanged();
 }
 
 function describeLastSync(last) {
@@ -103,37 +116,34 @@ document.getElementById("save").addEventListener("click", async () => {
     setStatus("Endpoint, bucket and credentials are required.", "err");
     return;
   }
-  try {
-    await send("vocab:saveSyncSettings", { settings });
-    setStatus("Saved.", "ok");
-    await refresh();
-  } catch (error) {
-    setStatus(describeError(error), "err");
-  }
-});
 
-document.getElementById("syncNow").addEventListener("click", async () => {
-  const button = document.getElementById("syncNow");
+  const button = document.getElementById("save");
   button.disabled = true;
-  setStatus("Syncing…");
+  setStatus(settings.enabled ? "Checking the connection…" : "Saving…");
+
   try {
-    const result = await send("vocab:syncNow");
-    if (result.skipped) {
-      setStatus(`Skipped: ${result.reason}.`, "err");
-    } else if ((result.failures || []).length) {
-      setStatus(`Synced with ${result.failures.length} failure(s).`, "err");
-    } else {
-      setStatus("Sync complete.", "ok");
+    const result = await send("vocab:saveSyncSettings", { settings });
+    if (!result.saved) {
+      // Nothing was stored, so the switch must not claim sync is on.
+      enabledEl.checked = false;
+      syncEnabledChanged();
+      setStatus(`Not saved. ${result.error}`, "err");
+      return;
     }
+    setStatus(settings.enabled ? "Connected and saved." : "Saved.", "ok");
     await refresh();
   } catch (error) {
-    setStatus(describeError(error), "err");
+    enabledEl.checked = false;
+    syncEnabledChanged();
+    setStatus(`Not saved. ${describeError(error)}`, "err");
   } finally {
     button.disabled = false;
   }
 });
 
-refresh().catch((error) => setStatus(String(error), "err"));
+// The switch drives which parts of the form are visible.
+enabledEl.addEventListener("change", syncEnabledChanged);
+syncEnabledChanged();
 
 // ---- backup ----------------------------------------------------------------
 

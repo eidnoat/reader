@@ -8,7 +8,7 @@
  * `host_permissions`.
  */
 
-import { syncAll, loadSettings, saveSettings } from "./syncstore.js";
+import { syncAll, loadSettings, saveSettings, verifySettings } from "./syncstore.js";
 
 /**
  * The dictionary modules are classic scripts that publish onto `self`, which in
@@ -502,9 +502,19 @@ const HANDLERS = {
   // No dynamic `import()` here: it is disallowed in a service worker global
   // scope (w3c/ServiceWorker#1356), which is why saving sync settings threw
   // "import() is disallowed on ServiceWorkerGlobalScope".
+  // Verified before it is stored: a configuration that cannot reach the bucket
+  // is rejected so the settings page can leave the switch off, instead of
+  // failing later on a sync the reader was told would work.
   "vocab:saveSyncSettings": async (msg) => {
-    await saveSettings(msg.settings);
-    return { saved: true };
+    const settings = msg.settings || {};
+    if (!settings.enabled) {
+      await saveSettings(settings);
+      return { saved: true, verified: false };
+    }
+    const check = await verifySettings(settings);
+    if (!check.ok) return { saved: false, verified: false, error: check.error };
+    await saveSettings(settings);
+    return { saved: true, verified: true };
   },
 };
 

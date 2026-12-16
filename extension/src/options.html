@@ -87,8 +87,56 @@
         font-size: 13px;
       }
       #banner code { font-size: 12px; }
-      .toggle { display: flex; align-items: center; gap: 8px; margin-top: 0; }
-      .toggle input { margin: 0; }
+      /* Toggle switch. A checkbox cannot be styled consistently across the
+         platforms this runs on, so the input is hidden and the track/knob draw
+         the state; the input stays focusable for keyboard and a11y. */
+      .switch {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 0;
+        cursor: pointer;
+        user-select: none;
+      }
+      .switch input {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+        margin: 0;
+      }
+      .switch .track {
+        position: relative;
+        flex: 0 0 auto;
+        width: 34px;
+        height: 20px;
+        border-radius: 999px;
+        background: var(--border-strong);
+        transition: background 120ms ease;
+      }
+      .switch .knob {
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--bg);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, .35);
+        transition: transform 120ms ease;
+      }
+      .switch input:checked + .track { background: var(--accent); }
+      .switch input:checked + .track .knob { transform: translateX(14px); }
+      .switch input:focus-visible + .track {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .switch-label { font-weight: 600; }
+
+      /* Collapsed credentials: no margin to leave a gap when hidden. */
+      #syncDetails[hidden] { display: none; }
+      #syncDetails { margin-top: 4px; }
+
       details { margin-top: 8px; }
       summary { cursor: pointer; font-size: 13px; color: var(--muted); }
     </style>
@@ -104,50 +152,58 @@
 
       <fieldset>
         <legend>Sync</legend>
-        <label class="toggle">
-          <input type="checkbox" id="enabled" />
-          <span>Sync with my bucket</span>
+        <!-- A switch, not a checkbox: this is an on/off mode that takes effect
+             immediately, not a form field to be submitted. -->
+        <label class="switch">
+          <input type="checkbox" id="enabled" role="switch" />
+          <span class="track" aria-hidden="true"><span class="knob"></span></span>
+          <span class="switch-label">Sync with my bucket</span>
         </label>
         <p class="hint">
           S3 only. Browsers cannot talk to most WebDAV servers because they reject the CORS
           preflight that <code>PROPFIND</code> requires.
         </p>
 
-        <label for="endpoint">Endpoint</label>
-        <input type="url" id="endpoint" placeholder="https://s3.example.com" />
+        <!-- Credentials are only relevant once sync is on; showing them while it
+             is off suggested they took effect by themselves. -->
+        <div id="syncDetails" hidden>
+          <label for="endpoint">Endpoint</label>
+          <input type="url" id="endpoint" placeholder="https://s3.example.com" />
 
-        <div class="row">
-          <div>
-            <label for="region">Region</label>
-            <input type="text" id="region" placeholder="auto" />
+          <div class="row">
+            <div>
+              <label for="region">Region</label>
+              <input type="text" id="region" placeholder="auto" />
+            </div>
+            <div>
+              <label for="bucket">Bucket</label>
+              <input type="text" id="bucket" placeholder="reader" />
+            </div>
           </div>
-          <div>
-            <label for="bucket">Bucket</label>
-            <input type="text" id="bucket" placeholder="reader" />
-          </div>
+
+          <label for="rootPath">Prefix</label>
+          <input type="text" id="rootPath" placeholder="Reader" />
+          <p class="hint">Everything is written under this prefix, matching the apps.</p>
+
+          <label for="accessKey">Access key</label>
+          <input type="text" id="accessKey" autocomplete="off" />
+
+          <label for="secretKey">Secret key</label>
+          <input type="password" id="secretKey" autocomplete="off" />
+
+          <details>
+            <summary>Bucket CORS</summary>
+            <p class="hint">
+              The bucket must allow <code>GET</code>, <code>PUT</code> and <code>HEAD</code> from
+              this extension's origin, and expose the <code>ETag</code> header.
+            </p>
+          </details>
         </div>
 
-        <label for="rootPath">Prefix</label>
-        <input type="text" id="rootPath" placeholder="Reader" />
-        <p class="hint">Everything is written under this prefix, matching the apps.</p>
-
-        <label for="accessKey">Access key</label>
-        <input type="text" id="accessKey" autocomplete="off" />
-
-        <label for="secretKey">Secret key</label>
-        <input type="password" id="secretKey" autocomplete="off" />
-
-        <details>
-          <summary>Bucket CORS</summary>
-          <p class="hint">
-            The bucket must allow <code>GET</code>, <code>PUT</code> and <code>HEAD</code> from
-            this extension's origin, and expose the <code>ETag</code> header.
-          </p>
-        </details>
-
         <div class="actions">
+          <!-- One action: saving verifies the connection first, so a second
+               button that could only fail was removed. -->
           <button class="primary" id="save">Save</button>
-          <button id="syncNow">Sync now</button>
           <span id="status"></span>
         </div>
       </fieldset>
