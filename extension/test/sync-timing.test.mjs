@@ -79,3 +79,17 @@ test("the book renders local data before waiting on the network", () => {
   const syncAt = body.indexOf("vocab:syncNow");
   assert.ok(reloadAt > 0 && syncAt > reloadAt, "local render must come first");
 });
+
+test("no context-menu entry is registered", () => {
+  // Selecting a word already opens the card, so a right-click entry would be a
+  // second route to the same action inside someone else's menu.
+  for (const file of ["background.js", "content.js"]) {
+    const text = fs.readFileSync(path.join(SRC, file), "utf8");
+    assert.ok(!text.includes("contextMenus"), `${file} still registers a context menu`);
+    assert.ok(!text.includes("vocab:contextMenu"), `${file} still handles the message`);
+  }
+  assert.ok(
+    !manifest.permissions.includes("contextMenus"),
+    "the permission is no longer needed",
+  );
+});

@@ -601,15 +601,5 @@ chrome.runtime.onStartup?.addListener(() => {
 chrome.runtime.onInstalled.addListener(() => {
   ensureSyncAlarm();
   scheduleSync();
-  chrome.contextMenus.create({
-    id: "reader-add-word",
-    title: "Add to vocabulary book",
-    contexts: ["selection"],
-  });
-});
-
-chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId !== "reader-add-word" || !tab || !tab.id) return;
-  chrome.tabs.sendMessage(tab.id, { type: "vocab:contextMenu" }).catch(() => {});
 });
 

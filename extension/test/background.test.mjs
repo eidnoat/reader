@@ -20,7 +20,6 @@ function chromeStub() {
     installed: [],
     startup: [],
     actionClicked: [],
-    contextMenu: [],
     alarm: [],
   };
   return {
@@ -33,10 +32,6 @@ function chromeStub() {
       sendMessage: async () => ({ ok: true }),
     },
     action: { onClicked: { addListener: (fn) => listeners.actionClicked.push(fn) } },
-    contextMenus: {
-      create() {},
-      onClicked: { addListener: (fn) => listeners.contextMenu.push(fn) },
-    },
     storage: { local: { get: async () => ({}), set: async () => {} } },
     alarms: {
       create() {},

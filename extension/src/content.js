@@ -500,11 +500,6 @@ chrome.runtime.onMessage.addListener((message) => {
       }
     }
   }
-  if (message && message.type === "vocab:contextMenu") {
-    currentSelectionInfo().then((info) => {
-      if (info) openCard(info);
-    });
-  }
   return false;
 });
 
