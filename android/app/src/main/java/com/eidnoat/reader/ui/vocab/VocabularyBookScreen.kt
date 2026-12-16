@@ -304,9 +304,9 @@ fun VocabularyBookScreen(
                                         Icons.Outlined.SwapVert,
                                         contentDescription = stringResource(
                                             if (sortMode == VocabSortMode.RECENT) {
-                                                R.string.vocab_sort_recent_long
+                                                R.string.vocab_sort_recent_tip
                                             } else {
-                                                R.string.vocab_sort_alpha_long
+                                                R.string.vocab_sort_alpha_tip
                                             },
                                         ),
                                         modifier = Modifier.size(18.dp),

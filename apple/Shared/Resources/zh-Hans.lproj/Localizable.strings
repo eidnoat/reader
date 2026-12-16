@@ -37,8 +37,11 @@
 "vocab_search_placeholder" = "搜索";
 "vocab_search_empty" = "没有匹配的单词";
 "vocab_pos_other" = "其他";
-"vocab_sort_recent_long" = "按收藏时间";
-"vocab_sort_alpha_long" = "按字典序 (A–Z)";
+"vocab_sort_recent_long" = "时间";
+"vocab_sort_alpha_long" = "A–Z";
+// Tooltips need the full wording; the menu labels are deliberately short.
+"vocab_sort_recent_tip" = "按收藏时间排序";
+"vocab_sort_alpha_tip" = "按字母顺序排序 (A–Z)";
 "sync_vocabulary_label" = "同步单词本";
 "cloud_sync_title" = "云同步";
 "default_reading_settings_title" = "默认阅读排版";

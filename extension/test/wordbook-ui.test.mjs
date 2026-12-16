@@ -39,7 +39,8 @@ test("the menu offers exactly the two native rules", () => {
   const labels = items.map((m) =>
     m[2].replace(/<[^>]+>/g, "").replace("\u2713", "").trim(),
   );
-  assert.deepEqual(labels, ["Collection time", "Alphabetical (A–Z)"]);
+  // Short labels, matching the native builds after the same change.
+  assert.deepEqual(labels, ["Time", "A–Z"]);
   assert.deepEqual(
     items.map((m) => m[1]),
     ["recent", "az"],
@@ -64,5 +65,12 @@ test("opening, choosing and dismissing the menu are wired", () => {
 
 test("the chosen rule still persists", () => {
   assert.match(page, /wordbookSort: state\.sort/);
+});
+
+test("the tooltip still spells out the current rule", () => {
+  // The labels are terse now, so the button carries the explicit wording -- the
+  // same split the native builds use (short menu text, longer help text).
+  assert.match(page, /Sort alphabetically \(A–Z\)/);
+  assert.match(page, /Sort by collection time/);
   assert.match(page, /stored\.wordbookSort/);
 });

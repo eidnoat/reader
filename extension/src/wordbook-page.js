@@ -376,11 +376,19 @@ el("statusFilter").addEventListener("click", (event) => {
   renderList();
 });
 
-/** Reflects the active sort in the menu's check marks. */
+/**
+ * Reflects the active sort in the menu's check marks and the button's tooltip.
+ *
+ * The menu labels are only "Time" / "A–Z" now, so the tooltip is the one place
+ * that still spells out what the control does -- as in the native builds, where
+ * the shortened labels are paired with a longer accessibility string.
+ */
 function markActiveSort() {
   for (const item of el("sortMenu").querySelectorAll("[data-sort]")) {
     item.setAttribute("aria-checked", String(item.dataset.sort === state.sort));
   }
+  el("sortButton").title =
+    state.sort === SORT.ALPHABETICAL ? "Sort alphabetically (A–Z)" : "Sort by collection time";
 }
 
 function setSortMenuOpen(open) {

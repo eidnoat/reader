@@ -348,7 +348,7 @@ struct VocabularyBookView: View {
             }
             .padding(6)
         }
-        .help(L10n.string(sortMode == .recent ? "vocab_sort_recent_long" : "vocab_sort_alpha_long"))
+        .help(L10n.string(sortMode == .recent ? "vocab_sort_recent_tip" : "vocab_sort_alpha_tip"))
         #else
         Menu {
             Button {

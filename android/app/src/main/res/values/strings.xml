@@ -328,8 +328,11 @@
     <string name="vocab_search_placeholder">Search</string>
     <string name="vocab_search_empty">No matching words</string>
     <string name="vocab_pos_other">Other</string>
-    <string name="vocab_sort_recent_long">Collection Time</string>
-    <string name="vocab_sort_alpha_long">Alphabetical (A–Z)</string>
+    <string name="vocab_sort_recent_long">Time</string>
+    <string name="vocab_sort_alpha_long">A–Z</string>
+    <!-- Spoken/accessibility label for the sort icon; the menu items are shorter. -->
+    <string name="vocab_sort_recent_tip">Sort by collection time</string>
+    <string name="vocab_sort_alpha_tip">Sort alphabetically (A–Z)</string>
     <string name="sync_enable_webdav">Enable Cloud Sync (WebDAV)</string>
     <string name="sync_server_url_label">Server URL (https://host/dav)</string>
     <string name="sync_username_label">Username</string>
