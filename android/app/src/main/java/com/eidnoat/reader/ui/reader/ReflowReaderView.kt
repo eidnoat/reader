@@ -1281,7 +1281,10 @@ private class ReaderWebView(context: Context) : WebView(context) {
 }
 
 private val PAGE_TURN_EASING = TimeInterpolator { t ->
-    (1.0 - (1.0 - t.toDouble()).pow(3.5)).toFloat()
+    // Ease-out quad: gentler first frame than the old 3.5-power curve, so the
+    // WebView does not jump/rasterize most of a page in a single frame.
+    val remain = 1.0 - t.toDouble()
+    (1.0 - remain * remain).toFloat()
 }
 
 private class WebViewSlot(val webView: ReaderWebView) {

@@ -2477,6 +2477,12 @@
     }
   }
 
+  // Smooth release curve for page-turn settle. The previous
+  // cubic-bezier(0.16, 1, 0.3, 1) moved most of the remaining distance in the
+  // first frame, which read as a jump/stutter after lifting a finger (and made
+  // WebView rasterize a huge new strip in one frame).
+  const PAGE_TURN_SETTLE_EASING = "cubic-bezier(0.25, 0.1, 0.25, 1)";
+
   function animateContentTo(fromTx, toTx, durationMs, onDone) {
     const startTx = fromTx;
     const endTx = Math.round(toTx);
@@ -2525,7 +2531,7 @@
           ],
           {
             duration,
-            easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+            easing: PAGE_TURN_SETTLE_EASING,
             fill: "forwards",
           }
         );
@@ -2541,7 +2547,7 @@
             ],
             {
               duration,
-              easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+              easing: PAGE_TURN_SETTLE_EASING,
               fill: "forwards",
             }
           );
@@ -2561,7 +2567,7 @@
     const tick = (now) => {
       if (startTs === null) startTs = now;
       const t = Math.max(0, Math.min(1, (now - startTs) / duration));
-      const eased = 1 - Math.pow(1 - t, 3.5);
+      const eased = 1 - Math.pow(1 - t, 2);
       setContentTx(startTx + (endTx - startTx) * eased, false);
       if (t < 1) {
         animRafId = requestAnimationFrame(tick);
