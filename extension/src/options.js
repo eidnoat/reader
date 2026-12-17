@@ -84,7 +84,8 @@ function readForm() {
     endpoint: document.getElementById("endpoint").value.trim(),
     region: document.getElementById("region").value.trim() || "auto",
     bucket: document.getElementById("bucket").value.trim(),
-    rootPath: document.getElementById("rootPath").value.trim(),
+    // The reader defaults root_path to "/" and appends its own Reader folder.
+    rootPath: document.getElementById("rootPath").value.trim() || "/",
     accessKey: document.getElementById("accessKey").value.trim(),
     secretKey: document.getElementById("secretKey").value,
   };
@@ -103,7 +104,7 @@ function fillForm(settings) {
   document.getElementById("endpoint").value = settings.endpoint || "";
   document.getElementById("region").value = settings.region || "auto";
   document.getElementById("bucket").value = settings.bucket || "";
-  document.getElementById("rootPath").value = settings.rootPath || "";
+  document.getElementById("rootPath").value = settings.rootPath || "/";
   document.getElementById("accessKey").value = settings.accessKey || "";
   document.getElementById("secretKey").value = settings.secretKey || "";
   syncStateChanged();
@@ -200,7 +201,24 @@ document.getElementById("save").addEventListener("click", async () => {
 
 // The switch and every field feed the same state, so Save enables exactly when
 // the form is complete and sync is on.
-enabledEl.addEventListener("change", syncStateChanged);
+/**
+ * Turning sync off applies immediately.
+ *
+ * Enabling still requires Save (the bucket has to be verified), but disabling
+ * has nothing to verify and a reader who flips the switch expects it to be off
+ * now -- not after finding Save. Leaving it unpersisted also left the word book
+ * showing a Sync button for a sync the reader had just switched off.
+ */
+enabledEl.addEventListener("change", async () => {
+  syncStateChanged();
+  if (enabledEl.checked) return;
+  try {
+    await send("vocab:saveSyncSettings", { settings: readForm() });
+    setStatus("Sync turned off.", "ok");
+  } catch (error) {
+    setStatus(`Could not turn sync off. ${describeError(error)}`, "err");
+  }
+});
 for (const id of REQUIRED) {
   document.getElementById(id).addEventListener("input", syncStateChanged);
 }

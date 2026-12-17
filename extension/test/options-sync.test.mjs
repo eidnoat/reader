@@ -45,8 +45,20 @@ test("Save is disabled unless sync is on and every field is filled", () => {
 });
 
 test("typing re-evaluates the Save button", () => {
-  assert.match(page, /enabledEl\.addEventListener\("change", syncStateChanged\)/);
+  // The switch has its own handler now (it also persists "off"); every required
+  // field still just re-evaluates the state.
+  assert.match(page, /enabledEl\.addEventListener\("change"/);
   assert.match(page, /for \(const id of REQUIRED\) \{[\s\S]{0,120}"input", syncStateChanged/);
+});
+
+test("turning sync off is persisted immediately", () => {
+  // Enabling needs Save because the bucket must be verified; disabling has
+  // nothing to verify, and a reader who flips the switch expects it off now.
+  // Leaving it unpersisted also left the word book showing a Sync button.
+  const listener = page.slice(page.indexOf('enabledEl.addEventListener("change"'));
+  const body = listener.slice(0, listener.indexOf("});"));
+  assert.match(body, /if \(enabledEl\.checked\) return/, "only the off direction saves");
+  assert.match(body, /saveSyncSettings/);
 });
 
 test("the status line names the backend when active", () => {

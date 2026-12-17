@@ -196,3 +196,31 @@ test("the probe lists the folder the reader uses", async () => {
   await c.testConnection();
   assert.equal(seen.get("prefix"), "Reader/");
 });
+
+test("key shape matches normalize_root_path + build_sync_base_path", () => {
+  // Both sides must agree for every form a user can type, not just the default.
+  const rust = fs.readFileSync(
+    path.join(import.meta.dirname, "..", "..", "crates/reader-sync/src/lib.rs"),
+    "utf8",
+  );
+  assert.match(rust, /fn normalize_root_path/, "the reference must still exist");
+  assert.match(rust, /fn build_sync_base_path/, "the reference must still exist");
+
+  const basePath = (root) => {
+    const trimmed = (root || "").trim();
+    const norm = !trimmed || trimmed === "/" ? "/" : `/${trimmed.replace(/^\/+|\/+$/g, "")}`;
+    return norm === "/" ? "/Reader" : `${norm}/Reader`;
+  };
+
+  for (const root of ["/", "", "Reader", "/Reader/", "Work", "a/b"]) {
+    const browser = client({ rootPath: root }).objectKey("books/web:x.com/state.json");
+    const expected = `${basePath(root).replace(/^\//, "")}/books/web:x.com/state.json`;
+    assert.equal(browser, expected, `rootPath ${JSON.stringify(root)}`);
+  }
+});
+
+test("the root folder field defaults to / like the reader", () => {
+  const page = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "options.js"), "utf8");
+  // reader-sync's root_path defaults to "/"; appending its own Reader folder.
+  assert.match(page, /rootPath: document\.getElementById\("rootPath"\)\.value\.trim\(\) \|\| "\/"/);
+});

@@ -162,6 +162,10 @@
 
       details { margin-top: 8px; }
       summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+      /* Advanced settings hold the rare fields; keep them out of the main flow. */
+      details.advanced { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+      details.advanced summary { font-weight: 600; color: var(--fg); }
+      details.advanced[open] summary { margin-bottom: 8px; }
     </style>
   </head>
   <body>
@@ -192,30 +196,29 @@
           <label for="endpoint">Endpoint</label>
           <input type="url" id="endpoint" placeholder="https://s3.example.com" />
 
-          <div class="row">
-            <div>
-              <label for="region">Region</label>
-              <input type="text" id="region" placeholder="auto" />
-            </div>
-            <div>
-              <label for="bucket">Bucket</label>
-              <input type="text" id="bucket" placeholder="reader" />
-            </div>
-          </div>
-
-          <label for="rootPath">Prefix</label>
-          <input type="text" id="rootPath" placeholder="(bucket root)" />
-          <p class="hint">
-            Leave empty for the bucket root, which is what the apps use by default. A
-            <code>Reader</code> folder is added inside it automatically, so keys look like
-            <code>Reader/books/&lt;site&gt;/state.json</code>.
-          </p>
+          <label for="bucket">Bucket</label>
+          <input type="text" id="bucket" placeholder="reader" />
 
           <label for="accessKey">Access key</label>
           <input type="text" id="accessKey" autocomplete="off" />
 
           <label for="secretKey">Secret key</label>
           <input type="password" id="secretKey" autocomplete="off" />
+
+          <!-- Grouped exactly as the reader's Cloud Sync pane: the common fields
+               above, everything unusual behind Advanced Settings. -->
+          <details class="advanced">
+            <summary>Advanced Settings</summary>
+            <label for="region">Region (auto for R2)</label>
+            <input type="text" id="region" placeholder="auto" />
+
+            <label for="rootPath">Sync root folder (&lt;root&gt;/Reader)</label>
+            <input type="text" id="rootPath" placeholder="/" />
+            <p class="hint">
+              The <code>Reader</code> folder is appended to this, so <code>/</code> writes to
+              <code>Reader/books/&lt;site&gt;/state.json</code> -- the same place the apps use.
+            </p>
+          </details>
 
           <details>
             <summary>Bucket CORS</summary>

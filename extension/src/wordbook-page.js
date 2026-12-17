@@ -528,6 +528,17 @@ chrome.runtime.onMessage.addListener((message) => {
   return false;
 });
 
+/**
+ * Sync settings changed in another extension page.
+ *
+ * `chrome.tabs.sendMessage` only reaches content scripts, so the settings page
+ * could not tell this one anything. Storage events reach every extension page,
+ * which is what keeps the Sync button honest when the switch is turned off.
+ */
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.syncSettings) refreshSyncButton();
+});
+
 // ---- boot ------------------------------------------------------------------
 
 async function boot() {
