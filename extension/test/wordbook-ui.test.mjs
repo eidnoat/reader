@@ -148,3 +148,14 @@ test("the detail column is width-constrained and centred", () => {
   assert.match(html, /<div class="detail-body" id="detailBody">/);
   assert.match(page, /const detailEl = el\("detailBody"\)/);
 });
+
+test("the list mastered marker matches the detail check icon", () => {
+  // Both use the same filled green check instead of a text badge on the left
+  // and an icon button on the right.
+  assert.doesNotMatch(html, /\.badge\s*\{/);
+  assert.match(html, /\.mastered-mark\s*\{[^}]*color:\s*var\(--ok\)/);
+  const marker = page.slice(page.indexOf('mark.className = "mastered-mark"'));
+  assert.match(marker.slice(0, 400), /icon\("checkCircleFilled"\)/);
+  const detail = page.slice(page.indexOf("actionButton(icon(word.mastered"));
+  assert.match(detail.slice(0, 120), /"checkCircleFilled"/);
+});

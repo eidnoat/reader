@@ -76,11 +76,15 @@ function renderList() {
     item.append(lemma);
 
     if (word.mastered) {
-      const badge = document.createElement("span");
-      badge.className = "badge";
-      badge.textContent = "✓";
-      badge.title = "Mastered";
-      item.append(badge);
+      // Same green filled check as the detail header's mastered action, so the
+      // list marker and the button read as one state rather than two styles.
+      const mark = document.createElement("span");
+      mark.className = "mastered-mark";
+      mark.title = "Mastered";
+      mark.setAttribute("role", "img");
+      mark.setAttribute("aria-label", "Mastered");
+      mark.append(icon("checkCircleFilled"));
+      item.append(mark);
     }
 
     const count = document.createElement("span");
