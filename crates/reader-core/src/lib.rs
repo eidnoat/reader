@@ -2071,6 +2071,9 @@ impl AppCore {
         cfg.sync_bookmarks = true;
         cfg.sync_notes = true;
         cfg.sync_shelf = true;
+        // Vocabulary always syncs: the toggle is gone from every client and the
+        // field stays so stored configurations keep deserializing.
+        cfg.sync_vocabulary = true;
         cfg.sync_books = true;
         cfg.conflict_policy = reader_model::ConflictPolicy::Silent;
         self.storage
@@ -2086,6 +2089,9 @@ impl AppCore {
         cfg.sync_bookmarks = true;
         cfg.sync_notes = true;
         cfg.sync_shelf = true;
+        // A configuration saved while the toggle existed may still say false;
+        // treat it as on, so vocabulary sync cannot be left silently disabled.
+        cfg.sync_vocabulary = true;
         cfg.sync_books = true;
         cfg.conflict_policy = reader_model::ConflictPolicy::Silent;
         self.webdav_with_device(cfg)
@@ -2716,6 +2722,31 @@ mod tests {
 
     fn test_root(tag: &str) -> PathBuf {
         std::env::temp_dir().join(format!("reader-core-test-{}-{tag}", std::process::id()))
+    }
+
+    #[test]
+    fn webdav_settings_always_keep_vocabulary_sync_on() {
+        let root = test_root("sync_vocab_always_on");
+        let _ = std::fs::remove_dir_all(&root);
+        let core = AppCore::open(root.join("data"), root.join("cache"), None).unwrap();
+
+        // Saving a configuration with the flag off stores it as on: the toggle is
+        // gone from every client.
+        let mut cfg = reader_model::WebDavConfig::default();
+        cfg.sync_vocabulary = false;
+        core.save_webdav_settings(cfg).unwrap();
+        assert!(core.load_webdav_settings().unwrap().sync_vocabulary);
+
+        // A configuration an older build wrote with the flag off is also read as
+        // on, so vocabulary sync cannot stay silently disabled after the upgrade.
+        let mut stale = reader_model::WebDavConfig::default();
+        stale.sync_vocabulary = false;
+        core.storage
+            .set_sync_kv(WEBDAV_CONFIG_KEY, &serde_json::to_string(&stale).unwrap())
+            .unwrap();
+        assert!(core.load_webdav_settings().unwrap().sync_vocabulary);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

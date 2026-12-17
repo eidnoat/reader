@@ -288,7 +288,6 @@
     <string name="sync_active_backend_fmt">Active: %1$s</string>
     <string name="sync_inactive_backend_fmt">Disabled (%1$s)</string>
     <string name="sync_enable_cloud">Enable Cloud Sync</string>
-    <string name="sync_vocabulary_label">Sync vocabulary book</string>
     <string name="vocab_entry_deleted">Word removed</string>
     <string name="vocab_collect_this_word">Save this word</string>
     <string name="vocab_collected_toast">Word saved</string>

@@ -403,7 +403,8 @@ object WebDavActions {
     /** Lightweight global vocabulary mastery status sync (`vocab_status.json` only). */
     suspend fun syncVocabStatusIfEnabled(ctx: Context) {
         val cfg = runCatching { loadConfig(ctx.applicationContext) }.getOrNull() ?: return
-        if (!cfg.enabled || !cfg.syncVocabulary || !isSyncConfigured(cfg)) return
+        // Vocabulary always syncs; the toggle is gone and the core forces the flag.
+        if (!cfg.enabled || !isSyncConfigured(cfg)) return
         withContext(Dispatchers.IO) {
             runCatching { ReaderCoreHolder.engine().syncWebdavVocabStatus(cfg) }
         }

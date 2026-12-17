@@ -42,7 +42,6 @@
 // Tooltips need the full wording; the menu labels are deliberately short.
 "vocab_sort_recent_tip" = "按收藏时间排序";
 "vocab_sort_alpha_tip" = "按字母顺序排序 (A–Z)";
-"sync_vocabulary_label" = "同步单词本";
 "cloud_sync_title" = "云同步";
 "default_reading_settings_title" = "默认阅读排版";
 "action_back" = "返回";

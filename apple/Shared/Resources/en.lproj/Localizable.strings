@@ -42,7 +42,6 @@
 // Tooltips need the full wording; the menu labels are deliberately short.
 "vocab_sort_recent_tip" = "Sort by collection time";
 "vocab_sort_alpha_tip" = "Sort alphabetically (A–Z)";
-"sync_vocabulary_label" = "Sync vocabulary book";
 "cloud_sync_title" = "Cloud Sync";
 "default_reading_settings_title" = "Default Reading Layout";
 "action_back" = "Back";

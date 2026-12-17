@@ -471,9 +471,9 @@ enum WebDavActions {
 
     /// Lightweight global vocabulary mastery status sync (`vocab_status.json` only).
     static func syncVocabStatusIfEnabled() async {
+        // Vocabulary always syncs; the toggle is gone and the core forces the flag.
         guard let cfg = try? await loadConfig(),
               cfg.enabled,
-              cfg.syncVocabulary,
               isSyncConfigured(cfg)
         else { return }
         _ = try? await ReaderEngineHolder.shared.engine().syncWebdavVocabStatus(cfg: cfg)

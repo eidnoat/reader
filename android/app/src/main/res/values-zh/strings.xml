@@ -288,7 +288,6 @@
     <string name="sync_active_backend_fmt">当前生效：%1$s</string>
     <string name="sync_inactive_backend_fmt">已关闭（%1$s）</string>
     <string name="sync_enable_cloud">启用云同步</string>
-    <string name="sync_vocabulary_label">同步单词本</string>
     <string name="vocab_entry_deleted">已移除该单词</string>
     <string name="vocab_collect_this_word">收藏这个单词</string>
     <string name="vocab_collected_toast">已收藏该单词</string>
