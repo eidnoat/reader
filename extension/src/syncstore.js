@@ -153,13 +153,29 @@ function explainNetworkError(error) {
 const MAX_SYNC_RETRIES = 3;
 
 /** Preconditions for writing over the version just read. */
-function writeCondition(remote, path) {
+function writeCondition(remote) {
   if (remote.status === "notFound") return { ifNoneMatch: "*" };
   if (remote.status === "found" && remote.etag) return { ifMatch: remote.etag };
-  throw new Error(
-    `S3 GET ${path} did not expose an ETag; add ETag to the bucket's CORS ` +
-      "Access-Control-Expose-Headers so writes can be conditional.",
-  );
+  // Older configurations may predate the ETag CORS requirement; keep sync
+  // working with an unconditional write rather than losing every local edit.
+  return {};
+}
+
+/**
+ * Sends one conditional PUT, falling back once to an unconditional write when
+ * an older bucket CORS policy rejects the If-Match/If-None-Match preflight.
+ */
+async function putWithCondition(client, path, body, condition) {
+  try {
+    await client.put(path, body, "application/json", condition);
+  } catch (error) {
+    const message = String((error && error.message) || error);
+    const corsBlocked =
+      Object.keys(condition).length > 0 &&
+      /Failed to fetch|NetworkError|Load failed/i.test(message);
+    if (!corsBlocked) throw error;
+    await client.put(path, body, "application/json");
+  }
 }
 
 export async function syncSiteBook(client, store, bookId) {
@@ -184,11 +200,11 @@ export async function syncSiteBook(client, store, bookId) {
       // preferences live in the same file, and replacing it wholesale would wipe
       // them. Site books happen to hold only vocabulary, real books do not.
       try {
-        await client.put(
+        await putWithCondition(
+          client,
           path,
           JSON.stringify(buildRemoteState(merged, remoteState)),
-          "application/json",
-          writeCondition(remote, path),
+          writeCondition(remote),
         );
         pushed = true;
       } catch (error) {
@@ -221,11 +237,11 @@ export async function syncWordStatuses(client, store) {
     }
     if (remoteChanged) {
       try {
-        await client.put(
+        await putWithCondition(
+          client,
           path,
           JSON.stringify(buildRemoteWordStatuses(merged)),
-          "application/json",
-          writeCondition(remote, path),
+          writeCondition(remote),
         );
         pushed = true;
       } catch (error) {

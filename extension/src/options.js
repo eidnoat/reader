@@ -182,9 +182,11 @@ function describeLastSync(last) {
   const pulled = books.filter((b) => b.pulled).length;
   const pushed = books.filter((b) => b.pushed).length;
   const words = last.statuses ? last.statuses.total : 0;
-  const failures = (last.failures || []).length;
+  const failures = last.failures || [];
   const base = `Last sync ${when}: ${books.length} site(s), ${pulled} updated locally, ${pushed} uploaded, ${words} word statuses.`;
-  return failures ? `${base} ${failures} failure(s).` : base;
+  if (!failures.length) return base;
+  const first = failures[0] && failures[0].error ? ` (${failures[0].error})` : "";
+  return `${base} ${failures.length} failure(s)${first}.`;
 }
 
 /**

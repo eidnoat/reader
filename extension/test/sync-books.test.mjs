@@ -26,6 +26,8 @@ const etags = new Map();
 const requests = [];
 let seq = 0;
 let failNextPut = false;
+let omitEtags = false;
+let blockConditionalHeaders = false;
 
 function setBucket(key, body) {
   bucket.set(key, body);
@@ -34,7 +36,7 @@ function setBucket(key, body) {
 }
 
 function headersFor(etag) {
-  return { get: (name) => (name.toLowerCase() === "etag" ? etag : null) };
+  return { get: (name) => (!omitEtags && name.toLowerCase() === "etag" ? etag : null) };
 }
 
 function requestHeader(init, name) {
@@ -64,6 +66,9 @@ globalThis.fetch = async (url, init = {}) => {
     const ifMatch = requestHeader(init, "if-match");
     const ifNoneMatch = requestHeader(init, "if-none-match");
     requests.push({ method, key, ifMatch, ifNoneMatch });
+    if (blockConditionalHeaders && (ifMatch || ifNoneMatch)) {
+      throw new TypeError("Failed to fetch");
+    }
     if (failNextPut) {
       failNextPut = false;
       const current = bucket.get(key);
@@ -127,6 +132,8 @@ function freshBucket() {
   requests.length = 0;
   seq = 0;
   failNextPut = false;
+  omitEtags = false;
+  blockConditionalHeaders = false;
   setBucket(
     "Reader/books/book-1/state.json",
     JSON.stringify({
@@ -252,4 +259,46 @@ test("writes are conditional on ETag and retry after a precondition failure", as
   );
   assert.equal(book2Puts.length, 1);
   assert.equal(book2Puts[0].ifNoneMatch, "*", "new files are created conditionally");
+});
+
+test("a locally deleted source is uploaded as a tombstone", async () => {
+  freshBucket();
+  const store = memoryStore([
+    bookEntry("app-1", "exchange", 200, { deletedAt: 200, updatedAt: 200 }),
+  ]);
+  await syncAll(store, settings);
+  const written = JSON.parse(bucket.get("Reader/books/book-1/state.json"));
+  const entry = written.vocabEntries.find((e) => e.entryId === "app-1");
+  assert.ok(entry, "the entry still exists as a tombstone");
+  assert.equal(entry.deletedAt, 200);
+});
+
+test("a legacy config without exposed ETags still uploads deletions", async () => {
+  freshBucket();
+  omitEtags = true;
+  const store = memoryStore([
+    bookEntry("app-1", "exchange", 200, { deletedAt: 200, updatedAt: 200 }),
+  ]);
+  const result = await syncAll(store, settings);
+  assert.deepEqual(result.failures, []);
+  const written = JSON.parse(bucket.get("Reader/books/book-1/state.json"));
+  const entry = written.vocabEntries.find((e) => e.entryId === "app-1");
+  assert.equal(entry.deletedAt, 200);
+  const put = requests.find((r) => r.method === "PUT" && r.key.includes("book-1"));
+  assert.equal(put.ifMatch, null, "falls back to an unconditional write");
+});
+
+test("a bucket CORS policy blocking conditional headers still uploads", async () => {
+  freshBucket();
+  blockConditionalHeaders = true;
+  const store = memoryStore([
+    bookEntry("app-1", "exchange", 200, { deletedAt: 200, updatedAt: 200 }),
+  ]);
+  const result = await syncAll(store, settings);
+  assert.deepEqual(result.failures, []);
+  const written = JSON.parse(bucket.get("Reader/books/book-1/state.json"));
+  assert.equal(written.vocabEntries.find((e) => e.entryId === "app-1").deletedAt, 200);
+  const puts = requests.filter((r) => r.method === "PUT" && r.key.includes("book-1"));
+  assert.equal(puts.length, 2, "conditional attempt followed by unconditional fallback");
+  assert.equal(puts[1].ifMatch, null);
 });

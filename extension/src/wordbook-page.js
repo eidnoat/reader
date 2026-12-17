@@ -516,7 +516,9 @@ el("syncNow").addEventListener("click", async () => {
   button.textContent = "Syncing…";
   try {
     const result = await send("vocab:syncNow");
-    button.textContent = result.skipped ? "Sync" : "Synced";
+    const failed = Array.isArray(result.failures) && result.failures.length > 0;
+    button.textContent = result.skipped ? "Sync" : failed ? "Failed" : "Synced";
+    if (failed) button.title = result.failures[0].error || "Sync failed";
     await reload({ keepSelection: true });
   } catch {
     button.textContent = "Failed";
