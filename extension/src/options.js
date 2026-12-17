@@ -8,7 +8,7 @@ const enabledEl = document.getElementById("enabled");
 const syncDetailsEl = document.getElementById("syncDetails");
 const backendStatusEl = document.getElementById("backendStatus");
 const saveEl = document.getElementById("save");
-const bucketLabelEl = document.getElementById("bucketLabel");
+const bucketHintEl = document.getElementById("bucketHint");
 const bucketEl = document.getElementById("bucket");
 const missingHintEl = document.getElementById("missingHint");
 
@@ -55,10 +55,12 @@ function syncStateChanged() {
   }
   saveEl.disabled = !active;
 
-  // An empty bucket is not a gap to fill: it means the default. Showing that
-  // value as the label makes the effective bucket visible without asking the
-  // reader to guess.
-  bucketLabelEl.textContent = fieldValue("bucket") || DEFAULT_BUCKET;
+  // An empty bucket is not a gap to fill: it means the default. The hint names
+  // that value and disappears once one is typed, so the reader always knows
+  // which bucket will be used without the label turning into the value itself.
+  const typedBucket = fieldValue("bucket");
+  bucketHintEl.hidden = Boolean(typedBucket);
+  if (!typedBucket) bucketHintEl.textContent = `Defaults to “${DEFAULT_BUCKET}” when empty.`;
 
   // Say why Save is unavailable, so a grey button reads as conditional rather
   // than broken. Kept separate from `#status`, which reports save results.

@@ -169,12 +169,15 @@ test("the status line shows the effective bucket", () => {
   assert.match(body, /fieldValue\("bucket"\) \|\| DEFAULT_BUCKET/);
 });
 
-test("an empty bucket shows the default as its label", () => {
-  // Not "Bucket (reader)": the label is the effective value, so the reader sees
-  // which bucket will be used without decoding a parenthetical.
-  assert.match(html, /<label for="bucket" id="bucketLabel">reader<\/label>/);
-  assert.match(page, /bucketLabelEl\.textContent = fieldValue\("bucket"\) \|\| DEFAULT_BUCKET/);
-  // Typing must refresh it.
+test("the bucket label stays a label, with the default as a hint", () => {
+  // Making the label follow the input removed the field's name entirely: the
+  // label and the box both read "test".
+  assert.match(html, /<label for="bucket">Bucket<\/label>/);
+  assert.doesNotMatch(html, /id="bucketLabel"/, "the label must not be rewritten");
+  assert.match(html, /id="bucketHint"/);
+  assert.match(page, /bucketHintEl\.hidden = Boolean\(typedBucket\)/);
+  assert.match(page, /Defaults to/);
+  // Typing still refreshes the hint.
   assert.match(page, /bucketEl\.addEventListener\("input", syncStateChanged\)/);
 });
 

@@ -90,13 +90,12 @@ struct WebDavSyncView: View {
                         isUrl: true,
                         isRequired: true
                     )
-                    // Not required: an empty bucket uses DEFAULT_S3_BUCKET. The
-                    // label shows that value, so the effective bucket is visible
-                    // without a parenthetical.
+                    // Not required: an empty bucket uses DEFAULT_S3_BUCKET, which
+                    // the placeholder shows. The label stays the field's name --
+                    // rewriting it to the value made the label and the field read
+                    // the same once something was typed.
                     syncField(
-                        title: vm.config.s3Bucket.trimmingCharacters(in: .whitespaces).isEmpty
-                            ? "reader"
-                            : L10n.string("sync_s3_bucket_label"),
+                        title: L10n.string("sync_s3_bucket_label"),
                         placeholder: "reader",
                         text: $vm.config.s3Bucket
                     )

@@ -183,17 +183,10 @@ fun WebDavScreen(
                             value = cfg.s3Bucket,
                             onValueChange = { v -> vm.updateConfig { it.copy(s3Bucket = v) } },
                             enabled = cfg.enabled,
-                            // An empty bucket means the default, so show that value
-                            // as the label rather than "Bucket (reader)".
-                            label = {
-                                Text(
-                                    if (cfg.s3Bucket.isBlank()) {
-                                        "reader"
-                                    } else {
-                                        stringResource(R.string.sync_s3_bucket_label)
-                                    },
-                                )
-                            },
+                            // The label stays the field's name; the placeholder
+                            // carries the default. Swapping the label for the value
+                            // made label and field read the same once filled.
+                            label = { Text(stringResource(R.string.sync_s3_bucket_label)) },
                             placeholder = { Text("reader") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),

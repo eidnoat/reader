@@ -204,11 +204,13 @@
           <label for="endpoint">Endpoint <span class="req" aria-hidden="true">*</span></label>
           <input type="url" id="endpoint" placeholder="https://s3.example.com" required />
 
-          <!-- Not required: the reader's DEFAULT_S3_BUCKET applies. An empty
-               field shows the default as its label, so the effective value is
-               visible without a parenthetical. -->
-          <label for="bucket" id="bucketLabel">reader</label>
+          <!-- Not required: the reader's DEFAULT_S3_BUCKET applies, so an empty
+               field is a valid choice. The label stays the field's name; the
+               default is announced underneath so the two cannot be confused for
+               one another when they happen to match. -->
+          <label for="bucket">Bucket</label>
           <input type="text" id="bucket" placeholder="reader" />
+          <p class="hint" id="bucketHint">Defaults to “reader” when empty.</p>
 
           <label for="accessKey">Access key <span class="req" aria-hidden="true">*</span></label>
           <input type="text" id="accessKey" autocomplete="off" required />
