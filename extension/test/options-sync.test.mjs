@@ -133,3 +133,4 @@ test("both pages read the configuration through the same message", () => {
   assert.match(page, /send\("vocab:syncStatus"\)/);
   assert.match(book, /send\("vocab:syncStatus"\)/);
 });
+

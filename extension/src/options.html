@@ -220,15 +220,6 @@
             </p>
           </details>
 
-          <details>
-            <summary>Bucket CORS</summary>
-            <p class="hint">
-              The bucket must allow <code>GET</code>, <code>PUT</code> and <code>HEAD</code> from
-              this extension's origin, and expose the <code>ETag</code> header. Browsers cannot
-              reach most WebDAV servers because they reject the <code>PROPFIND</code> preflight,
-              which is why only S3 is offered here.
-            </p>
-          </details>
         </div>
 
         <div class="actions">
@@ -240,6 +231,7 @@
 
         <p class="hint" id="lastSync"></p>
       </fieldset>
+
 
       <fieldset>
         <legend>Backup</legend>
