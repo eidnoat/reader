@@ -9,8 +9,17 @@ const syncDetailsEl = document.getElementById("syncDetails");
 const backendStatusEl = document.getElementById("backendStatus");
 const saveEl = document.getElementById("save");
 
-/** Fields that must be filled before sync can be enabled. */
-const REQUIRED = ["endpoint", "bucket", "accessKey", "secretKey"];
+/**
+ * Fields with no sensible default.
+ *
+ * Bucket is deliberately absent: the reader falls back to "reader"
+ * (`effective_s3_bucket`), so an empty box is a valid choice rather than
+ * something to block on.
+ */
+const REQUIRED = ["endpoint", "accessKey", "secretKey"];
+
+/** Matches `DEFAULT_S3_BUCKET` in reader-model. */
+const DEFAULT_BUCKET = "reader";
 
 /** Chrome rejects with DOMException too; String() hides its message. */
 function describeError(error) {
@@ -55,7 +64,7 @@ function syncStateChanged() {
 
 /** `S3 · host / bucket`, mirroring the reader's "● provider · endpoint" line. */
 function backendLabel() {
-  const bucket = fieldValue("bucket");
+  const bucket = fieldValue("bucket") || DEFAULT_BUCKET;
   let host = fieldValue("endpoint");
   try {
     host = new URL(host).host || host;
@@ -83,7 +92,8 @@ function readForm() {
     enabled: enabledEl.checked,
     endpoint: document.getElementById("endpoint").value.trim(),
     region: document.getElementById("region").value.trim() || "auto",
-    bucket: document.getElementById("bucket").value.trim(),
+    // Blank means the default, exactly as `effective_s3_bucket` treats it.
+    bucket: document.getElementById("bucket").value.trim() || DEFAULT_BUCKET,
     // The reader defaults root_path to "/" and appends its own Reader folder.
     rootPath: document.getElementById("rootPath").value.trim() || "/",
     accessKey: document.getElementById("accessKey").value.trim(),
@@ -97,9 +107,7 @@ function fillForm(settings) {
   // A configuration saved before Save verified the bucket can carry
   // `enabled: true` with empty credentials. Show it as off so the switch never
   // claims a sync that cannot run.
-  const complete = Boolean(
-    settings.endpoint && settings.bucket && settings.accessKey && settings.secretKey,
-  );
+  const complete = Boolean(settings.endpoint && settings.accessKey && settings.secretKey);
   enabledEl.checked = Boolean(settings.enabled) && complete;
   document.getElementById("endpoint").value = settings.endpoint || "";
   document.getElementById("region").value = settings.region || "auto";

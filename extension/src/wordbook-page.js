@@ -485,11 +485,12 @@ async function refreshSyncButton() {
     // `enabled` alone is not enough: a configuration saved before Save started
     // verifying can have the flag set with empty credentials, and a Sync button
     // that can only fail is worse than none.
+    // Bucket is not required: an empty one means the reader's default, and the
+    // settings page always stores the resolved value anyway.
     const configured = Boolean(
       settings &&
         settings.enabled &&
         settings.endpoint &&
-        settings.bucket &&
         settings.accessKey &&
         settings.secretKey,
     );

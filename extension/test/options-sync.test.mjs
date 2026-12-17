@@ -41,7 +41,8 @@ test("Save is disabled unless sync is on and every field is filled", () => {
   assert.match(body, /const complete = REQUIRED\.every/);
   assert.match(body, /const active = on && complete/);
   assert.match(body, /saveEl\.disabled = !active/);
-  assert.match(page, /const REQUIRED = \["endpoint", "bucket", "accessKey", "secretKey"\]/);
+  // Bucket is absent: it has a default, so it cannot block Save.
+  assert.match(page, /const REQUIRED = \["endpoint", "accessKey", "secretKey"\]/);
 });
 
 test("typing re-evaluates the Save button", () => {
@@ -111,9 +112,10 @@ test("the wordbook hides Sync unless the configuration is complete", () => {
   const book = fs.readFileSync(path.join(SRC, "wordbook-page.js"), "utf8");
   const fn = book.slice(book.indexOf("async function refreshSyncButton()"));
   const body = fn.slice(0, fn.indexOf("\n}"));
-  for (const field of ["endpoint", "bucket", "accessKey", "secretKey"]) {
+  for (const field of ["endpoint", "accessKey", "secretKey"]) {
     assert.ok(body.includes(`settings.${field}`), `${field} must be required`);
   }
+  assert.ok(!body.includes("settings.bucket"), "bucket has a default, so it cannot gate the button");
 });
 
 test("the page loads the stored configuration on open", () => {
@@ -134,3 +136,34 @@ test("both pages read the configuration through the same message", () => {
   assert.match(book, /send\("vocab:syncStatus"\)/);
 });
 
+
+test("bucket is not required: an empty one means the reader's default", () => {
+  // reader-model::effective_s3_bucket falls back to "reader", so an empty box is
+  // a valid choice, not something to block Save on.
+  const model = fs.readFileSync(
+    path.join(import.meta.dirname, "..", "..", "crates/reader-model/src/sync.rs"),
+    "utf8",
+  );
+  const fallback = model.match(/DEFAULT_S3_BUCKET: &str = "([^"]+)"/)[1];
+  assert.equal(fallback, "reader");
+
+  assert.match(page, new RegExp(`DEFAULT_BUCKET = "${fallback}"`));
+  const required = page.match(/const REQUIRED = \[([^\]]*)\]/)[1];
+  assert.ok(!required.includes("bucket"), "bucket must not be a required field");
+  for (const field of ["endpoint", "accessKey", "secretKey"]) {
+    assert.ok(required.includes(field), `${field} is genuinely required`);
+  }
+});
+
+test("an empty bucket is stored as the default, not as empty", () => {
+  assert.match(
+    page,
+    /bucket: document\.getElementById\("bucket"\)\.value\.trim\(\) \|\| DEFAULT_BUCKET/,
+  );
+});
+
+test("the status line shows the effective bucket", () => {
+  const fn = page.slice(page.indexOf("function backendLabel()"));
+  const body = fn.slice(0, fn.indexOf("\n}"));
+  assert.match(body, /fieldValue\("bucket"\) \|\| DEFAULT_BUCKET/);
+});

@@ -55,9 +55,11 @@ function amzTimestamp(date = new Date()) {
 
 export class S3Client {
   constructor({ endpoint, region, bucket, accessKey, secretKey, rootPath = "" }) {
-    if (!endpoint || !bucket || !accessKey || !secretKey) {
-      throw new Error("S3 sync needs endpoint, bucket and credentials");
+    if (!endpoint || !accessKey || !secretKey) {
+      throw new Error("S3 sync needs an endpoint and credentials");
     }
+    // An empty bucket means the default, matching `effective_s3_bucket`.
+    bucket = (bucket || "").trim().replace(/^\/+|\/+$/g, "") || "reader";
     const url = new URL(endpoint);
     this.scheme = url.protocol.replace(":", "");
     this.host = url.hostname;
