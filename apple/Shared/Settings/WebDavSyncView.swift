@@ -79,23 +79,31 @@ struct WebDavSyncView: View {
                         title: L10n.string("sync_s3_endpoint_label"),
                         placeholder: "https://<account>.r2.cloudflarestorage.com",
                         text: $vm.config.s3Endpoint,
-                        isUrl: true
+                        isUrl: true,
+                        isRequired: true
                     )
+                    // Not required: an empty bucket uses DEFAULT_S3_BUCKET. The
+                    // label shows that value, so the effective bucket is visible
+                    // without a parenthetical.
                     syncField(
-                        title: L10n.string("sync_s3_bucket_label"),
+                        title: vm.config.s3Bucket.trimmingCharacters(in: .whitespaces).isEmpty
+                            ? "reader"
+                            : L10n.string("sync_s3_bucket_label"),
                         placeholder: "reader",
                         text: $vm.config.s3Bucket
                     )
                     syncField(
                         title: L10n.string("sync_s3_access_key_label"),
                         placeholder: L10n.string("sync_s3_access_key_label"),
-                        text: $vm.config.s3AccessKey
+                        text: $vm.config.s3AccessKey,
+                        isRequired: true
                     )
                     syncField(
                         title: L10n.string("sync_s3_secret_key_label"),
                         placeholder: L10n.string("sync_s3_secret_key_label"),
                         text: $vm.config.s3SecretKey,
-                        isSecure: true
+                        isSecure: true,
+                        isRequired: true
                     )
                     DisclosureRow(
                         L10n.string("sync_s3_advanced_title"),
@@ -163,7 +171,9 @@ struct WebDavSyncView: View {
             Section {
                 let btnHeight: CGFloat = isMacOS ? 34 : 44
                 let btnRadius: CGFloat = isMacOS ? 8 : 12
-                let saveAllowed = vm.config.enabled && !vm.busy
+                // Blocked while a required field is blank, matching the browser:
+                // a Save that can only fail reads as broken rather than conditional.
+                let saveAllowed = vm.config.enabled && vm.configComplete && !vm.busy
                 Button {
                     vm.save(onSynced: onLibraryChanged)
                 } label: {
@@ -242,19 +252,27 @@ struct WebDavSyncView: View {
         #endif
     }
 
+    /// A labelled field, optionally marked as required.
+    ///
+    /// The marker exists because Save stays disabled until the required fields
+    /// are filled; without it the disabled button has no visible cause.
     @ViewBuilder
     private func syncField(
         title: String,
         placeholder: String,
         text: Binding<String>,
         isSecure: Bool = false,
-        isUrl: Bool = false
+        isUrl: Bool = false,
+        isRequired: Bool = false
     ) -> some View {
         #if os(macOS)
         VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+            HStack(spacing: 2) {
+                Text(title)
+                if isRequired { Text("*").foregroundStyle(.red) }
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
             if isSecure {
                 SecureField("", text: text, prompt: Text(placeholder))
                     .labelsHidden()
@@ -268,9 +286,12 @@ struct WebDavSyncView: View {
         .padding(.vertical, 3)
         #else
         VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption)
-                .foregroundColor(.secondary)
+            HStack(spacing: 2) {
+                Text(title)
+                if isRequired { Text("*").foregroundColor(.red) }
+            }
+            .font(.caption)
+            .foregroundColor(.secondary)
             if isSecure {
                 SecureField(placeholder, text: text)
             } else if isUrl {

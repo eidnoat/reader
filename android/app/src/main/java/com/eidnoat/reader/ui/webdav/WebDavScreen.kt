@@ -107,6 +107,16 @@ fun WebDavScreen(
                 } else {
                     activeCfg.serverUrl.trim().isNotEmpty()
                 }
+                // Fields with no sensible default. Bucket is excluded: an empty one
+                // uses DEFAULT_S3_BUCKET, so it cannot block saving. Save stays
+                // disabled until these are filled, matching the browser.
+                val configComplete = if (cfg.backend == "s3") {
+                    cfg.s3Endpoint.trim().isNotEmpty() &&
+                        cfg.s3AccessKey.trim().isNotEmpty() &&
+                        cfg.s3SecretKey.trim().isNotEmpty()
+                } else {
+                    cfg.serverUrl.trim().isNotEmpty()
+                }
                 val backendDetail = if (endpointHint.isNotEmpty()) "$backendName · $endpointHint" else backendName
                 val isPersistedEnabled = persisted?.enabled == true
                 val statusText = when {
@@ -155,7 +165,7 @@ fun WebDavScreen(
                             value = cfg.s3Endpoint,
                             onValueChange = { v -> vm.updateConfig { it.copy(s3Endpoint = v) } },
                             enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_s3_endpoint_label)) },
+                            label = { Text(fieldLabel(stringResource(R.string.sync_s3_endpoint_label), required = true)) },
                             placeholder = { Text("https://<account>.r2.cloudflarestorage.com") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -165,10 +175,12 @@ fun WebDavScreen(
                             value = cfg.s3Bucket,
                             onValueChange = { v -> vm.updateConfig { it.copy(s3Bucket = v) } },
                             enabled = cfg.enabled,
+                            // An empty bucket means the default, so show that value
+                            // as the label rather than "Bucket (reader)".
                             label = {
                                 Text(
                                     if (cfg.s3Bucket.isBlank()) {
-                                        "${stringResource(R.string.sync_s3_bucket_label)} (reader)"
+                                        "reader"
                                     } else {
                                         stringResource(R.string.sync_s3_bucket_label)
                                     },
@@ -182,7 +194,7 @@ fun WebDavScreen(
                             value = cfg.s3AccessKey,
                             onValueChange = { v -> vm.updateConfig { it.copy(s3AccessKey = v) } },
                             enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_s3_access_key_label)) },
+                            label = { Text(fieldLabel(stringResource(R.string.sync_s3_access_key_label), required = true)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -190,7 +202,7 @@ fun WebDavScreen(
                             value = cfg.s3SecretKey,
                             onValueChange = { v -> vm.updateConfig { it.copy(s3SecretKey = v) } },
                             enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_s3_secret_key_label)) },
+                            label = { Text(fieldLabel(stringResource(R.string.sync_s3_secret_key_label), required = true)) },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -324,7 +336,7 @@ fun WebDavScreen(
                     ) {
                         Button(
                             onClick = { vm.save(onSynced = onLibraryChanged) },
-                            enabled = cfg.enabled && !st.busy,
+                            enabled = cfg.enabled && configComplete && !st.busy,
                         ) {
                             Text(stringResource(R.string.action_save))
                         }
@@ -340,6 +352,15 @@ fun WebDavScreen(
         }
     }
 }
+
+/**
+ * A field label with the optional required marker.
+ *
+ * Save stays disabled until these are filled, so the marker explains why.
+ */
+@Composable
+private fun fieldLabel(text: String, required: Boolean): String =
+    if (required) "$text *" else text
 
 @Composable
 private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {

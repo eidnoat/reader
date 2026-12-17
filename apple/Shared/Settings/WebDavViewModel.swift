@@ -36,6 +36,25 @@ final class WebDavViewModel: ObservableObject {
 
     var busy: Bool { activeAction != nil }
 
+    /// True when every field the chosen backend cannot default is filled.
+    ///
+    /// Mirrors the browser settings page: Bucket is excluded because
+    /// `reader_model::sync::effective_s3_bucket` falls back to "reader", and the
+    /// WebDAV backend needs a server URL instead of an endpoint and keys.
+    var configComplete: Bool {
+        let isS3 = config.backend == "s3"
+        if isS3 {
+            return !isBlank(config.s3Endpoint)
+                && !isBlank(config.s3AccessKey)
+                && !isBlank(config.s3SecretKey)
+        }
+        return !isBlank(config.serverUrl)
+    }
+
+    private func isBlank(_ value: String?) -> Bool {
+        (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     init() {
         Task {
             if let cfg = try? await WebDavActions.loadConfig() {
