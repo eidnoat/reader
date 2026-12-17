@@ -29,6 +29,7 @@ let failNextPut = false;
 let omitEtags = false;
 let blockConditionalHeaders = false;
 let conditionalHttpStatus = 0;
+let alwaysPreconditionFailed = false;
 
 function setBucket(key, body) {
   bucket.set(key, body);
@@ -72,6 +73,9 @@ globalThis.fetch = async (url, init = {}) => {
     }
     if (conditionalHttpStatus && (ifMatch || ifNoneMatch)) {
       return { ok: false, status: conditionalHttpStatus, text: async () => "" };
+    }
+    if (alwaysPreconditionFailed && (ifMatch || ifNoneMatch)) {
+      return { ok: false, status: 412, text: async () => "" };
     }
     if (failNextPut) {
       failNextPut = false;
@@ -139,6 +143,7 @@ function freshBucket() {
   omitEtags = false;
   blockConditionalHeaders = false;
   conditionalHttpStatus = 0;
+  alwaysPreconditionFailed = false;
   setBucket(
     "Reader/books/book-1/state.json",
     JSON.stringify({
@@ -318,4 +323,19 @@ test("a server rejecting conditional headers with 4xx/5xx still syncs", async ()
   assert.deepEqual(result.failures, []);
   const written = JSON.parse(bucket.get("Reader/books/book-1/state.json"));
   assert.equal(written.vocabEntries.find((e) => e.entryId === "app-1").deletedAt, 200);
+});
+
+test("a server that always returns 412 eventually writes unconditionally", async () => {
+  freshBucket();
+  alwaysPreconditionFailed = true;
+  const store = memoryStore([
+    bookEntry("app-1", "exchange", 200, { deletedAt: 200, updatedAt: 200 }),
+  ]);
+  const result = await syncAll(store, settings);
+  assert.deepEqual(result.failures, []);
+  const written = JSON.parse(bucket.get("Reader/books/book-1/state.json"));
+  assert.equal(written.vocabEntries.find((e) => e.entryId === "app-1").deletedAt, 200);
+  const puts = requests.filter((r) => r.method === "PUT" && r.key.includes("book-1"));
+  assert.ok(puts.length >= 2);
+  assert.equal(puts[puts.length - 1].ifMatch, null);
 });

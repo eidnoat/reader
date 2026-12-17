@@ -200,19 +200,20 @@ export async function syncSiteBook(client, store, bookId) {
       // Carry through the rest of the book's state: progress, notes and reading
       // preferences live in the same file, and replacing it wholesale would wipe
       // them. Site books happen to hold only vocabulary, real books do not.
+      const payload = JSON.stringify(buildRemoteState(merged, remoteState));
       try {
-        await putWithCondition(
-          client,
-          path,
-          JSON.stringify(buildRemoteState(merged, remoteState)),
-          writeCondition(remote),
-        );
+        await putWithCondition(client, path, payload, writeCondition(remote));
         pushed = true;
       } catch (error) {
-        if (error && error.preconditionFailed && attempt < MAX_SYNC_RETRIES - 1) {
-          continue;
+        if (error && error.preconditionFailed) {
+          if (attempt < MAX_SYNC_RETRIES - 1) continue;
+          // Some S3-compatible servers return 412 for every If-Match even when
+          // the ETag matches; do not leave the local change unsynced forever.
+          await client.put(path, payload, "application/json");
+          pushed = true;
+        } else {
+          throw error;
         }
-        throw error;
       }
     }
     return { bookId, total: merged.length, pulled, pushed };
@@ -237,19 +238,18 @@ export async function syncWordStatuses(client, store) {
       pulled = true;
     }
     if (remoteChanged) {
+      const payload = JSON.stringify(buildRemoteWordStatuses(merged));
       try {
-        await putWithCondition(
-          client,
-          path,
-          JSON.stringify(buildRemoteWordStatuses(merged)),
-          writeCondition(remote),
-        );
+        await putWithCondition(client, path, payload, writeCondition(remote));
         pushed = true;
       } catch (error) {
-        if (error && error.preconditionFailed && attempt < MAX_SYNC_RETRIES - 1) {
-          continue;
+        if (error && error.preconditionFailed) {
+          if (attempt < MAX_SYNC_RETRIES - 1) continue;
+          await client.put(path, payload, "application/json");
+          pushed = true;
+        } else {
+          throw error;
         }
-        throw error;
       }
     }
     return { total: merged.length, pulled, pushed };
