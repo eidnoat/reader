@@ -64,3 +64,34 @@ test("the reader's data really does live under filesDir", () => {
   );
   assert.match(app, /filesDir\.resolve\("reader_data"\)/);
 });
+
+// ---- Apple ----------------------------------------------------------------
+
+const APPLE_HOLDER = path.join(REPO, "apple/Shared/Core/ReaderEngineHolder.swift");
+
+test("iOS excludes its data directory from iCloud and iTunes backups", () => {
+  // The same reason as Android: without this, reinstalling restores the library
+  // from iCloud, so uninstall does not clear anything.
+  const source = fs.readFileSync(APPLE_HOLDER, "utf8");
+  assert.match(source, /isExcludedFromBackup = true/);
+  assert.match(source, /excludeFromBackup\(dataDir\)/, "the library directory must be excluded");
+});
+
+test("the exclusion is re-applied on every engine start", () => {
+  // createDirectory does not carry the attribute, and on an upgrade the
+  // directory already exists -- so this cannot be a one-time setup.
+  const source = fs.readFileSync(APPLE_HOLDER, "utf8");
+  const body = source.slice(source.indexOf("func engine() throws"));
+  const dirCreate = body.indexOf("createDirectory(at: dataDir");
+  const exclude = body.indexOf("excludeFromBackup(dataDir)");
+  assert.ok(dirCreate > 0 && exclude > dirCreate, "after the directory is created");
+});
+
+test("the helper swallows errors instead of blocking startup", () => {
+  // Backup policy is not worth failing the engine on; a missing attribute must
+  // not stop the library from opening.
+  const source = fs.readFileSync(APPLE_HOLDER, "utf8");
+  const helper = source.slice(source.indexOf("static func excludeFromBackup"));
+  const body = helper.slice(0, helper.indexOf("\n    }") + 6);
+  assert.match(body, /try\?/, "must not throw");
+});
