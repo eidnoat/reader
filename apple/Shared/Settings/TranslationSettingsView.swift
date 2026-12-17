@@ -270,10 +270,6 @@ struct TranslationSettingsView: View {
                         .font(.footnote)
                         .foregroundColor(testFeedbackIsError ? .red : .green)
                 }
-            }
-            .disabled(!formEnabled)
-
-            Section {
                 let saveAllowed = !busy && formEnabled && TranslationHelpers.canSaveDraft(
                     draftPreset: preset,
                     draftBaseUrl: baseUrl,
@@ -324,6 +320,8 @@ struct TranslationSettingsView: View {
                 .listRowBackground(Color.clear)
                 #endif
             }
+            .disabled(!formEnabled)
+
                 }
                 #if os(macOS)
                 .formStyle(.grouped)

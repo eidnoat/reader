@@ -21,11 +21,17 @@ const CARD_CSS = `
   border-radius: 12px;
   background: #fff;
   color: #1a1a1a;
+  --muted: #656d76;
   font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   box-shadow: 0 8px 32px rgba(0, 0, 0, .18), 0 1px 4px rgba(0, 0, 0, .12);
 }
 @media (prefers-color-scheme: dark) {
-  .panel { background: #1f1f22; color: #ececf1; box-shadow: 0 8px 32px rgba(0,0,0,.6); }
+  .panel {
+    background: #1f1f22;
+    color: #ececf1;
+    --muted: #8b949e;
+    box-shadow: 0 8px 32px rgba(0,0,0,.6);
+  }
 }
 /* Header: lemma + speak/collect on line one, phonetic on line two, and the
    whole-word actions pinned to the right. Matches the native card. */
@@ -66,7 +72,7 @@ const CARD_CSS = `
   align-items: center;
   gap: 4px;
   margin-top: 3px;
-  color: #6b7280;
+  color: var(--muted);
 }
 .phonetic-row .wave {
   font-size: 11px;
@@ -115,20 +121,20 @@ button:disabled { opacity: .45; cursor: default; }
 section { margin-top: 12px; }
 h4 {
   margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em;
-  text-transform: uppercase; color: #6b7280;
+  text-transform: uppercase; color: var(--muted);
 }
 .sense { margin: 0 0 4px; }
-.pos { font-style: italic; color: #6b7280; margin-right: 5px; }
-.example { margin: 4px 0; color: #4b5563; }
+.pos { font-style: italic; color: var(--muted); margin-right: 5px; }
+.example { margin: 4px 0; }
 .example .en { display: block; }
-.example .zh { display: block; font-size: 13px; color: #6b7280; }
+.example .zh { display: block; font-size: 13px; color: var(--muted); }
 /* Sources are separated by spacing alone: a rule between every entry made a
    short list look like a table. */
 .source { padding: 6px 0; }
 /* Baseline alignment so the bold domain and the plain title share a line; the
    trailing icon stays vertically centred against the row. */
 .citation {
-  font-size: 12px; color: #6b7280; display: flex; align-items: baseline;
+  font-size: 12px; color: var(--muted); display: flex; align-items: baseline;
   gap: 6px; line-height: 1.5; min-width: 0;
 }
 .citation .domain { font-weight: 600; color: inherit; flex: 0 0 auto; }
@@ -167,7 +173,7 @@ h4 {
 }
 .sentence { margin-top: 4px; padding-left: 9px; border-left: 2px solid rgba(128,128,128,.3); }
 .sentence b { font-weight: 700; }
-.empty { color: #6b7280; font-size: 13px; }
+.empty { color: var(--muted); font-size: 13px; }
 .notice { margin-top: 8px; font-size: 12px; color: #b45309; }
 `;
 

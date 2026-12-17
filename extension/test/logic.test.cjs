@@ -252,6 +252,21 @@ test("lookup returns phonetic, grouped senses and examples", () => {
   assert.ok(entry.examples[0].en.length > 0);
 });
 
+test("normalizeSenses lifts embedded POS markers out of other senses", () => {
+  const { dictionary } = dictionaryLayer();
+  const senses = dictionary.normalizeSenses([
+    ["n.", ["砖块, 积木"]],
+    ["other", ["a. 用砖做的", "[经] 估价, 计价, 评价"]],
+    ["vt.", ["用砖造, 用砖砌"]],
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(senses)), [
+    { pos: "n.", meanings: ["砖块, 积木"] },
+    { pos: "a.", meanings: ["用砖做的"] },
+    { pos: "", meanings: ["[经] 估价, 计价, 评价"] },
+    { pos: "vt.", meanings: ["用砖造, 用砖砌"] },
+  ]);
+});
+
 test("lookup returns null for unknown words", () => {
   const { dictionary } = dictionaryLayer();
   assert.equal(dictionary.lookup("zzzznotaword"), null);

@@ -124,10 +124,7 @@ struct CloudSyncView: View {
                             )
                         )
                     }
-            }
-            .disabled(!vm.config.enabled)
-
-            Section {
+                // Save lives in the same grouped block as the S3 fields.
                 let btnHeight: CGFloat = isMacOS ? 34 : 44
                 let btnRadius: CGFloat = isMacOS ? 8 : 12
                 // Blocked while a required field is blank, matching the browser:
@@ -169,6 +166,8 @@ struct CloudSyncView: View {
                 .listRowBackground(Color.clear)
                 #endif
             }
+            .disabled(!vm.config.enabled)
+
                 }
                 #if os(macOS)
                 .formStyle(.grouped)

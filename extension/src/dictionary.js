@@ -151,6 +151,37 @@ function lemmatize(raw) {
  * Shape matches `DictEntry` on the Rust side:
  * `{ word, phonetic, senses: [{ pos, meanings }], examples: [{ en, zh }] }`.
  */
+function splitEmbeddedPos(meaning) {
+  const match = typeof meaning === "string" ? meaning.match(/^([A-Za-z]{1,5}\.)\s+(.+)$/) : null;
+  return match ? { pos: match[1], meaning: match[2] } : null;
+}
+
+/**
+ * Normalises `other` senses whose meaning still starts with a part-of-speech
+ * marker such as `a. 用砖做的` (ECDICT sometimes writes `a.` instead of `adj.`).
+ * Keeping that prefix inside the meaning made it inherit the meaning colour
+ * instead of the muted `.pos` colour used by `n.` / `vt.` senses.
+ */
+function normalizeSenses(senses) {
+  const out = [];
+  for (const [pos, meanings] of senses || []) {
+    if (pos && pos !== "other") {
+      out.push({ pos, meanings: meanings || [] });
+      continue;
+    }
+    for (const meaning of meanings || []) {
+      if (!meaning) continue;
+      const split = splitEmbeddedPos(meaning);
+      out.push(
+        split
+          ? { pos: split.pos, meanings: [split.meaning] }
+          : { pos: "", meanings: [meaning] },
+      );
+    }
+  }
+  return out;
+}
+
 function lookup(word) {
   const normalized = normalizeWord(word) || (typeof word === "string" ? word.trim().toLowerCase() : "");
   const row = DICT[normalized];
@@ -159,7 +190,7 @@ function lookup(word) {
   return {
     word: normalized,
     phonetic: phonetic || null,
-    senses: (senses || []).map(([pos, meanings]) => ({ pos, meanings })),
+    senses: normalizeSenses(senses),
     examples: (examples || []).map(([en, zh]) => ({ en, zh })),
   };
 }
@@ -198,6 +229,7 @@ globalThis.ReaderVocabDictionary = {
   suffixCandidates,
   lemmatize,
   lookup,
+  normalizeSenses,
   formsForLemma,
   containsWord,
 };
