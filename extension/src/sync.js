@@ -76,7 +76,14 @@ export function mergeWordStatuses(local, remote) {
     }
     const localAt = existing.updatedAt || 0;
     const remoteAt = incoming.updatedAt || 0;
-    if (remoteAt > localAt) {
+    // Equal timestamps: a mastered state wins over a learning one, matching
+    // `merge_vocab_word_statuses` in the core. Without this an identical
+    // timestamp could leave the two devices disagreeing forever.
+    const remoteMasteredWins =
+      remoteAt === localAt &&
+      (incoming.masteredAt || null) !== (existing.masteredAt || null) &&
+      Boolean(incoming.masteredAt);
+    if (remoteAt > localAt || remoteMasteredWins) {
       byLemma.set(incoming.lemma, incoming);
       localChanged = true;
     } else if (remoteAt < localAt) {

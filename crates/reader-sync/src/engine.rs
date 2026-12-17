@@ -2901,6 +2901,112 @@ fn finish_notes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One combined case, mirroring `extension/test/parity.test.mjs`.
+    ///
+    /// The browser ports this merge, and the two must agree on every branch --
+    /// a divergence here would let one side quietly drop a word the other kept.
+    #[test]
+    fn merge_vocab_entries_matches_the_browser_port() {
+        fn entry(id: &str, updated_at: i64, sentence: &str, deleted_at: Option<i64>) -> VocabEntry {
+            VocabEntry {
+                entry_id: id.into(),
+                lemma: "word".into(),
+                word_form: "word".into(),
+                book_id: "web:x.com".into(),
+                section_index: 0,
+                locator: format!("web|https://x.com/a|{id}|T"),
+                sentence: sentence.into(),
+                created_at: updated_at,
+                updated_at,
+                deleted_at,
+            }
+        }
+
+        let local = vec![
+            entry("local-only", 10, "l", None),
+            entry("shared-newer-local", 50, "browser", None),
+            entry("shared-newer-remote", 20, "old", None),
+            entry("deleted-locally", 90, "gone", Some(90)),
+            entry("shared-equal", 70, "same", None),
+        ];
+        let remote = vec![
+            entry("remote-only", 30, "r", None),
+            entry("shared-newer-local", 40, "app", None),
+            entry("shared-newer-remote", 60, "new", None),
+            entry("deleted-locally", 80, "resurrect-me", None),
+            entry("shared-equal", 70, "same", None),
+        ];
+
+        let (merged, local_changed, remote_changed) = merge_vocab_entries(&local, &remote);
+        let by_id: HashMap<&str, &VocabEntry> =
+            merged.iter().map(|e| (e.entry_id.as_str(), e)).collect();
+
+        // Union by entry_id.
+        assert_eq!(merged.len(), 6);
+        assert!(by_id.contains_key("local-only"));
+        assert!(by_id.contains_key("remote-only"));
+
+        // Newer side wins, in both directions.
+        assert_eq!(by_id["shared-newer-local"].sentence, "browser");
+        assert_eq!(by_id["shared-newer-remote"].sentence, "new");
+
+        // Equal timestamps keep the local copy.
+        assert_eq!(by_id["shared-equal"].sentence, "same");
+
+        // A tombstone is not resurrected.
+        assert_eq!(by_id["deleted-locally"].deleted_at, Some(90));
+
+        assert!(local_changed);
+        assert!(remote_changed);
+
+        // Sorted by entry_id so repeated merges are byte-identical.
+        let ids: Vec<&str> = merged.iter().map(|e| e.entry_id.as_str()).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        assert_eq!(ids, sorted);
+    }
+
+    /// Mastery merge, same fixture as `parity.test.mjs`.
+    #[test]
+    fn merge_vocab_word_statuses_matches_the_browser_port() {
+        fn status(lemma: &str, mastered_at: Option<i64>, updated_at: i64) -> VocabWordStatus {
+            VocabWordStatus {
+                lemma: lemma.into(),
+                mastered_at,
+                updated_at,
+            }
+        }
+
+        let local = vec![
+            status("equal-remote-mastered", None, 100),
+            status("equal-local-mastered", Some(100), 100),
+            status("equal-both-null", None, 100),
+            status("newer-local", None, 200),
+            status("newer-remote", Some(50), 300),
+        ];
+        let remote = vec![
+            status("equal-remote-mastered", Some(100), 100),
+            status("equal-local-mastered", None, 100),
+            status("equal-both-null", None, 100),
+            status("newer-local", Some(10), 150),
+            status("newer-remote", None, 400),
+        ];
+
+        let (merged, _local_changed, _remote_changed) = merge_vocab_word_statuses(&local, &remote);
+        let by_lemma: HashMap<&str, Option<i64>> = merged
+            .iter()
+            .map(|w| (w.lemma.as_str(), w.mastered_at))
+            .collect();
+
+        // Equal timestamps: mastered beats learning.
+        assert_eq!(by_lemma["equal-remote-mastered"], Some(100));
+        assert_eq!(by_lemma["equal-local-mastered"], Some(100));
+        assert_eq!(by_lemma["equal-both-null"], None);
+        // Newer timestamp wins, including an un-master.
+        assert_eq!(by_lemma["newer-local"], None);
+        assert_eq!(by_lemma["newer-remote"], None);
+    }
     use reader_model::HighlightStyle;
     use std::io::{Read, Write};
     use std::net::TcpListener;
