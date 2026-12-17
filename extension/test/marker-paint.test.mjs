@@ -124,3 +124,11 @@ test("markers skip editable, form and foreign-namespace regions", () => {
   const page = fs.readFileSync(path.join(SRC, "wordbook-page.js"), "utf8");
   assert.doesNotMatch(page, /detailEl\.innerHTML\s*=/);
 });
+
+test("marker wrapping runs backwards so multiple hits in one text node survive", () => {
+  // A forward pass splits the shared text node on the first wrap and makes all
+  // later offsets invalid, which left some occurrences of a collected word
+  // unmarked.
+  assert.equal((content.match(/for \(let i = hits\.length - 1; i >= 0; i -= 1\)/g) || []).length, 2);
+  assert.doesNotMatch(content, /for \(const hit of hits\)/);
+});

@@ -444,7 +444,12 @@ async function refreshMarkers() {
     if (info) hits.push({ ...item, info });
   }
   let wrapped = 0;
-  for (const hit of hits) {
+  // Reverse order keeps offsets valid when a single text node contains more
+  // than one collected word: wrapping a later match splits the node at its end,
+  // leaving earlier offsets untouched (the old forward pass invalidated every
+  // remaining match in that node).
+  for (let i = hits.length - 1; i >= 0; i -= 1) {
+    const hit = hits[i];
     if (!hit.node.isConnected) continue;
     if (wrapWord(hit.node, hit.start, hit.end, hit.info, hit.word)) wrapped += 1;
   }
@@ -531,7 +536,8 @@ chrome.runtime.onMessage.addListener((message) => {
         const info = index.get(item.word.toLowerCase());
         if (info) hits.push({ ...item, info });
       }
-      for (const hit of hits) {
+      for (let i = hits.length - 1; i >= 0; i -= 1) {
+        const hit = hits[i];
         if (!hit.node.isConnected) continue;
         wrapWord(hit.node, hit.start, hit.end, hit.info, hit.word);
       }
