@@ -307,16 +307,16 @@ enum CloudSyncActions {
         let cfg = try await ReaderEngineHolder.shared.engine().loadSyncSettings()
         let hasS3Account = !cfg.s3Endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !cfg.s3AccessKey.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines).isEmpty
-        let creds = KeychainCredentialStore.shared.loadCredentials()
+        let s3SecretKey = KeychainCredentialStore.shared.loadCredentials()
         var loaded = cfg
-        loaded.s3SecretKey = hasS3Account ? creds.s3SecretKey : ""
+        loaded.s3SecretKey = hasS3Account ? s3SecretKey : ""
         // Cloud sync has only two states: active (enabled + complete) or off.
         // Any legacy disabled/incomplete record is treated as off and cleaned up.
         guard loaded.enabled, isSyncConfigured(loaded) else {
             let hasStored = cfg.enabled || hasS3Account
                 || !cfg.s3Bucket.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || cfg.rootPath != "/"
-                || !creds.s3SecretKey.isEmpty
+                || !s3SecretKey.isEmpty
             if hasStored {
                 KeychainCredentialStore.shared.clearSyncCredentials()
                 try? await ReaderEngineHolder.shared.engine().clearSyncSettings()
