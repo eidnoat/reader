@@ -247,7 +247,7 @@ struct VocabularyBookView: View {
                         _ = try? await engine.vocabRemoveEntry(entryId: entry.entryId)
                     }
                     for bookId in affectedBooks {
-                        WebDavActions.triggerBookStateSync(bookId: bookId)
+                        CloudSyncActions.triggerBookStateSync(bookId: bookId)
                     }
                     detailLemma = nil
                     NotificationCenter.default.post(name: .readerVocabDidChange, object: "vocabBook")
@@ -286,7 +286,7 @@ struct VocabularyBookView: View {
                 Task {
                     guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
                     if (try? await engine.vocabSetMastered(lemma: word.lemma, mastered: !isMastered)) == true {
-                        WebDavActions.triggerVocabStatusSync()
+                        CloudSyncActions.triggerVocabStatusSync()
                         NotificationCenter.default.post(name: .readerVocabDidChange, object: "vocabBook")
                         await reload()
                         detailReloadToken += 1

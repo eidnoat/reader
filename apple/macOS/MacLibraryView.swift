@@ -123,7 +123,7 @@ struct MacLibraryView: View {
                 .help(L10n.string("mac_reader_sidebar_toggle"))
 
                 Button {
-                    vm.syncWebDav()
+                    vm.syncCloud()
                 } label: {
                     MacSyncToolbarIcon(isSpinning: vm.isSyncing)
                 }
@@ -223,7 +223,7 @@ struct MacLibraryView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .readerTriggerSync)) { _ in
-            vm.syncWebDav()
+            vm.syncCloud()
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)

@@ -118,7 +118,7 @@ struct WordDetailSheet: View {
             if removed, !bookId.isEmpty {
                 // A word can have sources in several books; sync the one this
                 // source belongs to, not just the book currently open.
-                WebDavActions.triggerBookStateSync(bookId: bookId)
+                CloudSyncActions.triggerBookStateSync(bookId: bookId)
             }
             await MainActor.run {
                 if removed {
@@ -176,7 +176,7 @@ struct WordDetailSheet: View {
             guard let engine = try? ReaderEngineHolder.shared.engine() else { return }
             let changed = (try? await engine.vocabSetMastered(lemma: lemma, mastered: next)) ?? false
             if changed {
-                WebDavActions.triggerVocabStatusSync()
+                CloudSyncActions.triggerVocabStatusSync()
                 await MainActor.run {
                     isMastered = next
                     onCollected()

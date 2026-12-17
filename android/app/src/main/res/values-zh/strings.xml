@@ -274,7 +274,7 @@
     <string name="settings_cloud_sync_title">云同步</string>
     <string name="settings_cloud_sync_enabled_fmt">已启用 · %1$s · %2$s (%3$s)</string>
     <string name="settings_cloud_sync_saved_fmt">已保存（未启用） · %1$s · %2$s</string>
-    <string name="settings_cloud_sync_unconfigured">尚未配置云同步（当前支持 WebDAV）</string>
+    <string name="settings_cloud_sync_unconfigured">尚未配置云同步（当前支持 S3）</string>
     <string name="settings_cloud_sync_btn">管理云同步</string>
     <string name="settings_cache_title">缓存</string>
     <string name="settings_cache_stats_fmt">已使用 %1$s（共 %2$d 项缓存）</string>
@@ -282,9 +282,7 @@
     <string name="settings_cache_clear">清理缓存</string>
     <string name="settings_cache_cleared_fmt">已清理 %1$d 项缓存</string>
 
-    <string name="sync_provider_webdav">WebDAV</string>
     <string name="sync_provider_s3">对象存储 (S3)</string>
-    <string name="sync_backend_title">云同步后端</string>
     <string name="sync_active_backend_fmt">当前生效：%1$s</string>
     <string name="sync_inactive_backend_fmt">已关闭（%1$s）</string>
     <string name="sync_status_off">已关闭</string>
@@ -339,10 +337,6 @@
     <!-- Spoken/accessibility label for the sort icon; the menu items are shorter. -->
     <string name="vocab_sort_recent_tip">按收藏时间排序</string>
     <string name="vocab_sort_alpha_tip">按字母顺序排序 (A–Z)</string>
-    <string name="sync_enable_webdav">启用 WebDAV 云同步</string>
-    <string name="sync_server_url_label">服务器地址 (https://host/dav)</string>
-    <string name="sync_username_label">用户名</string>
-    <string name="sync_password_label">密码 (Keystore 加密保存)</string>
     <string name="sync_s3_endpoint_label">Endpoint 地址</string>
     <string name="sync_s3_region_label">Region（R2 填 auto）</string>
     <string name="sync_s3_bucket_label">Bucket 名称</string>

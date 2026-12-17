@@ -14,10 +14,6 @@ fn default_true() -> bool {
     true
 }
 
-fn default_backend() -> String {
-    "webdav".to_string()
-}
-
 fn default_s3_region() -> String {
     "auto".to_string()
 }
@@ -48,14 +44,8 @@ pub struct ShelfState {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct WebDavConfig {
+pub struct SyncConfig {
     pub enabled: bool,
-    /// "webdav" | "s3"
-    #[serde(default = "default_backend")]
-    pub backend: String,
-    pub server_url: String,
-    pub username: String,
-    pub password: String,
     pub root_path: String,
     #[serde(default)]
     pub s3_endpoint: String,
@@ -83,14 +73,10 @@ pub struct WebDavConfig {
     pub device_id: String,
 }
 
-impl Default for WebDavConfig {
+impl Default for SyncConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            backend: default_backend(),
-            server_url: String::new(),
-            username: String::new(),
-            password: String::new(),
             root_path: "/".to_string(),
             s3_endpoint: String::new(),
             s3_region: default_s3_region(),
@@ -112,7 +98,7 @@ impl Default for WebDavConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct WebDavEntry {
+pub struct RemoteEntry {
     pub name: String,
     pub path: String,
     pub is_directory: bool,

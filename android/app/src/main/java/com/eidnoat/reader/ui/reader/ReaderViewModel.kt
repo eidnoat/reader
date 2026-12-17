@@ -18,7 +18,7 @@ import com.eidnoat.reader.core.SecureCredentialStore
 import com.eidnoat.reader.tts.TtsPlayer
 import com.eidnoat.reader.ui.library.sanitizeAssetImportName
 import com.eidnoat.reader.ui.settings.TranslationHelpers
-import com.eidnoat.reader.ui.webdav.WebDavActions
+import com.eidnoat.reader.ui.cloudsync.CloudSyncActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -861,7 +861,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     ReaderCoreHolder.engine().setBookChineseConversion(bookId, updated.chineseConversion)
                 }
-                WebDavActions.triggerDebouncedBookStateSync(appCtx, bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(appCtx, bookId)
             }
         }
         if (convChanged) {
@@ -1194,7 +1194,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             runCatching {
                 ReaderCoreHolder.engine().setBookPdfCrop(bookId, isScrolled, normalized.toDto())
             }
-            WebDavActions.triggerDebouncedBookStateSync(appCtx, bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(appCtx, bookId)
         }
     }
 
@@ -1514,7 +1514,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 refreshNotes(book.bookId)
                 _uiState.update { it.copy(snackbarMessage = str(R.string.reader_bookmark_removed)) }
-                WebDavActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
             } else {
                 val label = if (isPdf) {
                     str(R.string.reader_pdf_bookmark_fmt, state.pdfPageIndex + 1)
@@ -1539,7 +1539,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 refreshNotes(book.bookId)
                 _uiState.update { it.copy(snackbarMessage = str(R.string.reader_bookmark_added)) }
-                WebDavActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
             }
         }
     }
@@ -1583,7 +1583,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     ),
                 )
             }
-            WebDavActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
         }
     }
 
@@ -1648,7 +1648,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            WebDavActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
         }
     }
 
@@ -1679,7 +1679,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             if (notesEditSeq == seq) {
                 refreshNotes(updated.bookId)
             }
-            WebDavActions.triggerDebouncedBookStateSync(getApplication(), updated.bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(getApplication(), updated.bookId)
         }
     }
 
@@ -1702,7 +1702,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             if (notesEditSeq == seq) {
                 refreshNotes(note.bookId)
             }
-            WebDavActions.triggerDebouncedBookStateSync(getApplication(), note.bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(getApplication(), note.bookId)
         }
     }
 
@@ -1760,7 +1760,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     snackbarMessage = str(R.string.reader_note_saved),
                 )
             }
-            WebDavActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(getApplication(), book.bookId)
         }
     }
 
@@ -1792,7 +1792,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             }
             refreshNotes(note.bookId)
             _uiState.update { it.copy(pendingNoteEdit = null, snackbarMessage = str(R.string.reader_note_updated)) }
-            WebDavActions.triggerDebouncedBookStateSync(getApplication(), note.bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(getApplication(), note.bookId)
         }
     }
 
@@ -1834,7 +1834,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     snackbarMessage = str(R.string.reader_note_deleted),
                 )
             }
-            WebDavActions.triggerDebouncedBookStateSync(getApplication(), bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(getApplication(), bookId)
         }
     }
 
@@ -1846,7 +1846,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             }
             refreshNotes(note.bookId)
             _uiState.update { it.copy(snackbarMessage = str(R.string.reader_note_deleted)) }
-            WebDavActions.triggerDebouncedBookStateSync(getApplication(), note.bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(getApplication(), note.bookId)
         }
     }
 
@@ -2218,7 +2218,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun syncVocabForBook(bookId: String) {
         // The worker's coalesced background scope survives leaving the reader,
         // so a deletion/collection mid-book is not cancelled with this screen.
-        WebDavActions.triggerBookStateSync(getApplication(), bookId)
+        CloudSyncActions.triggerBookStateSync(getApplication(), bookId)
     }
 
     /** Opens the detail for a tapped vocabulary word inside the reader. */
@@ -2483,7 +2483,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                         ),
                     )
                 }
-                WebDavActions.triggerDebouncedBookStateSync(getApplication(), bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(getApplication(), bookId)
             } catch (t: Throwable) {
                 if (activeTranslationRequestId != reqId) return@launch
                 val msg = mapTranslationErrorMessage(t)
@@ -2621,7 +2621,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val capturedConvSeq = chineseConversionEditSeq
                 val capturedCropSeq = pdfCropEditSeq
-                val outcome = WebDavActions.syncBookStateIfEnabled(getApplication(), bookId)
+                val outcome = CloudSyncActions.syncBookStateIfEnabled(getApplication(), bookId)
                 if (openSessionToken != sessionToken || _uiState.value.book?.bookId != bookId) {
                     return@launch
                 }
@@ -2783,7 +2783,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             periodicProgressSyncJob?.cancel()
             periodicProgressSyncJob = null
             lastProgressCloudSyncElapsedMs = now
-            WebDavActions.triggerDebouncedBookStateSync(appCtx, bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(appCtx, bookId)
             return
         }
         periodicProgressSyncJob?.cancel()
@@ -2791,7 +2791,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             delay(20_000L)
             if (!userNavigatedSinceOpen || _uiState.value.book?.bookId != bookId) return@launch
             lastProgressCloudSyncElapsedMs = SystemClock.elapsedRealtime()
-            WebDavActions.triggerDebouncedBookStateSync(appCtx, bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(appCtx, bookId)
         }
     }
 
@@ -2845,7 +2845,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                     onSaved()
                 }
             }
-            WebDavActions.triggerBookStateSync(appCtx, book.bookId, onSynced = onSynced)
+            CloudSyncActions.triggerBookStateSync(appCtx, book.bookId, onSynced = onSynced)
         }
     }
 

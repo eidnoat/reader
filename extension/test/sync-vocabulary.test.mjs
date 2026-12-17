@@ -15,8 +15,8 @@ const read = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8");
 
 test("no client offers a vocabulary sync switch", () => {
   for (const rel of [
-    "android/app/src/main/java/com/eidnoat/reader/ui/webdav/WebDavScreen.kt",
-    "apple/Shared/Settings/WebDavSyncView.swift",
+    "android/app/src/main/java/com/eidnoat/reader/ui/cloudsync/CloudSyncScreen.kt",
+    "apple/Shared/Settings/CloudSyncView.swift",
   ]) {
     const source = read(rel);
     assert.ok(!source.includes("syncVocabulary"), `${rel} still renders the toggle`);
@@ -26,11 +26,11 @@ test("no client offers a vocabulary sync switch", () => {
 
 test("the core forces the flag on when settings are saved and loaded", () => {
   const core = read("crates/reader-core/src/lib.rs");
-  const save = core.slice(core.indexOf("pub fn save_webdav_settings"));
+  const save = core.slice(core.indexOf("pub fn save_sync_settings"));
   const saveBody = save.slice(0, save.indexOf("\n    }"));
   assert.match(saveBody, /cfg\.sync_vocabulary = true;/, "save must normalise it");
 
-  const load = core.slice(core.indexOf("pub fn load_webdav_settings"));
+  const load = core.slice(core.indexOf("pub fn load_sync_settings"));
   const loadBody = load.slice(0, load.indexOf("\n    }"));
   assert.match(loadBody, /cfg\.sync_vocabulary = true;/, "load must normalise it");
 });

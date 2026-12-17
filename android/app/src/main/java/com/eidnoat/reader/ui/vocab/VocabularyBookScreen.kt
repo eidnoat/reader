@@ -77,7 +77,7 @@ import androidx.compose.ui.unit.dp
 import com.eidnoat.reader.R
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.ui.reader.ReaderPanelHeader
-import com.eidnoat.reader.ui.webdav.WebDavActions
+import com.eidnoat.reader.ui.cloudsync.CloudSyncActions
 import uniffi.reader_ffi.VocabDictDto
 import uniffi.reader_ffi.VocabEntryDto
 import uniffi.reader_ffi.VocabWordDto
@@ -145,7 +145,7 @@ fun VocabularyBookScreen(
     /// Uses the worker's background scope so leaving the screen cannot cancel it.
     fun syncBook(bookId: String?) {
         if (bookId.isNullOrBlank()) return
-        WebDavActions.triggerBookStateSync(context, bookId)
+        CloudSyncActions.triggerBookStateSync(context, bookId)
     }
 
     suspend fun refresh() {
@@ -388,7 +388,7 @@ fun VocabularyBookScreen(
                                 ReaderCoreHolder.engine().vocabSetMastered(current.lemma, next)
                             }.getOrDefault(false)
                             if (ok) {
-                                WebDavActions.triggerVocabStatusSync(context)
+                                CloudSyncActions.triggerVocabStatusSync(context)
                                 refresh()
                                 loadDetail(current.lemma)
                             }

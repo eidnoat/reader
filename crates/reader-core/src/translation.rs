@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use reader_model::{
-    normalize_target_lang, target_lang_prompt_name, ReaderError, ReaderResult, TranslationConfig,
-    TranslationSecrets, TranslationSyncState, WebDavConfig, COMMON_TARGET_LANGS,
+    normalize_target_lang, target_lang_prompt_name, ReaderError, ReaderResult, SyncConfig,
+    TranslationConfig, TranslationSecrets, TranslationSyncState, COMMON_TARGET_LANGS,
 };
 use reader_sync::{
     decrypt_translation_secrets, derive_sync_key_from_passphrase, derive_sync_key_with_salt,
@@ -486,9 +486,9 @@ impl AppCore {
         })
     }
 
-    pub fn webdav_sync_with_translation(
+    pub fn sync_cloud_with_translation(
         &self,
-        cfg: WebDavConfig,
+        cfg: SyncConfig,
         secrets: Option<&TranslationSecrets>,
         sync_key_b64: Option<&str>,
         sync_salt_b64: Option<&str>,
@@ -497,7 +497,7 @@ impl AppCore {
             .library_sync_mutex
             .lock()
             .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
-        let cfg = self.webdav_with_device(cfg)?;
+        let cfg = self.sync_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         let ctx = secrets.map(|s| (s, sync_key_b64.unwrap_or(""), sync_salt_b64.unwrap_or("")));
         reader_sync::sync_all_with_translation(
@@ -510,9 +510,9 @@ impl AppCore {
         )
     }
 
-    pub fn webdav_sync_library_with_translation(
+    pub fn sync_cloud_library_with_translation(
         &self,
-        cfg: WebDavConfig,
+        cfg: SyncConfig,
         secrets: Option<&TranslationSecrets>,
         sync_key_b64: Option<&str>,
         sync_salt_b64: Option<&str>,
@@ -521,7 +521,7 @@ impl AppCore {
             .library_sync_mutex
             .lock()
             .map_err(|_| ReaderError::Storage("library sync mutex poisoned".to_string()))?;
-        let cfg = self.webdav_with_device(cfg)?;
+        let cfg = self.sync_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         let ctx = secrets.map(|s| (s, sync_key_b64.unwrap_or(""), sync_salt_b64.unwrap_or("")));
         reader_sync::sync_library_changes_with_translation(
@@ -534,14 +534,14 @@ impl AppCore {
         )
     }
 
-    pub fn webdav_sync_translation_config(
+    pub fn sync_cloud_translation_config(
         &self,
-        cfg: WebDavConfig,
+        cfg: SyncConfig,
         secrets: Option<&TranslationSecrets>,
         sync_key_b64: Option<&str>,
         sync_salt_b64: Option<&str>,
     ) -> ReaderResult<SyncOutcome> {
-        let cfg = self.webdav_with_device(cfg)?;
+        let cfg = self.sync_with_device(cfg)?;
         let client = self.get_or_create_sync_client(&cfg)?;
         reader_sync::sync_translation_config_with_client(
             &self.storage,

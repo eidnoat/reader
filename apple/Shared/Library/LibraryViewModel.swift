@@ -191,7 +191,7 @@ final class LibraryViewModel: ObservableObject {
             } else {
                 fetchedAllBooks = self.allBooksSnapshot.isEmpty ? fetchedBooks : self.allBooksSnapshot
             }
-            let syncOn = await WebDavActions.isCloudSyncEnabled()
+            let syncOn = await CloudSyncActions.isCloudSyncEnabled()
 
             if animated && !self.books.isEmpty {
                 withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
@@ -290,12 +290,12 @@ final class LibraryViewModel: ObservableObject {
         isRefreshing = true
         defer { self.isRefreshing = false }
         do {
-            let cfg = try await WebDavActions.loadConfig()
-            if cfg.enabled && WebDavActions.isSyncConfigured(cfg) {
+            let cfg = try await CloudSyncActions.loadConfig()
+            if cfg.enabled && CloudSyncActions.isSyncConfigured(cfg) {
                 isSyncing = true
                 defer { self.isSyncing = false }
-                let res = try await ReaderEngineHolder.shared.engine().syncWebdav(cfg: cfg)
-                WebDavActions.recordFullSyncCompleted()
+                let res = try await ReaderEngineHolder.shared.engine().syncCloud(cfg: cfg)
+                CloudSyncActions.recordFullSyncCompleted()
                 var msg = L10n.format(
                     "library_sync_done_fmt",
                     Int(res.booksAdded),
@@ -318,13 +318,13 @@ final class LibraryViewModel: ObservableObject {
         }
     }
 
-    func syncWebDav() {
+    func syncCloud() {
         guard !isSyncing else { return }
         isSyncing = true
         Task {
             defer { self.isSyncing = false }
             do {
-                guard let res = try await WebDavActions.runManualFullSync() else {
+                guard let res = try await CloudSyncActions.runManualFullSync() else {
                     self.snackbarMessage = L10n.string("library_sync_not_configured")
                     return
                 }
@@ -392,7 +392,7 @@ final class LibraryViewModel: ObservableObject {
                 self.snackbarMessage = L10n.format("library_import_failed_fmt", err ?? L10n.string("library_unknown_error"))
             }
             self.refreshLibrary()
-            if count > 0 { WebDavActions.triggerBackgroundSync() }
+            if count > 0 { CloudSyncActions.triggerBackgroundSync() }
         }
     }
 
@@ -471,7 +471,7 @@ final class LibraryViewModel: ObservableObject {
         }
 
         do {
-            let updated = try await WebDavActions.downloadBook(bookId: targetId)
+            let updated = try await CloudSyncActions.downloadBook(bookId: targetId)
             if Task.isCancelled || self.cancelledDownloadBookId == targetId {
                 return nil
             }
@@ -518,7 +518,7 @@ final class LibraryViewModel: ObservableObject {
                 if self.previewBook?.bookId == bookId { self.previewBook = updated }
                 self.snackbarMessage = L10n.string("library_cover_updated")
                 self.refreshLibrary()
-                WebDavActions.triggerBackgroundSync()
+                CloudSyncActions.triggerBackgroundSync()
             } catch {
                 self.snackbarMessage = L10n.format("library_cover_failed_fmt", error.localizedDescription)
             }
@@ -543,7 +543,7 @@ final class LibraryViewModel: ObservableObject {
                 if self.previewBook?.bookId == bookId { self.previewBook = updated }
                 self.snackbarMessage = L10n.string("library_meta_updated")
                 self.refreshLibrary()
-                WebDavActions.triggerBackgroundSync()
+                CloudSyncActions.triggerBackgroundSync()
             } catch {
                 self.snackbarMessage = L10n.format("library_meta_failed_fmt", error.localizedDescription)
             }
@@ -618,7 +618,7 @@ final class LibraryViewModel: ObservableObject {
     func startDeleteBook(_ book: BookSummaryDto) {
         deletingBook = book
         Task {
-            let enabled = await WebDavActions.isCloudSyncEnabled()
+            let enabled = await CloudSyncActions.isCloudSyncEnabled()
             if self.deletingBook?.bookId == book.bookId {
                 self.cloudSyncEnabled = enabled
             }
@@ -626,7 +626,7 @@ final class LibraryViewModel: ObservableObject {
     }
 
     func confirmDeleteBook(_ book: BookSummaryDto, deleteLocalFile: Bool, deleteCloudFile: Bool) {
-        // Dismiss the delete sheet immediately instead of waiting for remote WebDAV deletion.
+        // Dismiss the delete sheet immediately instead of waiting for remote cloud deletion.
         self.deletingBook = nil
         if self.previewBook?.bookId == book.bookId { self.previewBook = nil }
         if AppleTtsPlayer.shared.state.bookId == book.bookId {
@@ -651,7 +651,7 @@ final class LibraryViewModel: ObservableObject {
                 var msg = L10n.format("library_removed_fmt", book.title)
                 if deleteCloudFile {
                     do {
-                        try await WebDavActions.deleteRemoteBook(bookId: book.bookId)
+                        try await CloudSyncActions.deleteRemoteBook(bookId: book.bookId)
                         msg = L10n.format("library_removed_with_cloud_fmt", book.title)
                     } catch {
                         msg = L10n.format("library_removed_cloud_queued_fmt", book.title)

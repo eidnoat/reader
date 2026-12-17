@@ -1429,7 +1429,7 @@ struct ReaderView: View {
                     // A word's sources can live in several books; sync all of them,
                     // not only the book currently open.
                     for bookId in affectedBooks {
-                        WebDavActions.triggerBookStateSync(bookId: bookId)
+                        CloudSyncActions.triggerBookStateSync(bookId: bookId)
                     }
                     vm.refreshVocabLexicon(syncAfterChange: false)
                     vocabCardReloadToken += 1
@@ -1492,7 +1492,7 @@ struct ReaderView: View {
                                 _ = try? await engine.vocabRemoveEntry(entryId: entry.entryId)
                             }
                             for bookId in affectedBooks {
-                                WebDavActions.triggerBookStateSync(bookId: bookId)
+                                CloudSyncActions.triggerBookStateSync(bookId: bookId)
                             }
                             // Keep the card open and let it reload so the
                             // bookmark flips back to hollow.

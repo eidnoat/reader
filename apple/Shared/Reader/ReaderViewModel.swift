@@ -669,7 +669,7 @@ final class ReaderViewModel: ObservableObject {
         let dto = PdfCropInsetsDto(top: normalized.top, bottom: normalized.bottom, left: normalized.left, right: normalized.right)
         Task.detached(priority: .utility) {
             try? ReaderEngineHolder.shared.engine().setBookPdfCrop(bookId: bookId, isScrolled: false, crop: dto)
-            WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(bookId: bookId)
         }
     }
 
@@ -698,7 +698,7 @@ final class ReaderViewModel: ObservableObject {
             }
             if convChanged {
                 try? ReaderEngineHolder.shared.engine().setBookChineseConversion(bookId: bookId, chineseMode: nextConv)
-                WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(bookId: bookId)
             }
         }
         if convChanged {
@@ -1240,7 +1240,7 @@ final class ReaderViewModel: ObservableObject {
                 _ = try? await engine.deleteNote(noteId: existing.noteId)
                 await refreshNotes(bookId: book.bookId)
                 snackbarMessage = L10n.string("reader_bookmark_removed")
-                WebDavActions.triggerDebouncedBookStateSync(bookId: book.bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(bookId: book.bookId)
             } else {
                 let label = isPdf
                     ? L10n.format("reader_pdf_bookmark_fmt", pdfPageIndex + 1)
@@ -1261,7 +1261,7 @@ final class ReaderViewModel: ObservableObject {
                 _ = try? await engine.upsertNote(note: dto)
                 await refreshNotes(bookId: book.bookId)
                 snackbarMessage = L10n.string("reader_bookmark_added")
-                WebDavActions.triggerDebouncedBookStateSync(bookId: book.bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(bookId: book.bookId)
             }
         }
     }
@@ -1293,7 +1293,7 @@ final class ReaderViewModel: ObservableObject {
                 self.hasTextSelection = false
                 self.pendingNoteEdit = nil
                 self.snackbarMessage = L10n.string(finalNote == nil ? "reader_highlight_added" : "reader_note_saved")
-                WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(bookId: bookId)
             }
         }
     }
@@ -1337,7 +1337,7 @@ final class ReaderViewModel: ObservableObject {
                         self.quickHighlightMenu?.note = saved
                     }
                 }
-                WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(bookId: bookId)
             }
         }
     }
@@ -1364,7 +1364,7 @@ final class ReaderViewModel: ObservableObject {
                 if self.notesEditSeq == seq {
                     await refreshNotes(bookId: updated.bookId)
                 }
-                WebDavActions.triggerDebouncedBookStateSync(bookId: updated.bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(bookId: updated.bookId)
             }
         }
     }
@@ -1384,7 +1384,7 @@ final class ReaderViewModel: ObservableObject {
                 if self.notesEditSeq == seq {
                     await refreshNotes(bookId: note.bookId)
                 }
-                WebDavActions.triggerDebouncedBookStateSync(bookId: note.bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(bookId: note.bookId)
             }
         }
     }
@@ -1416,7 +1416,7 @@ final class ReaderViewModel: ObservableObject {
                 await refreshNotes(bookId: bookId)
                 self.hasTextSelection = false
                 self.snackbarMessage = L10n.string("reader_note_deleted")
-                WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(bookId: bookId)
             }
         }
     }
@@ -1466,7 +1466,7 @@ final class ReaderViewModel: ObservableObject {
                 await refreshNotes(bookId: bookId)
                 self.pendingNoteEdit = nil
                 self.snackbarMessage = L10n.string("reader_note_saved")
-                WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(bookId: bookId)
             }
         }
     }
@@ -1493,7 +1493,7 @@ final class ReaderViewModel: ObservableObject {
                 await refreshNotes(bookId: note.bookId)
                 self.pendingNoteEdit = nil
                 self.snackbarMessage = L10n.string("reader_note_updated")
-                WebDavActions.triggerDebouncedBookStateSync(bookId: note.bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(bookId: note.bookId)
             }
         }
     }
@@ -1505,7 +1505,7 @@ final class ReaderViewModel: ObservableObject {
                 try? await engine.deleteNote(noteId: note.noteId)
                 await refreshNotes(bookId: note.bookId)
                 self.snackbarMessage = L10n.string("reader_note_deleted")
-                WebDavActions.triggerDebouncedBookStateSync(bookId: note.bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(bookId: note.bookId)
             }
         }
     }
@@ -1600,7 +1600,7 @@ final class ReaderViewModel: ObservableObject {
             // Push immediately so a change made mid-book reaches other devices
             // without waiting for the reader to close.
             Task {
-                _ = await WebDavActions.syncBookStateIfEnabled(bookId: bookId)
+                _ = await CloudSyncActions.syncBookStateIfEnabled(bookId: bookId)
             }
         }
         Task {
@@ -1941,7 +1941,7 @@ final class ReaderViewModel: ObservableObject {
                     cur.errorMessage = nil
                     translationCard = cur
                 }
-                WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+                CloudSyncActions.triggerDebouncedBookStateSync(bookId: bookId)
             } catch {
                 guard activeTranslationRequestId == reqId else { return }
                 if var cur = translationCard, cur.requestId == reqId {
@@ -2037,7 +2037,7 @@ final class ReaderViewModel: ObservableObject {
             }
             let capturedConvSeq = self.chineseConversionEditSeq
             let capturedCropSeq = self.pdfCropEditSeq
-            guard let outcome = await WebDavActions.syncBookStateIfEnabled(bookId: bookId) else {
+            guard let outcome = await CloudSyncActions.syncBookStateIfEnabled(bookId: bookId) else {
                 if self.openSessionToken == sessionToken {
                     self.isInitialBookSyncInFlight = false
                     if self.userNavigatedSinceOpen {
@@ -2211,7 +2211,7 @@ final class ReaderViewModel: ObservableObject {
             if let onSaved {
                 await MainActor.run { onSaved() }
             }
-            WebDavActions.triggerBookStateSync(bookId: book.bookId, onSynced: onSynced)
+            CloudSyncActions.triggerBookStateSync(bookId: book.bookId, onSynced: onSynced)
         }
     }
 
@@ -2289,7 +2289,7 @@ final class ReaderViewModel: ObservableObject {
             periodicProgressSyncTask?.cancel()
             periodicProgressSyncTask = nil
             lastProgressCloudSyncUptime = now
-            WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(bookId: bookId)
             return
         }
         periodicProgressSyncTask?.cancel()
@@ -2297,7 +2297,7 @@ final class ReaderViewModel: ObservableObject {
             try? await Task.sleep(nanoseconds: 20_000_000_000)
             guard !Task.isCancelled, self.userNavigatedSinceOpen, self.book?.bookId == bookId else { return }
             self.lastProgressCloudSyncUptime = ProcessInfo.processInfo.systemUptime
-            WebDavActions.triggerDebouncedBookStateSync(bookId: bookId)
+            CloudSyncActions.triggerDebouncedBookStateSync(bookId: bookId)
         }
     }
 

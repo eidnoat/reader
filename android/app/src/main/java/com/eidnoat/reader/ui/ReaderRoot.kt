@@ -77,8 +77,8 @@ import com.eidnoat.reader.ui.settings.DefaultReadingLayoutScreen
 import com.eidnoat.reader.ui.settings.SettingsScreen
 import com.eidnoat.reader.ui.vocab.VocabularyBookScreen
 import com.eidnoat.reader.ui.settings.TranslationSettingsScreen
-import com.eidnoat.reader.ui.webdav.WebDavActions
-import com.eidnoat.reader.ui.webdav.WebDavScreen
+import com.eidnoat.reader.ui.cloudsync.CloudSyncActions
+import com.eidnoat.reader.ui.cloudsync.CloudSyncScreen
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -141,7 +141,7 @@ fun ReaderRoot(
                 !latestIsTransitioningBook &&
                 !latestShowSettings
             ) {
-                WebDavActions.triggerForegroundSyncIfNeeded(appContext) {
+                CloudSyncActions.triggerForegroundSyncIfNeeded(appContext) {
                     if (latestActiveBook == null && !latestIsTransitioningBook) {
                         libraryRefreshSignal += 1
                     }
@@ -266,7 +266,7 @@ fun ReaderRoot(
                 delay(80)
                 if (activeBook == null && !isTransitioningBook) {
                     libraryRefreshSignal += 1
-                    WebDavActions.triggerForegroundSyncIfNeeded(appContext) {
+                    CloudSyncActions.triggerForegroundSyncIfNeeded(appContext) {
                         if (latestActiveBook == null && !latestIsTransitioningBook) {
                             libraryRefreshSignal += 1
                         }
@@ -364,7 +364,7 @@ fun ReaderRoot(
                                     }
                                 }
                                 try {
-                                    runCatching { WebDavActions.downloadBook(context, b.bookId) }
+                                    runCatching { CloudSyncActions.downloadBook(context, b.bookId) }
                                         .onSuccess {
                                             if (cancelledDownloadBookId != b.bookId) {
                                                 libraryRefreshSignal += 1
@@ -533,7 +533,7 @@ fun ReaderRoot(
                                 .padding(innerPadding)
                                 .consumeWindowInsets(innerPadding)
                             when (activeSub) {
-                                SettingsSubPage.CloudSync -> WebDavScreen(
+                                SettingsSubPage.CloudSync -> CloudSyncScreen(
                                     modifier = subMod,
                                     layoutClass = layoutClass,
                                     onLibraryChanged = { libraryRefreshSignal += 1 },

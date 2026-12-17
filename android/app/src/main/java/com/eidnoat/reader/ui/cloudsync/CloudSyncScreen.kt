@@ -1,4 +1,4 @@
-package com.eidnoat.reader.ui.webdav
+package com.eidnoat.reader.ui.cloudsync
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -27,7 +27,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -60,11 +59,11 @@ import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.isTabletLike
 
 @Composable
-fun WebDavScreen(
+fun CloudSyncScreen(
     modifier: Modifier = Modifier,
     layoutClass: DeviceLayoutClass,
     onLibraryChanged: () -> Unit,
-    vm: WebDavViewModel = viewModel(),
+    vm: CloudSyncViewModel = viewModel(),
 ) {
     val st by vm.state.collectAsState()
     val pad = if (layoutClass.isTabletLike()) 24.dp else 16.dp
@@ -100,7 +99,7 @@ fun WebDavScreen(
             .padding(horizontal = pad, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Enable Cloud Sync card with backend selector + disabled fields & buttons when switched off
+        // Enable Cloud Sync card with disabled fields & buttons when switched off
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SwitchRow(stringResource(R.string.sync_enable_cloud), cfg.enabled) { v ->
@@ -110,20 +109,15 @@ fun WebDavScreen(
                 }
                 val persisted = st.persistedConfig
                 val activeCfg = persisted ?: cfg
-                val backendName = stringResource(
-                    if (activeCfg.backend == "s3") R.string.sync_provider_s3 else R.string.sync_provider_webdav,
-                )
-                val endpointHint = if (activeCfg.backend == "s3") {
-                    listOf(activeCfg.s3Endpoint.trim(), activeCfg.s3Bucket.trim()).filter { it.isNotEmpty() }.joinToString(" / ")
-                } else {
-                    activeCfg.serverUrl.trim()
-                }
+                val backendName = stringResource(R.string.sync_provider_s3)
+                val endpointHint = listOf(activeCfg.s3Endpoint.trim(), activeCfg.s3Bucket.trim())
+                    .filter { it.isNotEmpty() }.joinToString(" / ")
                 // One predicate for Save, the status line and cleanup: S3 needs
-                // endpoint + access key + secret; WebDAV needs a server URL.
-                val configComplete = WebDavActions.isSyncConfigured(cfg)
+                // endpoint + access key + secret.
+                val configComplete = CloudSyncActions.isSyncConfigured(cfg)
                 val backendDetail = if (endpointHint.isNotEmpty()) "$backendName · $endpointHint" else backendName
                 val isPersistedEnabled = persisted != null && persisted.enabled &&
-                    WebDavActions.isSyncConfigured(persisted)
+                    CloudSyncActions.isSyncConfigured(persisted)
                 // Only two states: active (saved, complete configuration) or off.
                 val statusText = if (isPersistedEnabled) {
                     "● " + stringResource(R.string.sync_active_backend_fmt, backendDetail)
@@ -143,31 +137,10 @@ fun WebDavScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        stringResource(R.string.sync_backend_title),
+                        stringResource(R.string.sync_provider_s3),
                         style = MaterialTheme.typography.titleSmall,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            "webdav" to R.string.sync_provider_webdav,
-                            "s3" to R.string.sync_provider_s3,
-                        ).forEach { (key, labelRes) ->
-                            val selected = (cfg.backend == "s3") == (key == "s3")
-                            FilterChip(
-                                selected = selected,
-                                enabled = cfg.enabled,
-                                onClick = { vm.updateConfig { it.copy(backend = key) } },
-                                label = {
-                                    Text(
-                                        text = stringResource(labelRes),
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                    )
-                                },
-                            )
-                        }
-                    }
-
-                    if (cfg.backend == "s3") {
-                        OutlinedTextField(
+                    OutlinedTextField(
                             value = cfg.s3Endpoint,
                             onValueChange = { v -> vm.updateConfig { it.copy(s3Endpoint = v) } },
                             enabled = cfg.enabled,
@@ -282,43 +255,6 @@ fun WebDavScreen(
                                 }
                             }
                         }
-                    } else {
-                        OutlinedTextField(
-                            value = cfg.serverUrl,
-                            onValueChange = { v -> vm.updateConfig { it.copy(serverUrl = v) } },
-                            enabled = cfg.enabled,
-                            label = { Text(fieldLabel(stringResource(R.string.sync_server_url_label), required = true)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = cfg.username,
-                            onValueChange = { v -> vm.updateConfig { it.copy(username = v) } },
-                            enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_username_label)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = cfg.password,
-                            onValueChange = { v -> vm.updateConfig { it.copy(password = v) } },
-                            enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_password_label)) },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = cfg.rootPath,
-                            onValueChange = { v -> vm.updateConfig { it.copy(rootPath = v) } },
-                            enabled = cfg.enabled,
-                            label = { Text(stringResource(R.string.sync_root_path_label)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,

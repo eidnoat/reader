@@ -1,4 +1,4 @@
-package com.eidnoat.reader.ui.webdav
+package com.eidnoat.reader.ui.cloudsync
 
 import android.app.Application
 import androidx.annotation.StringRes
@@ -14,19 +14,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.reader_ffi.WebDavConfigDto
+import uniffi.reader_ffi.SyncConfigDto
 
-data class WebDavUiState(
-    val config: WebDavConfigDto = WebDavActions.emptyConfig(),
-    val persistedConfig: WebDavConfigDto? = null,
+data class CloudSyncUiState(
+    val config: SyncConfigDto = CloudSyncActions.emptyConfig(),
+    val persistedConfig: SyncConfigDto? = null,
     val loaded: Boolean = false,
     val busy: Boolean = false,
     val toastEvent: Pair<Long, String>? = null,
 )
 
-class WebDavViewModel(app: Application) : AndroidViewModel(app) {
-    private val _state = MutableStateFlow(WebDavUiState())
-    val state: StateFlow<WebDavUiState> = _state.asStateFlow()
+class CloudSyncViewModel(app: Application) : AndroidViewModel(app) {
+    private val _state = MutableStateFlow(CloudSyncUiState())
+    val state: StateFlow<CloudSyncUiState> = _state.asStateFlow()
     private var toastSeq = 0L
 
     private fun str(@StringRes id: Int, vararg args: Any): String =
@@ -34,8 +34,8 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            val cfg = runCatching { WebDavActions.loadConfig(getApplication()) }
-                .getOrNull() ?: WebDavActions.emptyConfig()
+            val cfg = runCatching { CloudSyncActions.loadConfig(getApplication()) }
+                .getOrNull() ?: CloudSyncActions.emptyConfig()
             _state.update {
                 it.copy(
                     config = cfg,
@@ -46,7 +46,7 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun updateConfig(transform: (WebDavConfigDto) -> WebDavConfigDto) {
+    fun updateConfig(transform: (SyncConfigDto) -> SyncConfigDto) {
         _state.update { it.copy(config = transform(it.config)) }
     }
 
@@ -59,7 +59,7 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun reloadFromPersisted() {
         val persisted = _state.value.persistedConfig
-        _state.update { it.copy(config = persisted ?: WebDavActions.emptyConfig()) }
+        _state.update { it.copy(config = persisted ?: CloudSyncActions.emptyConfig()) }
     }
 
     fun setCloudSyncEnabled(enabled: Boolean) {
@@ -80,12 +80,12 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(busy = true) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { WebDavActions.clearConfig(getApplication()) }
+                runCatching { CloudSyncActions.clearConfig(getApplication()) }
             }
             result.onSuccess {
                 _state.update {
                     it.copy(
-                        config = WebDavActions.emptyConfig(),
+                        config = CloudSyncActions.emptyConfig(),
                         persistedConfig = null,
                         busy = false,
                     )
@@ -134,12 +134,12 @@ class WebDavViewModel(app: Application) : AndroidViewModel(app) {
 
     fun save(onSynced: () -> Unit = {}) = run(R.string.sync_label_save, onSuccessAfter = onSynced) {
         val draft = _state.value.config.copy(enabled = true)
-        ReaderCoreHolder.engine().testWebdavConnection(draft)
-        WebDavActions.saveConfig(getApplication(), draft)
+        ReaderCoreHolder.engine().testSyncConnection(draft)
+        CloudSyncActions.saveConfig(getApplication(), draft)
         _state.update { it.copy(config = draft, persistedConfig = draft) }
         // Saving already succeeded; a sync/network failure must not be reported
         // as a failed save, or the user retries a configuration that is stored.
-        runCatching { WebDavActions.syncNow(getApplication()) }.fold(
+        runCatching { CloudSyncActions.syncNow(getApplication()) }.fold(
             onSuccess = { o ->
                 str(
                     R.string.sync_done_fmt,

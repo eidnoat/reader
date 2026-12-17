@@ -355,7 +355,6 @@ pub fn sync_translation_config_with_client(
             cleared_at: local.cleared_at,
             secrets_enc: None,
         };
-        client.mkcol_all(base)?;
         client.put_with_etag(&path, serde_json::to_vec(&payload)?)?;
         out.synced = true;
         return Ok(out);
@@ -411,7 +410,6 @@ pub fn sync_translation_config_with_client(
         cleared_at: local.cleared_at,
         secrets_enc,
     };
-    client.mkcol_all(base)?;
     client.put_with_etag(&path, serde_json::to_vec(&payload)?)?;
     if local.sync_state != TranslationSyncState::Synced {
         local.sync_state = TranslationSyncState::Synced;

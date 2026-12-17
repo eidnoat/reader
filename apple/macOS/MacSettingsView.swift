@@ -34,7 +34,7 @@ struct MacSettingsView: View {
                 }
                 .tag(SettingsTab.layout)
 
-            WebDavSyncView(onLibraryChanged: onLibraryChanged)
+            CloudSyncView(onLibraryChanged: onLibraryChanged)
                 .tabItem {
                     Label(L10n.string("mac_settings_tab_sync"), systemImage: "icloud")
                 }

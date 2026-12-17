@@ -140,7 +140,7 @@ import com.eidnoat.reader.tts.TtsState
 import com.eidnoat.reader.ui.vocab.VocabDetailState
 import com.eidnoat.reader.ui.vocab.WordDetail
 import com.eidnoat.reader.ui.vocab.loadVocabDetail
-import com.eidnoat.reader.ui.webdav.WebDavActions
+import com.eidnoat.reader.ui.cloudsync.CloudSyncActions
 import com.eidnoat.reader.ui.adaptive.DeviceLayoutClass
 import com.eidnoat.reader.ui.adaptive.findActivity
 import com.eidnoat.reader.ui.adaptive.isTabletLike
@@ -1285,7 +1285,7 @@ fun ReaderScreen(
                                                     ReaderCoreHolder.engine().vocabSetMastered(current.lemma, next)
                                                 }.getOrDefault(false)
                                                 if (ok) {
-                                                    WebDavActions.triggerVocabStatusSync(context)
+                                                    CloudSyncActions.triggerVocabStatusSync(context)
                                                     viewModel.onVocabChanged()
                                                     if (!isPdf) {
                                                         webController.applyVocabMarks(

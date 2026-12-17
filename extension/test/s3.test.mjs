@@ -165,14 +165,14 @@ test("with no prefix the probe still scopes to the sync folder", async () => {
 });
 
 test("object keys match the reader's build_sync_base_path", () => {
-  // reader-sync builds `<root>/Reader` (WEBDAV_ROOT_FOLDER) and the apps default
+  // reader-sync builds `<root>/Reader` (SYNC_ROOT_FOLDER) and the apps default
   // root_path to "/". Writing to `<root>/books/...` put objects where the apps
   // never look, so neither side could see the other's words.
   const rust = fs.readFileSync(
     path.join(import.meta.dirname, "..", "..", "crates/reader-sync/src/lib.rs"),
     "utf8",
   );
-  const folder = rust.match(/WEBDAV_ROOT_FOLDER: &str = "([^"]+)"/)[1];
+  const folder = rust.match(/SYNC_ROOT_FOLDER: &str = "([^"]+)"/)[1];
   assert.equal(folder, "Reader");
 
   // Default prefix: keys start with the folder itself.

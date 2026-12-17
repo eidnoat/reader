@@ -12,7 +12,7 @@ import com.eidnoat.reader.R
 import com.eidnoat.reader.core.AppLocaleManager
 import com.eidnoat.reader.core.ReaderCoreHolder
 import com.eidnoat.reader.tts.TtsPlayer
-import com.eidnoat.reader.ui.webdav.WebDavActions
+import com.eidnoat.reader.ui.cloudsync.CloudSyncActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -120,7 +120,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     val groupCounts = allBooks.groupingBy { it.groupName?.trim().orEmpty() }
                         .eachCount()
                         .filterKeys { it.isNotEmpty() }
-                    val syncEnabled = WebDavActions.isCloudSyncEnabled(getApplication())
+                    val syncEnabled = CloudSyncActions.isCloudSyncEnabled(getApplication())
                     LibraryRefreshPayload(
                         books = books,
                         allBooksSnapshot = allBooks,
@@ -240,10 +240,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     _uiState.update { it.copy(isSyncing = true) }
                     val outcome = withContext(Dispatchers.IO) {
                         runCatching {
-                            val cfg = WebDavActions.loadConfig(appContext)
-                            if (cfg.enabled && WebDavActions.isSyncConfigured(cfg)) {
-                                ReaderCoreHolder.engine().syncWebdav(cfg).also {
-                                    WebDavActions.recordFullSyncCompleted()
+                            val cfg = CloudSyncActions.loadConfig(appContext)
+                            if (cfg.enabled && CloudSyncActions.isSyncConfigured(cfg)) {
+                                ReaderCoreHolder.engine().syncCloud(cfg).also {
+                                    CloudSyncActions.recordFullSyncCompleted()
                                 }
                             } else {
                                 null
@@ -309,7 +309,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun startDeleteBook(book: BookSummaryDto) {
         _uiState.update { it.copy(deletingBook = book) }
         viewModelScope.launch {
-            val enabled = WebDavActions.isCloudSyncEnabled(getApplication())
+            val enabled = CloudSyncActions.isCloudSyncEnabled(getApplication())
             _uiState.update { s ->
                 if (s.deletingBook?.bookId == book.bookId) s.copy(cloudSyncEnabled = enabled) else s
             }
@@ -328,14 +328,14 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun syncWebDav(context: Context) {
+    fun syncCloud(context: Context) {
         if (_uiState.value.isSyncing) return
         val appContext = context.applicationContext
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true) }
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
-                    WebDavActions.runManualFullSync(appContext)
+                    CloudSyncActions.runManualFullSync(appContext)
                 }
             }
             outcome
@@ -416,7 +416,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             }
             _uiState.update { it.copy(isImporting = false, snackbarMessage = message) }
             refreshLibrary()
-            if (count > 0) WebDavActions.triggerBackgroundSync(appContext)
+            if (count > 0) CloudSyncActions.triggerBackgroundSync(appContext)
         }
     }
 
@@ -447,7 +447,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                     refreshLibrary()
-                    WebDavActions.triggerBackgroundSync(appContext)
+                    CloudSyncActions.triggerBackgroundSync(appContext)
                 }
                 .onFailure { err ->
                     _uiState.update {
@@ -488,7 +488,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                     refreshLibrary()
-                    WebDavActions.triggerBackgroundSync(getApplication())
+                    CloudSyncActions.triggerBackgroundSync(getApplication())
                 }
                 .onFailure { err ->
                     _uiState.update {
@@ -562,7 +562,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
                         if (needsDownload) {
-                            WebDavActions.downloadBook(appContext, book.bookId)
+                            CloudSyncActions.downloadBook(appContext, book.bookId)
                         }
                         if (cancelledExportDownloadBookId == book.bookId) {
                             null
@@ -670,7 +670,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     val msg = if (deleteCloudFile) {
                         val cloudRes = withContext(Dispatchers.IO) {
                             runCatching {
-                                WebDavActions.deleteRemoteBook(appContext, book.bookId)
+                                CloudSyncActions.deleteRemoteBook(appContext, book.bookId)
                             }
                         }
                         if (cloudRes.isSuccess) {

@@ -1,4 +1,4 @@
-//! Independent `<root>/Reader/` WebDAV sync (index + per-book state, last-write-wins).
+//! Independent `<root>/Reader/` cloud sync (index + per-book state, last-write-wins).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, Weak};
 use reader_model::{
     compute_file_sha256, is_web_site_book, web_site_book, Book, BookFormat, BookNote, BookProgress,
     ChineseConversionMode, ConflictPolicy, NoteType, PdfCropInsets, ReaderError, ReaderResult,
-    ReadingStatus, ShelfState, SyncResult, TranslationSecrets, VocabEntry, VocabWordStatus,
-    WebDavConfig, WebDavEntry, WEB_BOOK_PREFIX,
+    ReadingStatus, RemoteEntry, ShelfState, SyncConfig, SyncResult, TranslationSecrets, VocabEntry,
+    VocabWordStatus, WEB_BOOK_PREFIX,
 };
 use reader_storage::{LibraryQuery, Storage};
 use serde::{Deserialize, Serialize};
@@ -112,20 +112,13 @@ pub struct SyncOutcome {
 }
 
 /// Derives the automatic E2EE passphrase for translation secrets from the active cloud sync credential.
-pub fn cloud_sync_passphrase(cfg: &WebDavConfig) -> Option<String> {
-    let secret = if cfg.backend.trim().eq_ignore_ascii_case("s3") {
-        cfg.s3_secret_key.trim()
+pub fn cloud_sync_passphrase(cfg: &SyncConfig) -> Option<String> {
+    let secret = cfg.s3_secret_key.trim();
+    if secret.is_empty() {
+        None
     } else {
-        cfg.password.trim()
-    };
-    if !secret.is_empty() {
-        return Some(secret.to_string());
+        Some(secret.to_string())
     }
-    let server = cfg.server_url.trim();
-    if !server.is_empty() {
-        return Some(format!("{server}::{}", cfg.username.trim()));
-    }
-    None
 }
 
 fn entry_from_book(b: &Book, has_file: bool, cover_sha256: Option<String>) -> IndexEntry {
@@ -240,14 +233,10 @@ struct CachedStateEntry {
     remote: Option<RemoteState>,
 }
 
-fn is_backend_configured(cfg: &WebDavConfig) -> bool {
-    if cfg.backend.trim().eq_ignore_ascii_case("s3") {
-        !cfg.s3_endpoint.trim().is_empty()
-            && !cfg.s3_access_key.trim().is_empty()
-            && !cfg.s3_secret_key.is_empty()
-    } else {
-        !cfg.server_url.trim().is_empty()
-    }
+fn is_backend_configured(cfg: &SyncConfig) -> bool {
+    !cfg.s3_endpoint.trim().is_empty()
+        && !cfg.s3_access_key.trim().is_empty()
+        && !cfg.s3_secret_key.is_empty()
 }
 
 fn state_cache_entry_changed(old: Option<&CachedStateEntry>, new: &CachedStateEntry) -> bool {
@@ -259,11 +248,9 @@ fn state_cache_entry_changed(old: Option<&CachedStateEntry>, new: &CachedStateEn
     .unwrap_or(true)
 }
 
-fn cache_scope_id(cfg: &WebDavConfig, base: &str) -> String {
+fn cache_scope_id(cfg: &SyncConfig, base: &str) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(cfg.backend.trim().to_ascii_lowercase().as_bytes());
-    hasher.update(b"|");
-    hasher.update(cfg.server_url.trim().as_bytes());
+    hasher.update(b"s3|");
     hasher.update(b"|");
     hasher.update(cfg.s3_endpoint.trim().as_bytes());
     hasher.update(b"|");
@@ -352,7 +339,7 @@ fn etags_match(a: &str, b: &str) -> bool {
 
 fn has_local_syncable_state(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     book_id: &str,
 ) -> ReaderResult<bool> {
     if storage.get_book_tts_rate(book_id)?.is_some()
@@ -411,7 +398,7 @@ fn fnv1a_step(h: &mut u64, bytes: &[u8]) {
 
 fn compute_local_state_sig(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     book_id: &str,
 ) -> ReaderResult<u64> {
     let mut h: u64 = 0xcbf29ce484222325;
@@ -774,7 +761,7 @@ fn sync_vocab_word_statuses(
     Ok(())
 }
 
-pub fn test_connection(cfg: &WebDavConfig) -> ReaderResult<()> {
+pub fn test_connection(cfg: &SyncConfig) -> ReaderResult<()> {
     RemoteClient::new(cfg)?.test_connection(&cfg.root_path)
 }
 
@@ -799,7 +786,6 @@ fn delete_remote_book_files(
     for res in results {
         res?;
     }
-    client.delete_dir_best_effort(&dir);
     Ok(())
 }
 
@@ -829,19 +815,15 @@ fn parse_remote_state(book_id: &str, bytes: &[u8]) -> ReaderResult<RemoteState> 
         .map_err(|e| ReaderError::Network(format!("corrupt remote state.json for {book_id}: {e}")))
 }
 
-/// Remove a book's files from WebDAV immediately and publish a deletion tombstone to `index.json`.
-pub fn delete_remote_book(
-    storage: &Storage,
-    cfg: &WebDavConfig,
-    book_id: &str,
-) -> ReaderResult<()> {
+/// Remove a book's files from remote storage immediately and publish a deletion tombstone to `index.json`.
+pub fn delete_remote_book(storage: &Storage, cfg: &SyncConfig, book_id: &str) -> ReaderResult<()> {
     let client = RemoteClient::new(cfg)?;
     delete_remote_book_with_client(storage, cfg, &client, book_id)
 }
 
 pub fn delete_remote_book_with_client(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     book_id: &str,
 ) -> ReaderResult<()> {
@@ -850,7 +832,7 @@ pub fn delete_remote_book_with_client(
 
 pub fn delete_remote_book_with_locks(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     book_id: &str,
     state_locks: Option<&BookStateLocks>,
@@ -908,16 +890,16 @@ pub fn delete_remote_book_with_locks(
     Ok(())
 }
 
-pub fn browse(cfg: &WebDavConfig, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
+pub fn browse(cfg: &SyncConfig, path: &str) -> ReaderResult<Vec<RemoteEntry>> {
     let client = RemoteClient::new(cfg)?;
     browse_with_client(&client, path)
 }
 
-pub fn browse_with_client(client: &RemoteClient, path: &str) -> ReaderResult<Vec<WebDavEntry>> {
+pub fn browse_with_client(client: &RemoteClient, path: &str) -> ReaderResult<Vec<RemoteEntry>> {
     client.list(path)
 }
 
-pub fn download_to(cfg: &WebDavConfig, remote_path: &str, dest: &Path) -> ReaderResult<u64> {
+pub fn download_to(cfg: &SyncConfig, remote_path: &str, dest: &Path) -> ReaderResult<u64> {
     let client = RemoteClient::new(cfg)?;
     download_to_with_client(&client, remote_path, dest)
 }
@@ -987,7 +969,7 @@ fn save_cover_to_disk(data_dir: &Path, book_id: &str, bytes: &[u8]) -> Option<St
 /// Download the remote file (and cover) of a remote-only book.
 pub fn download_book(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     book_id: &str,
     books_dir: &Path,
 ) -> ReaderResult<PathBuf> {
@@ -997,7 +979,7 @@ pub fn download_book(
 /// Download the remote file (and cover) of a remote-only book with byte-level progress updates.
 pub fn download_book_with_progress<F>(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     book_id: &str,
     books_dir: &Path,
     on_progress: F,
@@ -1013,7 +995,7 @@ where
 /// and cooperative cancellation, streaming directly to a temporary `.part` file.
 pub fn download_book_with_progress_cancellable<F>(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     book_id: &str,
     books_dir: &Path,
     cancel: &AtomicBool,
@@ -1036,7 +1018,7 @@ where
 
 pub fn download_book_with_client<F>(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     book_id: &str,
     books_dir: &Path,
@@ -1094,7 +1076,7 @@ where
 /// Resolve a progress conflict reported by `sync`.
 pub fn resolve_conflict(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     book_id: &str,
     use_remote: bool,
 ) -> ReaderResult<()> {
@@ -1104,7 +1086,7 @@ pub fn resolve_conflict(
 
 pub fn resolve_conflict_with_client(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     book_id: &str,
     use_remote: bool,
@@ -1114,7 +1096,7 @@ pub fn resolve_conflict_with_client(
 
 pub fn resolve_conflict_with_locks(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     book_id: &str,
     use_remote: bool,
@@ -1161,11 +1143,7 @@ pub fn resolve_conflict_with_locks(
     Ok(())
 }
 
-pub fn sync_all(
-    storage: &Storage,
-    cfg: &WebDavConfig,
-    data_dir: &Path,
-) -> ReaderResult<SyncOutcome> {
+pub fn sync_all(storage: &Storage, cfg: &SyncConfig, data_dir: &Path) -> ReaderResult<SyncOutcome> {
     let client = RemoteClient::new(cfg)?;
     sync_all_with_client(storage, cfg, &client, data_dir)
 }
@@ -1174,7 +1152,7 @@ pub fn sync_all(
 /// resets without scanning per-book `state.json` files.
 pub fn sync_library_changes(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     data_dir: &Path,
 ) -> ReaderResult<SyncOutcome> {
     let client = RemoteClient::new(cfg)?;
@@ -1229,7 +1207,7 @@ where
 
 pub fn sync_all_with_client(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     data_dir: &Path,
 ) -> ReaderResult<SyncOutcome> {
@@ -1238,7 +1216,7 @@ pub fn sync_all_with_client(
 
 pub fn sync_all_with_locks(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     data_dir: &Path,
     state_locks: &BookStateLocks,
@@ -1256,7 +1234,7 @@ pub fn sync_all_with_locks(
 
 pub fn sync_all_with_translation(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     data_dir: &Path,
     state_locks: &BookStateLocks,
@@ -1275,7 +1253,7 @@ pub fn sync_all_with_translation(
 
 pub fn sync_library_changes_with_client(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     data_dir: &Path,
 ) -> ReaderResult<SyncOutcome> {
@@ -1284,7 +1262,7 @@ pub fn sync_library_changes_with_client(
 
 pub fn sync_library_changes_with_locks(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     data_dir: &Path,
     state_locks: &BookStateLocks,
@@ -1302,7 +1280,7 @@ pub fn sync_library_changes_with_locks(
 
 pub fn sync_library_changes_with_translation(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     data_dir: &Path,
     state_locks: &BookStateLocks,
@@ -1321,7 +1299,7 @@ pub fn sync_library_changes_with_translation(
 
 pub fn sync_translation_config(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     secrets: Option<&TranslationSecrets>,
     sync_key_b64: Option<&str>,
     sync_salt_b64: Option<&str>,
@@ -1332,7 +1310,7 @@ pub fn sync_translation_config(
 
 pub fn sync_translation_config_with_client(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     secrets: Option<&TranslationSecrets>,
     sync_key_b64: Option<&str>,
@@ -1362,7 +1340,7 @@ pub fn sync_translation_config_with_client(
 
 fn sync_with_options(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     data_dir: &Path,
     include_states: bool,
@@ -1387,10 +1365,7 @@ fn sync_with_options(
             (true, cached.index, cached.etag)
         }
         ConditionalGet::Found { bytes, etag } => (true, parse_remote_index(&bytes)?, etag),
-        ConditionalGet::NotFound => {
-            client.mkcol_all(&format!("{base}/books"))?;
-            (false, RemoteIndex::default(), None)
-        }
+        ConditionalGet::NotFound => (false, RemoteIndex::default(), None),
     };
     let mut index_dirty = !had_remote_index;
     let mut pending_deletes: HashSet<String> =
@@ -2089,7 +2064,7 @@ fn sync_with_options(
 /// without scanning `index.json` or other books.
 pub fn sync_book_state(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     book_id: &str,
 ) -> ReaderResult<SyncOutcome> {
     if !cfg.enabled || !is_backend_configured(cfg) {
@@ -2101,7 +2076,7 @@ pub fn sync_book_state(
 
 pub fn sync_book_state_with_client(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     book_id: &str,
 ) -> ReaderResult<SyncOutcome> {
@@ -2110,7 +2085,7 @@ pub fn sync_book_state_with_client(
 
 /// Sync only global vocabulary mastery statuses (`vocab_status.json`).
 /// Used when toggling a word's mastered state outside full library sync.
-pub fn sync_vocab_status(storage: &Storage, cfg: &WebDavConfig) -> ReaderResult<()> {
+pub fn sync_vocab_status(storage: &Storage, cfg: &SyncConfig) -> ReaderResult<()> {
     if !cfg.enabled || !cfg.sync_vocabulary || !is_backend_configured(cfg) {
         return Ok(());
     }
@@ -2120,7 +2095,7 @@ pub fn sync_vocab_status(storage: &Storage, cfg: &WebDavConfig) -> ReaderResult<
 
 pub fn sync_vocab_status_with_client(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
 ) -> ReaderResult<()> {
     if !cfg.enabled || !cfg.sync_vocabulary || !is_backend_configured(cfg) {
@@ -2132,7 +2107,7 @@ pub fn sync_vocab_status_with_client(
 
 pub fn sync_book_state_with_locks(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     book_id: &str,
     state_locks: Option<&BookStateLocks>,
@@ -2303,7 +2278,7 @@ fn merge_pdf_crop(
 #[allow(clippy::too_many_arguments)]
 fn sync_state_cached(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     base: &str,
     book: &Book,
@@ -2722,7 +2697,7 @@ fn sync_note_partition(
 #[allow(clippy::too_many_arguments)]
 fn finish_notes(
     storage: &Storage,
-    cfg: &WebDavConfig,
+    cfg: &SyncConfig,
     client: &RemoteClient,
     path: &str,
     book: &Book,
@@ -2943,12 +2918,12 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
-    fn sample_cfg(url: &str) -> WebDavConfig {
-        WebDavConfig {
+    fn sample_cfg(url: &str) -> SyncConfig {
+        SyncConfig {
             enabled: true,
-            server_url: url.into(),
-            username: "u".into(),
-            password: "p".into(),
+            s3_endpoint: url.into(),
+            s3_access_key: "ak".into(),
+            s3_secret_key: "sk".into(),
             root_path: "/sync".into(),
             sync_progress: true,
             sync_bookmarks: true,
@@ -2957,7 +2932,7 @@ mod tests {
             sync_books: true,
             conflict_policy: ConflictPolicy::Silent,
             device_id: "dev1".into(),
-            ..WebDavConfig::default()
+            ..SyncConfig::default()
         }
     }
 
@@ -3031,21 +3006,13 @@ mod tests {
     }
 
     #[test]
-    fn is_backend_configured_checks_webdav_and_s3_fields() {
-        let mut dav = WebDavConfig::default();
-        assert!(!is_backend_configured(&dav));
-        dav.server_url = "  ".into();
-        assert!(!is_backend_configured(&dav));
-        dav.server_url = "https://dav.example.com/dav".into();
-        assert!(is_backend_configured(&dav));
-
-        let mut s3 = WebDavConfig {
-            backend: " S3 ".into(),
+    fn is_backend_configured_checks_s3_fields() {
+        let mut s3 = SyncConfig {
             s3_endpoint: "https://s3.example.com".into(),
             s3_bucket: "reader".into(),
             s3_access_key: "ak".into(),
             s3_secret_key: "sk".into(),
-            ..WebDavConfig::default()
+            ..SyncConfig::default()
         };
         assert!(is_backend_configured(&s3));
 
@@ -3657,9 +3624,9 @@ mod vocab_sync_tests {
         };
         storage.upsert_book(&book).unwrap();
 
-        let cfg = WebDavConfig {
+        let cfg = SyncConfig {
             sync_vocabulary: true,
-            ..WebDavConfig::default()
+            ..SyncConfig::default()
         };
 
         assert!(!has_local_syncable_state(&storage, &cfg, book_id).unwrap());
