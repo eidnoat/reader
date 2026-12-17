@@ -1462,8 +1462,12 @@ internal class ReflowPagerContainer(
         }
         val slot = createSlot()
         slot.webView.translationX = 0f
+        // Keep the WebView VISIBLE and hide it with alpha only so Chromium
+        // keeps painting the preloaded chapter before it slides in; setting it
+        // INVISIBLE stalls frame production and caused a blank flash at the
+        // right edge when the next chapter entered.
         slot.webView.alpha = 0f
-        slot.webView.visibility = View.INVISIBLE
+        slot.webView.visibility = View.VISIBLE
         slot.webView.isFocusable = false
         slot.webView.isFocusableInTouchMode = false
         slot.webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -2330,7 +2334,7 @@ internal class ReflowPagerContainer(
         prevSlot?.webView?.apply {
             translationX = 0f
             alpha = 0f
-            visibility = View.INVISIBLE
+            visibility = View.VISIBLE
             isFocusable = false
             isFocusableInTouchMode = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -2338,7 +2342,7 @@ internal class ReflowPagerContainer(
         nextSlot?.webView?.apply {
             translationX = 0f
             alpha = 0f
-            visibility = View.INVISIBLE
+            visibility = View.VISIBLE
             isFocusable = false
             isFocusableInTouchMode = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -2374,9 +2378,9 @@ internal class ReflowPagerContainer(
         }
         val w = width.toFloat().coerceAtLeast(1f)
         other?.webView?.apply {
-            translationX = 0f
+            translationX = if (dir > 0) -w else w
             alpha = 0f
-            visibility = View.INVISIBLE
+            visibility = View.VISIBLE
         }
         adj.webView.translationX = (if (dir > 0) w else -w) + currentTransitionTx
         adj.webView.alpha = 1f

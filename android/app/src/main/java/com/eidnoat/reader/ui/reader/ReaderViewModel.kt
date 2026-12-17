@@ -819,6 +819,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             put("readingFlow", s.readingFlow)
             put("pageTurnAnimation", "push")
             put("nativeChapterPager", true)
+            put("nativeFirstPaint", true)
             put("scrollNextHint", str(R.string.reader_scroll_next_chapter_hint))
             put("scrollPrevHint", str(R.string.reader_scroll_prev_chapter_hint))
             put("effectiveColumns", effCols)
