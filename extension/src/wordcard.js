@@ -324,18 +324,53 @@ function activateMarquees(root) {
 }
 
 function positionPanel(rect) {
-  if (!hostElement) return;
+  if (!hostElement || !panel) return;
   const margin = 8;
   // Match the responsive width above; a hardcoded value here would place the
   // clamped panel off-screen.
-  const width = Math.min(380, window.innerWidth - 24);
   const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  const width = Math.min(380, window.innerWidth - 24);
+
+  // Measure the rendered card without a leftover inline cap, then choose the
+  // side of the selected word that actually has room. Previously the card was
+  // always anchored below the word, so near the bottom of the page it ran past
+  // the viewport and could grow the document.
+  panel.style.maxHeight = "";
+  const maxPreferredHeight = Math.max(160, Math.floor(viewportHeight * 0.7));
+  const panelHeight = Math.min(
+    Math.max(panel.scrollHeight || 0, panel.offsetHeight || 0),
+    maxPreferredHeight,
+  );
+  const spaceBelow = viewportHeight - rect.bottom - margin;
+  const spaceAbove = rect.top - margin;
+  let height = panelHeight;
+  let top;
+  if (panelHeight <= spaceBelow) {
+    top = rect.bottom + margin;
+  } else if (panelHeight <= spaceAbove) {
+    top = rect.top - margin - panelHeight;
+  } else {
+    const placeBelow = spaceBelow >= spaceAbove;
+    const available = Math.max(0, Math.floor(placeBelow ? spaceBelow : spaceAbove));
+    height = Math.min(panelHeight, Math.max(120, available));
+    top = placeBelow ? rect.bottom + margin : rect.top - margin - height;
+  }
+
+  height = Math.min(height, Math.max(0, viewportHeight - margin * 2));
+  top = Math.min(
+    Math.max(margin, top),
+    Math.max(margin, viewportHeight - margin - height),
+  );
+  if (height < panelHeight) {
+    panel.style.maxHeight = `${Math.floor(height)}px`;
+  }
+
   let left = rect.left;
   if (left + width > viewportWidth - margin) left = viewportWidth - width - margin;
   if (left < margin) left = margin;
-  const top = window.scrollY + rect.bottom + margin;
   hostElement.style.left = `${window.scrollX + left}px`;
-  hostElement.style.top = `${top}px`;
+  hostElement.style.top = `${window.scrollY + top}px`;
 }
 
 /**
