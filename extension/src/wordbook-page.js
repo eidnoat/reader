@@ -22,7 +22,9 @@ import {
 const el = (id) => document.getElementById(id);
 
 const listEl = el("wordList");
-const detailEl = el("detail");
+// Rendered into the width-constrained column inside the scrolling pane, so the
+// content and its header actions stay close to each other on a wide window.
+const detailEl = el("detailBody");
 const totalEl = el("total");
 const searchEl = el("search");
 

@@ -205,6 +205,11 @@
 
       /* ---- right: detail ---- */
       .detail-pane { flex: 1 1 auto; overflow-y: auto; padding: 20px 26px 60px; min-width: 0; }
+      /* A search result / dictionary entry should read as a column: stretched to
+         a wide window the sentences and the source rows are hard to follow, and
+         the header's actions drift far from the word they belong to. The column
+         is centred in whatever space the list leaves. */
+      .detail-body { max-width: 760px; margin: 0 auto; }
       .placeholder { color: var(--muted); text-align: center; margin-top: 18vh; }
       .placeholder strong { display: block; margin-bottom: 6px; color: var(--fg); font-size: 15px; }
 
@@ -350,9 +355,11 @@
       </section>
 
       <section class="detail-pane" id="detail">
-        <div class="placeholder">
-          <strong>No word selected</strong>
-          Pick a word on the left, or collect one by selecting text on any page.
+        <div class="detail-body" id="detailBody">
+          <div class="placeholder">
+            <strong>No word selected</strong>
+            Pick a word on the left, or collect one by selecting text on any page.
+          </div>
         </div>
       </section>
     </main>

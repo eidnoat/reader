@@ -136,3 +136,15 @@ test("the trailing icon opts out of baseline alignment", () => {
   assert.ok(rule);
   assert.match(rule[1].replace(/\s+/g, " "), /align-self: center/);
 });
+
+test("the detail column is width-constrained and centred", () => {
+  // Stretched across a wide window, sentences and source rows were hard to
+  // follow and the header's actions drifted away from the word.
+  const rule = html.match(/\.detail-body \{([^}]*)\}/);
+  assert.ok(rule, "a .detail-body rule is required");
+  const body = rule[1].replace(/\s+/g, " ");
+  assert.match(body, /max-width: 760px/);
+  assert.match(body, /margin: 0 auto/, "centred in the remaining space");
+  assert.match(html, /<div class="detail-body" id="detailBody">/);
+  assert.match(page, /const detailEl = el\("detailBody"\)/);
+});
