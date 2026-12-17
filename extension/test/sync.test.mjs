@@ -109,6 +109,32 @@ test("remote payload shapes match the Rust structs", () => {
   assert.equal(readRemoteWordStatuses(statuses).length, 1);
 });
 
+test("buildRemoteState preserves the other fields of a book's state", () => {
+  // A real book's state.json carries progress, notes and preferences; writing
+  // only vocabEntries would wipe them.
+  const base = {
+    progress: { bookId: "book-1", fraction: 0.4 },
+    notes: [{ noteId: "n1" }],
+    ttsRate: 1.2,
+    vocabEntries: [entry("old", 1)],
+  };
+  const merged = buildRemoteState([entry("a", 1)], base);
+  assert.deepEqual(merged.progress, base.progress);
+  assert.deepEqual(merged.notes, base.notes);
+  assert.equal(merged.ttsRate, 1.2);
+  assert.equal(merged.vocabEntries.length, 1);
+  assert.equal(merged.vocabEntries[0].entryId, "a");
+  // The base object is not mutated in place.
+  assert.equal(base.vocabEntries[0].entryId, "old");
+});
+
+test("buildRemoteState tolerates a missing or odd base", () => {
+  assert.deepEqual(Object.keys(buildRemoteState([])), ["vocabEntries"]);
+  assert.deepEqual(Object.keys(buildRemoteState([], null)), ["vocabEntries"]);
+  assert.deepEqual(Object.keys(buildRemoteState([], "junk")), ["vocabEntries"]);
+  assert.deepEqual(Object.keys(buildRemoteState([], [1, 2])), ["vocabEntries"]);
+});
+
 test("a missing or malformed remote payload reads as empty", () => {
   assert.deepEqual(readRemoteEntries(null), []);
   assert.deepEqual(readRemoteEntries({}), []);

@@ -90,12 +90,13 @@ test("a different body changes the signature", async () => {
   assert.notEqual(a.headers.authorization, b.headers.authorization);
 });
 
-test("listSiteBookIds only accepts the strict books/<id>/state.json shape", async () => {
+test("listBookIds accepts every book, not only browser site books", async () => {
+  // Words collected in the reader app belong to real books; skipping non-web ids
+  // is why they never reached the browser.
   const c = client();
   const keys = [
     "Reader/Reader/books/web:medium.com/state.json",
     "Reader/Reader/books/web:zenn.dev/state.json",
-    // A real book: not a site book, must be ignored.
     "Reader/Reader/books/bk1/state.json",
     // Deeper path that merely contains /books/: must not match.
     "Reader/Reader/backup/books/web:evil.com/state.json",
@@ -109,13 +110,13 @@ test("listSiteBookIds only accepts the strict books/<id>/state.json shape", asyn
     assert.equal(prefix, "books/");
     return keys;
   };
-  assert.deepEqual(await c.listSiteBookIds(), ["web:medium.com", "web:zenn.dev"]);
+  assert.deepEqual(await c.listBookIds(), ["web:medium.com", "web:zenn.dev", "bk1"]);
 });
 
-test("listSiteBookIds works without a root prefix", async () => {
+test("listBookIds works without a root prefix", async () => {
   const c = client({ rootPath: "" });
   c.list = async () => ["Reader/books/web:a.com/state.json", "Reader/books/bk/state.json"];
-  assert.deepEqual(await c.listSiteBookIds(), ["web:a.com"]);
+  assert.deepEqual(await c.listBookIds(), ["web:a.com", "bk"]);
 });
 
 test("a bucket-scoped request carries no key in the path", async () => {

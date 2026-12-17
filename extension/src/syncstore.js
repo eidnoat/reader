@@ -126,14 +126,18 @@ function explainNetworkError(error) {
 export async function syncSiteBook(client, store, bookId) {
   const path = statePath(bookId);
   const remoteRaw = await client.get(path);
-  const remoteEntries = readRemoteEntries(remoteRaw ? JSON.parse(remoteRaw) : null);
+  const remoteState = remoteRaw ? JSON.parse(remoteRaw) : null;
+  const remoteEntries = readRemoteEntries(remoteState);
 
   const localEntries = await store.entriesForBook(bookId);
   const { merged, localChanged, remoteChanged } = mergeVocabEntries(localEntries, remoteEntries);
 
   if (localChanged) await store.applyRemoteEntries(merged);
   if (remoteChanged) {
-    await client.put(path, JSON.stringify(buildRemoteState(merged)));
+    // Carry through the rest of the book's state: progress, notes and reading
+    // preferences live in the same file, and replacing it wholesale would wipe
+    // them. Site books happen to hold only vocabulary, real books do not.
+    await client.put(path, JSON.stringify(buildRemoteState(merged, remoteState)));
   }
   return { bookId, total: merged.length, pulled: localChanged, pushed: remoteChanged };
 }
@@ -168,8 +172,8 @@ export async function syncAll(store, settings = null) {
   }
 
   const client = clientFor(config);
-  const localBookIds = await store.siteBookIds();
-  const remoteBookIds = await client.listSiteBookIds();
+  const localBookIds = await store.bookIds();
+  const remoteBookIds = await client.listBookIds();
   const allBookIds = [...new Set([...localBookIds, ...remoteBookIds])];
 
   const books = [];
@@ -189,6 +193,25 @@ export async function syncAll(store, settings = null) {
     failures.push({ bookId: "vocab_status.json", error: describeError(error) });
   }
 
+  // Book titles for citing sources collected in the app: without them a word
+  // from a real book would be labelled with its id.
+  let titles = 0;
+  try {
+    const raw = await client.get("index.json");
+    if (raw) {
+      const index = JSON.parse(raw);
+      const list = (Array.isArray(index && index.books) ? index.books : [])
+        .filter((book) => book && book.bookId)
+        .map((book) => ({ bookId: book.bookId, title: book.title || "" }));
+      if (list.length && typeof store.applyBookTitles === "function") {
+        await store.applyBookTitles(list);
+        titles = list.length;
+      }
+    }
+  } catch (error) {
+    failures.push({ bookId: "index.json", error: describeError(error) });
+  }
+
   // Which bucket this pass actually talked to. Saving a new configuration used
   // to trigger a sync that could still report a previous run, leaving no way to
   // tell "it wrote to the old bucket" from "it did not write yet".
@@ -197,5 +220,5 @@ export async function syncAll(store, settings = null) {
     bucket: config.bucket,
     prefix: config.rootPath || "",
   };
-  return { skipped: false, target, books, statuses, failures };
+  return { skipped: false, target, books, statuses, titles, failures };
 }

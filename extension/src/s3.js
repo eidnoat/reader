@@ -241,15 +241,18 @@ export class S3Client {
     return { ok: false, status: response.status, body };
   }
 
-  /** Site book ids present under the remote `books/` prefix. */
   /**
-   * Site book ids present under the remote `books/` prefix.
+   * Every book id present under the remote `books/` prefix.
+   *
+   * That includes the reader's own books, not only the browser's `web:` site
+   * books: a word collected in the app is stored in its book's `state.json`, so
+   * skipping non-web ids is why those words never reached the browser.
    *
    * The prefix is stripped before matching so a deeper path that merely
    * *contains* `/books/` is not mistaken for one, which matches the strict
    * `books/<id>/state.json` shape `reader-sync::s3` expects.
    */
-  async listSiteBookIds() {
+  async listBookIds() {
     // `list` returns full keys; the prefix now includes the sync folder.
     const keys = await this.list("books/");
     const prefix = this.objectKey("");
@@ -258,8 +261,7 @@ export class S3Client {
       const relative = key.startsWith(`${prefix}/`) ? key.slice(prefix.length + 1) : key;
       const match = /^books\/([^/]+)\/state\.json$/.exec(relative);
       if (!match) continue;
-      const bookId = match[1];
-      if (bookId.startsWith("web:")) ids.add(bookId);
+      ids.add(match[1]);
     }
     return [...ids];
   }

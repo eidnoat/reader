@@ -2732,15 +2732,19 @@ mod tests {
 
         // Saving a configuration with the flag off stores it as on: the toggle is
         // gone from every client.
-        let mut cfg = reader_model::WebDavConfig::default();
-        cfg.sync_vocabulary = false;
+        let cfg = reader_model::WebDavConfig {
+            sync_vocabulary: false,
+            ..Default::default()
+        };
         core.save_webdav_settings(cfg).unwrap();
         assert!(core.load_webdav_settings().unwrap().sync_vocabulary);
 
         // A configuration an older build wrote with the flag off is also read as
         // on, so vocabulary sync cannot stay silently disabled after the upgrade.
-        let mut stale = reader_model::WebDavConfig::default();
-        stale.sync_vocabulary = false;
+        let stale = reader_model::WebDavConfig {
+            sync_vocabulary: false,
+            ..Default::default()
+        };
         core.storage
             .set_sync_kv(WEBDAV_CONFIG_KEY, &serde_json::to_string(&stale).unwrap())
             .unwrap();

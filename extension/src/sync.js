@@ -101,9 +101,19 @@ export function mergeWordStatuses(local, remote) {
   return { merged, localChanged, remoteChanged };
 }
 
-/** Remote `state.json` for one site book, matching `RemoteState`. */
-export function buildRemoteState(entries) {
-  return { vocabEntries: entries };
+/**
+ * Remote `state.json` for one book, matching `RemoteState`.
+ *
+ * A book's `state.json` also holds its progress, notes, bookmarks and reading
+ * preferences. Written from scratch it would wipe all of that, so the other
+ * fields of the payload that was read are carried through and only
+ * `vocabEntries` is replaced.
+ */
+export function buildRemoteState(entries, base = null) {
+  const state =
+    base && typeof base === "object" && !Array.isArray(base) ? { ...base } : {};
+  state.vocabEntries = entries;
+  return state;
 }
 
 /** Extracts the vocabulary sources from a remote `state.json` payload. */

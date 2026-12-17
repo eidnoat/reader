@@ -21,7 +21,7 @@ import "./dictionary.js";
 import { describeError } from "./errors.js";
 
 const DB_NAME = "reader-vocab";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let dbPromise = null;
 
@@ -45,6 +45,11 @@ function openDb() {
         // is part of the stored locator, which participates in the core's
         // uniqueness constraint, so a page rename must not mint a second source.
         db.createObjectStore("titles", { keyPath: "identity" });
+      }
+      if (!db.objectStoreNames.contains("bookTitles")) {
+        // Book titles from the remote `index.json`, so a word collected in the
+        // app can name its book instead of showing a bare id hash.
+        db.createObjectStore("bookTitles", { keyPath: "bookId" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -126,8 +131,18 @@ async function wordbookList() {
       locator: row.locator,
       sentence: row.sentence,
       createdAt: row.createdAt,
+      bookTitle: "",
     });
     if ((row.createdAt || 0) > record.lastCreatedAt) record.lastCreatedAt = row.createdAt || 0;
+  }
+
+  const titles = await bookTitleMap(
+    [...byLemma.values()].flatMap((record) => record.sources.map((s) => s.bookId)),
+  );
+  for (const record of byLemma.values()) {
+    for (const source of record.sources) {
+      source.bookTitle = titles.get(source.bookId) || "";
+    }
   }
 
   const out = [];
@@ -217,7 +232,34 @@ async function cardData(lemma) {
     entriesForLemma(lemma),
     openDb().then((db) => promisify(tx(db, "words", "readonly").objectStore("words").get(lemma))),
   ]);
-  return { lemma, entries, mastered: Boolean(words && words.masteredAt) };
+  const titles = await bookTitleMap(entries.map((e) => e.bookId));
+  return {
+    lemma,
+    entries: entries.map((entry) => ({
+      ...entry,
+      bookTitle: titles.get(entry.bookId) || "",
+    })),
+    mastered: Boolean(words && words.masteredAt),
+  };
+}
+
+/**
+ * Titles of the given books, from the remote index fetched during sync.
+ *
+ * Empty for site books: their name is the host, which the caller derives from
+ * the id.
+ */
+async function bookTitleMap(bookIds) {
+  const ids = [...new Set(bookIds || [])];
+  if (!ids.length) return new Map();
+  const db = await openDb();
+  const store = tx(db, "bookTitles", "readonly").objectStore("bookTitles");
+  const out = new Map();
+  for (const id of ids) {
+    const row = await promisify(store.get(id));
+    if (row && row.title) out.set(id, row.title);
+  }
+  return out;
 }
 
 /**
@@ -245,14 +287,30 @@ async function stableTitle(identity, title) {
  * unit-tested; this object is the only bridge between the two.
  */
 const syncStore = {
-  async siteBookIds() {
+  async bookIds() {
     const db = await openDb();
     const rows = await promisify(tx(db, "entries", "readonly").objectStore("entries").getAll());
     const ids = new Set();
     for (const row of rows) {
-      if (!row.deletedAt && row.bookId && row.bookId.startsWith("web:")) ids.add(row.bookId);
+      if (!row.deletedAt && row.bookId) ids.add(row.bookId);
     }
     return [...ids];
+  },
+
+  /** Stores the book titles fetched from the remote index. */
+  async applyBookTitles(rows) {
+    const db = await openDb();
+    const transaction = tx(db, ["bookTitles"], "readwrite");
+    const store = transaction.objectStore("bookTitles");
+    const now = Date.now();
+    for (const row of rows) {
+      if (!row || !row.bookId) continue;
+      store.put({ bookId: row.bookId, title: row.title || "", updatedAt: now });
+    }
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+    });
   },
 
   async entriesForBook(bookId) {

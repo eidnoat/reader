@@ -316,7 +316,8 @@ function renderDetail() {
     citation.className = "citation";
     const domain = document.createElement("span");
     domain.className = "domain";
-    domain.textContent = `《${sourceDomain(source.bookId)}》`;
+    // Books show their title (from the remote index); site books their host.
+    domain.textContent = `《${source.bookTitle || sourceDomain(source.bookId)}》`;
     citation.append(domain);
 
     const title = sourceTitle(source.locator);

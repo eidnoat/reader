@@ -242,7 +242,9 @@ async function openCard(info) {
       entryId: entry.entryId,
       lemma: entry.lemma,
       wordForm: entry.wordForm,
-      domain: entry.bookId.replace(/^web:/, ""),
+      // A real book is labelled with its title (from the remote index); a site
+      // book's "title" is its host, which the id already carries.
+      domain: entry.bookTitle || entry.bookId.replace(/^web:/, ""),
       sectionTitle: entry.locator.split("|")[3] || Locator.urlPathLabel(entry.locator.split("|")[1] || ""),
       sentence: entry.sentence,
     }));
